@@ -126,21 +126,30 @@ class ItemStats:
         """A copy of the table (numpy), to subtract from a later one."""
         return self.table.numpy().copy()
 
-    def per_worker(self, since=None) -> list[dict]:
-        d = self.snapshot() - (since if since is not None else 0)
+    def made(self, since=None, upto=None):
+        """The table of what was made between the snapshots ``since`` (None: the start) and
+        ``upto`` (None: a reading taken now). The workers go on making items while it is read,
+        so two summaries of the same span (per_worker and summary) count the same items only
+        when both are given the same ``upto``."""
+        end = self.snapshot() if upto is None else upto
+        return end - (since if since is not None else 0)
+
+    def per_worker(self, since=None, upto=None) -> list[dict]:
+        d = self.made(since, upto)
         return [{"items": int(r[:, 0].sum()), "seconds": float(r[:, 1].sum()),
                  "cpu_seconds": float(r[:, 2].sum())} for r in d]
 
     def summary(self, since=None, kind_of_cpu: dict | None = None,
-                seconds: float | None = None) -> dict:
-        """What was made since the snapshot ``since``, by class of processor (``kind_of_cpu``:
-        {processor: "P", "E", "LP" or "?"}): items, items a second over ``seconds`` (the time it
-        took), items a second each worker made while busy, the share of their time that was
-        processor time, items that moved processor while made, and the processors that made
-        them; and the share of the time the workers were busy."""
+                seconds: float | None = None, upto=None) -> dict:
+        """What was made from the snapshot ``since`` to the snapshot ``upto`` (None: a reading
+        taken now), by class of processor (``kind_of_cpu``: {processor: "P", "E", "LP" or
+        "?"}): items, items a second over ``seconds`` (the time it took), items a second each
+        worker made while busy, the share of their time that was processor time, items that
+        moved processor while made, and the processors that made them; and the share of the
+        time the workers were busy."""
         from ..nn.cpus import cpu_ranges
 
-        d = self.snapshot() - (since if since is not None else 0)
+        d = self.made(since, upto)
         per_cpu = d.sum(axis=0)
         kind_of_cpu = kind_of_cpu or {}
         acc: dict = {}

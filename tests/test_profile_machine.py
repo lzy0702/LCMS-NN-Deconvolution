@@ -1285,6 +1285,55 @@ def test_training_s_data_loading_is_measured_in_each_way(tmp_path, loader, bindi
     assert cpusets.current_affinity() == before  # given back
 
 
+def _one_more_after_each_reading(monkeypatch):
+    """Forced timing: every reading of training's count of spectra (ItemStats.snapshot) is
+    followed at once by one more spectrum of worker 0, as when a worker finishes one just after
+    a reading, which under load happens now and then (a run once counted 41 spectra in the
+    total and 40 in the rows of the workers)."""
+    from lcmsdeconv.synth import pool
+
+    real = pool.ItemStats.snapshot
+
+    def snapshot(self):
+        table = real(self)
+        self.add(0, None, 0.01, 0.01)
+        return table
+
+    monkeypatch.setattr(pool.ItemStats, "snapshot", snapshot)
+
+
+def test_the_count_of_a_span_is_read_once_for_the_rows_and_the_total(monkeypatch):
+    """ItemStats summarises a reading it is given (upto) as it does its own: the rows of the
+    workers and the total then count the same spectra however many are made meanwhile."""
+    from lcmsdeconv.synth.pool import ItemStats
+
+    stats = ItemStats(2, num_cpus=4)
+    stats.add(0, 1, 0.5, 0.4)
+    since = stats.snapshot()
+    for w, c in ((0, 1), (1, 2), (1, None)):
+        stats.add(w, c, 0.5, 0.4)
+    _one_more_after_each_reading(monkeypatch)
+    upto = stats.snapshot()  # 3 spectra since, and one more right after the reading
+    rows = stats.per_worker(since, upto=upto)
+    total = stats.summary(since, {1: "P", 2: "E"}, 2.0, upto=upto)
+    assert [r["items"] for r in rows] == [1, 2] and total["items"] == 3
+    assert total["by_kind"]["P"]["items"] == 1 and total["workers_busy"] == 0.375
+    assert stats.summary(since)["items"] == 4  # without upto: a reading of its own, a later one
+
+
+@pytest.mark.parametrize("loader", ["dataloader", "ordered"])
+def test_the_loader_s_rows_and_total_agree_when_a_spectrum_ends_between_readings(
+        tmp_path, monkeypatch, loader):
+    """The loader experiment with a spectrum finished right after each reading of the count
+    (forced): the rows of the workers and the total come from one reading, so they agree."""
+    from profkit import cpu
+
+    _one_more_after_each_reading(monkeypatch)
+    ctx = common.Context(tmp_path, {"id": f"cpu.loader.{loader}.forced"})
+    rec = cpu.loader(ctx, loader, "pool", workers=2, seconds=1.0, warm_rounds=1, crop=CROP)
+    assert rec["made"]["items"] == sum(r["items"] for r in rec["per_worker"]) > 0
+
+
 def test_training_s_loaders_start_spawned_workers_as_on_windows(tmp_path, monkeypatch):
     """Spawned workers, as on Windows, get the placement through their start function (it
     pickles): torch's DataLoader with the workers sharing the cores the training process does

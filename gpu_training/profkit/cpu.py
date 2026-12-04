@@ -415,6 +415,15 @@ def worker_rows(table, span: float, kind_of_cpu: dict) -> list[dict]:
     return rows
 
 
+def made_since(stats, since, kind_of_cpu: dict, seconds: float):
+    """What training's count (an ItemStats) says the workers made since the snapshot ``since``:
+    the table (each worker's row, for worker_rows) and its summary, both from one reading. The
+    workers go on making spectra while the count is read: two readings, one for the rows and
+    one for the total, now and then differ by a spectrum finished between them."""
+    upto = stats.snapshot()
+    return stats.made(since, upto), stats.summary(since, kind_of_cpu, seconds, upto=upto)
+
+
 def _stop(tl, batches) -> None:
     """End the workers: the ordered loader's pool, or torch's DataLoader's (each finishes the
     batch it is making)."""
@@ -506,8 +515,7 @@ def loader(ctx, loader: str = "dataloader", binding: str = "none", qos: str = "s
                     twice0 = pool.duplicates if pool is not None else 0
             elif now - t_warm >= seconds and (pool is not None or (k - k_warm) % workers == 0):
                 memory = _workers_memory()  # in full flow, before the workers stop
-                made = stats_.snapshot() - made0
-                summary = stats_.summary(made0, kinds, now - t_warm)
+                made, summary = made_since(stats_, made0, kinds, now - t_warm)
                 twice = pool.duplicates - twice0 if pool is not None else None
                 break
     finally:
@@ -519,8 +527,7 @@ def loader(ctx, loader: str = "dataloader", binding: str = "none", qos: str = "s
     t_end = arrivals[-1]
     span = max(t_end - t_warm, 1e-9)
     if made is None:  # every spectrum read before the time was up
-        made = stats_.snapshot() - made0
-        summary = stats_.summary(made0, kinds, span)
+        made, summary = made_since(stats_, made0, kinds, span)
         twice = pool.duplicates - twice0 if pool is not None else None
     n_items = (k - k_warm) * BATCH
     timed_waits = waits[k_warm + 1:]
