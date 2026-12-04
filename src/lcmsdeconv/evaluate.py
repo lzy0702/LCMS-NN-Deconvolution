@@ -25,20 +25,24 @@ def _truth_components(truth: dict) -> list[dict]:
 
 def score_species(species: list[dict], truth: dict, tol_ppm: float = 100.0,
                   tol_da: float = 0.5, rt_tol: float = 0.5,
-                  detectable_counts: float = DETECTABLE_COUNTS) -> dict:
+                  detectable_counts: float = DETECTABLE_COUNTS, forms: str = "merged") -> dict:
     """Recall, precision and mass error by abundance tier.
 
     Reported and true species are paired one-to-one (closest relative mass error first), so a
     reported species is credited to at most one true species. ``recall`` counts every true
     species of the tier; ``recall_detectable`` only those with at least ``detectable_counts``
     expected ion counts in their second-strongest charge state, when the truth records it.
+
+    ``forms``: "merged" (the default) leaves out the species marked as another's adduct form
+    (an identified form counts with its parent, :func:`lcmsdeconv.diagnostics.reported_species`);
+    "separate" scores every species, as 0.1.2 did (a marked form is a false report).
     """
-    from .diagnostics import match_species
+    from .diagnostics import average_mass, match_species, reported_species
 
     tcomps = _truth_components(truth)
     if not tcomps:
         return {}
-    found = list(species)
+    found = reported_species(species, forms)
     matches = match_species(found, tcomps, tol_ppm, tol_da, rt_tol)
     by_truth = {m.truth_index: m for m in matches}
     per_tier: dict[str, dict] = {name: {"n_true": 0, "n_found": 0, "n_det": 0, "n_det_found": 0,
@@ -57,7 +61,7 @@ def score_species(species: list[dict], truth: dict, tol_ppm: float = 100.0,
             continue
         d["n_found"] += 1
         d["n_det_found"] += int(detectable)
-        ppm = (float(found[m.species_index]["mass"]) - tc["mass"]) / tc["mass"] * 1e6
+        ppm = (average_mass(found[m.species_index]) - tc["mass"]) / tc["mass"] * 1e6
         d["ppm"].append(ppm)
         errors_ppm.append(ppm)
 
@@ -74,6 +78,7 @@ def score_species(species: list[dict], truth: dict, tol_ppm: float = 100.0,
         }
     n_pred = len(found)
     return {
+        "forms": forms,
         "n_truth_components": len(tcomps),
         "n_predicted": n_pred,
         "n_matched": len(matches),
@@ -109,4 +114,7 @@ def evaluate_directory(results_dir: Path, truth_path: Path | None = None,
     if truth_path is not None:
         truth = json.loads(Path(truth_path).read_text())
         out["scores"] = score_species(summary.get("species", []), truth)
+        # 0.1.2's reading beside it: every species a report, the identified forms included
+        out["scores_forms_separate"] = score_species(summary.get("species", []), truth,
+                                                     forms="separate")
     return out

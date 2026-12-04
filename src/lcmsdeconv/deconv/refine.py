@@ -1346,8 +1346,9 @@ def drop_harmonic_readings(components: list[Component], raw_mz: np.ndarray | Non
                            instrument: InstrumentModel, library: AdductLibrary,
                            min_ratio: float = 1.25, ratio: float = 0.6, own_share: float = 0.25,
                            sigmas: float = 3.0, trace: list | None = None,
-                           dropped: list | None = None) -> list[Component]:
-    """Remove components that are a stronger component's ions read at other charges.
+                           dropped: list | None = None, comb_test: bool = True,
+                           raw_profile: bool = True) -> list[Component]:
+    """Remove components that are other species' ions read at other charges.
 
     Where a species' isotopologues are barely resolved at the instrument's resolving power, as a
     large oligonucleotide's can be on a time-of-flight instrument, the charge estimator also
@@ -1368,25 +1369,50 @@ def drop_harmonic_readings(components: list[Component], raw_mz: np.ndarray | Non
     (:func:`~lcmsdeconv.deconv.decode.isotope_ladder_spacing`), the ladder decides: the column is
     the component's own when the ladder reads its charge (within max(1.5, 10 %)), another ion's
     otherwise - a species' ions read at three times their charge show the ladder of their own
-    charge. Without a readable ladder, where the instrument would not resolve the
-    column's isotopes (1.00336 / z under two peak widths), a column within ``sigmas`` envelope
-    sigmas (at least one peak width) of an ion a stronger component fitted is not its own: the
-    z % n rule of drop_multimers for any ratio of masses and any adduct form. Where it would
-    resolve them, the column holds overlapping ions that no ladder attributes, and three
-    envelope sigmas span several spacings there, so it is not judged: an Orbitrap's singly
-    charged ion beside a stronger species' weak adduct column three charges up, its ladder
-    interleaved with that column's ions, is its own species. A component with less than
-    ``own_share`` of its fit on the columns judged its own (drop_multimers' bar for a harmonic)
-    goes. A genuine heavier or lighter species has envelopes of its own between the stronger
-    one's ions, and a non-covalent dimer its odd charge states: both stay, the dimer for
-    drop_multimers' co-elution test. Methods that turn ``suppress_multimers`` off, where
-    oligomers are the point, do not run this either. ``dropped``, when a list is passed,
-    receives each component dropped (:func:`_dropped`), attributed to the stronger component
-    it was compared with.
-    """
-    from .decode import ISOTOPE_SPACING, envelope_geometry, isotope_ladder_spacing
+    charge. Without a readable ladder, where the instrument would not resolve the column's
+    isotopes (1.00336 / z under two peak widths), a column within ``sigmas`` envelope sigmas (at
+    least one peak width) of an ion a stronger component fitted is not its own: the z % n rule
+    of drop_multimers for any ratio of masses and any adduct form. Where it would resolve them,
+    the column holds overlapping ions that no ladder attributes, and three envelope sigmas span
+    several spacings there, so it is not judged: an Orbitrap's singly charged ion beside a
+    stronger species' weak adduct column three charges up, its ladder interleaved with that
+    column's ions, is its own species.
 
-    if len(components) < 2 or raw_mz is None or raw_int is None or raw_mz.size < 5:
+    Where the instrument resolves a lighter species' isotopes but not the judged component's (a
+    time-of-flight instrument of 15 000 resolving power puts an 8 kDa oligonucleotide's
+    isotopologues 1.9 peak widths apart, a 16 kDa species' 0.9), a column whose window,
+    max(2 envelope sigmas / z, 0.6 Th), shows the resolved comb of a charge at most z /
+    ``min_ratio`` (:func:`~lcmsdeconv.deconv.decode.isotope_comb_charge`) holds that species'
+    ion and is not the component's own - whether that species is a stronger component, a weaker
+    one (a reading fitted before the form it reads takes that form's ions) or no component at
+    all (forms beyond the adduct library's limits). A genuine species' own partly resolved comb,
+    read one or two charges below its own, does not count against it. A component without a
+    stronger partner is judged by those combs alone, on the columns whose isotopes the
+    instrument would not resolve (the four-peak ladder test finds ripples on a smooth hump and
+    is not used there): a reading fitted on its own, or stronger than the species it reads,
+    goes too. The ions of a component dropped as a reading stay its partner's: a weaker reading
+    of the same ions sits on them as well. Where the spectrum is centroided (``raw_profile``
+    False) the comb test draws its sticks with the instrument's line shape. ``comb_test`` False
+    (``deconvolution.harmonic_comb_test: false``) keeps 0.1.2's judgement: no comb test, no
+    component judged without a partner, and the ions of a dropped reading nobody's.
+
+    A component with less than ``own_share`` of its judged fit on its own columns
+    (drop_multimers' bar for a harmonic) goes. A genuine heavier or lighter species has
+    envelopes of its own between the stronger one's ions, humps where the instrument does not
+    resolve its isotopes, and a non-covalent dimer its odd charge states: they stay, the dimer
+    for drop_multimers' co-elution test. Methods that turn ``suppress_multimers`` off, where
+    oligomers are the point, do not run this either. ``dropped``, when a list is passed,
+    receives each component dropped (:func:`_dropped`), attributed to the stronger component it
+    was compared with (to none where it had no partner).
+    """
+    from .decode import (
+        ISOTOPE_SPACING,
+        envelope_geometry,
+        isotope_comb_charge,
+        isotope_ladder_spacing,
+    )
+
+    if not components or raw_mz is None or raw_int is None or raw_mz.size < 5:
         return components
     carrier = carrier_mass(polarity)
     shift = {s.label: s.mass for s in library.states()}
@@ -1406,40 +1432,62 @@ def drop_harmonic_readings(components: list[Component], raw_mz: np.ndarray | Non
         return sig, [((tmass + adduct_mass(lab) + z * carrier) / z, int(z), float(v))
                      for (z, lab), v in c.columns.items() if v > 0]
 
+    def ions(c: Component, sig: float, cols) -> np.ndarray:
+        """(m/z, half-width) of every fitted ion of ``c``."""
+        return np.array([(mz, max(sigmas * sig / z, float(instrument.fwhm(mz))))
+                         for mz, z, _v in cols]).reshape(-1, 2)
+
     kept: list[Component] = []
     kept_ions: list[np.ndarray] = []  # (m/z, half-width) of each kept component's fitted ions
+    # the ions of the components dropped as readings of a partner: the ions they were read
+    # from, which stay their partners' (a weaker reading of the same ions sits on them as well)
+    read_ions: list[np.ndarray] = []
     for c in sorted(components, key=lambda c: -c.intensity):
         partner = next((k for k in kept if c.intensity < ratio * k.intensity
                         and (c.mass >= min_ratio * k.mass or c.mass * min_ratio <= k.mass)),
                        None)
         sig, cols = columns(c)
-        if partner is not None and cols:
-            theirs = [ions for k, ions in zip(kept, kept_ions) if k.intensity > c.intensity]
-            theirs = np.vstack(theirs) if theirs else np.zeros((0, 2))
+        if cols and (partner is not None or comb_test):
+            theirs = np.zeros((0, 2))
+            if partner is not None:
+                stronger = [i for k, i in zip(kept, kept_ions) if k.intensity > c.intensity]
+                if stronger or read_ions:
+                    theirs = np.vstack(stronger + read_ions)
             total = own = 0.0
             for mz, z, v in cols:
                 fwhm = float(instrument.fwhm(mz))
-                d = isotope_ladder_spacing(mz, max(2.0 * sig / z, 0.6), raw_mz, raw_int, 0.0,
-                                           fwhm)
-                if d is not None:  # resolved isotopes say whose ions these are
-                    total += v
-                    if abs(ISOTOPE_SPACING / d - z) <= max(1.5, 0.1 * z):
-                        own += v
-                    continue
+                half = max(2.0 * sig / z, 0.6)
+                if partner is not None:
+                    d = isotope_ladder_spacing(mz, half, raw_mz, raw_int, 0.0, fwhm)
+                    if d is not None:  # resolved isotopes say whose ions these are
+                        total += v
+                        if abs(ISOTOPE_SPACING / d - z) <= max(1.5, 0.1 * z):
+                            own += v
+                        continue
                 if ISOTOPE_SPACING / z >= 2.0 * fwhm:
                     continue  # resolved, yet no clean ladder: overlapping ions, not judged
                 total += v
-                if not np.any(np.abs(theirs[:, 0] - mz) <= theirs[:, 1]):
-                    own += v
+                if partner is not None and np.any(np.abs(theirs[:, 0] - mz) <= theirs[:, 1]):
+                    continue
+                if comb_test:
+                    # the resolved isotope comb of an ion of a lighter species (charge at most
+                    # z / min_ratio): its isotopes are resolved where this column's are not
+                    zc = isotope_comb_charge(mz, half, raw_mz, raw_int, fwhm, z,
+                                             is_profile=raw_profile)
+                    if zc is not None and zc * min_ratio <= z:
+                        continue
+                own += v
             if total > 0 and own < own_share * total:
                 if trace is not None:
                     trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
-                                  "outcome": "harmonic_reading", "mass": float(partner.mass)})
+                                  "outcome": "harmonic_reading",
+                                  "mass": None if partner is None else float(partner.mass)})
                 _dropped(dropped, "harmonic_reading", c, c.columns, [partner])
+                if partner is not None and comb_test:
+                    read_ions.append(ions(c, sig, cols))
                 continue
         kept.append(c)
-        kept_ions.append(np.array([(mz, max(sigmas * sig / z, float(instrument.fwhm(mz))))
-                                   for mz, z, _v in cols]).reshape(-1, 2))
+        kept_ions.append(ions(c, sig, cols))
     return kept
 
 

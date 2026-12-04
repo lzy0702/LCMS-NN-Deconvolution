@@ -6,9 +6,10 @@ chromatographic integration and quantitation for LC-ESI-MS of macromolecules.
 The multiply-charged electrospray envelope in every MS frame is deconvolved to neutral-mass
 species by a 1D convolutional network working on a logarithmic m/z grid, then refined by
 weighted non-negative least squares. Deconvolved species are traced across retention time into
-extracted-ion chromatograms, adduct forms are merged into their base species with per-adduct
-fractions reported, ionisation and detector saturation are flagged against the UV trace, and
-peaks are integrated with Agilent-CDS-style integration events for purity and potency.
+extracted-ion chromatograms, adduct forms are identified with their base species, with per-adduct
+fractions reported (and merged into them on request), ionisation and detector saturation are
+flagged against the UV trace, and peaks are integrated with Agilent-CDS-style integration events
+for purity and potency.
 
 The model is trained entirely on synthesized data. Nothing is downloaded at run time: the model
 ships inside the package, as do the vocabularies used to read and write mzML (below), and
@@ -23,8 +24,25 @@ lab PCs with no discrete GPU.
 - **Impurities** from 0.01 % to 10 % of the ion current, annotated against a library of
   class-specific modifications (oxidation, deamidation, lysine clipping, glycoforms, n−1 and
   n+1 deletions, depurination, phosphorothioate conversion, end-group variants and more).
+- **Adduct forms**: every adduct form identified (fitted with its species, reported apart and
+  counted with it, or listed apart) is listed with its parent and amount; every species carries
+  its base-form and its all-forms percent, and the forms are merged into their parents on request
+  (`--merge-adduct-forms`; `docs/usage.md`, "Adduct forms: identified, merged on request").
+  States a method identifies but never fits (`deconvolution.adducts.identify_only`: the forms of a
+  +177.16 Da unit for `rda_iprp_neg_oligo`, a +201.35 Da form for `orbitrap_iprp_neg_oligo`) are
+  identified only where the species co-elute and up to an amount bound; a species isobaric with
+  another's adduct form is split from it by its elution profile (`rda_iprp_neg_oligo`;
+  `--no-isobaric-split`); and heavy components that the isotope combs show to be readings of a
+  lighter species' ions at other charges are not reported.
+- **Masses**: every species' average mass and, where the isotopes are resolved and the
+  monoisotopic peak is read reliably, its monoisotopic mass, with the reason where it is not
+  (`docs/usage.md`, "Monoisotopic and average masses"). What changed since 0.1.2, and how to
+  migrate method files: `docs/changes.md`.
 - **Instruments**: LC-ESI-ToF primarily, with resolution models for Orbitrap and FT-ICR;
-  positive, negative, or polarity switching within a run.
+  positive, negative, or polarity switching within a run. Every MS scan's polarity must be tagged
+  in the file or stated: a run whose file gives some scans no polarity tag (some converters leave
+  it out) stops with exit code 3 and names the remedy, `--assume-polarity positive`, `negative`
+  or, for a polarity-switching run, `cycle` (`docs/usage.md`, "Polarity").
 - **Chromatography**: reversed phase, normal phase, HILIC, size exclusion, and ion-pairing
   reversed phase or HILIC, each with its own adduct library (sodium, potassium and ammonium
   under normal reversed phase; triethylamine, di-isopropylethylamine, hexafluoroisopropanol,
@@ -79,6 +97,19 @@ lcmsdeconv gui                                         # desktop application
 
 `process` writes `results.json`, `species.csv`, a peak table per integrated signal, and a
 self-contained `report.html`, which escapes run, method and trace names, so they show as written.
+It exits with 0 when the run was processed, 3 on a polarity error, 2 on a usage error and 1 on any
+other error (`docs/usage.md`, "Exit codes"). `--rt-window START END` analyses part of the run only
+(the scans, the TIC and the UV trace, each on its own time axis), and `--uv-blank FILE` subtracts a
+blank run's UV trace where it coincides with the run's baseline (`docs/usage.md`, "Analysis
+window" and "UV blank"). Where the method sets `quant.uv_purity_scope` to `sample` or `ms` (the
+bundled `rda_iprp_neg_oligo` sets `sample`), the UV purity is read three ways, side by side: every
+UV peak (`all`, 0.1.2's reading), every peak but those the run's MS evidence shows not to be the
+sample's (`sample`: the void, a column wash, a UV-only hump) and only the peaks that carry the
+sample's species (`ms`); the method's `quant.uv_purity_scope` makes one primary (`docs/usage.md`,
+"UV purity: which peaks count"). With the default, `all`, every UV peak counts and the purity's
+rows are written as in 0.1.2 (its numbers change with the new UV integration, `docs/changes.md`).
+What `results.json` and `species.csv` hold, in their order: `docs/usage.md`, "What each file
+holds".
 
 Names can be hidden. `--alias OLD=NEW` (`--alias 123456=保密项目1` for a project number), a file
 of such pairs (`--alias-file`), or the file the environment variable `LCMSDECONV_ALIAS_FILE` names

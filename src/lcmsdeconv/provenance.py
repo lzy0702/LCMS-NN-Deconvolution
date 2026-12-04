@@ -46,6 +46,7 @@ import numpy as np
 
 from .chem.adducts import AdductState, carrier_mass
 from .chem.classes import class_isotope_pattern
+from .deconv.mono import summary as mono_summary
 from .deconv.templates import build_template
 from .features.quantify import _keep_top
 
@@ -62,8 +63,10 @@ MAX_FIGURES = 300
 #: reads each template's whole support (``support_mz``)
 WINDOW_FRACTION = 0.995
 
-#: the monoisotopic m/z is given where the class pattern's monoisotopic peak holds at least this
-#: share of its tallest isotopologue (beyond about 15 kDa it is not seen)
+#: a charge state's ``mz_mono`` (where the class pattern's monoisotopic peak would sit at the
+#: reported average mass; not measured: ``mz_mono_read`` is the one read) is given where the class
+#: pattern's monoisotopic peak holds at least this share of its tallest isotopologue (beyond about
+#: 15 kDa it is not seen)
 MONO_MIN = 0.01
 
 #: the 13C - 12C spacing (Da)
@@ -87,7 +90,10 @@ _NOT_COUNTED = ("set_aside", "other_polarity")
 #: the merge steps, as provenance.json names them
 MERGE_STEPS = {
     "adduct_fold": "an adduct form reported apart, folded into its parent (its trace counted "
-                   "under the combined adduct label)",
+                   "under the combined adduct label); the merge names the state, the mass "
+                   "difference matched, the tolerance it was matched within, whether that was "
+                   "the tolerance of a form read apart (an identify-only state), whether the form "
+                   "was read one isotope off, and why the state is ambiguous where it is",
     "adjacent_pieces": "the same mass linked as another species whose trace touches or overlaps "
                        "this one's as one elution band (a neighbouring region's piece of the "
                        "band, or a reading in the same region that linking kept apart, as when "
@@ -101,11 +107,19 @@ MERGE_STEPS = {
                       "the flags, not counted",
 }
 
+#: the merge record of a species isobaric with an adduct form split from it, named in
+#: provenance.json's ``merge_steps`` where the run tested its forms' profiles
+ISOBARIC_SPLIT_STEP = {
+    "isobaric_split": "a species isobaric with one of this species' adduct forms, split from that "
+                      "form by its elution profile (lcmsdeconv.features.isobaric): listed apart, "
+                      "not counted in this species; the record names the form and its amount "
+                      "before and after the split"}
+
 #: the steps after the fit that take fitted columns away, as provenance.json names them
 DROP_STEPS = {
     "multimer": "a multimer of a stronger component it co-elutes with (drop_multimers)",
-    "harmonic_reading": "a stronger component's ions read at other charges "
-                        "(drop_harmonic_readings)",
+    "harmonic_reading": "a stronger component's ions, or a lighter species' resolved isotope "
+                        "comb, read at other charges (drop_harmonic_readings)",
     "shared_evidence": "envelopes that stronger components' columns already explain "
                        "(drop_shared_evidence)",
     "coincident_adducts": "adduct columns that coincide with a stronger component's adduct "
@@ -516,6 +530,9 @@ class _Region:
                    "mz_mono": (None if mono_offset is None
                                else (c.mass - mono_offset + z * self.carrier) / z),
                    "isotopes_resolved": None if fwhm is None else bool(ISOTOPE_DA / z >= fwhm),
+                   # the monoisotopic peak the component's reading names (deconv.mono)
+                   "mz_mono_read": (None if not (c.mono or {}).get("decision") == "mono"
+                                    else (c.mono["mass"] + z * self.carrier) / z),
                    "fitted": base.coef if base is not None else 0.0,
                    "fitted_all_forms": float(c.charges.get(z, 0.0)),
                    "share": (float(c.charges.get(z, 0.0)) / charge_total
@@ -533,6 +550,7 @@ class _Region:
             adducts.append(rec)
         adducts.sort(key=lambda r: (r["z"], r["adduct"]))
         out = {"id": int(c.id), "mass": float(c.mass), "mass_type": c.mass_type,
+               "mono": mono_summary(c.mono),
                "template_shift": float(c.template_shift),
                "template_mass": float(c.mass * np.exp(c.template_shift)),
                "comb_placed": bool(getattr(c, "comb_placed", False)),
@@ -636,6 +654,82 @@ class _Region:
                 "joined": np.array(forms, dtype=np.float32) if joined else None,
                 "others": np.array(others, dtype=np.float32),
                 "windows": sorted(windows), "zooms": zooms}
+
+
+def _profile_tests(log) -> dict[int, list[dict]]:
+    """The profile tests of :func:`lcmsdeconv.features.isobaric.split_isobaric_forms`' log, by
+    ``id()`` of the parent: per test the form, how it was read, the outcome, the statistic and the
+    ratio guard, the bands, and per scan the form's reading, the share model, the residual and
+    the error (its own and the noise model's); the ladder records as their text."""
+    out: dict[int, list[dict]] = {}
+    for r in log or ():
+        p = r.get("parent")
+        if p is None or r.get("form") is None:
+            continue
+        rec = {"form": r["form"], "outcome": r.get("outcome"), "z": _num(r.get("z"))}
+        if r.get("outcome") == "ladder":
+            rec["text"] = r.get("text")
+        else:
+            tr = r.get("trace") or {}
+            rec.update(read="apart" if r.get("apart") else "column",
+                       z_remainder=_num(r.get("z_remainder")), ratio=_num(r.get("ratio")),
+                       band=list(r["band"]) if r.get("band") else None,
+                       excess_band=list(r["excess_band"]) if r.get("excess_band") else None,
+                       excess_apex=_num(r.get("excess_apex")),
+                       excess_amount=_num(r.get("excess_amount")),
+                       candidate_reason=r.get("candidate_reason"),
+                       species=getattr(r.get("species"), "id", None))
+            if tr:
+                f, m = np.asarray(tr["form"], dtype=float), np.asarray(tr["model"], dtype=float)
+                rec["per_scan"] = {"rt": _floats(tr["time"]), "form": _floats(f),
+                                   "share_model": _floats(m), "residual": _floats(f - m),
+                                   "sigma": _floats(tr["sigma"])}
+        out.setdefault(id(p), []).append(rec)
+    return out
+
+
+def _add_profile_records(rec: dict, s, tests: dict, species) -> None:
+    """A species' record with its profile tests (as the parent), its per-scan errors and, for a
+    species split from a form, how it was split; its splits as merge records."""
+    rec["profile_tests"] = tests.get(id(s), [])
+    rec["eic"]["sigma"] = {k: _floats(v) for k, v in s.adduct_sigma.items()}
+    if s.isobaric_with is not None:
+        r = s.isobaric_record or {}
+        rec["isobaric_with"] = dict(s.isobaric_with_dict(), **{
+            k: r.get(k) for k in ("parent_mass", "template_mass", "z", "z_first", "ratio", "apex",
+                                  "share_of_form", "percent_of_run", "read_apart",
+                                  "forms_joined")},
+            confirmation=r.get("confirm"))
+        rec["mass_from"] = {"piece": None, "how": (
+            f"read again on the scans where its excess over the {s.isobaric_with[1]} form of "
+            f"species {s.isobaric_with[0]} dominates (split from that form by its elution "
+            "profile)")}
+    for n in species:
+        if n.isobaric_with is not None and n.isobaric_with[0] == s.id:
+            r = n.isobaric_record or {}
+            rec["merges"].append({
+                "step": "isobaric_split", "kept_piece": 0, "joined_pieces": [],
+                "joined": {"species_id": int(n.id), "mass": float(n.mass),
+                           "rt_apex": _num(n.rt_apex),
+                           "amount": {"base": float(n.base_intensity),
+                                      "all_forms": float(n.total_intensity)}},
+                "counted": False, "adduct_form": n.isobaric_with[1],
+                "form_amount_before": r.get("form_amount_before"),
+                "form_amount_after": r.get("form_amount_after")})
+
+
+def _mono_record(s) -> dict | None:
+    """The species' monoisotopic reading (the consensus of its pieces'), each piece's with its
+    weight and polarity, and the teeth its strongest piece's reading was decided on (about the
+    one taken for the monoisotopic peak: mass, area, prediction, offset from the comb)."""
+    if s.mono is None and not s.mono_readings:
+        return None
+    top = max(s.mono_readings, key=lambda x: float(x[1]))[0] if s.mono_readings else s.mono
+    return {"reading": mono_summary(s.mono),
+            "pieces": [mono_summary(r) | {"weight": float(x[1]),
+                                          "polarity": int(x[2]) if len(x) > 2 else None}
+                       for x in s.mono_readings for r in [x[0]]],
+            "teeth": (top or {}).get("teeth")}
 
 
 def _component_name(record: dict) -> str:
@@ -780,9 +874,16 @@ class Recorder:
         t0 = time.perf_counter()
         self._merge(merges or ())
         records, figures = [], []
+        # where the run tested its adduct forms' profiles (linking.split_isobaric_forms): each
+        # species' tests as the parent, the per-scan errors, and the splits as merge records
+        tests = (_profile_tests(result.isobaric_log)
+                 if getattr(result, "adduct_profile_checks", None) is not None else None)
         for s in result.species:
             tr = self.trails.get(id(s))
-            records.append(self._species(s, tr))
+            rec = self._species(s, tr)
+            if tests is not None:
+                _add_profile_records(rec, s, tests, result.species)
+            records.append(rec)
             figures.append(self._figure(s, tr))
         self.contexts.clear()
         self.seconds += time.perf_counter() - t0
@@ -822,6 +923,8 @@ class Recorder:
                         "isotopes put the molecule at")
         return {
             "id": int(s.id), "name": s.name, "mass": float(s.mass), "mass_type": s.mass_type,
+            "mass_average": s.mass_average, "mass_mono": s.mass_mono,
+            "mass_mono_reason": s.mass_mono_reason, "mono": _mono_record(s),
             "polarity": int(s.polarity), "compound_class": s.compound_class,
             "rt_apex": _num(s.rt_apex),
             "rt_range": [_num(t.min()), _num(t.max())] if t.size else None,
@@ -832,6 +935,10 @@ class Recorder:
             "charges": [{"z": int(z), "share": float(v) / tot, "value": float(v)}
                         for z, v in sorted(s.charges.items()) if v > 0 and tot > 0],
             "adduct_form_of": s.adduct_form_of, "adduct_form": s.adduct_form,
+            # how the marking identified it as a form (tolerance, read apart, read off), and the
+            # forms its merged amount leaves out with the test that did (contested, ambiguous)
+            "form_match": dict(s.form_match) if s.form_match else None,
+            "kept_out": dict(s.kept_out),
             "flags": list(s.flags), "annotations": list(s.annotations),
             "regions": list(regions.values()),
             "mass_from": {"piece": primary, "how": how},
@@ -978,7 +1085,18 @@ class Provenance:
             "instrument": instrument.to_dict() if instrument is not None else None,
             "rt_window": result.rt_window,
             "lock_mass": result.lock_mass,
-            "merge_steps": MERGE_STEPS,
+        } | ({"polarity": result.polarity} if getattr(result, "polarity", None) is not None
+             else {}) | ({"uv_blank": result.uv_blank}
+                         if getattr(result, "uv_blank", None) is not None else {}) | (
+            {"uv_purity": uv_purity_record(result)}
+            if getattr(result, "uv_scope", None) is not None else {}) | {
+            "adduct_forms": {"merged": bool(getattr(result, "adduct_forms_merged", False)),
+                             "set_by": getattr(result, "adduct_forms_merge_from", "method"),
+                             "identify_only_active": list(getattr(result, "identify_only_active",
+                                                                  ()) or ())},
+            "merge_steps": (MERGE_STEPS | ISOBARIC_SPLIT_STEP
+                            if getattr(result, "adduct_profile_checks", None) is not None
+                            else MERGE_STEPS),
             "drop_steps": DROP_STEPS,
             "regions": regions,
             "figures": {"directory": "evidence", "max": int(max_figures),
@@ -987,6 +1105,47 @@ class Provenance:
             "timings": dict(self.timings),
             "species": species,
         }
+
+
+def uv_purity_record(result) -> dict:
+    """provenance.json's ``uv_purity``, where the method scopes the UV purity: how each UV peak
+    of the purity table was judged (:func:`lcmsdeconv.quant.purity.uv_scope`): its span on the UV
+    axis and on the MS axis (moved by the delay, widened by half a peak width each side), the
+    rule that held and the readings that count it, its species signal, relative response, ion
+    excess and the species that make up its signal; with the delay, the sample's elution and
+    the rules' settings."""
+    scope = result.uv_scope
+    pur = result.purity or {}
+    table = result.peak_tables.get(pur.get("signal"))
+    head = pur.get("scope") or {}
+    delay = float(head.get("delay_min") or 0.0)
+    half = 0.5 * float(result.method.integration_for("uv").peak_width)
+    peaks = []
+    for p in (table.peaks if table is not None else []):
+        e = scope["peaks"].get(p.id)
+        if e is None:
+            continue
+        peaks.append({
+            "id": int(p.id), "rt": float(p.rt), "uv_span": [float(p.start), float(p.end)],
+            "ms_span": [float(p.start - delay - half), float(p.end - delay + half)],
+            "area": float(p.area), "code": p.code, "rule": e["rule"],
+            "counted_in": list(e["counted_in"]), "reasons": dict(e["reasons"]),
+            "ms_signal": float(e["ms_signal"]),
+            "ms_relative_response": e["ms_relative_response"],
+            "ion_excess_z": e["ion_excess_z"], "in_zone": e["in_zone"],
+            "same_species_as": e["same_species_as"], "top_species": list(e["top_species"]),
+            "flag": e["flag"]})
+    return {"signal": pur.get("signal"), "primary": scope["primary"],
+            "delay_min": head.get("delay_min"), "delay_from": head.get("delay_from"),
+            "delay_estimate_min": head.get("delay_estimate_min"),
+            "zone": scope["zone"], "reference_peak": scope["reference_peak"],
+            "hump_reference": scope["hump_reference"],
+            "hump_reference_width": scope["hump_reference_width"],
+            "units": {"rt": "min (the UV trace's own time; ms_span: the MS scans' time)",
+                      "ms_signal": "deconvolved species signal summed over ms_span",
+                      "ion_excess_z": "the ion trace's excess over its local baseline, in "
+                                      "noise units"},
+            "peaks": peaks}
 
 
 # ------------------------------------------------------------------------------ writing
@@ -1144,14 +1303,20 @@ def _index(data: dict) -> str:
         return "-" if v is None else f"{v:,.{nd}f}"
 
     both = len({r["polarity"] for r in data["regions"]}) > 1
+    # the average mass gets a column of its own only where some primary mass is monoisotopic
+    any_mono = any(s["mass_type"] == "mono" for s in data["species"])
     rows = []
     for s in data["species"]:
         rt = s["rt_signal"] or s["rt_range"] or [None, None]
         regions = _regions_text(s, both)
         fig = (f'<a href="{e(s["figure"])}">figure</a>' if s["figure"] else "not drawn")
         mass = f(s["mass"], 2) + (" (mono)" if s["mass_type"] == "mono" else "")
+        why = s.get("mass_mono_reason")
+        mono = (f(s.get("mass_mono"), 4) if s.get("mass_mono") is not None
+                else f'<span title="{e(why)}">-</span>' if why else "-")
         rows.append("<tr>" + "".join(f"<td{c}>{v}</td>" for c, v in (
-            ("", e(s["id"])), (' class="l"', e(s["name"] or "-")), ("", mass),
+            ("", e(s["id"])), (' class="l"', e(s["name"] or "-")), ("", mass), ("", mono),
+            *((("", f(s.get("mass_average"), 2)),) if any_mono else ()),
             ("", f(s["rt_apex"], 3)), ("", f"{f(rt[0], 3)} - {f(rt[1], 3)}"),
             ("", e(regions or "-")), ("", e(_charges_text(s["charges"]))),
             ("", e(len(s["pieces"]))), ("", fig))) + "</tr>")
@@ -1159,10 +1324,16 @@ def _index(data: dict) -> str:
     est_text = (est.get("file") if est.get("kind") == "network" else est.get("kind")) or "-"
     figs = data["figures"]
     sha = (data.get("results") or {}).get("sha256") or "-"
+    polarity = ""
+    if data.get("polarity"):  # only where scans carried no polarity tag
+        from .core.polarity import record_text
+
+        polarity = f"\n<p>Polarity: {e(record_text(data['polarity']))}.</p>"
     left = ' class="l"'
     head = "".join(f"<th{left if h == 'Name' else ''}>{e(h)}</th>" for h in (
-        "Species", "Name", "Mass (Da)", "RT apex (min)", "RT range (min)", "Regions", "Charges",
-        "Pieces", "Evidence"))
+        "Species", "Name", "Mass (Da)", "Monoisotopic (Da)",
+        *(("Average (Da)",) if any_mono else ()), "RT apex (min)", "RT range (min)", "Regions",
+        "Charges", "Pieces", "Evidence"))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Provenance: {e(data["run"])}</title>
@@ -1178,8 +1349,8 @@ th.l,td.l {{ text-align:left; }} th {{ color:var(--mut); }}
 </style></head><body>
 <h1>Provenance: {e(data["run"])}</h1>
 <p>Method {e(data["method"])} &middot; charge estimator {e(est_text)} &middot; lcmsdeconv {e(data["lcmsdeconv"])} &middot; <a href="provenance.json">provenance.json</a></p>
-<p>Written with the results.json whose SHA-256 is <code>{e(sha)}</code>: where the results.json beside this page has another, this page describes other results.</p>
-<p>{e(figs["species"])} species; evidence figures for {e(figs["drawn"])} ({e(figs["rule"])}). RT range: the first and last scan with a reading. Regions: those of the species' pieces; a region whose pieces are not counted in its amount is marked with why.</p>
+<p>Written with the results.json whose SHA-256 is <code>{e(sha)}</code>: where the results.json beside this page has another, this page describes other results.</p>{polarity}
+<p>{e(figs["species"])} species; evidence figures for {e(figs["drawn"])} ({e(figs["rule"])}). Mass: the method's primary mass (deconvolution.mass_type), the average mass unless marked mono. Monoisotopic: the monoisotopic mass, where the isotopes are resolved and its peak is read reliably (point at a dash for why there is none). RT range: the first and last scan with a reading. Regions: those of the species' pieces; a region whose pieces are not counted in its amount is marked with why.</p>
 <table><thead><tr>{head}</tr></thead>
 <tbody>
 {chr(10).join(rows)}

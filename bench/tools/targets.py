@@ -37,9 +37,11 @@ def main(argv=None):
     if key not in v.TRUTH:
         ap.error(f"unknown run key {key!r}: one of {', '.join(v.TRUTH)}")
     names = args.names.split("|")
-    sp = [SimpleNamespace(mass=s["mass"], rt_apex=s.get("rt_apex", s.get("rt")),
+    from lcmsdeconv.diagnostics import average_mass
+
+    sp = [SimpleNamespace(mass=average_mass(s), rt_apex=s.get("rt_apex", s.get("rt")),
                           charges=s["charges"])
-          for s in d["species"] if 1000.0 <= s["mass"] <= 10000.0]
+          for s in d["species"] if 1000.0 <= average_mass(s) <= 10000.0]
     sc = v.score(key, sp, lambda m, t: False)
     res = []
     for name, mass, rt, _kind, s in sc["rows"]:

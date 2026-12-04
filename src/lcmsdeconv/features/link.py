@@ -60,9 +60,15 @@ def link_species(
                     "cls": comp.compound_class, "score": comp.score,
                     "spread": comp.mass_spread_ppm,
                 })
+                # each component's monoisotopic reading once (its per-scan copies share it), with
+                # the amount the track took from it
+                tracks[-1]["mono"] = ({id(comp.mono): [comp.mono, comp.intensity]}
+                                      if comp.mono else {})
                 if parts:
                     tracks[-1]["parts"] = {(comp.id, comp.mass)}
             else:
+                if comp.mono:
+                    best["mono"].setdefault(id(comp.mono), [comp.mono, 0.0])[1] += comp.intensity
                 if parts:
                     best["parts"].add((comp.id, comp.mass))
                 w0, w1 = best["weight"], comp.intensity
@@ -80,6 +86,12 @@ def link_species(
                     prev.intensity += comp.intensity
                     for a, v in comp.adducts.items():
                         prev.adducts[a] = prev.adducts.get(a, 0.0) + v
+                    if comp.adduct_sigma:
+                        # two readings of one scan added: their errors add in quadrature
+                        prev.adduct_sigma = {
+                            a: float(np.hypot(prev.adduct_sigma.get(a, 0.0),
+                                              comp.adduct_sigma.get(a, 0.0)))
+                            for a in {*prev.adduct_sigma, *comp.adduct_sigma}}
                 best["score"] = max(best["score"], comp.score)
                 best["spread"] = min(best["spread"] or np.inf, comp.mass_spread_ppm or np.inf)
 
@@ -102,11 +114,14 @@ def link_species(
             continue
         inten = np.zeros(times.size)
         adducts: dict[str, np.ndarray] = {}
+        sigmas: dict[str, np.ndarray] = {}
         charges: dict[int, float] = {}
         for fi, comp in tr["frames"].items():
             inten[fi] = comp.intensity
             for a, v in comp.adducts.items():
                 adducts.setdefault(a, np.zeros(times.size))[fi] = v
+            for a, v in comp.adduct_sigma.items():
+                sigmas.setdefault(a, np.zeros(times.size))[fi] = v
             for z, v in comp.charges.items():
                 charges[z] = charges.get(z, 0.0) + v
         if flat_test and inten.size > 6 * min_frames and _is_flat(inten, noise_peak_ratio):
@@ -121,7 +136,15 @@ def link_species(
             compound_class=tr["cls"], time=times.copy(), intensity=inten,
             adduct_intensity=adducts, charges=charges, score=tr["score"],
             mass_spread_ppm=float(spread), region_id=region_id, flags=flags,
+            # each read form's per-scan error (0 where the track has no reading of the scan)
+            adduct_sigma={a: v for a, v in sigmas.items() if a in adducts},
         ))
+        # every component's monoisotopic reading with the amount the species took from it, and
+        # its polarity; the strongest one's until the species' own is combined from them
+        # (deconv.mono.combine, process.apply_mass_type)
+        species[-1].mono_readings = [(r, w, tr["polarity"]) for r, w in tr["mono"].values()]
+        species[-1].mono = (max(tr["mono"].values(), key=lambda v: v[1])[0] if tr["mono"]
+                            else None)
         if parts:
             members.append((species[-1], sorted(tr["parts"])))
         sid += 1
@@ -149,6 +172,8 @@ def merge_species_across_polarity(species: list[Species], tolerance_ppm: float =
             out.append(s)
         else:
             hit.flags.append(f"also seen in {'positive' if s.polarity > 0 else 'negative'} mode")
+            # the same molecule read in the other polarity: its monoisotopic readings count too
+            hit.mono_readings = list(hit.mono_readings) + list(s.mono_readings)
             if log is not None:
                 log.append(("other_polarity", hit, s, {}))
     return out
@@ -195,7 +220,8 @@ def _coelute(a: Species, b: Species, min_r: float, max_apex_min: float) -> bool:
 
 def fold_adduct_forms(species: list[Species], libraries, tolerance_da: float = 0.6,
                       tolerance_ppm: float = 40.0, min_r: float = 0.8,
-                      max_apex_min: float = 0.1, log: list | None = None) -> list[Species]:
+                      max_apex_min: float = 0.1, log: list | None = None,
+                      read_apart_states=None, read_off: bool = False) -> list[Species]:
     """Count every species' adduct forms with it, wherever the decoder reported them.
 
     Within a region the decoder attaches a species' adduct forms to it as adduct columns when
@@ -218,13 +244,43 @@ def fold_adduct_forms(species: list[Species], libraries, tolerance_da: float = 0
     within a dalton of amine and HFIP clusters; average-mass deltas, multiples only of the
     modifications one molecule carries at several sites) is not folded: the species may be an
     impurity, and a report too many is the lesser error. Modifications listed for any class only
-    (a PEG unit, 0.07 Da from two sodium ions) do not count.
-    ``libraries`` is an :class:`~lcmsdeconv.chem.adducts.AdductLibrary` or a dict of them by
-    polarity. ``log``, when a list is passed, receives ``("adduct_fold", parent, form,
-    {"adduct_state": label})`` for each form folded.
+    (a PEG unit, 0.07 Da from two sodium ions) do not count. Such a species is flagged
+    "ambiguous: <state> form of <parent> or <modification> impurity".
+
+    ``read_apart_states`` (a list of :class:`~lcmsdeconv.chem.adducts.AdductState`, or a dict of
+    them by polarity) adds a method's identify-only states (``deconvolution.adducts.
+    identify_only``) to the library's, as whole states, not combined with others: a species is
+    identified at one only up to an amount bound, its base form at most
+    :func:`lcmsdeconv.features.identify.state_bound` of its parent's, counted with the parent's
+    columns at its mass that the parent's own ladder does not explain
+    (:func:`lcmsdeconv.features.identify.unexplained_columns`; above it, it stays a species
+    flagged "too strong for an adduct form"). With ``read_off`` a difference that matches no state
+    of any co-eluting parent as read is also tested one isotope step up and down
+    (:func:`lcmsdeconv.features.identify.match_state`): a match identifies the form, its record
+    saying so, unless the state is ambiguous with a modification of the class
+    (:func:`lcmsdeconv.features.identify.ambiguity`) or a modification explains the difference
+    itself; then the species stays, flagged ambiguous. A form identified as read at an ambiguous
+    state is folded as before, its record marked ``ambiguous``.
+
+    Every form folded leaves an :class:`~lcmsdeconv.core.model.AdductFormRecord` in its parent's
+    ``folded_forms``. ``libraries`` is an :class:`~lcmsdeconv.chem.adducts.AdductLibrary` or a dict
+    of them by polarity. ``log``, when a list is passed, receives ``("adduct_fold", parent, form,
+    {"adduct_state": label, "delta": ..., "tolerance_da": ..., "read_apart": ..., "read_off": ...,
+    "ambiguous": ...})`` for each form folded.
     """
     from ..chem.adducts import AdductState
-    from ..chem.modifications import annotate_delta
+    from ..core.model import AdductFormRecord
+    from .identify import (
+        READ_OFF_FLAG,
+        ambiguity,
+        ambiguous_text,
+        bound_text,
+        class_modifications,
+        match_state,
+        read_off_text,
+        state_bound,
+        unexplained_columns,
+    )
 
     cache: dict[int, tuple] = {}
 
@@ -232,54 +288,173 @@ def fold_adduct_forms(species: list[Species], libraries, tolerance_da: float = 0
         if pol not in cache:
             lib = libraries.get(pol) if isinstance(libraries, dict) else libraries
             st = [x for x in lib.states() if x.counts] if lib is not None else []
-            cache[pol] = (st, np.array([x.avg_mass for x in st]), lib.names() if lib else [])
+            extra = (read_apart_states.get(pol, ()) if isinstance(read_apart_states, dict)
+                     else read_apart_states) or ()
+            # a read-apart state the library holds already is the library's (no bound)
+            have = {frozenset(x.as_dict().items()) for x in st}
+            extra = [x for x in extra if x.counts and frozenset(x.as_dict().items()) not in have]
+            names = lib.names() if lib else []
+            cache[pol] = (st + list(extra), np.array([x.avg_mass for x in st + list(extra)]),
+                          names, len(st))
         return cache[pol]
 
     out: list[Species] = []
     folded: dict[int, list[str]] = {}
+    read_off_items: dict[int, list[str]] = {}
     # strength is the base form's: a form reported apart can carry adduct columns of its own
     # that took up a neighbour's ladder, and outweigh its parent on all forms
     for s in sorted(species, key=lambda x: -x.base_intensity):
-        st, shifts, order = states(s.polarity)
-        parent = state = None
-        for k in out if st else ():
-            d = s.mass - k.mass
-            if k.polarity != s.polarity or d <= 0:
-                continue
-            j = int(np.argmin(np.abs(shifts - d)))
-            tol = max(tolerance_da, k.mass * tolerance_ppm * 1e-6)
-            if abs(shifts[j] - d) > tol:
-                continue
-            cls = s.compound_class or k.compound_class
-            if any(cls in m.classes for m in annotate_delta(d, cls, tolerance=tol,
-                                                            mass_type="average",
-                                                            multiple_tolerance=1.0)):
-                continue
-            if _coelute(k, s, min_r, max_apex_min):
-                parent, state = k, st[j]
+        st, shifts, order, n_lib = states(s.polarity)
+        found = None  # (parent, state index, k, tol, ambiguity text)
+        notes: list[str] = []
+        cands = [k for k in out if k.polarity == s.polarity and s.mass - k.mass > 0] if st else []
+        coeluting_as_read = False  # a co-eluting parent matched as read: no match one isotope off
+        for phase in (0, 1) if read_off else (0,):
+            if phase == 1 and (coeluting_as_read or _piece_of_stronger(s, species)):
                 break
-        if parent is None:
+            for k in cands:
+                d = s.mass - k.mass
+                tol = max(tolerance_da, k.mass * tolerance_ppm * 1e-6)
+                matches = [(j, kk) for j, kk, _e in match_state(d, shifts, [tol] * len(shifts),
+                                                                read_off=phase == 1)
+                           if (kk != 0) == (phase == 1)]
+                if not matches or not _coelute(k, s, min_r, max_apex_min):
+                    continue
+                coeluting_as_read = coeluting_as_read or phase == 0
+                cls = s.compound_class or k.compound_class
+                mods = class_modifications(d, cls, tol)
+                for j, kk in matches:
+                    state = st[j]
+                    amb = ambiguity(state.avg_mass, cls, tol)
+                    if mods or (kk and amb):
+                        # a modification explains the difference (as read, or the state one
+                        # isotope off): an impurity as well as a form; a report too many is the
+                        # lesser error
+                        m = mods[0] if mods else amb[0]
+                        notes.append(f"ambiguous: {state.label} form of {k.mass:.2f} Da"
+                                     + (" read one isotope off, or its " if kk else " or ")
+                                     + f"{m.name} impurity")
+                        break
+                    if j >= n_lib:  # an identify-only state: up to its amount bound
+                        cols = unexplained_columns(k, k.mass, s.mass, cls)
+                        share = ((s.base_intensity + sum(v for _lab, v in cols))
+                                 / max(k.base_intensity, 1e-300))
+                        if share > state_bound(state, order, _single_steps(k)):
+                            notes.append(bound_text(state.label, k.mass, share,
+                                                    [lab for lab, _v in cols]))
+                            continue
+                    found = (k, j, kk, tol,
+                             "" if amb is None else ambiguous_text(state.label, *amb))
+                    break
+                if found is not None:
+                    break
+            if found is not None:
+                break
+        if found is None:
+            for note in notes:
+                if note not in s.flags:
+                    s.flags.append(note)
             out.append(s)
             continue
+        parent, j, kk, tol, amb = found
+        state = st[j]
         times = np.union1d(parent.time, s.time)
         forms = {lab: _on(times, parent.time, y) for lab, y in parent.adduct_intensity.items()}
         if not forms:
             forms = {"base": _on(times, parent.time, parent.intensity)}
         own = s.adduct_intensity or {"base": s.intensity}
+        brought: dict[str, float] = {}
+        # the readings' errors: the form's added to the parent's in quadrature, under the
+        # combined labels
+        sig2 = {lab: _on(times, parent.time, y) ** 2 for lab, y in parent.adduct_sigma.items()}
         for lab, y in own.items():
             key = state.plus(AdductState.from_label(lab, order), order).label
-            forms[key] = forms.get(key, np.zeros(times.size)) + _on(times, s.time, y)
+            add = _on(times, s.time, y)
+            forms[key] = forms.get(key, np.zeros(times.size)) + add
+            brought[key] = brought.get(key, 0.0) + _integral(add, times)
+            sig = s.adduct_sigma.get(lab if s.adduct_intensity else "base")
+            if sig is not None and np.shape(sig) == s.time.shape:
+                sig2[key] = sig2.get(key, np.zeros(times.size)) + _on(times, s.time, sig) ** 2
+        parent.adduct_sigma = {k: np.sqrt(v) for k, v in sig2.items()}
         parent.intensity = _on(times, parent.time, parent.intensity) + _on(times, s.time, s.intensity)
         parent.adduct_intensity = forms
         parent.time = times
         for z, v in s.charges.items():
             parent.charges[z] = parent.charges.get(z, 0.0) + v
-        folded.setdefault(id(parent), []).append(f"{state.label} ({s.mass:.2f} Da)")
+        label = state.label
+        rec = AdductFormRecord(
+            parent=parent.id, adduct=label, how="folded", id=s.id, mass=float(s.mass),
+            mass_type=s.mass_type, mass_average=float(s.mass), rt_apex=float(s.rt_apex),
+            amount=float(sum(brought.values())), amount_base=float(brought.get(label, 0.0)),
+            labels=brought, charges=dict(s.charges), region_id=s.region_id, pieces=[s.id],
+            delta=float(s.mass - parent.mass), tolerance=float(tol), read_apart=j >= n_lib,
+            read_off=read_off_text(kk) if kk else None, ambiguous=amb,
+            flags=list(s.flags), mono_readings=list(s.mono_readings))
+        if kk:
+            rec.flags.append(f"{READ_OFF_FLAG} ({read_off_text(kk)})")
+            read_off_items.setdefault(id(parent), []).append(
+                f"{label} ({s.mass:.2f} Da, {read_off_text(kk)})")
+        parent.folded_forms.append(rec)
+        folded.setdefault(id(parent), []).append(f"{label} ({s.mass:.2f} Da)")
         if log is not None:
-            log.append(("adduct_fold", parent, s, {"adduct_state": state.label}))
+            log.append(("adduct_fold", parent, s, {
+                "adduct_state": label, "delta": float(s.mass - parent.mass),
+                "tolerance_da": float(tol), "read_apart": bool(j >= n_lib),
+                "read_off": rec.read_off, "ambiguous": amb}))
     for k in out:
         if id(k) in folded:
             k.flags.append(FOLD_FLAG + ", ".join(folded[id(k)]))
+        if id(k) in read_off_items:
+            k.flags.append(READ_OFF_FORMS_FLAG + ", ".join(read_off_items[id(k)]))
+    return out
+
+
+#: a parent's flag naming its forms identified one isotope off their state (fold and marking)
+READ_OFF_FORMS_FLAG = "adduct forms identified one isotope off their state: "
+
+
+def _piece_of_stronger(s: Species, species: list[Species], max_da: float = 1.5,
+                       max_gap_min: float = 0.2) -> bool:
+    """Whether ``s`` may be a piece of a stronger species of its polarity, which the merges after
+    the fold join to it: within ``max_da`` of its mass (a piece a region read up to a dalton
+    off, :func:`merge_boundary_pieces`) and its trace touching that species' (within
+    ``max_gap_min``). Such a piece is not taken for an adduct form one isotope off: the fold runs
+    before the pieces are joined, and a piece of a strong species can lie one isotope off a weaker
+    co-eluting species' adduct state."""
+    if not s.time.size:
+        return False
+    for k in species:
+        if (k is s or k.polarity != s.polarity or not k.time.size
+                or not k.base_intensity > s.base_intensity or abs(k.mass - s.mass) > max_da):
+            continue
+        gap = max(float(s.time.min()) - float(k.time.max()),
+                  float(k.time.min()) - float(s.time.max()))
+        if gap <= max_gap_min:
+            return True
+    return False
+
+
+def _integral(y: np.ndarray, t: np.ndarray) -> float:
+    """A trace's amount, integrated as :attr:`Species.total_intensity` is."""
+    from ..core._compat import trapezoid
+
+    return float(trapezoid(y, t)) if t.size > 1 else float(np.sum(y))
+
+
+def _single_steps(sp: Species) -> dict[str, float]:
+    """A species' single adduct steps: its amount under each one-adduct label ("+TPAO") over its
+    base form."""
+    from ..chem.adducts import label_counts
+
+    base = sp.base_intensity
+    if not base > 0:
+        return {}
+    total = sp.total_intensity
+    out: dict[str, float] = {}
+    for lab, fr in sp.adduct_fractions().items():
+        cnt = label_counts(lab)
+        if len(cnt) == 1 and cnt[0][1] == 1:
+            out[cnt[0][0]] = out.get(cnt[0][0], 0.0) + fr * total / base
     return out
 
 
@@ -390,12 +565,51 @@ def _absorb(hit: Species, s: Species) -> None:
         b = (_on(times, s.time, s.adduct_intensity[name])
              if name in s.adduct_intensity else np.zeros(times.size))
         merged_adducts[name] = np.where(take, b, a)
+    merged_sigma = {}
+    for name in dict.fromkeys([*hit.adduct_sigma, *s.adduct_sigma]):
+        a = (_on(times, hit.time, hit.adduct_sigma[name])
+             if name in hit.adduct_sigma else np.zeros(times.size))
+        b = (_on(times, s.time, s.adduct_sigma[name])
+             if name in s.adduct_sigma else np.zeros(times.size))
+        merged_sigma[name] = np.where(take, b, a)
     hit.intensity = np.where(take, y_s, y_hit)
     hit.adduct_intensity = merged_adducts
+    hit.adduct_sigma = merged_sigma
     hit.time = times
     for z, v in s.charges.items():
         hit.charges[z] = hit.charges.get(z, 0.0) + v
+    # the piece is the same molecule: its monoisotopic readings count with the species'
+    hit.mono_readings = list(hit.mono_readings) + list(s.mono_readings)
+    _join_records(hit, s)
     _merge_flags(hit, s)
+
+
+def _join_records(hit: Species, s: Species) -> None:
+    """The adduct forms folded into piece ``s`` join ``hit``'s: two records of one adduct label
+    become one, amounts summed, the stronger record's id, mass and apex kept, ``pieces`` naming
+    every form joined."""
+    by_label = {r.adduct: r for r in hit.folded_forms}
+    for r in s.folded_forms:
+        r.parent = hit.id
+        k = by_label.get(r.adduct)
+        if k is None:
+            hit.folded_forms.append(r)
+            by_label[r.adduct] = r
+            continue
+        if r.amount > k.amount:  # the stronger record's identity and reading
+            for name in ("id", "mass", "mass_type", "mass_average", "mass_mono", "rt_apex",
+                         "region_id", "delta", "tolerance", "read_apart", "read_off"):
+                setattr(k, name, getattr(r, name))
+        k.amount += r.amount
+        k.amount_base += r.amount_base
+        for lab, v in r.labels.items():
+            k.labels[lab] = k.labels.get(lab, 0.0) + v
+        for z, v in r.charges.items():
+            k.charges[z] = k.charges.get(z, 0.0) + v
+        k.pieces = list(dict.fromkeys([*k.pieces, *r.pieces]))
+        k.flags = list(dict.fromkeys([*k.flags, *r.flags]))
+        k.ambiguous = k.ambiguous or r.ambiguous
+        k.mono_readings = list(k.mono_readings) + list(r.mono_readings)
 
 
 def _reading(sp: Species, t: float, tol: float) -> float:
@@ -586,17 +800,20 @@ FOLD_FLAG = "adduct forms reported apart counted with it: "
 
 
 def _merge_flags(hit: Species, s: Species) -> None:
-    """The flags of two merged pieces: the adduct forms folded into either, each form once in
-    one line; a one-charge-state flag only while the merged species still has one charge
-    state; the stronger piece's other flags."""
-    keep = [f for f in hit.flags if not f.startswith(FOLD_FLAG)]
+    """The flags of two merged pieces: the adduct forms folded into either (and those of them
+    identified one isotope off), each form once in one line; a one-charge-state flag only while
+    the merged species still has one charge state; the stronger piece's other flags."""
+    lines = (FOLD_FLAG, READ_OFF_FORMS_FLAG)
+    keep = [f for f in hit.flags if not f.startswith(lines)]
     if sum(1 for v in hit.charges.values() if v > 0) > 1:
         keep = [f for f in keep if not f.startswith("one charge state")]
-    forms: dict[str, str] = {}
-    for f in hit.flags + s.flags:
-        if f.startswith(FOLD_FLAG):
-            for item in f[len(FOLD_FLAG):].split(", "):
-                forms.setdefault(item.split(" (")[0], item)
-    if forms:
-        keep.append(FOLD_FLAG + ", ".join(forms.values()))
+    for prefix in lines:
+        forms: dict[str, str] = {}
+        for f in hit.flags + s.flags:
+            if f.startswith(prefix):
+                for item in f[len(prefix):].split("), "):
+                    item = item if item.endswith(")") else item + ")"
+                    forms.setdefault(item.split(" (")[0], item)
+        if forms:
+            keep.append(prefix + ", ".join(forms.values()))
     hit.flags = keep

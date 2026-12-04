@@ -1,0 +1,378 @@
+# Changes
+
+## Changes in 0.1.3
+
+0.1.3 lists every adduct form it identifies beside its parent and merges the forms into their
+parents on request; identifies the forms of a +177.16 Da unit (`rda_iprp_neg_oligo`) and a +201.35
+Da form (`orbitrap_iprp_neg_oligo`) at the run level; judges heavy readings of lighter species by
+their isotope combs; splits species isobaric with an adduct form from it by their elution profile
+(`rda_iprp_neg_oligo`); integrates UV traces by events and reads which UV peaks count in the UV
+purity from the run's MS evidence; requires every MS scan's polarity to be tagged in the file or
+stated (exit code 3); reports monoisotopic masses beside average masses; and stamps method files and
+results with the version. "Migrating from 0.1.2" (below) says what changes for existing method
+files, scripts and results.
+
+**Real-data numbers.** The numbers these notes give from real runs for the identify-only states of
+the +177.16 Da unit, for the split of species isobaric with an adduct form and for the UV purity's
+scope come from the runs of one sample, one LC method and one instrument; those for the +201.35 Da
+form come from the two public IP-RPLC runs of `docs/benchmarks.md`. Each can be switched off
+on its own: `deconvolution.adducts.identify_only: []`, `linking.split_isobaric_forms: false` (or
+`--no-isobaric-split` for a run) and `quant.uv_purity_scope: all`.
+
+### UV integration and the UV purity's scope
+
+- Every bundled method's UV slope threshold is read from the trace's noise
+  (`integration.uv.slope_sensitivity: 0`), per one-minute block (`slope_noise: blocks`) but in
+  `orbitrap_topdown` and `polymer_pos`, which read it from the noise in 0.1.2 already and keep
+  reading it over the whole trace (`slope_noise: trace`). The six that set 1.0 in 0.1.2
+  (`hilic_glycan`, `iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rplc_pos_protein`, `sec_native`,
+  `small_molecule_switching`; and `rda_iprp_neg_oligo`) integrated only UV peaks taller than about
+  0.07 AU at a peak width of 0.1 min: their UV tables now hold the smaller peaks too, and the UV
+  purity counts them. On a trace in larger units (counts; the synthetic presets' UV) 1.0 per min lay
+  below the noise, and the tables held the noise's maxima: those are left out now. A threshold set
+  by hand (a number above 0) is still allowed; the integration warns where it is more than ten times
+  what the trace's noise needs, where it found one peak or none in a trace that holds more resolved
+  maxima tall enough for a threshold read from its noise to integrate, and where a threshold read
+  from the noise found no peak in a trace that is one band (a trace without baseline, which a
+  noise-based threshold cannot read). A method that leaves the UV's `slope_sensitivity` or
+  `slope_noise` out (a `uv` block without them, no `integration` block or one without a `uv` block,
+  a method made in code, and so a run processed without a method) reads 0 and `blocks`; a method
+  file written before 0.1.3 reads 0.1.2's values.
+- New integration settings, per signal, off by default (`docs/usage.md`, "UV integration"):
+  `peak_end` (`settled`: touching peaks share one straight baseline with drop lines),
+  `shoulders: drop` now cuts shoulders off with a drop line (code `S`; 0.1.2 read the setting but
+  never split a shoulder; `tangent` is read as `drop`), `slope_noise`, `height_snr_reject` and
+  `derivative` (`savgol`: a Savitzky-Golay slope; compared with the bunched derivative on real and
+  synthetic UV traces it was no better on both, so it is a setting).
+- `quant.uv_purity_scope` (`all`, the default and 0.1.2's reading; `sample`; `ms`): which UV peaks
+  count in the area-% purity, from the run's MS evidence - the sample's elution zone, the species
+  signal over each peak's span, the ion current, broad humps (`docs/usage.md`, "UV purity: which
+  peaks count"). With `sample` or `ms` every reading is written, the chosen one primary; each row
+  says whether and why it counts, and `purity.scope` holds the readings' main % and the evidence's
+  settings. New: `uv_ms_min_response`, `uv_hump_width`, `uv_zone_margin` (13 peak widths). The
+  species a broad hump carries (a column wash elutes what the column kept) do not stretch the
+  zone over it, and such a hump wholly outside the zone is not counted in `sample`; the run warns
+  where a hump carries the sample's species.
+- The UV-to-MS delay is a volume (`acquisition.uv_ms_delay_ul`) over the flow rate (a flow-rate
+  trace in the file, else `acquisition.flow_rate_ml_min`); without one it is estimated from the run,
+  with a warning (`docs/usage.md`, "UV-to-MS delay").
+- A blank run's UV trace is subtracted where it coincides with the run's baseline
+  (`acquisition.uv_blank`, a relative path read from the method file's folder; `--uv-blank FILE`;
+  `results.json`'s `uv_blank` records the decision and why; `docs/usage.md`, "UV blank"). It must
+  have been recorded over the analysed span (the window, or the whole run without one; to within
+  one peak width at either end), else it is not subtracted. It is aligned in retention time within
+  0.5 min, each shift judged on the baseline it covers, so a blank recorded over the sample's own
+  span is aligned too; only its shift can leave an end of the span uncovered, and there its level
+  at its end is subtracted (`uncovered_min`).
+- `--rt-window START END` sets the analysis window for a run; the window cuts the UV trace on its own
+  time axis.
+- `rda_iprp_neg_oligo`: the `sample` reading primary, `peak_end: settled`, `shoulders: drop`,
+  `peak_width` 0.1 min (0.2 before), `height_snr_reject` 10, `uv_hump_width` 6 and
+  `uv_zone_margin` 13.
+- The report's purity table, the desktop application's (a reading chooser) and the provenance
+  (`uv_purity`) show the readings and each peak's decision.
+- Known issue: a broad column wash whose rise stays under the block threshold may not be integrated
+  (or, with `peak_end: settled`, only over its top), so the `all` reading can leave it out (on the
+  synthetic `oligo_rda` preset, 6 of 8 seeds); set a window that ends before the wash, or check the
+  UV table.
+- The scope's rules and `rda_iprp_neg_oligo`'s UV settings were set on the runs of one sample, one
+  LC method and one instrument (above).
+
+### Adduct forms identified, merged on request
+
+- Every adduct form a run identifies is listed with its parent, adduct and amount: the species'
+  own adduct columns ("fitted"), forms reported apart and counted with it ("folded"; 0.1.2 dropped
+  these from every list) and species listed apart as its forms ("marked"). `results.json` has an
+  `adduct_forms` block after `impurities`; `adduct_forms.csv` (new) lists them.
+- Every species carries its base-form amount and its merged amount (its forms counted in):
+  impurity rows add `area_merged`, `percent_base`, `percent_merged`, `n_adduct_forms`,
+  `n_forms_kept_out`; `purity.ms` adds `main_percent_base`, `main_percent_merged`, `basis`;
+  `species.csv` adds those columns and `amount_basis`; the report's and the desktop application's
+  species tables show the merged amount ("Area (merged)") beside the two areas of 0.1.2.
+- `quant.merge_adduct_forms` (false in every bundled method), `--merge-adduct-forms` /
+  `--no-merge-adduct-forms` and the desktop application's "Merge adduct forms into their parents"
+  box choose which percent is the primary `percent`. With the default every value of 0.1.2
+  (`percent`, `area`, `area_all_forms`, `main_percent`) is unchanged; a run warning says how many
+  forms were identified and how to merge them.
+- The merged amount leaves out forms a guard doubts, flagging the species: a fitted column beyond
+  its species' own adduct ladder or on a stronger co-eluting species' isotope envelope
+  ("contested"), and an adduct state a modification of the class matches as read or one isotope
+  off ("ambiguous": an ammonium form and an oxidised impurity). A species reported apart that
+  0.1.2's modification check kept from being identified is now flagged "ambiguous: <state> form of
+  <parent> or <modification> impurity".
+- Two identification changes are new settings, off in every bundled method, so a run identifies
+  forms as 0.1.2 did: `linking.identify_read_off` identifies a form whose mass reads one isotope
+  off its state, flagged "form read one isotope off"; `linking.mark_evidenced_only` marks forms
+  listed apart with the adducts the run evidences only, as the fold folds them, not with every
+  adduct of the mode. Neither passed the checks it was held to: on the synthetic benchmark the
+  first took a true impurity for an amine form of a stronger species read one isotope off (and on
+  synthetic peptide runs it left two of nine such forms unidentified, where one was allowed), the
+  second left weak amine forms unmarked where no region evidenced the amine, which lowered
+  precision.
+- The marking's band test (in one region, each species' apex inside the other's band at half
+  height) reads the band from a species' first to its last scan at half height or more, widened by
+  1.5 scan steps on each side: the trace crosses half height within a step beyond those scans, and a
+  sampled apex lies within half a step of the true one. At a scan a second, a form whose share of its
+  parent rises on the parent's flanks can peak one scan beyond the parent's last scan at half
+  height; 0.1.2 left such a form a species of its own. The synthetic benchmark's scores and the
+  results of the four public Orbitrap runs are unchanged.
+- The package's scorers count a species marked as another's adduct form with its parent, not as a
+  report (`score_species(..., forms="separate")` and `--forms separate` score as 0.1.2 did);
+  `scripts/benchmark_synth.py` prints both.
+
+### Identify-only adduct states: the +177.16 Da unit and the +201.35 Da form
+
+- `deconvolution.adducts.identify_only` lists adduct states never fitted as adduct columns,
+  identified at the run level only (folded, or marked within the tolerance of a form read apart),
+  only where the run evidences what their adducts require, and only up to an amount bound (half the
+  parent's base form for one unit, counting with the species the parent's adduct columns at its
+  mass that the parent's own ladder does not explain). `results.json` names those a run used
+  (`adduct_forms.identify_only_active`).
+- `rda_iprp_neg_oligo` lists the forms of a +177.16 Da unit (composition unknown; monoisotopic
+  shift 177.159 ± 0.006 Da measured, average shift 177.31 ± 0.05 Da) that a tripropylamine-HFIP
+  mobile phase can put on a species: `+177.16`, `+177.16+H2O`, `+TPAO+177.16`, `+2×177.16`. 0.1.2
+  reported them as species of their own (0.4-17 % of a run each); they are now identified as their
+  parents' forms and listed with them. Under the method's `ps_rna` class a species at
+  `+TPAO+177.16` above its parent stays a species, flagged ambiguous with two 2'-OMe
+  phosphorothioate n+1 impurities. The unit's shifts and the amount bound come from the runs of one
+  sample, one LC method and one instrument.
+- `orbitrap_iprp_neg_oligo` lists `+TBAO`: a form 201.35 Da above a species, which co-elutes with
+  every major species of the public IP-RPLC runs and which 0.1.2 reported as a species of its own
+  (the "+201.4 Da form" of `docs/benchmarks.md`). Its mass matches tributylamine N-oxide
+  (C12H27NO, registered as the adduct `TBAO`), an oxidation product of the ion-pairing amine
+  there; nothing but the mass supports it. It requires nothing, so every run of the method uses
+  it; remove it (`identify_only: []`) for a mobile phase without tributylamine. On the four public
+  runs (`scripts/validate_oligo_runs.py`, comb, no analysis window) the two IP-RPLC runs report 156
+  species instead of 174: the nine "+201.4 (unassigned)" reports are identified as forms, as are
+  seven reports that were EIC-confirmed and three unconfirmed ones (and one unconfirmed report of
+  0.025 % appears); the 20 paper species and the 29 SI-listed ones are all still found, and the
+  IP-HILIC runs are unchanged. With the GPU-trained v5 networks the +201.4 Da reports go likewise
+  and no truth species is lost. Tributylamine itself (`TBA`, 185.35 Da) is not listed: TBAO is
+  16.00 Da heavier, as a phosphorothioate is 16.07 Da heavier than its PS-to-PO form, so a
+  species' +TBA form can be read as its co-eluting PS-to-PO form's +TBAO (three of the forms
+  identified on the public runs read both ways).
+
+### Heavy readings of lighter species, judged by their isotope combs
+
+- The harmonic-reading rule (`refine.drop_harmonic_readings`) also reads the isotope combs of
+  lighter species. Where the instrument resolves a lighter species' isotopes but not a heavier
+  component's (heavy species on a time-of-flight instrument: at a resolving power of 15 000 an
+  8 kDa oligonucleotide's isotopologues are 1.9 peak widths apart, a 16 kDa species' 0.9), a fitted
+  column of the heavier component whose window shows the comb of a charge at most 1 / 1.25 of the
+  column's (`decode.isotope_comb_charge`) is that lighter species' ion read at another charge, not
+  the component's own. A component whose fit lies mostly on such columns and on stronger
+  components' ions is dropped as a harmonic reading, now also where no stronger component of
+  another mass pairs with it (0.1.2 judged only components with such a partner), and the ions of a
+  reading dropped beside a stronger partner stay that partner's for the weaker components judged
+  after it. The comb's
+  readings of co-eluting species at higher charges that 0.1.2 reported as heavy species (rational
+  multiples, multiples of adduct forms, patchworks over the ions of several species) go; a genuine
+  heavy species, whose envelopes are humps of its own, and a dimer, whose odd charge states are its
+  own, stay. The remaining species' amounts rise by the share the readings held.
+- Known issue: a reading at a multiple of the mass of a species that elutes in a region of its own
+  can still be reported. Judged against that species alone, its columns at multiples of the
+  species' charges are read as the species' ions, but its fit on the charges in between, where no
+  species has ions, counts as its own. On the cross-item test's synthetic time-of-flight run with
+  the later species two elution widths after the main species, a reading at three times the later
+  species' mass was reported on 3 of 4 noise draws, at 0.6 % of the run, and another heavy reading
+  in its region, at 0.4-0.5 %, on two of them (`tests/test_v013_outputs.py`, the strict xfail).
+- Centroided spectra are drawn as Gaussian peaks of the instrument model's width for this test
+  (read as a profile, a union of centroided scans' sticks shows no comb).
+- It judges only columns whose isotopes the instrument does not resolve (spacing under two peak
+  widths): species above 1.00336 R / 2 on time-of-flight methods (7.5 kDa at 15 000, 15 kDa at
+  30 000) and heavy species on Orbitrap methods (`orbitrap_topdown`'s model: above about 19-30
+  kDa). Methods that keep multimers (`sec_native`, `suppress_multimers: false`) and species whose
+  isotopes the instrument resolves (Orbitrap oligonucleotides, small molecules) are untouched; the
+  four public Orbitrap runs give the same results with the comb test as without it.
+- On the synthetic benchmark (comb, `scripts/benchmark_synth.py`, the comb test off against on)
+  precision rises on the time-of-flight presets (seeds 1000-1039: protein_tof 0.424 to 0.426,
+  oligo_iprp 0.512 to 0.535; polymer, 1000-1079, 0.755 to 0.760), false reports fall from 54 to 39
+  on the flat 15 000 time-of-flight oligo_rda preset (its 8 fresh seeds) and from 44 to 37 on
+  centroided scans (oligo_iprp_centroid, 12 seeds, two true species more), and no true species is
+  lost (one match goes that the scorer's retention-time tolerance alone made, of a reading in
+  another species' region). The GPU-trained v5 networks' results change on a few time-of-flight
+  oligonucleotide runs only, none for the worse.
+- New: `deconvolution.harmonic_comb_test` (default true; false keeps 0.1.2's judgement), written
+  to `results.json`'s `software.settings`. In the provenance a harmonic reading dropped without a
+  stronger partner has an empty `attributed_to`.
+
+### Species isobaric with an adduct form, split by elution profile
+
+- `linking.split_isobaric_forms` (on in `rda_iprp_neg_oligo`, off in every other bundled method and
+  by default): every identified adduct form (a fitted or folded column, a species marked as a form)
+  is tested against its parent's elution profile, and a species isobaric with it that elutes apart
+  from the parent is split from it into a species of its own, flagged and named in `isobaric_with`
+  (the parent, the form, the form's amount before and after). An excess that is small (below
+  `linking.isobaric_min_percent`, 0.5 % of the run, or 10 % of its form) or whose ions do not stand
+  above their chance level (read off the envelopes the species list holds there) on three charge
+  states that no co-eluting species' listed envelope overlaps (and on two thirds of those where its
+  form stands out) stays in the form, a candidate named in the parent's flags and the checks.
+  `--no-isobaric-split` turns it off for a run; the desktop application shows the reading without
+  the split ("Show split species as part of their parent's form").
+- New `results.json` blocks where the split is on: `adduct_profile_checks` (every test that found
+  an excess, with its outcome, and ladder steps that depart from independent attachment), `noise`
+  and `isobaric_split`; `isobaric_with` on split species and, where the run split one, on every
+  impurity row; `species.csv`'s `isobaric_with` and the form's amounts before and after the split;
+  a report section; provenance `profile_tests`, `eic.sigma` and the merge kind `isobaric_split`.
+  Methods with the split off write none of them.
+- The per-scan template fit records each column's standard error (not written; the fit's amounts
+  are unchanged).
+- The cases that motivated the split come from the runs of one sample, one LC method and one
+  instrument; its thresholds from synthetic runs. The synthetic spectra held no other species; on a
+  spectrum crowded with other species' ions the chance level is set by those ions, and a species
+  isobaric with a form can stay a candidate. Where the species list holds those ions, the level is
+  read off their envelopes and the charge states they overlap are not counted (on synthetic spectra
+  crowded with 30 listed co-eluting species, at a tenth and at 3 % of the test's signal, a species
+  isobaric with the form was split in 9.3 and 2.6 % of the tests that passed the profile
+  statistics, against 82 and 46 % uncrowded, and none of the other envelopes' excesses or unlisted
+  species' forms was split).
+- Known issue: a species isobaric with an identified form that co-elutes with its parent within
+  about half a peak width stays in the form: on the synthetic `oligo_rda` preset one such species of
+  eight seeds, which 0.1.2 reported, is reported by no predictor. Where the split moves amounts
+  between a form and a species, the GPU-trained v5 networks' merged amounts on that preset are
+  slightly further from the truth than 0.1.2's (median |log2(reported / true)| 0.544 -> 0.556 and
+  0.555 -> 0.623); the comb's are closer (0.454 -> 0.438).
+
+### Every MS scan's polarity tagged or stated
+
+- A run whose MS scans carry no polarity tag (some converters leave it out) and whose polarity
+  nobody states is not processed: the command line stops with exit code 3 and names the remedy
+  (`--assume-polarity positive`, `negative` or, for a polarity-switching run, `cycle`). 0.1.2 read
+  such scans as positive, silently. So is a stated polarity the run's tags contradict, and a method
+  polarity (`acquisition.polarity`) with no scans in the run, which 0.1.2 processed to an empty
+  result.
+- New: `--assume-polarity` and the method setting `acquisition.assume_polarity` (null, positive,
+  negative, cycle); the desktop application's "Untagged scans" choice. A statement is used only for
+  scans without a tag; scans the file tags keep their polarity.
+- `results.json` holds a `polarity` record (after `lock_mass`) where untagged scans were read with a
+  stated polarity; the report's header and the provenance page name it.
+- Exit codes: 0 processed, 1 any other error (a method file with a malformed setting: "Error:
+  method ..."), 2 usage, 3 polarity, a malformed `acquisition.assume_polarity` in a method file
+  included (`docs/usage.md`, "Exit codes").
+- The mzML and mzMLb readers read a scan's polarity from its PSI-MS polarity term, from a `scan
+  polarity` or `polarity` parameter (positive, negative, + or -) or, failing those, from the sign of
+  a Thermo filter string; a scan with none of them is untagged (`Spectrum.polarity_tagged`), where
+  0.1.2 read it as positive. The mzML writer writes such a scan without a polarity, and
+  `read_text_spectrum` gives an untagged scan unless its `polarity` argument states one.
+- `acquisition.polarity` is checked where a run is processed: a value other than auto, positive,
+  negative, both or null is a polarity error (0.1.2 processed it as auto). A run with no MS scans
+  but a UV trace has the trace integrated alone, with a warning (and no empty TIC table); one with
+  neither is a polarity error. The run warns where the analysis window holds no MS scans, or none
+  of a polarity processed, and, under `auto` or `both`, where another function of a Waters run
+  holds a polarity the function read has no tagged scan of (`--waters-function`).
+
+### Monoisotopic and average masses
+
+- Every species carries its average mass (`mass_average`) and, where the isotopes are resolved and
+  the monoisotopic peak is read reliably, its monoisotopic mass (`mass_mono`; otherwise null, with
+  `mass_mono_reason` saying why), in `results.json` (`species[]`, `impurities[]`), `species.csv`,
+  the report, the provenance and the desktop application (`docs/usage.md`, "Monoisotopic and
+  average masses").
+- `deconvolution.mass_type` chooses which of the two is the primary `mass`: `average` (every
+  bundled method), or `mono` (the monoisotopic mass where it is read, the average mass, flagged,
+  elsewhere). `auto`, which every bundled method and every method file saved by 0.1.2 said, is
+  read as average, as it always was, with a run warning. The setting was read nowhere before
+  0.1.3, so no primary mass of a bundled method changes. Another value is refused where a method
+  file written by 0.1.3 is loaded; a file written before 0.1.3 loads it and reads it as average,
+  with a warning.
+- New: `deconvolution.mono_min_spacing_fwhm` (default 2.0; 1.5 in `rda_iprp_neg_oligo`, which then
+  reads species to 10 kDa) and `--mono-min-spacing-fwhm`.
+- Where a run's isotope peaks are, at the median of its species, more than 1.4 times as wide as the
+  method's instrument model says (an `instrument.resolution` above the data's), no monoisotopic
+  mass of the run is reported and the run warns once, naming `instrument.resolution`; nothing else
+  of the run changes. `lcmsdeconv synth` runs (time-of-flight, at a resolving power drawn per run)
+  processed with a method of a higher one show it.
+- Differences between species (annotation, adduct forms, the impurity table's `delta_vs_main`)
+  compare like with like: monoisotopic masses where both species report one as `mass`, else
+  average masses (with `delta_type`), never one of each.
+- `species.csv` writes the columns of 0.1.2 in their places and then `mass_type`, `mass_average`,
+  `mass_mono`, `mass_mono_reason` and `delta_type`.
+- Known issue: the monoisotopic decision sums the fits of every resolved charge state unweighted,
+  so a weak state can make it refuse a mass (the reason it gives in `mass_mono_reason` is right);
+  weighting the states is planned.
+
+### Method files and results carry the version
+
+- `Method.to_yaml` writes `lcmsdeconv_version` as a method file's first key, and every bundled
+  method carries it.
+- `results.json` has a `software` block after `method`: the version that processed the run
+  (`lcmsdeconv`), the version that wrote the method file (`method_written_by`, null for a file
+  written before 0.1.3) and the effective values of the settings 0.1.3 added (`settings`).
+- The package's version is 0.1.3.
+
+## Migrating from 0.1.2
+
+- **Method files.** A file without `lcmsdeconv_version` was written before 0.1.3 and is read as
+  0.1.2 read it. Every setting it lacks takes its default, as before; in particular:
+  - `deconvolution.mass_type: mono` had no effect in 0.1.2 (the bundled `orbitrap_topdown` said it,
+    so every copy saved from it says it too): it is read as average, with a warning, so that the
+    file's primary masses stay those 0.1.2 reported. To make monoisotopic masses primary, add
+    `lcmsdeconv_version: 0.1.3` to the file (or save it with 0.1.3's `Method.to_yaml`) and keep
+    `mass_type: mono`;
+  - `auto` is read as average in every file, with a run warning ("set mono for monoisotopic primary
+    masses");
+  - a file named like a bundled method that lacks settings the bundled method now sets to other
+    than their defaults gets a warning listing them (for `rda_iprp_neg_oligo`:
+    `deconvolution.mono_min_spacing_fwhm`, `deconvolution.adducts.identify_only`,
+    `linking.split_isobaric_forms`, the UV's `peak_end`, `slope_noise`, `height_snr_reject` and
+    `quant.uv_purity_scope`, `uv_hump_width`; for the six methods above, `slope_noise`, and for
+    `orbitrap_iprp_neg_oligo` also `deconvolution.adducts.identify_only` (`+TBAO`)), and so does
+    one that holds a value the bundled method changed in 0.1.3 (the UV's `slope_sensitivity` 1.0, now
+    0; `rda_iprp_neg_oligo`'s UV `peak_width` 0.2, now 0.1, and `shoulders` off, now drop): copy them
+    from the bundled method to use 0.1.3's changes.
+  - a keyword setting outside its values (`peak_end`, `slope_noise`, `shoulders`, `derivative`,
+    `quant.uv_purity_scope`) is refused in a file written by 0.1.3 and read as its default in a file
+    written before;
+  - the UV's `slope_sensitivity` and `slope_noise` where the file leaves them out are 0.1.2's: 1.0
+    by hand where its `uv` block lacks the threshold (from the noise where it has no `integration`
+    block), the noise read over the whole trace (`trace`); an `integration` block without a `uv`
+    block integrates the UV with its `tic` block's settings. A file written by 0.1.3 reads 0 and
+    `blocks` there, and an `integration` block without a `uv` block gives the UV the default
+    method's.
+- **0.1.2 reading a 0.1.3 file** ignores the keys it does not know (`lcmsdeconv_version`,
+  `assume_polarity`, `mono_min_spacing_fwhm`, `identify_only`, `merge_adduct_forms`,
+  `harmonic_comb_test`, `split_isobaric_forms`, ...) and reads untagged scans as positive.
+- **Scores.** The package's scorers count an identified adduct form with its parent; pass
+  `forms="separate"` (`--forms separate`) for 0.1.2's numbers.
+- **Runs whose scans lost their polarity tags** stop with exit code 3 where 0.1.2 processed them:
+  state their polarity (`--assume-polarity`, or `acquisition.assume_polarity`).
+- **Species isobaric with an adduct form** (`rda_iprp_neg_oligo`): a species split from a form is
+  listed with `isobaric_with`, and its parent's form amount (and all-forms amount) is lower by what
+  it took; `--no-isobaric-split` (or `linking.split_isobaric_forms: false`) gives the reading without
+  the split.
+- **UV tables and UV purity.** The bundled methods' UV integrations find the peaks 0.1.2's slope
+  threshold of 1.0 left out on an AU trace, so their UV purities count more impurities (on a
+  trace in counts they leave out the noise's maxima it integrated); `slope_sensitivity: 1.0`
+  with `slope_noise: trace` gives 0.1.2's tables. Runs processed without a method (the command
+  line without `--method`, `process_run` without one) also read the UV's noise per one-minute
+  block (0.1.2: over the whole trace), so their UV tables and UV purity can change; a method with
+  `slope_noise: trace` (and the default method's other settings) gives 0.1.2's.
+  `rda_iprp_neg_oligo`'s UV purity follows the `sample` reading (`quant.uv_purity_scope: all`
+  counts every peak, as 0.1.2 did, with the new integration), and its `purity.rows` list every UV
+  peak, those not counted with `area_pct` null. A copy saved by 0.1.2 keeps 0.1.2's settings, with
+  the warning above.
+- **Heavy species on time-of-flight runs.** Heavy components that are readings of lighter species'
+  ions at other charges are no longer reported, and the other species' percents rise by what they
+  held; `deconvolution.harmonic_comb_test: false` reports them as 0.1.2 did.
+- **Results.** The added fields are additive: `results.json`'s `software` block and each species'
+  `mass_average`, `mass_mono` and `mass_mono_reason`; the impurity rows' `mass_type`,
+  `mass_average`, `mass_mono`, `mass_mono_reason` and `delta_type`; `purity.ms.main_mass_type`;
+  five columns at the end of `species.csv` (then those of the adduct forms: `area_merged`,
+  `percent_base`, `percent_merged`, `n_adduct_forms`, `n_forms_kept_out`, `amount_basis`; and,
+  where the run split a species from an adduct form, `isobaric_with`,
+  `isobaric_form_amount_before` and `isobaric_form_amount_after`), the `adduct_forms` block and
+  `adduct_forms.csv`; with the split on, `adduct_profile_checks`, `noise`, `isobaric_split` and
+  `isobaric_with`; `polarity` where untagged scans were read with a stated polarity; with a UV
+  purity scope, `purity.scope` and each purity row's `counted`, `counted_in`, `excluded`,
+  `area_pct_all`, `ms_relative_response`, `ion_excess_z`, `same_species_as`; `uv_blank` where a
+  blank was given; the run warnings above (`auto`, a 0.1.2 file's `mono`, settings a bundled
+  method's copy lacks or holds at 0.1.2's value, isotope peaks wider than the method's model, the
+  UV slope threshold, the UV-to-MS delay, the UV blank). `docs/usage.md`, "What each file holds",
+  lists the keys and columns in their order. The masses 0.1.2 reported are unchanged for every
+  species both report (the primary `mass` of a method saying `average` or `auto` is the average
+  mass); which species are reported, and their amounts, change only as the bullets above say (heavy
+  readings on time-of-flight runs, the identify-only forms, the isobaric split, the UV integration
+  and its scope). A script
+  that compares species masses with known average masses should read `mass_average` where present
+  (`mass` is the monoisotopic mass of a species a `mono` method reads one for); the package's
+  scorers do.

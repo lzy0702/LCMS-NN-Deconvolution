@@ -20,6 +20,7 @@ from .decode import (
     refine_candidate_masses,
     suppress_harmonics,
 )
+from .mono import read_components
 from .nnls_solve import fit_weights
 from .refine import (
     drop_coincident_adducts,
@@ -45,6 +46,9 @@ class DeconvParams:
     max_components: int = 30
     max_mass_spread_ppm: float = 150.0
     suppress_multimers: bool = True
+    # with suppress_multimers, judge heavy components by the resolved isotope combs of lighter
+    # species too (refine.drop_harmonic_readings; deconvolution.harmonic_comb_test)
+    harmonic_comb_test: bool = True
     grid_step: float = 2e-5
     grid_mz_max: float = 10000.0
     adduct_mode: str = "rplc"
@@ -67,6 +71,9 @@ class DeconvParams:
     # a summed spectrum's charge states must co-elute over its scans (Pearson r of their
     # scan-by-scan traces at least this; 0 turns the test off); see deconv.coelution
     coelution_r: float = 0.5
+    # the monoisotopic reading reads a charge state whose isotope spacing is at least this many
+    # peak widths (FWHM) of the instrument model (deconvolution.mono_min_spacing_fwhm)
+    mono_min_spacing_fwhm: float = 2.0
 
 
 #: the strongest candidates of a region's first pass whose adduct forms decide which adduct
@@ -128,6 +135,8 @@ def deconvolve_spectrum(
                                       max_total=params.adduct_max_total)
     raw_order = np.argsort(spectrum.mz)
     raw_mz, raw_int = spectrum.mz[raw_order], spectrum.intensity[raw_order]
+    # profile points, or centroided sticks (the summed spectrum's type, Run.sum_frames)
+    raw_profile = spectrum.is_profile is not False
     # the scans a region's spectrum sums: their own point spacing, and the co-elution of charge
     # states (the co-elution tests abstain with fewer than four scans)
     frames = FrameStack.from_spectrum(spectrum, min_frames=1)
@@ -240,8 +249,9 @@ def deconvolve_spectrum(
             # three times an impurity's mass would otherwise remove the impurity as its third
             bases = found_masses
             if params.suppress_multimers:
-                bases = [e.mass for e in drop_harmonic_readings(components, raw_mz, raw_int,
-                                                                polarity, instrument, library)]
+                bases = [e.mass for e in drop_harmonic_readings(
+                    components, raw_mz, raw_int, polarity, instrument, library,
+                    comb_test=params.harmonic_comb_test, raw_profile=raw_profile)]
             candidates = drop_harmonics_of(candidates, bases,
                                            suppress_multimers=params.suppress_multimers)
             snap("not_yet_found", candidates, iteration)
@@ -280,13 +290,20 @@ def deconvolve_spectrum(
         # and the stronger species' ions read at other charges: rational multiples, multiples of
         # adduct forms and of impurities, which no exact-multiple test sees
         components = drop_harmonic_readings(components, raw_mz, raw_int, polarity, instrument,
-                                            library, trace=trace, dropped=dropped)
+                                            library, trace=trace, dropped=dropped,
+                                            comb_test=params.harmonic_comb_test,
+                                            raw_profile=raw_profile)
     components = drop_shared_evidence(components, library, polarity,
                                       resolution=float(instrument.resolving_power(1000.0)),
                                       trace=trace, dropped=dropped)
     components = drop_coincident_adducts(components, mode_library, trace=trace, dropped=dropped)
     # a species whose templates its own isotope comb placed is reported where they sit
     report_comb_masses(components)
+    # each final component's monoisotopic reading, on its own signal (deconv.mono); it reads the
+    # fit and changes nothing in it
+    read_components(components, observed, grid, instrument, noise_sigma,
+                    params.mono_min_spacing_fwhm, raw=(raw_mz, raw_int),
+                    raw_profile=raw_profile)
     snap("components", components, -1)
 
     for c in components:

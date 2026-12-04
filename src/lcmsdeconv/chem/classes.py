@@ -21,6 +21,12 @@ class CompoundClass:
     #: proportion to length rather than with the square root of mass.
     charge_a: float = 0.17
     charge_b: float = 0.5
+    #: no common composition of the class's family carries more heavy isotopes per dalton than
+    #: the class's own (the fully phosphorothioated nucleic acids: their sulfur): an isotope
+    #: pattern a whole tooth broader than the class's at a species' average mass is then two
+    #: species, or a misread average mass, not one molecule (the monoisotopic reading's offset -1,
+    #: :mod:`lcmsdeconv.deconv.mono`). Phosphorodithioates and halogen or metal labels excepted
+    isotope_ceiling: bool = False
 
     @property
     def unit_avg_mass(self) -> float:
@@ -88,6 +94,7 @@ register_class(
         -1,
         0.00664,
         0.8,
+        isotope_ceiling=True,
     )
 )
 register_class(
@@ -98,6 +105,7 @@ register_class(
         -1,
         0.00664,
         0.8,
+        isotope_ceiling=True,
     )
 )
 register_class(

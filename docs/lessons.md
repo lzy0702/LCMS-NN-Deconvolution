@@ -293,8 +293,9 @@ What remains open:
   before it) is absorbed by the parent's template. Abundances next to a strong species are
   unreliable (the PS-to-PO impurity under the conjugate in IP-RPLC is reported at 0.01 % against
   about 5 % by extracted-ion chromatogram). A +201.4 Da form accompanies every major species and
-  is reported separately. Average masses are reported; a monoisotopic pattern fit would also
-  separate a deaminated form from its parent inside one envelope.
+  is reported separately. Average masses are the primary masses; since 0.1.3 the monoisotopic
+  mass is reported beside them where it is read, but a deaminated form inside its parent's
+  envelope is still not separated from it.
 - On synthetic Orbitrap data (`--presets oligo_orbitrap`) precision is 30 % at the real runs'
   resolving power, with 26 unexplained false species in four runs. (It read 13 % while the
   preset rendered 30 000-63 000 and decoded that with a method for 140 000; see section 13.)

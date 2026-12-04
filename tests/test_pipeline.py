@@ -80,6 +80,9 @@ def test_process_run_end_to_end(small_run):
     run, truth = small_run
     method = Method.load("rplc_pos_protein")
     method.deconvolution.max_components = 12
+    # the synthetic UV trace is one peak and no baseline (0.8 min): a slope threshold read from
+    # its noise needs a baseline, so it is set by hand, as before 0.1.3
+    method.integration["uv"].slope_sensitivity = 1.0
     result = process_run(run, method, model_path="comb")
 
     assert result.species, "no species found"
@@ -98,6 +101,20 @@ def test_process_run_end_to_end(small_run):
     summary = result.summary()
     assert summary["n_species"] == len(result.species)
     assert "saturation" in summary
+
+
+def test_a_uv_trace_without_baseline_is_warned_of(small_run):
+    """The synthetic UV trace is one band without baseline (0.8 min): under the bundled method
+    the slope threshold read from its noise integrates no peak there, and the run says so."""
+    run, _ = small_run
+    method = Method.load("rplc_pos_protein")
+    method.deconvolution.max_components = 8
+    result = process_run(run, method, model_path="comb")
+    uv = next(c.name for c in run.chromatograms.values() if c.kind == "uv")
+    assert len(result.peak_tables[uv]) == 0 and not result.purity.get("rows")
+    warnings = [w for w in result.warnings if f"no peak was integrated on the {uv} trace" in w]
+    assert len(warnings) == 1, result.warnings
+    assert "set integration.uv.slope_sensitivity by hand" in warnings[0]
 
 
 def test_report_and_csv_written(tmp_path, small_run):

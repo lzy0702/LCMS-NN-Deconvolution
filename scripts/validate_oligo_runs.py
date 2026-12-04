@@ -198,6 +198,13 @@ def joint_eic_peak(run, mass: float, rt: float) -> bool:
     return bool(np.corrcoef(a[cov], b[cov])[0, 1] >= EIC_R)
 
 
+def _avg(s) -> float:
+    """A reported species' average mass (its ``mass`` is its monoisotopic mass where the method's
+    mass_type makes that primary): what the truth table's masses are compared with."""
+    m = getattr(s, "mass_average", None)
+    return float(s.mass if m is None else m)
+
+
 def score(key: str, species: list, confirm) -> dict:
     """Match ``species`` (objects with ``mass`` and ``rt_apex``) to the truth of run ``key``.
 
@@ -210,7 +217,7 @@ def score(key: str, species: list, confirm) -> dict:
         cands = mass if isinstance(mass, tuple) else (mass,)
 
         def dist(sp, cands=cands):
-            return min(abs(sp.mass - c) for c in cands)
+            return min(abs(_avg(sp) - c) for c in cands)
         hits = [i for i, s in enumerate(species) if i not in used
                 and abs(s.rt_apex - rt) <= RT_TOL and dist(s) <= MASS_TOL]
         best = min(hits, key=lambda i: dist(species[i])) if hits else None
@@ -219,8 +226,8 @@ def score(key: str, species: list, confirm) -> dict:
             # is set aside here, not counted again as a "same molecule" report of itself
             used.add(best)
         rows.append((name, mass if best is None else min(cands, key=lambda c: abs(
-            species[best].mass - c)), rt, kind, None if best is None else species[best]))
-    found = [(s.mass, s.rt_apex) for *_, s in rows if s is not None]
+            _avg(species[best]) - c)), rt, kind, None if best is None else species[best]))
+    found = [(_avg(s), s.rt_apex) for *_, s in rows if s is not None]
     rows = [(n, m[0] if isinstance(m, tuple) else m, r, k, s) for n, m, r, k, s in rows]
     others = []
     for i, s in enumerate(species):
@@ -228,19 +235,19 @@ def score(key: str, species: list, confirm) -> dict:
             continue
         why = None
         for m, t in found:
-            if abs(s.mass - m) <= SAME_TOL:
+            if abs(_avg(s) - m) <= SAME_TOL:
                 why = f"same molecule as {m:.2f} (other time)"
             for label, d in FORMS.items():
-                if abs(s.mass - m - d) <= MASS_TOL and abs(s.rt_apex - t) <= RT_TOL:
+                if abs(_avg(s) - m - d) <= MASS_TOL and abs(s.rt_apex - t) <= RT_TOL:
                     why = f"{label} form of {m:.2f}"
             # a charge harmonic: the found species' envelopes read at z/k or k*z; it passes the
             # extracted-ion check because its ions are the found species' own
             for k in (2, 3):
-                if abs(s.rt_apex - t) <= RT_TOL and (abs(s.mass - m / k) <= MASS_TOL
-                                                      or abs(s.mass - m * k) <= k * MASS_TOL):
+                if abs(s.rt_apex - t) <= RT_TOL and (abs(_avg(s) - m / k) <= MASS_TOL
+                                                      or abs(_avg(s) - m * k) <= k * MASS_TOL):
                     why = f"harmonic of {m:.2f}"
         if why is None:
-            why = "EIC-confirmed" if confirm(s.mass, s.rt_apex) else "unconfirmed"
+            why = "EIC-confirmed" if confirm(_avg(s), s.rt_apex) else "unconfirmed"
         others.append((s, why))
     return {"rows": rows, "others": others}
 
@@ -260,6 +267,10 @@ def main():
     ap.add_argument("--comb-fill", type=float, default=None,
                     help="share of the predicted isotopologue height a comb position needs "
                          "(the decoder's default is 1/3; 0 asks only for signal above the noise)")
+    ap.add_argument("--forms", choices=("merged", "separate"), default="merged",
+                    help="merged (default): a species the run identifies as another's adduct "
+                         "form is no report, it counts with its parent; separate: every species "
+                         "is a report, as 0.1.2 scored them")
     args = ap.parse_args()
     if args.comb_fill is not None:
         import functools
@@ -270,7 +281,7 @@ def main():
                                                               min_fill=args.comb_fill)
     totals = {"paper": [0, 0], "si": [0, 0]}
     kinds: dict[str, int] = {}
-    n_reported = 0
+    n_reported = n_forms = 0
     for path in args.raw:
         key = run_key(path)
         method = Method.load(args.method)
@@ -278,7 +289,11 @@ def main():
         if args.coelution_r is not None:
             method.deconvolution.coelution_r = args.coelution_r
         run = read_thermo_raw(path)
-        species = process_run(run, method, model_path=args.model).species
+        listed = process_run(run, method, model_path=args.model).species
+        # an identified adduct form counts with its parent (--forms separate: as a report)
+        species = (listed if args.forms == "separate"
+                   else [s for s in listed if s.adduct_form_of is None])
+        n_forms += len(listed) - len(species)
         # amounts as the impurity table gives them: base forms, % of the strongest; the
         # all-forms share (every adduct form the pipeline resolved) is shown beside it
         top = max(species, key=lambda s: s.base_intensity, default=None)
@@ -303,7 +318,10 @@ def main():
             print(f"   other    {s.mass:9.2f} @ {s.rt_apex:5.2f} "
                   f"({100 * s.base_intensity / base0:.3f} %): {why}")
     print(f"\npaper species found {totals['paper'][0]}/{totals['paper'][1]}, SI-listed species "
-          f"{totals['si'][0]}/{totals['si'][1]}; {n_reported} reported, of the others: "
+          f"{totals['si'][0]}/{totals['si'][1]}; {n_reported} reported"
+          + (f" ({n_forms} species identified as adduct forms counted with their parents)"
+             if args.forms == "merged" else " (adduct forms counted as reports)")
+          + ", of the others: "
           + ", ".join(f"{k} {v}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])))
 
 

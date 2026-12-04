@@ -100,26 +100,106 @@ def write_outputs(result, outdir: str | Path, report: bool = True,
     return written
 
 
+#: species.csv columns added in 0.1.3, written after the 0.1.2 columns (id ... flags):
+#: both masses (monoisotopic and average), then both amounts and the forms counted in each
+#: (adduct forms), then ``amount_basis``, the basis of the primary ``percent`` ("base form" or
+#: "all forms"), and last, where the run split a species from an adduct form,
+#: :data:`SPECIES_CSV_ISOBARIC`
+SPECIES_CSV_ADDED = ("mass_type", "mass_average", "mass_mono", "mass_mono_reason", "delta_type",
+                     "area_merged", "percent_base", "percent_merged", "n_adduct_forms",
+                     "n_forms_kept_out")
+
+
+def isobaric_with_text(v) -> str:
+    """A row's ``isobaric_with`` as species.csv writes it: "+TPAO form of species 3" (empty
+    where the species was not split from a form)."""
+    if not isinstance(v, dict):
+        return ""
+    return f"{v.get('adduct_form')} form of species {v.get('species')}"
+
+
+#: species.csv's columns after ``isobaric_with``, where the run split a species: the amount of
+#: the form a species was split from, before and after the split (empty for the other rows)
+ISOBARIC_AMOUNT_COLUMNS = {"isobaric_form_amount_before": "form_amount_before",
+                           "isobaric_form_amount_after": "form_amount_after"}
+
+#: species.csv's last columns, where the run split a species from an adduct form (the isobaric
+#: split)
+SPECIES_CSV_ISOBARIC = ("isobaric_with", *ISOBARIC_AMOUNT_COLUMNS)
+
+
+def isobaric_amounts(v) -> dict:
+    """A row's ``isobaric_with`` amounts as species.csv's :data:`ISOBARIC_AMOUNT_COLUMNS`."""
+    return {col: (v.get(key) if isinstance(v, dict) else None)
+            for col, key in ISOBARIC_AMOUNT_COLUMNS.items()}
+
+
+#: adduct_forms.csv's columns (:func:`write_adduct_forms_csv`)
+ADDUCT_FORMS_CSV = ("parent_id", "parent_mass", "form_id", "adduct", "mass", "mass_mono", "rt",
+                    "how", "amount", "amount_base", "share_of_parent", "percent_merged",
+                    "kept_out", "read_off", "flags")
+
+
 def write_csvs(result, outdir: str | Path) -> list[Path]:
-    """species.csv (where there are impurity rows) and a peaks_<name>.csv per peak table;
-    returns the files written."""
+    """species.csv (where there are impurity rows), adduct_forms.csv (where the run identified
+    adduct forms) and a peaks_<name>.csv per peak table; returns the files written."""
     import pandas as pd
+
+    from ..quant.purity import BASIS_BASE, BASIS_MERGED
 
     outdir = Path(outdir)
     written = []
     if result.impurities:
+        basis = BASIS_MERGED if getattr(result, "adduct_forms_merged", False) else BASIS_BASE
         rows = []
         for r in result.impurities:
-            rows.append({k: v for k, v in r.items() if k not in ("adducts", "flags")}
+            # the 0.1.2 columns in their places (id ... flags), then the ones 0.1.3 added
+            rows.append({k: v for k, v in r.items() if k not in ("adducts", "flags")
+                         and k not in SPECIES_CSV_ADDED and k not in SPECIES_CSV_ISOBARIC}
                         | {"adducts": "; ".join(f"{k} {v*100:.2f}%" for k, v in r["adducts"].items()),
-                           "flags": "; ".join(r["flags"])})
+                           "flags": "; ".join(r["flags"])}
+                        | {k: r[k] for k in SPECIES_CSV_ADDED if k in r}
+                        | ({"amount_basis": basis} if "percent_base" in r else {})
+                        | (({"isobaric_with": isobaric_with_text(r["isobaric_with"])}
+                            | isobaric_amounts(r["isobaric_with"]))
+                           if "isobaric_with" in r else {}))
         pd.DataFrame(rows).to_csv(outdir / "species.csv", index=False)
         written.append(outdir / "species.csv")
+    forms = write_adduct_forms_csv(result, outdir)
+    if forms is not None:
+        written.append(forms)
     for name, safe in csv_names(list(result.peak_tables)).items():
         path = outdir / f"peaks_{safe}.csv"
         result.peak_tables[name].to_dataframe().to_csv(path, index=False)
         written.append(path)
     return written
+
+
+def write_adduct_forms_csv(result, outdir: str | Path) -> Path | None:
+    """adduct_forms.csv: one row per adduct form the run identified
+    (``result.adduct_forms``): its parent (id, mass), its own id (empty for a fitted column), the
+    adduct state, its masses and apex, how it was identified (fitted, folded, marked), its
+    amounts, its share of its parent's all forms, the points it adds to its parent's merged
+    percent, why the merged amount leaves it out ("contested: ...", "ambiguous: ...") and whether
+    it was read one isotope off. None (nothing written) where the run identified none."""
+    import pandas as pd
+
+    forms = getattr(result, "adduct_forms", None) or []
+    if not forms:
+        return None
+    rows = [{"parent_id": f.get("parent"), "parent_mass": f.get("parent_mass"),
+             "form_id": f.get("id"), "adduct": f.get("adduct"), "mass": f.get("mass"),
+             "mass_mono": f.get("mass_mono"), "rt": f.get("rt_apex"), "how": f.get("how"),
+             "amount": f.get("amount"), "amount_base": f.get("amount_base"),
+             "share_of_parent": f.get("share_of_parent"),
+             "percent_merged": f.get("percent_merged"), "kept_out": f.get("kept_out") or "",
+             "read_off": (f"one isotope off ({f['read_off']})" if f.get("read_off") else ""),
+             "flags": "; ".join(f.get("flags") or ())} for f in forms]
+    path = Path(outdir) / "adduct_forms.csv"
+    df = pd.DataFrame(rows, columns=list(ADDUCT_FORMS_CSV))
+    df["form_id"] = df["form_id"].astype("Int64")
+    df.to_csv(path, index=False)
+    return path
 
 
 #: the longest name part of a peak table's CSV, in UTF-8 bytes (a file name may hold 255)

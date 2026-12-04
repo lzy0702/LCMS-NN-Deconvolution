@@ -432,7 +432,9 @@ def main(argv=None):
     t_run = time.perf_counter() - t1
 
     key = v.run_key(args.raw)
-    species = [s for s in result.species if 1000.0 <= s.mass <= 10000.0]
+    # average masses (a mono-typed species' mass is its monoisotopic one): what the truth holds
+    species = [s for s in result.species
+               if 1000.0 <= (s.mass if s.mass_average is None else s.mass_average) <= 10000.0]
     if args.confirm:
         def conf(m, t):
             return v.joint_eic_peak(run, m, t)
@@ -441,8 +443,8 @@ def main(argv=None):
             return False
     sc = v.score(key, species, conf)
     rows = [{"name": n, "mass": m, "rt": r, "kind": k,
-             "found": None if s is None else [s.mass, s.rt_apex]} for n, m, r, k, s in sc["rows"]]
-    others = [{"mass": s.mass, "rt": s.rt_apex, "why": why} for s, why in sc["others"]]
+             "found": None if s is None else [v._avg(s), s.rt_apex]} for n, m, r, k, s in sc["rows"]]
+    others = [{"mass": v._avg(s), "rt": s.rt_apex, "why": why} for s, why in sc["others"]]
     out = {"raw": args.raw.name, "key": key, "label": label, "model": net_path, "mode": mode,
            "providers": used, "threads": args.threads, "sub": sorted(sub),
            "substates": sorted(substates), "tile": args.tile, "load_s": t_load, "run_s": t_run,
@@ -454,7 +456,7 @@ def main(argv=None):
            "unconfirmed": (sum(o["why"] == "unconfirmed" for o in others)
                            if args.confirm else None),
            "rows": rows, "others": others,
-           "species": [{"mass": s.mass, "rt": s.rt_apex, "base": s.base_intensity,
+           "species": [{"mass": v._avg(s), "rt": s.rt_apex, "base": s.base_intensity,
                         "charges": {str(z): float(w) for z, w in s.charges.items()}}
                        for s in species],
            "targets": {t.name: next((r["found"] for r in rows if r["name"] == t.name), None)

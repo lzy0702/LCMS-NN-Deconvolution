@@ -9,11 +9,21 @@ class DictTableModel(QAbstractTableModel):
     """Read-only table over a list of dicts with a fixed column order."""
 
     def __init__(self, columns: list[tuple[str, str]], rows: list[dict] | None = None,
-                 formats: dict[str, str] | None = None, parent=None):
+                 formats: dict[str, str] | None = None, parent=None,
+                 tooltips: dict[str, str] | None = None, empty: dict[str, str] | None = None):
         super().__init__(parent)
         self._columns = columns  # (key, header)
         self._rows = rows or []
         self._formats = formats or {}
+        #: a column's tooltip read from another key of the row (the reason beside an empty
+        #: monoisotopic mass), and the text an empty cell of a column shows
+        self._tooltips = tooltips or {}
+        self._empty = empty or {}
+
+    def set_columns(self, columns: list[tuple[str, str]]) -> None:
+        self.beginResetModel()
+        self._columns = columns
+        self.endResetModel()
 
     def set_rows(self, rows: list[dict]) -> None:
         self.beginResetModel()
@@ -33,9 +43,12 @@ class DictTableModel(QAbstractTableModel):
         if not index.isValid() or role not in (Qt.DisplayRole, Qt.ToolTipRole):
             return None
         key, _ = self._columns[index.column()]
-        value = self._rows[index.row()].get(key)
+        row = self._rows[index.row()]
+        if role == Qt.ToolTipRole and key in self._tooltips and row.get(self._tooltips[key]):
+            return str(row[self._tooltips[key]])
+        value = row.get(key)
         if value is None:
-            return ""
+            return self._empty.get(key, "")
         fmt = self._formats.get(key)
         if fmt and isinstance(value, (int, float)):
             try:

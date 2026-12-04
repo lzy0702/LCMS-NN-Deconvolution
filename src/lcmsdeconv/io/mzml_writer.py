@@ -49,9 +49,13 @@ def _write(run: Run, fh, include_chromatograms: bool) -> None:
                 n = len(run.spectra)
                 with out.spectrum_list(count=n):
                     for s in run.spectra:
-                        pol = "positive scan" if s.polarity >= 0 else "negative scan"
+                        # a scan the file read gave no polarity is written without one
+                        pol = (None if not s.polarity_tagged
+                               else "positive scan" if s.polarity >= 0 else "negative scan")
                         centroided = s.is_profile is False
-                        params = ["MS1 spectrum", {"ms level": s.ms_level}, pol]
+                        params = ["MS1 spectrum", {"ms level": s.ms_level}]
+                        if pol is not None:
+                            params.append(pol)
                         params.append("centroid spectrum" if centroided else "profile spectrum")
                         scan_no = s.index + 1 if s.index >= 0 else 1
                         out.write_spectrum(

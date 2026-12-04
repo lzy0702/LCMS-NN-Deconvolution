@@ -9,6 +9,7 @@ ion, which keeps a single m/z convention: m/z = (M + delta + z * polarity * m_p)
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from itertools import combinations_with_replacement
 
@@ -18,21 +19,38 @@ from .formula import Formula
 
 @dataclass(frozen=True)
 class Adduct:
+    """An adduct: its name, its composition (``formula``) and where it applies. An adduct known by
+    its mass shift only, its composition unknown, has no formula and gives its shifts in
+    ``mono_shift`` and ``avg_shift`` (with ``avg_shift_sd``, the uncertainty of the average shift);
+    such an adduct is named by its mass ("177.16"), and a label writes two of it "+2×177.16"."""
+
     name: str
-    formula: Formula
+    formula: Formula | None
     category: str = "cation"  # cation | amine | acid | solvent | other
     polarity: int = 0  # 0 = both, +1 positive only, -1 negative only
     aliases: tuple[str, ...] = ()
+    #: the adducts a run must evidence for this one to be identified (an identify-only adduct,
+    #: ``deconvolution.adducts.identify_only``: a product of a mobile-phase reagent is evidence of
+    #: nothing where the reagent is absent)
+    requires: tuple[str, ...] = ()
+    #: the shifts of an adduct whose composition is unknown (``formula`` None)
+    mono_shift: float | None = None
+    avg_shift: float | None = None
+    avg_shift_sd: float | None = None
 
     @property
     def mass(self) -> float:
-        return self.formula.mono_mass
+        return self.formula.mono_mass if self.mono_shift is None else float(self.mono_shift)
 
     @property
     def avg_mass(self) -> float:
         """The adduct's shift of an average mass (K - H is 0.13 Da more than its
         monoisotopic shift: potassium is 6.7 % 41K)."""
-        return self.formula.avg_mass
+        return self.formula.avg_mass if self.avg_shift is None else float(self.avg_shift)
+
+    @property
+    def composition_known(self) -> bool:
+        return self.formula is not None
 
 
 def _f(s: str) -> Formula:
@@ -60,6 +78,11 @@ for _a in [
     Adduct("DIPEA", _f("C8H19N"), "amine", -1, ("DBA", "dibutylamine", "octylamine")),
     Adduct("DEA", _f("C4H11N"), "amine", -1, ("diethylamine",)),
     Adduct("TBA", _f("C12H27N"), "amine", -1, ("tributylamine",)),
+    # tributylamine N-oxide: a form 201.35 Da above every major species of the public IP-RPLC
+    # runs (tributylammonium acetate; docs/benchmarks.md) matches it, by its mass only. In no
+    # mode's defaults and never fitted as an adduct column: orbitrap_iprp_neg_oligo lists it in
+    # deconvolution.adducts.identify_only, where its forms reported apart are identified
+    Adduct("TBAO", _f("C12H27NO"), "amine", -1, ("tributylamine N-oxide",)),
     # tripropylamine ion pairing (with HFIP): the amine, and its N-oxide (an oxidised amine,
     # 15.995 Da heavier), which can decorate a species with a ladder of several
     Adduct("TPA", _f("C9H21N"), "amine", -1, ("tripropylamine",)),
@@ -74,8 +97,34 @@ for _a in [
     Adduct("H2O", _f("H2O"), "solvent", 0, ("water",)),
     Adduct("ACN", _f("C2H3N"), "solvent", 1, ("acetonitrile",)),
     Adduct("MeOH", _f("CH4O"), "solvent", 1, ("methanol",)),
+    # Under tripropylamine-HFIP ion pairing a species can also carry forms one and two units of
+    # +177.16 Da above it, alone, with water and with the N-oxide (UNIT_177; seen on the runs of
+    # one sample, one LC method and one instrument). The unit's composition is unknown: its
+    # monoisotopic shift was measured at 177.159 +- 0.006 Da (standard error over five parent
+    # species, comb-phase fits over seven charge states, the N-oxide read alongside as the
+    # calibrant), which more than one composition fits; its average shift, 177.31 +- 0.05 Da, is
+    # that plus the average-minus-monoisotopic offset of the compositions that fit (0.11-0.20 Da),
+    # and eleven forms of one unit read apart on the same runs averaged +177.24 Da over their
+    # parents (standard error 0.15 Da, standard deviation 0.49 Da). Never fitted as an adduct
+    # column: a method lists its states in
+    # deconvolution.adducts.identify_only, where its forms reported apart are identified, and
+    # only in runs that evidence the N-oxide
+    Adduct("177.16", None, "other", -1, requires=("TPAO",), mono_shift=177.159,
+           avg_shift=177.31, avg_shift_sd=0.05),
 ]:
     register_adduct(_a)
+
+#: the name of the +177.16 Da unit of unknown composition (see the registry above)
+UNIT_177 = "177.16"
+
+
+def adduct_label_text(label: str) -> str:
+    """A state label as the outputs show it to a reader: as written, with "(composition unknown)"
+    after it where it holds an adduct known by its mass shift only ("+177.16 (composition
+    unknown)", "+TPAO+177.16 (composition unknown)")."""
+    names = [n for n, _ in label_counts(label)]
+    unknown = any(n in ADDUCTS and not ADDUCTS[n].composition_known for n in names)
+    return f"{label} (composition unknown)" if unknown else label
 
 
 def _formula_adduct(text: str) -> Adduct:
@@ -122,15 +171,11 @@ class AdductState:
 
     @classmethod
     def from_label(cls, label: str, order: list[str] | None = None) -> AdductState:
-        """The state a label such as ``+2Na+K`` names ("" or "base" for none)."""
+        """The state a label such as ``+2Na+K`` names ("" or "base" for none); an adduct named by
+        its mass is counted with a multiplication sign, ``+2×177.16`` (or ``+2x177.16``)."""
         counts: dict[str, int] = {}
-        for tok in (label or "").split("+"):
-            if not tok or tok == "base":
-                continue
-            i = 0
-            while i < len(tok) and tok[i].isdigit():
-                i += 1
-            counts[tok[i:]] = counts.get(tok[i:], 0) + (int(tok[:i]) if i else 1)
+        for name, k in label_counts(label):
+            counts[name] = counts.get(name, 0) + k
         return cls._ordered(counts, order)
 
     def plus(self, other: AdductState, order: list[str] | None = None) -> AdductState:
@@ -153,13 +198,47 @@ class AdductState:
     def label(self) -> str:
         if not self.counts:
             return ""
-        return "".join(f"+{k if k > 1 else ''}{n}" for n, k in self.counts)
+        return "".join(f"+{_count_text(k, n)}{n}" for n, k in self.counts)
 
     def __str__(self) -> str:
         return self.label or "base"
 
     def as_dict(self) -> dict[str, int]:
         return {n: k for n, k in self.counts}
+
+
+#: an adduct named by its mass ("177.16"), and a count of one ("2×177.16", "2x177.16")
+_MASS_NAME = re.compile(r"\d+\.\d+")
+_MASS_COUNT = re.compile(r"(\d+)[×x](\d+\.\d+)")
+
+
+def _count_text(k: int, name: str) -> str:
+    """How a label writes a count of ``k`` of adduct ``name``: nothing for one, the number
+    before the name for more, with a multiplication sign where the name is a mass."""
+    if k <= 1:
+        return ""
+    return f"{k}×" if _MASS_NAME.fullmatch(name) else str(k)
+
+
+def label_counts(label: str) -> list[tuple[str, int]]:
+    """The (adduct, count) pairs a state label names, in the label's order ("+2Na+K": Na 2, K 1;
+    "+TPAO+2×177.16": TPAO 1, 177.16 2); "" and "base" name none."""
+    out: list[tuple[str, int]] = []
+    for tok in (label or "").split("+"):
+        if not tok or tok == "base":
+            continue
+        m = _MASS_COUNT.fullmatch(tok)
+        if m:
+            out.append((m.group(2), int(m.group(1))))
+            continue
+        if _MASS_NAME.fullmatch(tok):
+            out.append((tok, 1))
+            continue
+        i = 0
+        while i < len(tok) and tok[i].isdigit():
+            i += 1
+        out.append((tok[i:], int(tok[:i]) if i else 1))
+    return out
 
 
 def carrier_mass(polarity: int) -> float:

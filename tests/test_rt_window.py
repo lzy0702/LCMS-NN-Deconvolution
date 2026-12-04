@@ -132,11 +132,15 @@ def test_re_integration_keeps_to_the_window(two_bands):
         assert [(p.rt, p.area) for p in table.peaks] == before
         assert table.peaks and all(lo <= p.start and p.end <= hi for p in table.peaks)
     assert result.purity == purity
-    # other settings for the purity signal: the purity is read from its new table
+    # other settings for the purity signal: the purity is read from its new table. The method's
+    # slope threshold is read from the trace's noise and integrates the band alone; set by hand
+    # to 0.1.2's 1.0 per min it also integrates the noise's larger maxima, and an area reject
+    # leaves the smallest of them out
     method = copy.deepcopy(result.method)
+    method.integration_for("uv").slope_sensitivity = 1.0
     method.integration_for("uv").area_reject = 2000.0
     table = reintegrate(result, uv, method)
-    assert 0 < len(table) < len(purity["rows"])
+    assert len(table) > len(purity["rows"]) > 0
     assert all(p.area >= 2000.0 and lo <= p.start for p in table.peaks)
     assert result.purity == {**area_percent_purity(table).to_dict(), "ms": ms}
     assert sum(r["area_pct"] for r in result.purity["rows"]) == pytest.approx(100.0)

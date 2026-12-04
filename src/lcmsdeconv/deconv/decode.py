@@ -446,6 +446,103 @@ def isotope_ladder_spacing(centre_mz: float, half_width: float, raw_mz: np.ndarr
     return d
 
 
+#: an isotope comb counts as resolved (:func:`isotope_comb_charge`) from this many peak widths
+#: apart: two equal Gaussian peaks 1.5 FWHM apart leave a valley of 42 % of their height between
+#: them; 1.0 FWHM apart, 94 % (a dip of 6 %, nothing to read). At a time-of-flight resolving
+#: power of 15 000 that admits the combs of species up to 10 kDa
+COMB_MIN_SEPARATION = 1.5
+#: the contrast from which a window's profile holds an isotope comb (:func:`isotope_comb_charge`):
+#: an envelope whose isotopes are not resolved scores about zero (rendered 16-36 kDa
+#: oligonucleotides and 19-78 kDa proteins at a time-of-flight resolving power of 15 000: -0.09
+#: to 0.00; a 24 kDa oligonucleotide at 30 000, its isotopologues 1.25 peak widths apart: up to
+#: 0.06), a comb 1.9 peak widths apart 0.38-0.50 (a rendered 8 kDa oligonucleotide at
+#: 15 000); a quarter of that is a comb
+COMB_MIN_CONTRAST = 0.1
+
+
+def isotope_comb_charge(centre_mz: float, half_width: float, raw_mz: np.ndarray,
+                        raw_int: np.ndarray, fwhm: float, z_max: int,
+                        min_separation: float = COMB_MIN_SEPARATION,
+                        min_contrast: float = COMB_MIN_CONTRAST,
+                        agreement: float = 0.6, is_profile: bool = True) -> int | None:
+    """The charge whose resolved isotope comb the spectrum within ``half_width`` of
+    ``centre_mz`` shows, or None.
+
+    The spectrum (``raw_mz`` sorted) is read on a uniform axis of a sixth of a peak width
+    (``fwhm``): a profile by linear interpolation within its segments, the gaps of a thresholded
+    profile reading as zero (:func:`lcmsdeconv.core.profile.profile_on_axis`); a centroided
+    spectrum (``is_profile`` False: sticks, such as the union of a region's centroided scans
+    that ``Run.sum_frames`` builds) by drawing each stick as a Gaussian peak of width ``fwhm``,
+    as the grid view draws centroided scans. Read as a profile, the union of many scans' sticks
+    is none: interpolation runs straight across isotope valleys or reads the space between
+    sticks as gaps, and a comb is lost or read at another charge. For each charge z = 1 ...
+    ``z_max`` whose half spacing (1.00336 / 2z) is at least one step of that axis, the contrast
+    is the profile's autocorrelation at one spacing less that at half a spacing, over its power
+    at lag zero: a comb of that spacing has its neighbouring isotopologues one spacing and its
+    valleys half a spacing away, while an envelope whose isotopes are not resolved (a hump as
+    wide as its isotope envelope) decorrelates monotonically and scores about zero or below.
+    Where :func:`isotope_ladder_spacing` needs four clean, regular peaks, this reads a comb
+    whose valleys are shallow (isotopologues 1.5-2 peak widths apart) or whose peaks other ions
+    crowd. The best-scoring charge is the answer, except that a comb of charge z also scores at
+    its odd divisors (z/3: three spacings against one and a half), so an odd multiple of the
+    best scoring within ``agreement`` of it is (the largest such). Charges whose spacing is
+    under ``min_separation`` peak widths are scored but are no answer: an envelope at the edge
+    of resolution reads as its own charge, and so does a comb the data resolve where ``fwhm``
+    (the instrument model's) says they cannot - read only at charges whose spacing is a peak
+    width or more, an 18.9 kDa species' comb that data of resolving power 50 000 resolve at z
+    18 scored best at z 6 under a model of 15 000. None where the answer does not reach
+    ``min_contrast``.
+    """
+    from ..chem.instrument import FWHM_TO_SIGMA
+    from ..core.profile import profile_on_axis
+
+    if fwhm <= 0 or half_width <= 0 or raw_mz.size < 5 or z_max < 1:
+        return None
+    step = fwhm / 6.0
+    axis = np.arange(centre_mz - half_width, centre_mz + half_width + 0.5 * step, step)
+    lo = int(np.searchsorted(raw_mz, axis[0] - 3.0 * fwhm))
+    hi = int(np.searchsorted(raw_mz, axis[-1] + 3.0 * fwhm))
+    if hi - lo < 5:
+        return None
+    if is_profile:
+        y = profile_on_axis(axis, raw_mz[lo:hi], raw_int[lo:hi])
+    else:
+        x = np.asarray(raw_mz[lo:hi], dtype=float)
+        h = np.asarray(raw_int[lo:hi], dtype=float)
+        y = np.zeros(axis.size)
+        for a in range(0, x.size, 512):  # bounded memory in crowded windows
+            d = (axis[None, :] - x[a:a + 512, None]) / (fwhm * FWHM_TO_SIGMA)
+            y += (h[a:a + 512, None] * np.exp(-0.5 * d * d)).sum(axis=0)
+    y = np.clip(y - float(y.min()), 0.0, None)
+    a0 = float(np.dot(y, y))
+    if a0 <= 0:
+        return None
+    scores: dict[int, float] = {}
+    for z in range(1, int(z_max) + 1):
+        spacing = ISOTOPE_SPACING / z
+        k = int(round(spacing / step))
+        k2 = int(round(0.5 * spacing / step))
+        if k2 < 1:
+            break  # half a spacing under one step of the axis: no finer comb can be read
+        if k >= y.size:
+            continue
+        scores[z] = (float(np.dot(y[:-k], y[k:])) - float(np.dot(y[:-k2], y[k2:]))) / a0
+    if not scores:
+        return None
+    z = max(scores, key=scores.get)
+    best = scores[z]
+    if best <= 0:
+        return None
+    # an odd multiple scoring near the best is the comb's charge, the best its divisor
+    odd = [m * z for m in range(3, int(z_max) // z + 1, 2)
+           if scores.get(m * z, -1.0) >= agreement * best]
+    if odd:
+        z = max(odd)
+    if scores[z] < min_contrast or ISOTOPE_SPACING / z < min_separation * fwhm:
+        return None
+    return z
+
+
 def isotope_charge_unique(mass: float, z: int, centre_mz: float, raw_mz: np.ndarray,
                           raw_int: np.ndarray, thr: float, polarity: int, compound_class: str,
                           fwhm: float, min_populated: float = 0.8, height: float = 0.0) -> bool:

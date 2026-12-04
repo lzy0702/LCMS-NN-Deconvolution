@@ -61,6 +61,13 @@ def tier_of(rel: float) -> str | None:
     return next((n for n, lo, hi in TIERS if lo <= rel < hi), None)
 
 
+def average_mass(species: dict) -> float:
+    """A reported species' average mass (its ``mass`` may be its monoisotopic mass): what the
+    truth's masses are compared with."""
+    m = species.get("mass_average")
+    return float(species["mass"] if m is None else m)
+
+
 def mass_tolerance(mass: float, tol_ppm: float = 100.0, tol_da: float = 0.5) -> float:
     return max(mass * tol_ppm * 1e-6, tol_da)
 
@@ -131,6 +138,27 @@ def confused_oracle_predictor(truth, polarity: int, accuracy: float, seed: int =
 
 
 # ------------------------------------------------------------------ scoring
+#: how a scorer counts the species marked as another's adduct form: "merged" (the default since
+#: 0.1.3: an identified form counts with its parent, it is no report of its own) or "separate"
+#: (as 0.1.2 scored them: every species listed is a report)
+FORMS_READINGS = ("merged", "separate")
+
+
+def reported_species(species: list, forms: str = "merged") -> list:
+    """The species a scorer counts as reports: under ``forms`` "merged" every species but those
+    marked as another's adduct form (``adduct_form_of`` set; forms folded into their parents were
+    never species), under "separate" all of them. Takes species or their dicts."""
+    if forms not in FORMS_READINGS:
+        raise ValueError(f"forms must be one of {FORMS_READINGS}, not {forms!r}")
+    if forms == "separate":
+        return list(species)
+
+    def form_of(s):
+        return s.get("adduct_form_of") if isinstance(s, dict) else getattr(s, "adduct_form_of", None)
+
+    return [s for s in species if form_of(s) is None]
+
+
 @dataclass
 class Match:
     truth_index: int
@@ -157,7 +185,7 @@ def match_species(species: list[dict], truths: list[dict], tol_ppm: float = 100.
         for si, s in enumerate(species):
             if si in used:
                 continue
-            err = abs(float(s["mass"]) - t["mass"])
+            err = abs(average_mass(s) - t["mass"])
             if err > tol or err >= best_err:
                 continue
             if rt_tol and abs(float(s.get("rt_apex", t["rt"])) - t["rt"]) > rt_tol:
@@ -184,7 +212,7 @@ def classify_false_species(species: list[dict], truths: list[dict], matched: set
     for si, s in enumerate(species):
         if si in matched:
             continue
-        m = float(s["mass"])
+        m = average_mass(s)
         kind, ref = "unexplained", None
         for t in truths:
             M = t["mass"]

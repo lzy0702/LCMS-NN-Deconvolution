@@ -32,6 +32,45 @@ def _keep_top(values: np.ndarray, fraction: float) -> np.ndarray:
     return np.nonzero(keep)[0]
 
 
+def column_sigma(A: np.ndarray, x: np.ndarray, w: np.ndarray, gram: np.ndarray) -> np.ndarray:
+    """The standard error of each column's amount in one scan's weighted fit, from the fit's
+    own noise model.
+
+    The fit weights each bin by one over its standard deviation (shot noise plus the noise
+    floor, :func:`lcmsdeconv.deconv.nnls_solve.fit_weights`), so the amounts of the columns the
+    fit used have the covariance ``(AᵀW²A)⁻¹`` over those columns: near-collinear columns (two
+    forms whose envelopes coincide) share a large variance. A column the fit left at zero reads
+    0 with the error of its amount alone, ``1 / sqrt((AᵀW²A)_jj)``.
+
+    This is the scan-to-scan (random) part of the error only. What the templates miss of a
+    species' envelope is no scan-to-scan noise: it scales with the species' amount and repeats
+    in every scan (on synthetic scans the residual chi-square of a strong column is hundreds
+    while its amount scatters as the shot noise says), and a profile test compares readings of
+    one column across scans. Where the detector's gain or the scans' noise exceed the model, a
+    profile test scales these errors by the scatter it reads
+    (:func:`lcmsdeconv.features.isobaric.profile_test`).
+    """
+    n = x.size
+    sig = np.zeros(n)
+    if n == 0 or A.size == 0:
+        return sig
+    diag = np.diag(gram).astype(float)
+    good = diag > 0
+    sig[good] = np.sqrt(1.0 / diag[good])
+    act = np.flatnonzero((x > 0) & good)
+    if act.size:
+        g = gram[np.ix_(act, act)]
+        ridge = 1e-10 * float(np.trace(g)) / act.size
+        try:
+            cov = np.linalg.solve(g + ridge * np.eye(act.size), np.eye(act.size))
+            d = np.diag(cov)
+            ok = np.isfinite(d) & (d > 0)
+            sig[act[ok]] = np.sqrt(d[ok])
+        except np.linalg.LinAlgError:
+            pass
+    return sig
+
+
 class TemplateBank:
     """One column per (component, adduct state), with the charge distribution baked in."""
 
@@ -121,7 +160,8 @@ class TemplateBank:
             return FrameResult(spectrum.rt, spectrum.polarity, [], noise, 0.0)
         w = fit_weights(observed, noise, self.grid.step,
                         float(self.instrument.resolving_power(1000.0)))[self.support]
-        x = weighted_nnls(self.A, b, w)
+        x, gram = weighted_nnls(self.A, b, w, return_gram=True)
+        sigma = column_sigma(self.A, x, w, gram)
 
         per_comp: dict[int, dict[str, float]] = {}
         for j, (ci, label) in enumerate(self.keys):
@@ -139,7 +179,12 @@ class TemplateBank:
                                    charges={z: v * scale for z, v in base.charges.items()},
                                    adducts=adducts, score=base.score,
                                    compound_class=base.compound_class, id=base.id,
-                                   mass_spread_ppm=base.mass_spread_ppm))
+                                   mass_spread_ppm=base.mass_spread_ppm, mono=base.mono,
+                                   # every column of the component, read or not: a form the fit
+                                   # gave nothing in this scan reads 0 within its error
+                                   adduct_sigma={lab: float(sigma[j])
+                                                 for j, (cj, lab) in enumerate(self.keys)
+                                                 if cj == ci}))
         model = self.A @ x
         resid = float(np.clip(b - model, 0, None).sum() / (b.sum() + 1e-9))
         return FrameResult(spectrum.rt, spectrum.polarity, comps, noise, resid)

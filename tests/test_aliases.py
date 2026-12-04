@@ -622,7 +622,11 @@ NOT_ALIASED = {"instrument.shape", "instrument.saturation_kind", "acquisition.po
                "deconvolution.adducts.include", "deconvolution.adducts.exclude",
                "deconvolution.model", "deconvolution.providers", "regions.source",
                "integration.*.shoulders", "integration.*.tangent_skim_mode", "quant.main_species",
-               "quant.calibration.mode"}
+               "quant.calibration.mode", "integration.*.peak_end", "integration.*.slope_noise",
+               "integration.*.derivative", "quant.uv_purity_scope",
+               # a path, as the model's: the blank is read before the method is aliased, and its
+               # file name is recorded aliased (results.json's uv_blank)
+               "acquisition.uv_blank"}
 
 
 def _texts(value, path=""):
@@ -654,12 +658,16 @@ def test_every_method_text_is_aliased_or_listed():
 
     d = plant(d)  # and the text settings that are null or empty lists here
     d["acquisition"]["uv_channel"] = f"UV {SECRET}"
+    d["acquisition"]["uv_blank"] = f"blanks/{SECRET}.mzML"
     d["deconvolution"]["model"] = f"models/{SECRET}.onnx"
     d["deconvolution"]["adducts"]["include"] = [f"Na {SECRET}"]
     d["deconvolution"]["adducts"]["exclude"] = [f"K {SECRET}"]
     d["report"]["title"] = f"Report {SECRET}"
     for settings in d["integration"].values():
         settings["timed_events"] = [{"time": 1.0, "event": f"note {SECRET}", "value": SECRET}]
+    # read as a file written before 0.1.3, which loads any deconvolution.mass_type text (one
+    # written by 0.1.3 must say average, mono or auto)
+    d.pop("lcmsdeconv_version")
     method = Method.from_dict(d)
     planted = {path for path, text in _texts(method.to_dict()) if SECRET in text}
     assert {"name", "description", "instrument.kind", "report.title"} <= planted
@@ -1373,6 +1381,9 @@ def planted(tmp_path_factory):
     method.quant.calibration.mode = "response_factor"
     method.quant.calibration.amount_unit = f"mg/mL {SECRET}"
     method.integration["uv"].area_unit = f"AU*s {SECRET}"
+    # the synthetic UV trace is one peak and no baseline (0.8 min): a slope threshold read from
+    # its noise needs a baseline, so it is set by hand, as before 0.1.3
+    method.integration["uv"].slope_sensitivity = 1.0
     meth = d / f"method-{SECRET}.yaml"
     method.to_yaml(meth)
     return {"dir": d, "mzml": mzml, "uv_csv": uv_csv, "method": meth}
@@ -1443,7 +1454,8 @@ def test_process_outputs_carry_the_aliased_names(aliased):
     _res, out, _drawn = aliased
     summary = json.loads((out / "results.json").read_text(encoding="utf-8"))
     assert summary["run"] == f"LC-{NEW}-S" and summary["method"] == f"M-{NEW}"
-    assert list(summary)[:3] == ["run", "method", "alias_pairs"] and summary["alias_pairs"] == 1
+    assert list(summary)[:4] == ["run", "method", "software", "alias_pairs"]
+    assert summary["alias_pairs"] == 1
     # the method's UV channel still names the run's UV trace, which the purity is read from
     assert f"UV {NEW}" in summary["peak_tables"] and summary["purity"]["signal"] == f"UV {NEW}"
     assert summary["potency"]["unit"] == f"mg/mL {NEW}"

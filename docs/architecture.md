@@ -11,6 +11,32 @@ mzML ──> regions ──> summed spectrum ──> charge network ──> mass
                      species (deconvolved EICs) ──> integration ──> purity / potency / report
 ```
 
+`process.process_run` runs the steps in this order:
+
+1. the polarity of every MS scan, tagged or stated: a run with a scan of undetermined polarity, or
+   whose tags refuse the statement, is refused before anything is processed (section 5);
+2. the lock-mass correction, then the analysis window (`regions.rt_window`);
+3. per polarity, the regions; per region, the summed spectrum deconvolved (charge network or comb,
+   candidates, NNLS refinement; readings of a species' ions at other charges judged by their
+   isotope combs and dropped, sections 3 and 4), the frames quantified on the region's templates
+   and the species linked across the frames;
+4. across regions: adduct forms reported apart folded into their parents (with the method's
+   identify-only states, up to their amount bound), each species' monoisotopic mass read beside its
+   average mass and the primary mass chosen (`deconvolution.mass_type`), adduct forms marked, and,
+   where `linking.split_isobaric_forms` is on, species isobaric with an identified form split from
+   it by their elution profile and the forms marked again; then the guards on the merged amounts;
+5. integration: the species' traces, the UV trace (a blank's trace subtracted first, where one is
+   given) and the TIC;
+6. the purity: the UV area % (with a scope, its three readings, read against the species over each
+   UV peak's span moved by the UV-to-MS delay, section 6) and the MS purity, and the potency;
+7. annotation, the impurity table with both amounts (the base form's and all forms'; the method or
+   `--merge-adduct-forms` makes one primary) and the list of identified adduct forms; then
+   saturation;
+8. with `provenance=True`, where each species was read from.
+
+`results.json` names the version that processed the run and the effective values of the settings
+0.1.3 added (`software`, section 7).
+
 ## 1. The logarithmic m/z grid
 
 Every spectrum is resampled onto a grid whose coordinate is
@@ -377,12 +403,51 @@ instrument would not resolve the column's isotopes, it is not its own when it li
 envelope sigmas (at least one peak width) of an ion a stronger component fitted; where it would,
 the column holds overlapping ions no ladder attributes, three envelope sigmas span several
 isotope spacings, and it is not judged (an Orbitrap's singly charged ion beside a stronger
-species' weak adduct column at z = 3 stays a species where singly charged species count). With
-less than a quarter of the judged fit on its own columns a component goes. A genuine heavier or
-lighter species has envelopes of its own between the stronger ones' ions, and a non-covalent dimer
-its odd charge states. The passes after the first drop candidates at n x M and M / n of the
-species found so far, the readings among them excepted: a reading at three times a co-eluting
-impurity's mass would otherwise remove the impurity, found again on the residual, as its third.
+species' weak adduct column at z = 3 stays a species where singly charged species count).
+
+Since 0.1.3 the rule also reads the isotope combs of lighter species, which the instrument can
+resolve where it does not resolve the judged component's: a time-of-flight instrument of resolving
+power R puts the isotopologues of a species of mass M 1.00336 R / M peak widths apart at every
+charge, so at 15 000 an 8 kDa oligonucleotide's are 1.9 widths apart (a partly resolved comb) and a
+16 kDa species' 0.9 (a hump). A column whose window shows the resolved comb of a charge at most z /
+1.25 holds that lighter species' ion and is not the component's own, whether the lighter species is
+a stronger component, a weaker one (a reading fitted before the form it reads takes the form's ions)
+or no component at all (forms beyond the adduct library's limits). `decode.isotope_comb_charge`
+reads the comb: the profile in the window, on an axis of a sixth of a peak width, is autocorrelated,
+and each charge whose half spacing is at least one step of that axis scores its autocorrelation at
+one spacing less that at half a spacing, over its power; the best charge (or an odd multiple of it
+scoring within 0.6 of it, since a comb also scores at its odd divisors) is the answer where its
+spacing is at least 1.5 peak widths (two equal peaks that far apart leave a valley of 42 % of their
+height; 1.0 width apart, 94 %) and its score at least 0.1. A comb scores 0.38-0.50 at 1.9 widths (a
+rendered 8 kDa oligonucleotide at 15 000), a hump about zero (rendered 16-36 kDa oligonucleotides
+and 19-78 kDa proteins there: -0.09 to 0.00). A genuine species' own partly resolved comb reads its
+own charge, one or two below it or nothing, never z / 1.25 or below (none of 1460 charge states of
+rendered 8-33 kDa species at 15 000-40 000), so it does not count against it. Charges the instrument
+model says it cannot resolve are scored too, so that data more resolved than the model read a
+species' own comb at its own charge, which is no answer: read only at spacings of a peak width or
+more, such a comb scores best at an odd divisor of its charge and passes for a lighter species' comb
+(a 19 kDa species rendered at 50 000 and judged with a 15 000 model would go, alone in its region).
+A component without a stronger partner is judged by these combs alone, on its columns that the
+instrument would not resolve: a reading fitted in a weak region on its own, or stronger than the
+form it reads, goes too. The four-peak ladder test is not used there: it reads ripples off a smooth
+hump (z / 2 on every charge state of a synthetic 33 kDa protein). The ions of a reading dropped
+beside a stronger partner stay that partner's for the weaker components judged after it: a weaker
+reading of the same ions sits on them as well. Centroided spectra (the union of a region's
+centroided scans) are drawn for the comb as Gaussian peaks of the instrument model's width, as the
+grid view draws them: read as a profile, a union of sticks loses its combs or shows false ones. What
+the instrument resolves is never judged this way, so the comb test reaches heavy species on
+time-of-flight methods (above 1.00336 R / 2: 7.5 kDa at 15 000, 15 kDa at 30 000) and, on the
+Orbitrap, species above about 19-30 kDa (`orbitrap_topdown`'s model at m/z 2000-800); Orbitrap
+oligonucleotides and small molecules are untouched, and `sec_native`, which keeps multimers
+(`suppress_multimers: false`), runs none of this. `deconvolution.harmonic_comb_test: false` keeps
+0.1.2's judgement: no comb test, no component judged without a partner.
+
+With less than a quarter of the judged fit on its own columns a component goes. A genuine heavier
+or lighter species has envelopes of its own between the stronger ones' ions, humps where the
+instrument does not resolve its isotopes, and a non-covalent dimer its odd charge states. The
+passes after the first drop candidates at n x M and M / n of the species found so far, the
+readings among them excepted: a reading at three times a co-eluting impurity's mass would
+otherwise remove the impurity, found again on the residual, as its third.
 Then a component is dropped when at least 80 % of its fitted intensity lies within two envelope
 widths of a stronger column of a stronger component (explaining away by shared evidence).
 An adduct column of a weaker component whose mass (species plus adduct) lies within 0.5 Da of a
@@ -481,7 +546,11 @@ form at 25.4 min). An isomer eluting later at under a twentieth of the main spec
 well, since its isotopes cannot tell it apart - an isoAsp or disulfide-scrambled protein variant, a
 branched polymer beside a linear one - which is why the other methods leave the step off. In a
 polarity-switching run each polarity is processed separately and species are matched by neutral mass
-and apex (within 0.2 min) afterwards.
+and apex (within 0.2 min) afterwards. Which scans are processed is settled before anything else
+(`core/polarity.py`): every MS scan's polarity must be tagged in the file or stated, a run with a
+scan of undetermined polarity is refused, and a statement applies to untagged scans only - one
+polarity for all of them, or `cycle`, each the polarity of its position in the run's switching
+cycle (`usage.md`, "Polarity").
 
 A species' amount is its base form, integrated over its trace (`Species.base_intensity`); its total
 over every adduct form resolved (`total_intensity`) is reported beside it. Which adduct forms are
@@ -513,7 +582,16 @@ half height; overlapping bands alone admitted a 4522 Da species peaking 0.26 min
 one of the IP-RPLC NC run, two DIPEA above it), is that species' adduct form unless a modification
 of its class explains the difference as well (under tripropylamine-HFIP ion pairing a species can
 carry a ladder of tripropylamine N-oxides, 159.27 Da each, longer than the two of a kind the
-oligonucleotide methods fit). A form stays in the species list with its parent's id
+oligonucleotide methods fit). The band runs from a species' first to its last scan at half height
+or more and, since 0.1.3, reaches 1.5 scan steps beyond them: the trace crosses half height within a
+step beyond those scans, and the apex compared with the band, the highest scan, lies within half a
+step of the true one, so sampling alone does not decide the test (at a scan a second, a form whose
+share of its parent rises on the parent's flanks can peak one scan beyond the parent's last scan at
+half height). `linking.mark_evidenced_only`, off in every bundled method, restricts
+the marking to the adducts the run evidences, as the fold's library is: the whole library can name
+a real species a form of an amine the mobile phase does not hold, but on the synthetic benchmark
+the restricted one left weak amine forms unmarked where no region evidenced the amine, and
+precision fell. A form stays in the species list with its parent's id
 (`Species.adduct_form_of`) and annotation; the impurity table and the MS purity give it no row and
 no share of the base-form signal and count its amount in its parent's all-forms total and adduct
 fractions. The step marks nothing on the four Orbitrap runs. Its tolerance is the annotation's (0.15
@@ -524,10 +602,93 @@ to four TPAO above a stronger co-eluting species, and reported apart only where 
 fold declines a form two TPAO above a species (318.54 Da) wherever an n+1 (2'-OMe C, 319.21 Da) lies
 within its tolerance - from 4 kDa on at the RDa's resolving power - and the marking takes it.
 
+Both steps share their rules for what makes a species a form (`features.identify`). A mass
+difference that matches no state of any co-eluting parent as read can also be tested one isotope
+step (1.00336 Da) up and down (`linking.identify_read_off`, off in every bundled method: on the
+synthetic benchmark it folded a true impurity), within the state's tolerance but at most half a
+step: a weak form's envelope blends with its neighbours', and its average mass can read a
+dalton off; a match as read, to any parent, comes first. A state that a modification of the class
+matches as read or one isotope off is ambiguous (ammonium against an oxidation read one isotope
+heavy): a form identified as read at it is kept but left out of the merged amount (below), a match
+one isotope off at it identifies nothing, and a species a modification explains as well is flagged
+"ambiguous: ...". A method's identify-only states (`deconvolution.adducts.identify_only`) are
+never fitted as region columns - a column's template can take a co-eluting neighbour's ladder, and
+`refine._merge_adduct_components` merges a component one library adduct above another into it
+with no co-elution test - and are identified at the run level only, as whole states, within the
+fold's tolerance in both steps, where the run evidences what their adducts require
+(`Adduct.requires`), and up to an amount bound (half the parent's base form for one unit; three
+times the parent's own steps for a combination; `identify.unexplained_columns` counts with the
+species the parent's columns within one isotope-envelope sigma of it that the parent's own ladder
+does not explain, since a co-eluting conjugate two daltons below a parent's adduct state is fitted
+partly as that column). `rda_iprp_neg_oligo` lists the four states of a
++177.16 Da unit of unknown composition (`chem/adducts.py`: an adduct known by its shifts only, no
+formula).
+
+Every form identified is recorded with its parent: a fold leaves an `AdductFormRecord` in the
+parent's `folded_forms` (joined where the parent's pieces are merged, `link._absorb`), and
+`features.annotate.form_accounts` lists, per listed species, its fitted columns (less what its
+folded forms brought under the same labels), its folded forms and the species marked as its forms.
+Each species then has two amounts: its base form, and its merged amount, all its forms but those
+the guards leave out (`merged_amount_guards`: a fitted column of two or more adducts beyond 3 x
+what independent attachment of its own single steps predicts, any adduct column within 3
+isotope-envelope sigmas of a stronger co-eluting species' base form, and the ambiguous ones).
+`quant.merge_adduct_forms` chooses which percent is primary; it changes no step of the processing,
+so `process.set_primary_basis` switches a result afterwards (the desktop application's box).
+
+### Species isobaric with an adduct form
+
+Identification uses masses and co-elution only, and the region's fit settles two templates of one
+m/z pattern in favour of the stronger species' adduct column before any time information is used: a
+species whose mass lies within an envelope's width of a co-eluting species' adduct form ends up in
+that column. With `linking.split_isobaric_forms` (`features/isobaric.py`, run after the marking:
+mark, split, mark again) every identified form is tested against its parent's elution profile.
+`TemplateBank.quantify` records each column's per-scan standard error from the weighted fit's
+covariance (`features.quantify.column_sigma`: the inverse Gram matrix over the columns the fit used,
+`1/sqrt(G_jj)` for a column left at zero; shot noise and the noise floor only), carried through
+linking (quadrature), the fold (quadrature under the combined label) and piece merges (the kept
+piece's per scan) as `Species.adduct_sigma`. `profile_test` fits the form as a share of the
+parent's base form that is a cubic Bernstein polynomial of the parent's smoothed height (non-negative
+coefficients: flat, lower at the top or higher there, the same on both flanks), weighted, from the
+flank that predicts less, scans beyond 2.5 standard errors left out; the errors are the fit's times
+the run's gain plus a jitter in proportion to the reading (`noise_model`, maximum likelihood on the
+second differences of the forms' shares, which neither a share nor an excess changing over several
+scans enters); the gain is the median form's, the scans' correlation is read from the second
+differences of the forms whose gain is at most 4 times it (a form holding an excess where its
+parent fades reads a curvature as correlation, and would set every test's errors), and inflates the
+gain and the sums' variance (`(1 + rho) / (1 - rho)`). The statistic is the largest sum of
+standardised residuals over contiguous scans; 6.5 standard errors over 3 scans, at least 1.5 times
+the parent's share over the excess band (the ratio guard) and an apex inside the scans tested make
+an excess, which is fitted jointly to co-eluting species whose ions reach the column (each as a
+smooth share of its own height) and to species split from the same parent at a form with fewer
+adducts; the remainder is tested again. `process._band_reader` sums the scans where the remainder
+dominates (each band once), reads the mass again (`refine._refine_mass`), walks one or two adduct
+steps down for a taller envelope no listed species explains (the excess is then that species'
+form), and confirms the species: at the mass read, its ions stand above the parent's form predicted
+there (the base form's height on that charge state times the share) by the charge state's chance
+level and half the prediction, on three charge states or more and on two thirds of those where the
+prediction itself stands above the level. A height is the window's tallest point above its
+surroundings' median; the chance level (`_height_null`) is 1.3 times the 99th percentile of the same
+statistic, with the state's window, at positions of the summed spectrum off the envelopes the
+species list holds where the excess dominates (the parent's at its charge states; each co-eluting
+species', its adduct columns' and its marked forms' at their own; those within three envelope sigmas
+of the mass asked or read are the test's own), and a charge state whose window a co-eluting listed
+envelope overlaps is not counted (its ions are that species'): the statistic is a maximum: its
+99.9th percentile lies 1.2-7 noise standard deviations up with the
+window's points and the noise's correlation and sparseness, but stays 1.1-1.35 times its 99th
+percentile for light-tailed noise. Confirmed, at least 10 % of its form and
+`linking.isobaric_min_percent` of the run, the remainder is a species (`isobaric_with`); else a
+candidate, left in the form. A split species takes its own forms from the parent's other columns
+where a joint fit of the parent's share and its profile gives it 2 standard errors
+(`join_split_forms`). Then the masses of the split species are set (`process.apply_mass_type`: the
+average mass read; no monoisotopic reading), the forms are marked again (never a split species as
+the form it came from), and the merged-amount guards run on the final species.
+
 Species are annotated against the main species by their mass difference, like with like: the
-modifications' average-mass deltas for the average masses reported (a residue of an oligonucleotide
-weighs 0.13-0.25 Da more on average masses than monoisotopically, and PS to PO is -16.07 against
--15.98 Da), within 0.15 Da or 15 ppm of the main species' mass, whichever is larger. The difference
+modifications' average-mass deltas for average masses (a residue of an oligonucleotide weighs
+0.13-0.25 Da more on average masses than monoisotopically, and PS to PO is -16.07 against -15.98
+Da), their monoisotopic deltas where both species report a monoisotopic mass as their primary one
+(below), never one of each, within 0.15 Da or 15 ppm of the main species' mass, whichever is larger
+(0.05 Da or 12 ppm monoisotopic). The difference
 of two species of one run carries little of its calibration error, and the floor keeps the
 deaminated form of the IP-HILIC conjugate run, read 0.12 Da light; a species whose charge states
 disagree gets the two species' combined mass spread, up to the 40 ppm of before (a PS-to-PO
@@ -547,17 +708,89 @@ pairing with acetate the main species' load falls at its own apex, and base-form
 understate impurities by up to the ratio of the loads (1.05-1.2 on the IP-HILIC conjugate run,
 up to 1.7-1.9 on the IP-HILIC NC run; `benchmarks.md`).
 
+### Monoisotopic masses
+
+Every species is reported with its average mass and, where the data allow, its monoisotopic mass
+(`deconv/mono.py`; `deconvolution.mass_type` picks which is the primary `mass`, the average one in
+every bundled method). The monoisotopic mass is IUPAC's: the most abundant isotope of each
+element, the lowest peak of the pattern for CHNOPS and most elements.
+
+After a region's fit and every drop step, each component is read on its own base-form signal (the
+grid view less every fitted template but its own base-form ones), at the charge states whose isotope
+spacing, 1.00336 / z, is at least `mono_min_spacing_fwhm` peak widths of the method's instrument
+model: the comb's phase and coherence on that signal, each tooth's area, noise and centroid, and the
+width of the comb's tallest peak on the profile. The class pattern is fitted to the tooth areas at
+offsets of -3 to +3 teeth from the template's own monoisotopic tooth (chi-square, with a model error
+of 25 % of each tooth and 2 % of the apex: the class is an average composition), and the best offset
+names the monoisotopic tooth. Guards refuse what that cannot settle, the first that fails giving the
+reason: no resolved charge state, a monoisotopic peak under 1 % of the tallest isotopologue or under
+5 noise sigmas, peaks wider than the model allows or a signal off the comb (a resolving power the
+method overstates, a wrong charge), a lone charge state whose monoisotopic peak is not among the
+tallest, an offset fit that cannot tell neighbouring teeth apart, charge states that disagree, an
+offset fit that names a tooth two or more off (one lower under the phosphorothioate classes, which
+no oligonucleotide is heavier in isotopes than), another component's templates on the tooth, a tooth
+holding too little or too much, first two teeth out of the class's ratio (two species a dalton
+apart), signal on the tooth below or two or three below (a halogen or selenium pattern), and, below
+3 kDa, a peak in the summed spectrum one or two isotope steps of the elements (0.996-1.003 Da a
+step) below the monoisotopic one (the species is then a heavier isotopologue of another molecule;
+above 3 kDa the carbon-13 envelope outweighs one heavy atom's isotopes, and a deamidated form's
+peak, a few ppm off a step, could fall in the band). The mass is the monoisotopic peak's own
+centroid on the summed spectrum where it is a strong peak, else the comb's position for it.
+
+A species combines its pieces' readings (its components in each region, and the pieces merged with
+it as the same molecule; not adduct forms): pieces under a tenth of the strongest of their polarity
+change nothing, and a counted piece on another tooth leaves the species without one. The reading
+must agree with the species' own average mass (lighter than it, within 1.2 Da of it less the class's
+average-minus-monoisotopic offset), the run's peaks must not be wider than the model allows (else no
+reading of the run stands, and the run warns), and two co-eluting species below 3 kDa whose readings
+lie one or two isotope steps of the elements apart are one molecule's isotopologues, which the fit
+reported apart because the class (a CHNOPS average) does not describe the molecule's isotopes
+(chlorine, bromine, sulfur, metals): the heavier one's reading is refused, and the lighter one's too
+unless the heavier carries less than 0.4 of its amount (the lighter is then the molecule: for every
+element whose monoisotopic isotope is not its lightest, the monoisotopic member is the stronger).
+Everything inside the processing compares average masses; the primary mass is set at the end.
+
 ## 6. Integration, purity and saturation
 
 Chromatographic integration follows the Agilent CDS model: initial events (slope sensitivity,
 peak width, area and height reject, shoulders) plus a timed event table. Valley-separated peaks
 share one baseline and are split by a drop line, which conserves the cluster's total area.
-See `integration_events.md`.
+See `integration_events.md`. The UV slope threshold of every bundled method is read from the
+trace's noise, per one-minute block (`chrom/integrate.py`).
+
+The UV area-% purity can be restricted to the sample's peaks (`quant.uv_purity_scope`,
+`quant/purity.py: uv_scope`). Each UV peak's span is moved onto the MS axis by the UV-to-MS delay
+(a plumbing volume over the flow rate, or the run's own estimate: `process.py:
+uv_delay_setting`) and set against the deconvolved species' traces (the species signal per unit
+of UV area, relative to the peak holding the most), the ion current above its local baseline, and
+the sample's elution zone (the species' apexes widened by a margin, those of a broad run of
+touching peaks left out: a column wash carries some of the sample's species); a solvent peak, a
+peak outside the zone, a broad hump (without species, or wholly outside the zone) and a peak
+without ions are left out by rules in that order, and the
+`all`, `sample` and `ms` readings are written side by side. A blank run's UV trace, recorded over
+the analysed span, is subtracted first where it coincides with the sample's baseline segments
+within the trace's noise after a shift and an offset (`chrom/blank.py`); otherwise the record says
+why.
 
 Saturation is reported at two levels. A clipped, flat-topped MS frame is detector saturation. A
 peak whose MS response falls at the apex relative to its own flanks, measured against the UV
 trace after cross-correlation alignment, is ionisation-limited: the column is delivering more
 analyte than the source can ionise. Both raise warnings that name the affected peaks.
+
+## 7. Method versions and migration
+
+A method file written by `Method.to_yaml` starts with `lcmsdeconv_version` (every bundled method
+carries 0.1.3); `Method.from_dict` keeps it as `Method.written_by`, not as a setting. A file
+without it was written before 0.1.3 and is read as 0.1.2 read it: settings it lacks take their
+defaults, its `deconvolution.mass_type: mono` (which 0.1.2 did not apply) is read as average with
+a warning, keyword settings outside their values are read as their defaults, and the UV
+integration keeps 0.1.2's slope threshold; a file named like a bundled method that lacks settings
+the bundled method sets, or holds a value 0.1.3 changed, is warned of, the settings named
+(`core/method.py`). Every result carries `software` (`process.software_block`): the version that
+processed the run, the version that wrote the method file, and the effective values of the
+settings 0.1.3 added, as the method, a command-line option or the desktop application set them, so
+results of 0.1.2 and 0.1.3, and of a bundled method and a saved copy, can be told apart.
+`docs/changes.md` says what changed and how to migrate.
 
 ## Module map
 
@@ -567,11 +800,11 @@ analyte than the source can ionise. Both raise warnings that name the affected p
 | `synth/` | synthetic compounds, impurities, charge and adduct distributions, rendering, labels, whole runs; `synth/fast.py` holds compiled equivalents of the training-frame steps that are equal bit for bit to the shared functions they stand for (`tests/test_synth_fast.py`), which inference never calls |
 | `nn/` | grid, featurization, model, losses, training, ONNX export, inference |
 | `core/` | data model (spectra, runs, results), methods, vendor-thresholded profiles (`profile.py`) |
-| `deconv/` | templates, mass-histogram decoding, co-elution of charge states, NNLS refinement, per-spectrum pipeline |
+| `deconv/` | templates, mass-histogram decoding, co-elution of charge states, NNLS refinement, per-spectrum pipeline, monoisotopic reading (`mono.py`) |
 | `diagnostics.py` | charge oracles, one-to-one scoring, loss and false-species attribution |
 | `provenance.py` | where each reported species was read from (`process_run(..., provenance=True)`): regions, scans, pieces and merge steps, components, charge-state windows with the signal the scans measured and what the fit left in them, what each region's fit dropped, evidence figures |
 | `features/` | regions, per-frame quantification, retention-time linking, annotation |
-| `chrom/` | integration events and the integrator |
+| `chrom/` | integration events and the integrator, the UV blank (`blank.py`) |
 | `io/` | mzML, mzMLb and Thermo readers (Waters functions, the lockspray kept apart), the mzML writer, the PSI-MS and UO vocabularies they use, saved with the package and never fetched (`vocabularies.py`, `data/cv/`), the lock-mass correction (`lockmass.py`), result files |
-| `quant/` | purity, calibration, potency, saturation |
+| `quant/` | purity (the UV purity's scope: `uv_scope`), calibration, potency, saturation |
 | `report/`, `gui/`, `cli.py` | HTML reports (every name and text from the run, method or processing escaped), desktop application, command line |

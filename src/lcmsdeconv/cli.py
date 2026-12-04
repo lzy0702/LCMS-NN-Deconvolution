@@ -11,6 +11,20 @@ import click
 
 from . import __version__
 
+#: the exit code of a polarity error (:class:`lcmsdeconv.core.polarity.PolarityError`): an MS scan
+#: whose polarity is neither tagged in the file nor stated, a stated polarity the run's tags refuse,
+#: a method polarity with no scans in the run or not one of its values, a polarity statement in a
+#: method file not one of its values (:class:`lcmsdeconv.core.method.PolaritySettingError`), a run
+#: with neither MS scans nor a UV trace (1: any other error; 2: a usage error)
+EXIT_POLARITY = 3
+
+
+class PolarityExit(click.ClickException):
+    """A :class:`lcmsdeconv.core.polarity.PolarityError` as the command line reports it: ``Error:
+    <message>`` on stderr, exit code :data:`EXIT_POLARITY`."""
+
+    exit_code = EXIT_POLARITY
+
 # ------------------------------------------------------------------ name aliases
 #: where a command keeps its aliases (lcmsdeconv.aliases.Aliases) in the context's shared meta,
 #: the alias options given, and the notes about them (AliasWarning texts)
@@ -234,6 +248,45 @@ def main():
               help="Waters MS function to read, the N of 'function=N' in the scan IDs "
                    "(default: the function with the most MS1 scans, which leaves out the "
                    "lockspray function).")
+@click.option("--assume-polarity", default=None,
+              type=click.Choice(["positive", "negative", "cycle"], case_sensitive=False),
+              help="The polarity of the scans the file gives none (some converters leave the "
+                   "polarity tag out): a run with such scans is not processed (exit code 3) "
+                   "unless their polarity is stated. cycle gives each the polarity of its "
+                   "position in the run's polarity-switching cycle. Scans the file tags keep "
+                   "their polarity: refused where the run's tags contradict it; where every scan "
+                   "is tagged it is not used. Overrides the method's acquisition.assume_polarity.")
+@click.option("--mono-min-spacing-fwhm", "mono_spacing", default=None, metavar="K",
+              type=click.FloatRange(min=0.0, min_open=True),
+              help="Read the monoisotopic mass on the charge states whose isotope spacing is at "
+                   "least K peak widths (FWHM) of the method's instrument model. Overrides the "
+                   "method's deconvolution.mono_min_spacing_fwhm (2.0; 1.5 in "
+                   "rda_iprp_neg_oligo). On a time-of-flight instrument K sets a mass limit, "
+                   "1.00336 x resolution / K: lower reads heavier species, on isotopes less "
+                   "apart (docs/usage.md, 'Monoisotopic and average masses').")
+@click.option("--merge-adduct-forms/--no-merge-adduct-forms", "merge_forms", default=None,
+              help="Count the adduct forms identified (fitted with a species, reported apart, "
+                   "listed apart) into their parents: the primary percent is then each species' "
+                   "all-forms share (forms the guards keep out excepted) instead of its base "
+                   "form's. Both percents are always written. Overrides the method's "
+                   "quant.merge_adduct_forms (false in every bundled method; docs/usage.md, "
+                   "'Adduct forms: identified, merged on request').")
+@click.option("--no-isobaric-split", "no_split", is_flag=True,
+              help="Do not split species isobaric with an adduct form of a co-eluting species "
+                   "from that form by their elution profile, for this run: the form keeps them "
+                   "(overrides the method's linking.split_isobaric_forms, on in "
+                   "rda_iprp_neg_oligo; docs/usage.md, 'Species isobaric with an adduct form').")
+@click.option("--rt-window", "rt_window", nargs=2, default=None, metavar="START END",
+              help="Analyse the run within START to END minutes only (none for an open end): the "
+                   "scans, the TIC and the UV trace, each on its own time axis. Sets the method's "
+                   "regions.rt_window for this run, as a copy of the method with it would "
+                   "(docs/usage.md, 'Analysis window').")
+@click.option("--uv-blank", "uv_blank", default=None, type=click.Path(exists=True, dir_okay=False),
+              help="A blank run (the same LC method, no sample injected), as an mzML or mzMLb "
+                   "file or a two-column CSV/TXT trace: its UV trace is subtracted from the run's "
+                   "where the two coincide on the run's baseline segments within the trace's "
+                   "noise; otherwise the run's UV is integrated without it, and results.json says "
+                   "why. Overrides the method's acquisition.uv_blank (docs/usage.md, 'UV blank').")
 @click.option("--report/--no-report", default=True, help="Write an HTML report.")
 @click.option("--provenance", is_flag=True,
               help="Also write provenance.json, provenance.html and evidence/*.png: for each "
@@ -241,7 +294,8 @@ def main():
                    "from (docs/usage.md, 'Provenance').")
 @click.option("--quiet", is_flag=True)
 @_alias_options
-def process(input_file, method, out, model, uv_csv, waters_function, report, provenance, quiet):
+def process(input_file, method, out, model, uv_csv, waters_function, assume_polarity,
+            mono_spacing, merge_forms, no_split, rt_window, uv_blank, report, provenance, quiet):
     """Process an mzML, mzMLb (or Thermo .raw) run: deconvolve, link, integrate and quantify.
 
     With alias pairs (--alias, --alias-file, the file the environment variable
@@ -251,8 +305,9 @@ def process(input_file, method, out, model, uv_csv, waters_function, report, pro
     what else --out holds, at any depth (an earlier run's outputs: give a fresh --out). See
     docs/usage.md, "Name aliases".
     """
-    from .core.method import Method, rt_window_text
-    from .io.mzml import read_mzml, read_uv_csv
+    from .core.method import Method, PolaritySettingError, rt_window_setting, rt_window_text
+    from .core.polarity import PolarityError
+    from .io.mzml import read_mzml, read_uv_blank, read_uv_csv
     from .io.results import write_outputs
     from .process import process_run
 
@@ -261,7 +316,23 @@ def process(input_file, method, out, model, uv_csv, waters_function, report, pro
     # the method as loaded and the run as read are aliased together once the run is read (the
     # method's trace references follow the traces' aliased names): everything after shows the
     # aliased names only
-    meth = Method.load(method)
+    try:
+        meth = Method.load(method)
+    except PolaritySettingError as exc:  # acquisition.assume_polarity not one of its values
+        raise PolarityExit(f"method {method}: {exc}") from exc
+    except ValueError as exc:  # another setting refused (rt_window, lock_mass_mz, ...)
+        raise click.ClickException(f"method {method}: {exc}") from exc
+    if mono_spacing is not None:  # the run's resolving threshold for the monoisotopic reading
+        meth.deconvolution.mono_min_spacing_fwhm = float(mono_spacing)
+    if rt_window is not None:  # the run's analysis window, as the method's would be
+        try:
+            meth.regions.rt_window = rt_window_setting([_window_end(v) for v in rt_window])
+        except ValueError as exc:
+            raise click.UsageError(f"--rt-window: {exc}") from exc
+    # the blank's traces, read before aliasing (its path names the file as it is), aliased with
+    # the run's: the option's, else the method's
+    blank_path = uv_blank or getattr(meth.acquisition, "uv_blank", None)
+    blank = read_uv_blank(blank_path) if blank_path else None
     if aliases and not quiet:  # so the pairs can be seen to be in effect
         click.echo(f"name aliases: {len(aliases)} {'pair' if len(aliases) == 1 else 'pairs'}")
     if not quiet:
@@ -284,8 +355,27 @@ def process(input_file, method, out, model, uv_csv, waters_function, report, pro
         ch = read_uv_csv(uv_csv)
         run.chromatograms[ch.name] = ch
     run, meth = aliases.alias_run(run), aliases.alias_method(meth, run)  # both with the run read
+    if blank is not None:
+        blank = aliases.alias_run(blank)
     if not quiet:
-        click.echo(f"{len(run.spectra)} MS frames, polarities {run.polarities}")
+        untagged = run.polarity_tags()["untagged"]
+        if untagged:  # the polarities the file tags; the untagged scans are counted apart
+            tagged = sorted({s.polarity for s in run.spectra if s.polarity_tagged})
+            click.echo(f"{len(run.spectra)} MS frames, polarities {tagged}")
+            statement = (assume_polarity.lower() if assume_polarity
+                         else meth.acquisition.assume_polarity)
+            where = ("--assume-polarity" if assume_polarity
+                     else "the method's acquisition.assume_polarity")
+            how = ("no polarity is stated for them: --assume-polarity" if not statement
+                   else f"read from the switching cycle: {where}" if statement == "cycle"
+                   else f"read as {statement}: {where}")
+            carry = "carries" if untagged == 1 else "carry"
+            click.echo(f"{untagged} of them {carry} no polarity tag ({how})")
+        else:
+            click.echo(f"{len(run.spectra)} MS frames, polarities {run.polarities}")
+        if not untagged and assume_polarity and run.spectra:
+            click.echo(f"--assume-polarity {assume_polarity.lower()}: every MS scan carries a "
+                       "polarity tag; not used")
         if "waters_functions" in run.meta:
             click.echo(f"Waters function {run.meta['function']} read "
                        f"(MS1 scans by function: {run.meta['waters_functions']})")
@@ -299,8 +389,22 @@ def process(input_file, method, out, model, uv_csv, waters_function, report, pro
             click.echo(f"  {msg}")
 
     # the lock-mass correction and the analysis window are applied here, once
-    result = process_run(run, meth, model_path=model, progress=progress, provenance=provenance)
+    try:
+        result = process_run(run, meth, model_path=model, progress=progress,
+                             provenance=provenance,
+                             assume_polarity=assume_polarity.lower() if assume_polarity else None,
+                             merge_adduct_forms=merge_forms,
+                             split_isobaric_forms=False if no_split else None,
+                             uv_blank=blank)
+    except PolarityError as exc:  # a scan's polarity undetermined, a statement refused, ...
+        raise PolarityExit(str(exc)) from exc
     result.alias_pairs = len(aliases)
+    if not quiet and result.polarity:
+        from .core.polarity import untagged_text
+
+        where = ("--assume-polarity" if result.polarity["stated"] == "option"
+                 else "the method's acquisition.assume_polarity")
+        click.echo(f"polarity: {untagged_text(result.polarity)} ({where})")
     if not quiet and result.lock_mass:
         from .io.lockmass import lock_mass_text
 
@@ -308,6 +412,13 @@ def process(input_file, method, out, model, uv_csv, waters_function, report, pro
                    f"{lock_mass_text(result.lock_mass)}")
     if not quiet and result.rt_window:
         click.echo(f"analysis window: {rt_window_text(result.rt_window)}")
+    if not quiet and result.uv_blank and result.uv_blank.get("subtracted"):
+        from .chrom.blank import uncovered_text
+
+        rec = result.uv_blank
+        click.echo(f"UV blank {rec.get('file') or ''}: subtracted (shift {rec['shift_min']:+.3f} "
+                   f"min; it departs from the run's baseline by at most "
+                   f"{rec['max_deviation_noise']:.1f} x the trace's noise{uncovered_text(rec)})")
     outdir = Path(out)
     if provenance and not quiet:
         click.echo(f"writing the provenance of {len(result.species)} species")
@@ -323,9 +434,40 @@ def process(input_file, method, out, model, uv_csv, waters_function, report, pro
         click.echo(f"provenance: {shown(str(outdir / 'provenance.html'))}")
     if not quiet:
         click.echo(f"{len(result.species)} species, {len(result.impurities)} rows in the impurity table")
+        if result.adduct_forms:
+            n = len(result.adduct_forms)
+            where = ("--merge-adduct-forms" if result.adduct_forms_merge_from == "option"
+                     else "the method's quant.merge_adduct_forms")
+            click.echo(f"adduct forms: {n} identified, "
+                       + (f"merged into their parents ({where}): the primary % is all forms'"
+                          if result.adduct_forms_merged
+                          else "listed beside their parents (not merged): the primary % is the "
+                               "base form's")
+                       + (f"; {shown(str(outdir / 'adduct_forms.csv'))}"))
+        split = result.isobaric_split
+        if split is not None and not split.get("on"):
+            click.echo("species isobaric with an adduct form: not split from it "
+                       + ("(--no-isobaric-split)" if split.get("set_by") == "option"
+                          else "(linking.split_isobaric_forms)"))
+        elif split is not None:
+            click.echo(f"species isobaric with an adduct form: {split.get('n_split', 0)} split from "
+                       f"it by their elution profile, {split.get('n_candidates', 0)} candidates "
+                       f"left in the form, of {split.get('n_tests', 0)} forms tested "
+                       "(linking.split_isobaric_forms; --no-isobaric-split turns it off)")
         for w in result.warnings:
             click.echo(f"WARNING: {w}")
     click.echo(shown(str(outdir / "results.json")))
+
+
+def _window_end(value: str) -> float | None:
+    """An end of --rt-window: minutes, or none (null, open) for an open end."""
+    if value.strip().lower() in ("none", "null", "open", ""):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        raise click.UsageError(f"--rt-window: {value!r} is no time in minutes (or none for an "
+                               "open end)") from None
 
 
 def _write_csvs(result, outdir: Path) -> list[Path]:
@@ -466,9 +608,18 @@ def evaluate(run_dir, truth, method, model):
 
     Its scores hold no names; the aliases apply to the warnings and errors it prints.
     """
+    from .core.method import PolaritySettingError
+    from .core.polarity import PolarityError
     from .evaluate import evaluate_directory
 
-    res = evaluate_directory(Path(run_dir), Path(truth) if truth else None, method, model)
+    try:
+        res = evaluate_directory(Path(run_dir), Path(truth) if truth else None, method, model)
+    except PolarityError as exc:  # the run it processes does not fit the method's polarity
+        raise PolarityExit(str(exc)) from exc
+    except PolaritySettingError as exc:  # the method's assume_polarity not one of its values
+        raise PolarityExit(str(exc)) from exc
+    except ValueError as exc:  # another setting of the method refused
+        raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(res, indent=2))
 
 

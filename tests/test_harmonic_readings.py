@@ -1,14 +1,18 @@
 """Harmonic readings (refine.drop_harmonic_readings) and the adduct dedupe's hold, on synthetic
 time-of-flight spectra of phosphorothioate oligonucleotides: resolving power 14 000 at m/z 800,
 where the isotopologues of a synthetic 11.5 kDa species at charges 8-16 are one to two peak
-widths apart and the comb also reads its ions at higher charges."""
+widths apart and the comb also reads its ions at higher charges; and the isotope combs of lighter
+species (decode.isotope_comb_charge) at a flat 15 000, where an 8 kDa species' comb is partly
+resolved and a 16 kDa species is a hump, on profile sums and on the stick unions of centroided
+scans."""
 
 import numpy as np
+import pytest
 
 from lcmsdeconv.chem.adducts import AdductLibrary
 from lcmsdeconv.chem.classes import class_isotope_pattern
 from lcmsdeconv.chem.formula import Formula
-from lcmsdeconv.chem.instrument import InstrumentModel
+from lcmsdeconv.chem.instrument import InstrumentModel, centroid_profile
 from lcmsdeconv.core.model import Component, Run, Spectrum
 from lcmsdeconv.deconv import pipeline as P
 from lcmsdeconv.deconv.classical import make_predictor
@@ -102,7 +106,10 @@ def test_readings_of_a_stronger_species_go_and_species_of_their_own_stay():
     assert np.allclose(dropped, sorted([harm.mass, rational.mass, half.mass]))
     assert all(r["mass"] == M for r in trace)
     # where nothing pairs them (a stronger component at under 1.25 times their mass, or no
-    # stronger one), nothing is judged
+    # stronger one), no window or ladder judges them, only the combs of lighter species: these
+    # show on two of the 3 x reading's seven columns (the species' z 10 and 11; at its higher
+    # charges its isotopologues are under 1.5 peak widths apart at this resolving power), under
+    # half its fit, and on none of the rational reading's: both stay
     assert drop_harmonic_readings([harm, rational], AXIS, y, -1, TOF, LIB) == [harm, rational]
     assert drop_harmonic_readings([mono, harm], None, None, -1, TOF, LIB) == [mono, harm]
 
@@ -296,3 +303,337 @@ def test_an_oligonucleotide_family_on_a_time_of_flight_leaves_no_readings():
         else:
             assert above == []
         assert sum(r.get("outcome") == "harmonic_reading" for r in trace) >= 4
+
+
+#: a time-of-flight instrument of 15 000 resolving power at every m/z: the isotopologues of an
+#: 8 kDa oligonucleotide lie 1.9 peak widths apart at any charge (partly resolved), those of a
+#: 16 kDa or heavier species under one peak width (a hump)
+FLAT_TOF = InstrumentModel("tof", 15000.0, mz_ref=800.0, mz_exponent=0.0)
+FLAT_AXIS = np.arange(np.sqrt(500.0), np.sqrt(2500.0), 0.00024) ** 2
+#: a synthetic 8 kDa phosphorothioate DNA and its charge states; a 16 kDa species
+MONO = 8000.0
+MONO_Z = {5: 0.2, 6: 0.6, 7: 0.7, 8: 0.6, 9: 0.9, 10: 1.0, 11: 0.9, 12: 0.4}
+HEAVY_16 = 15998.0
+#: the charge states of a 24 kDa species (z 15-30) and of a 16 kDa one (z 13-23)
+Z24 = {z: float(np.exp(-0.5 * ((z - 22) / 4.0) ** 2)) for z in range(15, 31)}
+Z16 = {z: float(np.exp(-0.5 * ((z - 18) / 3.0) ** 2)) for z in range(13, 24)}
+FLAT_LIB = AdductLibrary.from_mode("iprp", -1, include=(TPAO,),
+                                   exclude=("TEA", "DIPEA", "HFIP"), max_per_type=2, max_total=3)
+
+
+def _render_flat(mass, heights, cls="ps_dna", scale=1.0, instrument=FLAT_TOF, axis=FLAT_AXIS):
+    """``mass`` (average) of class ``cls`` at {z: height} on ``instrument`` (FLAT_TOF), read on
+    ``axis`` (FLAT_AXIS); its m/z times ``scale`` (a scan's calibration)."""
+    pat = class_isotope_pattern(mass, cls)
+    m = pat.masses - pat.average_mass + mass
+    a = pat.abundances / pat.abundances.max()
+    y = np.zeros_like(axis)
+    for z, h in heights.items():
+        for c, v in zip((m - z * MP) / z * scale, a):
+            if v < 1e-3:
+                continue
+            s = float(instrument.fwhm(c)) / 2.3548
+            lo, hi = np.searchsorted(axis, [c - 5 * s, c + 5 * s])
+            y[lo:hi] += h * v * np.exp(-0.5 * ((axis[lo:hi] - c) / s) ** 2)
+    return y
+
+
+def _flat_sum(parts, seed, centroided=False, n_scans=12, noise=30.0, cls="ps_dna"):
+    """A region's summed spectrum of ``parts`` [(mass, {z: height})] with noise, as
+    (m/z, intensity, is_profile): a profile, or with ``centroided`` what Run.sum_frames makes of
+    ``n_scans`` centroided scans - each a share of the elution, calibrated a few ppm off the
+    others and centroided at its local maxima as a vendor's centroider does - the union of
+    their sticks."""
+    rng = np.random.default_rng(seed)
+    if not centroided:
+        y = sum(_render_flat(m, hz, cls) for m, hz in parts)
+        return FLAT_AXIS, y + np.abs(rng.normal(0.0, noise, FLAT_AXIS.size)), True
+    share = np.exp(-0.5 * ((np.arange(n_scans) - 0.5 * (n_scans - 1)) / (0.25 * n_scans)) ** 2)
+    share = share * n_scans / share.sum()
+    scans = []
+    for k, e in enumerate(share):
+        scale = 1.0 + rng.normal(0.0, 2e-6)
+        y = sum(_render_flat(m, {z: h * e for z, h in hz.items()}, cls, scale) for m, hz in parts)
+        y = y + np.abs(rng.normal(0.0, noise, FLAT_AXIS.size))
+        mz, apex, _width = centroid_profile(FLAT_AXIS, y, noise_sigma=noise, min_snr=3.0)
+        scans.append(Spectrum(mz, apex.astype(np.float32), rt=10.0 + 0.01 * k, polarity=-1,
+                              is_profile=False))
+    s = Run(scans).sum_frames(scans)
+    assert s.is_profile is False
+    return s.mz.astype(float), s.intensity.astype(float), False
+
+
+def _comb_at(mass, z, x, y, is_profile, z_max=None):
+    """The comb charge read in the 0.6 Th window of ``mass`` at charge ``z``."""
+    from lcmsdeconv.deconv.decode import isotope_comb_charge
+
+    c = (mass - z * MP) / z
+    return isotope_comb_charge(c, 0.6, x, y, float(FLAT_TOF.fwhm(c)), z_max or z,
+                               is_profile=is_profile)
+
+
+def test_a_resolved_isotope_comb_reads_its_charge_and_a_hump_none():
+    """The 8 kDa species' comb reads its own charge; the 16 kDa species' states are humps
+    (isotopologues 0.94 peak widths apart) and read None; a 16 kDa state on the 8 kDa species'
+    ion at half its charge reads the lighter species' comb. The same on centroided scans, whose
+    sticks are drawn with the instrument's line shape: resampled as a profile, the union of
+    their sticks reads as one segment and the comb is lost or misread."""
+    for centroided in (False, True):
+        for z in (6, 9, 12):
+            x, y, prof = _flat_sum([(MONO, {z: 1e5})], z, centroided)
+            assert _comb_at(MONO, z, x, y, prof, 3 * z) == z, (centroided, z)
+        for z in (13, 17, 21):
+            x, y, prof = _flat_sum([(HEAVY_16, {z: 1e5})], z, centroided)
+            assert _comb_at(HEAVY_16, z, x, y, prof) is None, (centroided, z)
+        x, y, prof = _flat_sum([(2 * MONO, {18: 3e4}), (MONO, {9: 1e5})], 18, centroided)
+        assert _comb_at(2 * MONO, 18, x, y, prof) == 9, centroided
+    # a comb 1.4 peak widths apart (10.75 kDa) is scored but no answer (COMB_MIN_SEPARATION), and
+    # noise alone reaches the contrast bar rarely (COMB_MIN_CONTRAST; without it, half the time)
+    x, y, prof = _flat_sum([(10750.0, {9: 1e5})], 3)
+    assert _comb_at(10750.0, 9, x, y, prof, 27) is None
+    noise = [np.abs(np.random.default_rng(s).normal(0.0, 30.0, FLAT_AXIS.size)) for s in range(10)]
+    assert sum(_comb_at(MONO, 9, FLAT_AXIS, n, True, 27) is not None for n in noise) <= 2
+
+
+def _flat_components():
+    """The 8 kDa species (its base form), a reading of it at three times its mass fitted on its
+    ions at three times their charge (with a weak column of its own), and a genuine 24 kDa
+    species 0.4 Da below three times the species, whose every third state lies on one of the
+    species' ions."""
+    form = Component(MONO, 3e5, charges=dict(MONO_Z), adducts={"base": 1.0},
+                     compound_class="ps_dna", columns={(z, ""): 3e4 * h for z, h in MONO_Z.items()})
+    reading = Component(3 * MONO, 6e5, compound_class="ps_dna",
+                        columns={**{(3 * z, ""): 6e4 * h for z, h in MONO_Z.items() if z <= 10},
+                                 (31, ""): 1e4})
+    genuine = Component(3 * MONO - 0.4, 2e5, compound_class="ps_dna",
+                        columns={(z, ""): 2e4 * h for z, h in Z24.items()})
+    return form, reading, genuine
+
+
+def test_readings_on_a_lighter_species_combs_go_and_a_hump_species_stays():
+    """Where the instrument resolves a lighter species' isotopes but not the heavier reading's,
+    a column on that species' ion shows its comb: the column is not the reading's own, whether
+    or not the lighter species is the stronger fit (a reading fitted first takes the ions of
+    the form it reads, and that form is then the weaker component), and a component without a
+    stronger partner is judged by its combs alone. A genuine heavy species (a hump at every
+    charge) and a 16 kDa species eluting on its own stay. The same on centroided scans; a
+    reading dropped without a partner is attributed to nothing."""
+    from lcmsdeconv.provenance import dropped_records
+
+    for centroided in (False, True):
+        form, reading, genuine = _flat_components()
+        x, y, prof = _flat_sum([(MONO, {z: 1e5 * h for z, h in MONO_Z.items()})], 6, centroided)
+        kept = drop_harmonic_readings([reading, form], x, y, -1, FLAT_TOF, FLAT_LIB,
+                                      raw_profile=prof)
+        assert kept == [form], centroided
+        dropped: list = []
+        trace: list = []
+        assert drop_harmonic_readings([reading], x, y, -1, FLAT_TOF, FLAT_LIB, raw_profile=prof,
+                                      trace=trace, dropped=dropped) == []
+        assert [r["mass"] for r in trace if r["outcome"] == "harmonic_reading"] == [None]
+        rec = dropped_records(dropped)
+        assert [(r["step"], r["mass"], r["attributed_to"]) for r in rec] == [
+            ("harmonic_reading", 3 * MONO, [])]
+        # a genuine 24 kDa species beside the light one, and a 16 kDa species alone
+        x, y, prof = _flat_sum([(MONO, {z: 1e5 * h for z, h in MONO_Z.items()}),
+                                (3 * MONO - 0.4, {z: 3e4 * h for z, h in Z24.items()})], 6,
+                               centroided)
+        assert drop_harmonic_readings([form, genuine], x, y, -1, FLAT_TOF, FLAT_LIB,
+                                      raw_profile=prof) == [form, genuine], centroided
+        x, y, prof = _flat_sum([(HEAVY_16, {z: 5e4 * h for z, h in Z16.items()})], 7, centroided)
+        alone = Component(HEAVY_16, 4e5, compound_class="ps_dna",
+                          columns={(z, ""): 4e4 * h for z, h in Z16.items()})
+        assert drop_harmonic_readings([alone], x, y, -1, FLAT_TOF, FLAT_LIB,
+                                      raw_profile=prof) == [alone], centroided
+
+
+def test_the_comb_test_off_keeps_the_judgement_of_0_1_2():
+    """``comb_test`` False (deconvolution.harmonic_comb_test: false) judges as 0.1.2 did: the
+    reading, stronger than the form it reads, has no stronger partner and is not judged, and the
+    form keeps its columns by the isotope ladders they show; a reading alone stays. The method
+    setting reaches the pipeline's parameters and results.json's software block."""
+    from lcmsdeconv.core.method import Method
+    from lcmsdeconv.process import _deconv_params, software_block
+
+    form, reading, _genuine = _flat_components()
+    x, y, prof = _flat_sum([(MONO, {z: 1e5 * h for z, h in MONO_Z.items()})], 6)
+    kept = drop_harmonic_readings([reading, form], x, y, -1, FLAT_TOF, FLAT_LIB, comb_test=False)
+    assert kept == [reading, form]
+    assert drop_harmonic_readings([reading], x, y, -1, FLAT_TOF, FLAT_LIB,
+                                  comb_test=False) == [reading]
+    method = Method.load("rda_iprp_neg_oligo")
+    assert method.deconvolution.harmonic_comb_test is True
+    assert _deconv_params(method).harmonic_comb_test is True
+    method.deconvolution.harmonic_comb_test = False
+    assert _deconv_params(method).harmonic_comb_test is False
+    assert software_block(method)["settings"]["harmonic_comb_test"] is False
+    assert P.DeconvParams().harmonic_comb_test is True
+
+
+def test_the_comb_test_setting_is_true_or_false():
+    """deconvolution.harmonic_comb_test is refused unless true or false (a quoted "false" would
+    otherwise read as true), as the other switches 0.1.3 added are."""
+    from lcmsdeconv.core.method import Method
+
+    d = Method.load("rda_iprp_neg_oligo").to_dict()
+    d["deconvolution"]["harmonic_comb_test"] = "false"
+    with pytest.raises(ValueError, match="harmonic_comb_test must be true or false"):
+        Method.from_dict(d)
+    d["deconvolution"]["harmonic_comb_test"] = False
+    assert Method.from_dict(d).deconvolution.harmonic_comb_test is False
+
+
+def test_a_coeluting_dimer_keeps_its_odd_states_and_a_heavy_main_species_stays():
+    """A dimer that co-elutes with its monomer has its even states on the monomer's ions (their
+    combs show) but its odd states are humps of its own: it is not a reading (drop_multimers
+    judges it by its elution). A heavy species alone in its region, a hump at every charge, is
+    not judged against anything and stays: no isotope ladder is read off a smooth hump (the
+    four-peak ladder test, not used there, finds ripples on one)."""
+    form = Component(MONO, 3e6, compound_class="ps_dna",
+                     columns={(z, ""): 3e5 * h for z, h in MONO_Z.items()})
+    dimer = Component(2 * MONO, 3e5, compound_class="ps_dna",
+                      columns={(z, ""): 3e4 * h for z, h in Z16.items()})
+    x, y, prof = _flat_sum([(MONO, {z: 1e5 * h for z, h in MONO_Z.items()}),
+                            (2 * MONO, {z: 2e4 * h for z, h in Z16.items()})], 8)
+    assert drop_harmonic_readings([form, dimer], x, y, -1, FLAT_TOF, FLAT_LIB) == [form, dimer]
+    # a 33 kDa protein on its own: unresolved at every charge (0.45 peak widths apart)
+    pz = {z: float(np.exp(-0.5 * ((z - 30) / 5.0) ** 2)) for z in range(20, 41)}
+    x, y, prof = _flat_sum([(33000.0, {z: 1e5 * h for z, h in pz.items()})], 9, cls="peptide")
+    main = Component(33000.0, 4e6, compound_class="peptide",
+                     columns={(z, ""): 2e5 * h for z, h in pz.items()})
+    assert drop_harmonic_readings([main], x, y, -1, FLAT_TOF, FLAT_LIB) == [main]
+
+
+def test_the_ions_of_a_dropped_reading_stay_its_partner_s():
+    """A reading dropped as the species' ions read at other charges takes its weak column of its
+    own with it: that ion is the reading's partner's too, and a weaker reading fitted on it (and
+    on nothing else of note) goes, although no kept component fitted that ion."""
+    form = Component(MONO, 1e6, compound_class="ps_dna",
+                     columns={(z, ""): 1e5 * h for z, h in MONO_Z.items()})
+    first = Component(3 * MONO, 3e5, compound_class="ps_dna",
+                      columns={**{(3 * z, ""): 6e4 * h for z, h in MONO_Z.items() if z <= 10},
+                               (31, ""): 1e4})
+    # a weaker heavy component whose main column lies on the first reading's own column
+    mz31 = (3 * MONO - 31 * MP) / 31
+    second = Component(40 * (mz31 + MP), 1e5, compound_class="ps_dna",
+                       columns={(40, ""): 8e3, (41, ""): 2e3})
+    x, y, _prof = _flat_sum([(MONO, {z: 1e5 * h for z, h in MONO_Z.items()})], 6)
+    trace: list = []
+    kept = drop_harmonic_readings([form, first, second], x, y, -1, FLAT_TOF, FLAT_LIB,
+                                  trace=trace)
+    assert kept == [form]
+    assert [(round(r["candidate"]), r["mass"]) for r in trace] == [(round(first.mass), MONO),
+                                                                    (round(second.mass), MONO)]
+    # 0.1.2 kept it: nothing it was judged against had fitted that ion
+    assert drop_harmonic_readings([form, first, second], x, y, -1, FLAT_TOF, FLAT_LIB,
+                                  comb_test=False) == [form, second]
+
+
+def test_the_pipeline_hands_the_step_the_data_type_and_the_setting(monkeypatch):
+    """deconvolve_spectrum gives drop_harmonic_readings the summed spectrum's type (the sticks of
+    centroided scans are drawn for the comb test, not interpolated) and harmonic_comb_test. A
+    reading fitted before the form it reads, on centroided scans: with the comb test the reading
+    goes; without it (0.1.2) it is reported beside the form. Where multimers are the point
+    (suppress_multimers false, sec_native) the step does not run at all."""
+    x, y, _prof = _flat_sum([(MONO, {z: 1e5 * h for z, h in MONO_Z.items()})], 6,
+                            centroided=True)
+    spec = Spectrum(x, y.astype(np.float32), rt=10.0, polarity=-1, is_profile=False)
+    seen: list = []
+    real = P.drop_harmonic_readings
+
+    def spy(components, *a, **k):
+        seen.append((k.get("raw_profile"), k.get("comb_test")))
+        return real(components, *a, **k)
+
+    monkeypatch.setattr(P, "drop_harmonic_readings", spy)
+
+    def run(comb_test, suppress=True):
+        form, reading, _genuine = _flat_components()
+        fits: list = []
+
+        def refine_frame(candidates, grid, observed, *a, **k):
+            fits.append(1)  # the first pass "fits" the reading and the form; nothing after
+            return ([reading, form] if len(fits) == 1 else []), 0.5, observed.astype(float)
+
+        monkeypatch.setattr(P, "refine_frame", refine_frame)
+        params = P.DeconvParams(compound_class="ps_dna", class_candidates=("ps_dna",),
+                                mass_range=(1000.0, 60000.0), charge_range=(2, 40),
+                                adduct_mode="iprp", adduct_include=(TPAO,), max_components=200,
+                                harmonic_comb_test=comb_test, suppress_multimers=suppress)
+        fr = P.deconvolve_spectrum(spec, make_predictor(None, z_max=40), params, FLAT_TOF)
+        return [c for c in fr.components], form, reading
+
+    seen.clear()
+    kept, form, reading = run(True)
+    assert kept == [form]
+    assert seen and set(seen) == {(False, True)}
+    seen.clear()
+    kept, form, reading = run(False)
+    assert len(kept) == 2 and form in kept and reading in kept
+    assert seen and set(seen) == {(False, False)}
+    seen.clear()
+    kept, form, reading = run(True, suppress=False)
+    assert len(kept) == 2 and form in kept and reading in kept
+    assert seen == []
+
+
+def test_a_species_the_data_resolve_better_than_the_model_keeps_its_columns():
+    """Data more resolved than the method's instrument model: a 19 kDa species' isotopes,
+    rendered at a resolving power of 50 000, are a comb 2.6 peak widths apart at its charges,
+    while the model (15 000) holds them unresolvable (0.8 of its peak width). Read only at the
+    charges whose spacing is one of the model's peak widths or more, its own comb scored best at
+    about a third of its charge, passed for a lighter species' comb at every column, and the
+    species, alone in its region, went. Every charge the axis can show is scored: its own wins,
+    and that is no lighter species' comb. A reading on a lighter species' comb still goes."""
+    sharp = InstrumentModel("tof", 50000.0, mz_ref=800.0, mz_exponent=0.0)
+    axis = np.arange(np.sqrt(500.0), np.sqrt(2500.0), 0.00006) ** 2
+    rng = np.random.default_rng(10)
+    mass = 18900.0
+    zh = {z: float(np.exp(-0.5 * ((z - 18) / 3.0) ** 2)) for z in range(12, 26)}
+    y = _render_flat(mass, {z: 1e5 * h for z, h in zh.items()}, instrument=sharp, axis=axis)
+    y = y + np.abs(rng.normal(0.0, 30.0, axis.size))
+    for z in (12, 18, 24):
+        assert _comb_at(mass, z, axis, y, True) is None, z
+    alone = Component(mass, 4e5, compound_class="ps_dna",
+                      columns={(z, ""): 4e4 * h for z, h in zh.items()})
+    assert drop_harmonic_readings([alone], axis, y, -1, FLAT_TOF, FLAT_LIB) == [alone]
+    # an 8 kDa species on the same sharp data, and a reading of it at three times its mass
+    form, reading, _genuine = _flat_components()
+    y8 = _render_flat(MONO, {z: 1e5 * h for z, h in MONO_Z.items()}, instrument=sharp, axis=axis)
+    y8 = y8 + np.abs(rng.normal(0.0, 30.0, axis.size))
+    assert drop_harmonic_readings([reading, form], axis, y8, -1, FLAT_TOF, FLAT_LIB) == [form]
+
+
+def test_the_comb_limit_keeps_a_species_own_comb_read_a_charge_low_and_judges_a_4_3_reading():
+    """The comb charge counts against a column only at z / 1.25 or below. A genuine 19 kDa species
+    alone at a resolving power of 30 000 (its isotopologues 1.6 peak widths apart) has its own comb
+    read one charge below its own at nearly every state (neighbouring charges share the axis' lag
+    there): it stays. A reading at 4/3 of the 8 kDa species (its z 3k ions read at 4k), alone,
+    shows that species' comb at 3/4 of its charge: it goes."""
+    tof30 = InstrumentModel("tof", 30000.0, mz_ref=800.0, mz_exponent=0.0)
+    axis = np.arange(np.sqrt(500.0), np.sqrt(2500.0), 0.00012) ** 2
+    mass = 19000.0
+    zh = {z: float(np.exp(-0.5 * ((z - 19.0) / 4.0) ** 2)) for z in range(10, 32)}
+    y = _render_flat(mass, {z: 1e5 * h for z, h in zh.items()}, instrument=tof30, axis=axis)
+    y = y + np.abs(np.random.default_rng(11).normal(0.0, 30.0, axis.size))
+    alone = Component(mass, 4e5, compound_class="ps_dna",
+                      columns={(z, ""): 4e4 * h for z, h in zh.items()})
+    assert drop_harmonic_readings([alone], axis, y, -1, tof30, FLAT_LIB) == [alone]
+    x, y8, prof = _flat_sum([(MONO, {z: 1e5 * h for z, h in MONO_Z.items()})], 6)
+    reading = Component(4 * MONO / 3, 4e5, compound_class="ps_dna",
+                        columns={(4 * k, ""): 4e4 * MONO_Z[3 * k] for k in (2, 3, 4)})
+    assert drop_harmonic_readings([reading], x, y8, -1, FLAT_TOF, FLAT_LIB) == []
+
+
+def test_columns_the_instrument_resolves_are_not_judged_by_combs():
+    """Where the instrument resolves a component's isotopes (a 6 kDa component at 15 000: 2.5 peak
+    widths apart) the comb test does not judge its columns, even where they lie on a lighter
+    species' comb (a 3 kDa species at half the charge): species that the instrument resolves
+    (Orbitrap oligonucleotides, small molecules) are left to the isotope tests that read their own
+    combs."""
+    light = 3000.0
+    lz = {2: 0.6, 3: 1.0, 4: 0.8, 5: 0.4}
+    x, y, prof = _flat_sum([(light, {z: 1e5 * h for z, h in lz.items()})], 12)
+    double = Component(2 * light, 4e5, compound_class="ps_dna",
+                       columns={(2 * z, ""): 4e4 * h for z, h in lz.items()})
+    assert drop_harmonic_readings([double], x, y, -1, FLAT_TOF, FLAT_LIB) == [double]

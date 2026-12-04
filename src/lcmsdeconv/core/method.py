@@ -3,11 +3,17 @@
 A method mirrors what a chromatography data system stores: instrument description,
 deconvolution settings, adduct library, region discovery, per-signal integration events,
 quantitation and reporting options.
+
+A method file written by lcmsdeconv 0.1.3 or later carries the version that wrote it
+(``lcmsdeconv_version``, its first key: :meth:`Method.to_yaml`). A file without it was written
+before 0.1.3 and is read as 0.1.2 read it where a setting's meaning changed
+(:func:`migration_warnings`); docs/changes.md, "Migrating from 0.1.2".
 """
 
 from __future__ import annotations
 
 import dataclasses
+import math
 import numbers
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -32,12 +38,19 @@ class IntegrationEvent:
 
 @dataclass
 class IntegrationSettings:
-    slope_sensitivity: float = 1.0  # signal units per minute
+    #: the slope threshold: > 0 is a threshold set by hand, in the trace's units per minute (1.0
+    #: means very different things on an AU trace and on a counts trace); 0 reads it from the
+    #: trace's noise (five robust deviations of its derivative; ``slope_noise`` says where). The
+    #: UV's defaults differ (:data:`UV_DEFAULTS`)
+    slope_sensitivity: float = 1.0
     peak_width: float = 0.1  # minutes (expected width at half height)
     area_reject: float = 0.0
     height_reject: float = 0.0
     area_pct_reject: float = 0.0
-    shoulders: str = "off"  # off | drop | tangent
+    #: off | drop | tangent: drop cuts a shoulder off its peak with a vertical drop line where the
+    #: flank's slope eases by at least the slope threshold and steepens again by as much (code S,
+    #: flag "shoulder"); tangent is read as drop
+    shoulders: str = "off"
     tangent_skim_mode: str = "standard"  # standard | exponential | old_exponential | new_exponential
     tail_skim_height_ratio: float = 0.0  # parent/child height ratio above which the child is skimmed (0 = off)
     front_skim_height_ratio: float = 0.0
@@ -49,6 +62,26 @@ class IntegrationSettings:
     max_height: float = 0.0
     area_unit: str = "signal*s"
     timed_events: list[IntegrationEvent] = field(default_factory=list)
+    #: where a peak ends. "slope" (as in 0.1.2): at the first point after the apex where the slope
+    #: falls within the slope threshold, which on a noisy trace comes just before each valley's
+    #: bottom, so touching peaks are each integrated on a baseline of their own. "settled": only
+    #: where the slope stays within the threshold for one peak width; a trace that rises again
+    #: before that has passed a valley: a drop line inside one cluster under one straight
+    #: baseline (baseline_all_valleys: true gives valley-to-valley instead)
+    peak_end: str = "slope"
+    #: peaks lower than this many times the trace's point noise (the robust spread of its first
+    #: differences) are not reported; 0 = off
+    height_snr_reject: float = 0.0
+    #: where slope_sensitivity is 0 (automatic), the derivative noise it is read from: "trace"
+    #: (as in 0.1.2: over the whole integrated span) or "blocks" (per minute, the median block),
+    #: which the void, a column wash or a crowded cluster inside the span do not raise. The UV's
+    #: default is "blocks" (:data:`UV_DEFAULTS`)
+    slope_noise: str = "trace"
+    #: the slope detection reads: "bunched" (as in 0.1.2: the trace averaged over a quarter of a
+    #: peak width, differentiated point to point) or "savgol" (a Savitzky-Golay derivative of
+    #: order 2 over half a peak width, for evenly sampled traces); apexes, valleys and peak
+    #: starts are read on the bunched trace either way
+    derivative: str = "bunched"
 
 
 @dataclass
@@ -64,6 +97,15 @@ class AdductSettings:
     #: envelope at M + delta of the strongest species passes the same consistency gate as a
     #: species would (two charge states, isotope comb where resolved)
     require_evidence: bool = True
+    #: adduct states never fitted as adduct columns, only identified at the run level: a species
+    #: reported apart at a stronger co-eluting species' mass plus one of these states is that
+    #: species' adduct form (folded, or marked), within the tolerance of a form read apart and only
+    #: up to an amount bound (one unit: half the parent's base form; a combination: three times
+    #: what the parent's own steps predict); a state is used only in a run that evidences what its
+    #: adducts require (``identify_only_active`` in results.json). State labels as the outputs
+    #: write them ("+177.16", "+TPAO+177.16", "+2×177.16"; also "+2x177.16"), checked where the
+    #: method is loaded. Empty in every bundled method but rda_iprp_neg_oligo
+    identify_only: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -73,7 +115,24 @@ class DeconvSettings:
     mz_range: list[float | None] = field(default_factory=lambda: [None, None])
     compound_class: str = "auto"
     class_candidates: list[str] = field(default_factory=lambda: ["peptide", "dna", "rna", "glycan", "peg"])
-    mass_type: str = "auto"  # average | mono | auto (mono when isotopes are resolved)
+    #: which of a species' two masses is its primary ``mass`` (annotation and impurity deltas,
+    #: adduct forms, sorting, the report's first mass column). Both are always reported: the
+    #: average mass (``mass_average``) and, where the isotopes are resolved and the monoisotopic
+    #: peak is read reliably, the monoisotopic mass (``mass_mono``; else null with
+    #: ``mass_mono_reason``). ``average`` (the default) and ``auto`` (read as average, as before
+    #: 0.1.3, with a run warning): the average mass; ``mono``: the monoisotopic mass where it is
+    #: read, the average mass (flagged with the reason) elsewhere. A method file written before
+    #: 0.1.3 (no ``lcmsdeconv_version``) that says mono is read as average, with a warning: mono
+    #: had no effect then. Any other value is refused where a file written by 0.1.3 is loaded
+    #: (:func:`mass_type_check`), and read as average, with a run warning, in a file written
+    #: before 0.1.3 (:func:`lcmsdeconv.process.apply_mass_type`)
+    mass_type: str = "average"
+    #: the monoisotopic reading reads a charge state whose isotopes are resolved: their spacing
+    #: (1.00336 / z) at least this many peak widths (FWHM) of the instrument model at its m/z.
+    #: At 2.0 a tooth's window (half a spacing either side) holds 98 % of its peak, at 1.5 92 %.
+    #: On a time-of-flight instrument this is a mass limit, 1.00336 R / k: resolving power
+    #: 15 000 reads to 7.5 kDa at 2.0 and to 10 kDa at 1.5 (``--mono-min-spacing-fwhm``)
+    mono_min_spacing_fwhm: float = 2.0
     adducts: AdductSettings = field(default_factory=AdductSettings)
     min_relative_abundance: float = 1e-4
     snr_threshold: float = 3.0
@@ -109,6 +168,18 @@ class DeconvSettings:
     nn_probability_min: int | float = 0.05
     min_charge_support: int = 2
     suppress_multimers: bool = True
+    #: with ``suppress_multimers``, judge heavy components also by the isotope combs of lighter
+    #: species (refine.drop_harmonic_readings): where the instrument resolves a lighter species'
+    #: isotopes but not a heavier component's (at a time-of-flight resolving power of 15 000 an
+    #: 8 kDa oligonucleotide's isotopologues are 1.9 peak widths apart, a 16 kDa species' 0.9), a
+    #: column of the heavier one that shows such a comb is the lighter species' ion read at
+    #: another charge, and a component whose fit lies mostly there is dropped, with or without a
+    #: stronger partner. Only columns whose isotopes the instrument does not resolve (spacing
+    #: under two peak widths) are judged so: on a time-of-flight instrument components heavier
+    #: than 1.00336 R / 2 (7.5 kDa at R 15 000, 15 kDa at 30 000), on an Orbitrap heavy species
+    #: (orbitrap_topdown's model: above about 19-30 kDa, at m/z 2000-800). false keeps 0.1.2's
+    #: judgement
+    harmonic_comb_test: bool = True
     grid_step: float = 2e-5
     max_components: int = 200
     quantify_frames: bool = True
@@ -198,6 +269,32 @@ class LinkSettings:
     #: polymer beside a linear one) is set aside the same way. The oligonucleotide methods turn
     #: it on
     set_aside_later_elutions: bool = False
+    #: identify an adduct form reported apart whose mass difference to its parent matches an
+    #: adduct state only one isotope off (a weak form's envelope blends with its neighbours', and
+    #: its mass can read a dalton off): within the state's tolerance, at most half an isotope step,
+    #: and only where no co-eluting species matches a state as read; never where a modification
+    #: of the class explains the difference as well (the pair is flagged ambiguous instead).
+    #: Off in every bundled method: on the synthetic benchmark it took a true impurity for an
+    #: amine form of a stronger species read one isotope off
+    identify_read_off: bool = False
+    #: mark adduct forms listed apart (features.annotate.mark_adduct_forms) with the adducts the
+    #: run evidences (cations, the adducts some region fitted, the identify-only states), as the
+    #: run-level fold does, rather than every adduct of the method's mode: an adduct the run never
+    #: showed (an amine of another mobile phase) names no real species as a form. Off in every
+    #: bundled method: on the synthetic benchmark it left weak amine forms of a mobile phase that
+    #: holds the amine unmarked, where no region evidenced it
+    mark_evidenced_only: bool = False
+    #: tell a real species apart from the adduct form of a co-eluting species it is isobaric with,
+    #: by elution profile (:func:`lcmsdeconv.features.isobaric.split_isobaric_forms`; needs
+    #: deconvolution.quantify_frames): an identified adduct form whose share of its parent rises
+    #: on one flank beyond the scans' noise and beyond what pure forms show (1.5 times what the
+    #: parent's share predicts there), with its ions on three or more charge states, is split into
+    #: a species of its own (``isobaric_with`` names the form); smaller or unconfirmed excesses
+    #: stay in the form as candidates, named in the parent's flags. ``--no-isobaric-split`` turns
+    #: it off for one run. Off by default; rda_iprp_neg_oligo turns it on
+    split_isobaric_forms: bool = False
+    #: a split below this share (%) of the run's listed species (base forms) stays a candidate
+    isobaric_min_percent: float = 0.5
 
 
 @dataclass
@@ -217,6 +314,34 @@ class QuantSettings:
     main_species: str = "largest"  # largest | mass:<value>
     calibration: CalibrationSettings = field(default_factory=CalibrationSettings)
     sample_amount: float | None = None
+    #: false lists the identified adduct forms beside their parents and gives each species'
+    #: base-form percent as the primary; true counts them into their parents: the primary
+    #: percent is the all-forms share (forms the guards keep out excepted). Both percents are
+    #: always written (``--merge-adduct-forms`` / ``--no-merge-adduct-forms`` set it for a run)
+    merge_adduct_forms: bool = False
+    #: which UV peaks count in the UV area-% purity (purity_signal uv): "all" (as in 0.1.2: every
+    #: peak of the UV table, the solvent-flagged excepted; rows and keys as 0.1.2 wrote them),
+    #: "sample" (every peak except those shown not to be the sample's: a solvent event, outside
+    #: the sample's elution without its species, a broad hump without them, no ions over the
+    #: peak's span) or "ms" (only peaks whose species signal per unit of UV area reaches
+    #: uv_ms_min_response of the strongest). With sample or ms all three readings are written,
+    #: this one primary (:func:`lcmsdeconv.quant.purity.uv_scope`)
+    uv_purity_scope: str = "all"
+    #: the species-signal floor: a UV peak's deconvolved species signal per unit of UV area, as a
+    #: share of that of the UV peak holding the most
+    uv_ms_min_response: float = 0.02
+    #: a run of touching UV peaks wider at half height than this many reference widths, without
+    #: the sample's species or wholly outside its elution, is a broad hump (a column wash), not a
+    #: peak; the species such a run carries do not set the sample's elution; 0 = off
+    uv_hump_width: float = 0.0
+    #: the sample's elution: from the first to the last apex of the species of at least 0.1 %
+    #: (those of a broad hump left out), widened by this many peak widths
+    #: (integration.uv.peak_width) on each side
+    uv_zone_margin: float = 13.0
+
+
+#: quant.uv_purity_scope's values
+UV_PURITY_SCOPES = ("all", "sample", "ms")
 
 
 @dataclass
@@ -224,7 +349,10 @@ class SaturationSettings:
     esi_ratio_drop: float = 0.25
     flat_top_fraction: float = 0.2
     detector_level: float | None = None
-    uv_delay_min: float | None = None  # None = estimate by cross-correlation
+    #: the UV-to-MS delay in minutes, positive where the UV trace lags the MS (an MS downstream of
+    #: the UV detector gives a negative delay); None: from acquisition.uv_ms_delay_ul and the flow
+    #: rate where both are known, else estimated from the run
+    uv_delay_min: float | None = None
 
 
 @dataclass
@@ -232,6 +360,171 @@ class ReportSettings:
     title: str | None = None
     plots: bool = True
     max_species_plots: int = 12
+
+
+#: deconvolution.mass_type's values: which of a species' two masses is its primary ``mass``
+#: (:func:`lcmsdeconv.process.apply_mass_type`); auto is read as average
+MASS_TYPES = ("average", "mono", "auto")
+
+
+def mass_type_check(value: Any) -> str:
+    """``deconvolution.mass_type`` of a method file written by 0.1.3 or later checked: average,
+    mono or auto, written so. Raises ValueError otherwise. A file written before 0.1.3 loads
+    whatever it says, as 0.1.2 did (it read the setting nowhere); processing reads another value
+    as average, with a warning (:func:`lcmsdeconv.process.mass_type_setting`)."""
+    if not isinstance(value, str) or value not in MASS_TYPES:
+        raise ValueError(f"deconvolution.mass_type must be average, mono or auto, written so "
+                         f"(lower case), not {value!r}")
+    return value
+
+
+def mono_spacing_setting(value: Any) -> float:
+    """``deconvolution.mono_min_spacing_fwhm`` (or ``--mono-min-spacing-fwhm``) checked: a number
+    of peak widths above zero. Raises ValueError otherwise."""
+    if (isinstance(value, bool) or not isinstance(value, numbers.Real) or not value > 0
+            or value == float("inf")):
+        raise ValueError(f"deconvolution.mono_min_spacing_fwhm must be a number of peak widths "
+                         f"(FWHM) above 0, e.g. 2.0, not {value!r}")
+    return float(value)
+
+
+def isobaric_min_percent_setting(value: Any) -> float:
+    """``linking.isobaric_min_percent`` checked: a share of the run (%), 0 or more."""
+    if (isinstance(value, bool) or not isinstance(value, numbers.Real)
+            or not math.isfinite(float(value)) or float(value) < 0):
+        raise ValueError(f"linking.isobaric_min_percent must be a share of the run in % (0 or "
+                         f"more, e.g. 0.5), not {value!r}")
+    return float(value)
+
+
+def identify_only_setting(value: Any) -> list[str]:
+    """``deconvolution.adducts.identify_only`` checked: a list of adduct state labels ("+177.16",
+    "+TPAO+177.16", "+2×177.16"), each naming at least one adduct, every adduct one the registry
+    holds (or a formula, registered as for ``include``). Raises ValueError otherwise."""
+    from ..chem.adducts import ADDUCTS, AdductState, _formula_adduct, label_counts
+
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+        raise ValueError(f"deconvolution.adducts.identify_only must be a list of adduct states "
+                         f"such as ['+177.16', '+TPAO+177.16'], not {value!r}")
+    out = []
+    for label in value:
+        if not isinstance(label, str) or not label_counts(label):
+            raise ValueError(f"deconvolution.adducts.identify_only: {label!r} names no adduct "
+                             "state (write it as the outputs do, e.g. '+177.16' or '+2Na+K')")
+        for name, k in label_counts(label):
+            if k < 1:
+                raise ValueError(f"deconvolution.adducts.identify_only: {label!r}")
+            if name not in ADDUCTS:
+                try:
+                    _formula_adduct(name)
+                except Exception as exc:
+                    raise ValueError(f"deconvolution.adducts.identify_only: {label!r}: no adduct "
+                                     f"{name!r} is known") from exc
+        AdductState.from_label(label)
+        out.append(label)
+    return out
+
+
+#: integration settings with a fixed set of values: the values, the first one the default
+INTEGRATION_CHOICES = {
+    "peak_end": ("slope", "settled"),
+    "slope_noise": ("trace", "blocks"),
+    "shoulders": ("off", "drop", "tangent"),
+    "derivative": ("bunched", "savgol"),
+}
+
+
+def choice_setting(value: Any, key: str, choices: tuple[str, ...]) -> str:
+    """A setting with a fixed set of values checked (any case; YAML's unquoted off, read as false,
+    is "off" where "off" is one of them). Raises ValueError otherwise."""
+    if value is False and "off" in choices:
+        return "off"
+    v = value.strip().lower() if isinstance(value, str) else value
+    if v not in choices:
+        raise ValueError(f"{key} must be one of {', '.join(choices)}, not {value!r}")
+    return v
+
+
+def choice_read(value: Any, choices: tuple[str, ...]) -> str:
+    """How processing reads a setting with a fixed set of values: the value (any case), or the
+    first (the default) where it is none of them. A method file written before 0.1.3 loads any
+    text, as 0.1.2 did; one written by 0.1.3 or later is checked (:func:`keyword_settings_check`)."""
+    if value is False and "off" in choices:
+        return "off"
+    v = value.strip().lower() if isinstance(value, str) else value
+    return v if v in choices else choices[0]
+
+
+def keyword_settings_check(method: Method) -> None:
+    """The keyword settings of a method file written by 0.1.3 or later checked: each integration
+    signal's ``peak_end``, ``slope_noise``, ``shoulders`` and ``derivative``
+    (:data:`INTEGRATION_CHOICES`) and
+    ``quant.uv_purity_scope``. Raises ValueError otherwise."""
+    for signal, settings in (method.integration or {}).items():
+        for key, choices in INTEGRATION_CHOICES.items():
+            setattr(settings, key, choice_setting(getattr(settings, key),
+                                                  f"integration.{signal}.{key}", choices))
+    method.quant.uv_purity_scope = choice_setting(method.quant.uv_purity_scope,
+                                                  "quant.uv_purity_scope", UV_PURITY_SCOPES)
+
+
+def number_setting(value: Any, key: str, minimum: float | None = 0.0,
+                   optional: bool = False, positive: bool = False) -> float | None:
+    """A numeric setting checked: a finite number, at least ``minimum`` (above 0 with
+    ``positive``), or null where ``optional``. Raises ValueError otherwise."""
+    if value is None and optional:
+        return None
+    if (isinstance(value, bool) or not isinstance(value, numbers.Real)
+            or not math.isfinite(float(value))
+            or (minimum is not None and float(value) < minimum)
+            or (positive and not float(value) > 0)):
+        bound = (" above 0" if positive else f" of at least {minimum:g}" if minimum is not None
+                 else "")
+        raise ValueError(f"{key} must be a number{bound}{' or null' if optional else ''}, "
+                         f"not {value!r}")
+    return float(value)
+
+
+#: acquisition.polarity's values: the scans processed (auto and both: every polarity the run has)
+POLARITIES = ("auto", "positive", "negative", "both")
+#: acquisition.assume_polarity's values besides null: the polarity of the scans the file tags
+#: with none, or ``cycle``, each the polarity of its position in the run's polarity-switching cycle
+ASSUMED_POLARITIES = ("positive", "negative", "cycle")
+
+
+def polarity_setting(value: Any) -> str:
+    """``acquisition.polarity`` checked: auto, positive, negative or both, written exactly so
+    (lower case, no spaces); null (the key left empty) is auto, as lcmsdeconv 0.1.2 read it.
+    Raises ValueError otherwise: 0.1.2 processed any other value as auto, so a value it read
+    that way is refused rather than read as something else. Checked where a run is processed,
+    not where a method is loaded: a method file holding another value loads as before."""
+    if value is None:
+        return "auto"
+    if not isinstance(value, str) or value not in POLARITIES:
+        raise ValueError(f"acquisition.polarity must be auto, positive, negative or both, "
+                         f"written so (lower case), or null for auto; not {value!r}")
+    return value
+
+
+class PolaritySettingError(ValueError):
+    """A polarity statement (``acquisition.assume_polarity``) that is not one of its values: a
+    polarity error, which the command line reports with exit code 3, as it does
+    :class:`lcmsdeconv.core.polarity.PolarityError`, also where it stops a method file loading."""
+
+
+def assume_polarity_setting(value: Any) -> str | None:
+    """``acquisition.assume_polarity`` (or ``--assume-polarity``) checked: null, positive,
+    negative or cycle (any case). Raises :class:`PolaritySettingError` (a ValueError)
+    otherwise."""
+    if value is None:
+        return None
+    v = value.strip().lower() if isinstance(value, str) else value
+    if v not in ASSUMED_POLARITIES:
+        raise PolaritySettingError(f"acquisition.assume_polarity must be positive, negative, "
+                                   f"cycle or null, not {value!r}")
+    return v
 
 
 @dataclass
@@ -245,6 +538,57 @@ class AcquisitionSettings:
     #: m/z axis
     #: (:func:`lcmsdeconv.io.lockmass.lock_mass_corrected`); null: no correction
     lock_mass_mz: float | None = None
+    #: the polarity of the scans the file gives none (no polarity tag: some converters leave it
+    #: out). null: none is stated, and a run with such scans is not processed
+    #: (:class:`lcmsdeconv.core.polarity.PolarityError`; the command line exits with code 3);
+    #: positive or negative states theirs; cycle gives each the polarity of its position in the
+    #: run's polarity-switching cycle. Refused where the run's tags contradict it
+    #: (:func:`lcmsdeconv.core.polarity.select_polarities`); where every scan is tagged it is not
+    #: used (scans the file tags keep theirs). lcmsdeconv 0.1.3 and later; 0.1.2 and earlier
+    #: ignore the key and read untagged scans as positive
+    assume_polarity: str | None = None
+    #: the volume (microlitres) between the UV detector's flow cell and the ion source, a constant
+    #: of the instrument's plumbing (positive where the MS is downstream of the UV, as usual). With
+    #: the flow rate it gives the UV-to-MS delay, delay (min) = -volume (uL) / (1000 x flow
+    #: (mL/min)) (saturation.uv_delay_min, where set, is used instead); null: the delay is
+    #: estimated from each run, with a warning
+    uv_ms_delay_ul: float | None = None
+    #: the LC flow rate (mL/min) where the file carries no flow-rate trace (a trace in the file is
+    #: used first)
+    flow_rate_ml_min: float | None = None
+    #: a blank run (the same LC method, no sample): an mzML or mzMLb file, or a two-column CSV/TXT
+    #: UV trace (time in minutes, absorbance), its path absolute or relative to the method file's
+    #: folder (:meth:`Method.from_yaml`; to the working directory where it is set otherwise). Its
+    #: UV trace is subtracted from the sample's before the UV is integrated, where it was recorded
+    #: over the analysed span and coincides with the sample's trace on the sample's baseline
+    #: segments within the trace's noise (after an RT shift and an offset); otherwise the UV is
+    #: integrated as without it, and results.json says why (``uv_blank``). ``--uv-blank FILE``
+    #: sets it for a run (a relative path read from the working directory)
+    uv_blank: str | None = None
+
+
+#: the key a method file names the lcmsdeconv version that wrote it by (its first key)
+VERSION_KEY = "lcmsdeconv_version"
+
+#: the UV's integration settings where a method leaves them out: its slope threshold read from
+#: the trace's noise, per block. They hold for a method made in code, for one without an
+#: ``integration`` block or whose ``integration`` block has no ``uv`` block, and for a ``uv``
+#: block that leaves them out, in a method file written by 0.1.3 or later; one written before
+#: 0.1.3 is read as 0.1.2 read it (:func:`uv_defaults`)
+UV_DEFAULTS = {"slope_sensitivity": 0.0, "slope_noise": "blocks"}
+
+
+def default_uv_settings() -> IntegrationSettings:
+    """The default method's ``uv`` block: :data:`UV_DEFAULTS`, a peak width of 0.1 min."""
+    return IntegrationSettings(peak_width=0.1, **UV_DEFAULTS)
+
+
+#: the warning of a method file written before 0.1.3 that says mass_type: mono
+MONO_MIGRATION_WARNING = (
+    "deconvolution.mass_type mono had no effect before lcmsdeconv 0.1.3, and this method file was "
+    "written before 0.1.3 (it carries no lcmsdeconv_version): it is read as average, the masses "
+    "0.1.2 reported. To make monoisotopic masses primary, add 'lcmsdeconv_version: 0.1.3' to the "
+    "file (Method.to_yaml writes it) and keep mass_type: mono")
 
 
 @dataclass
@@ -259,23 +603,48 @@ class Method:
     integration: dict[str, IntegrationSettings] = field(
         default_factory=lambda: {
             "tic": IntegrationSettings(slope_sensitivity=0.0, peak_width=0.1),
-            "uv": IntegrationSettings(slope_sensitivity=0.0, peak_width=0.1),
+            "uv": default_uv_settings(),
             "deic": IntegrationSettings(slope_sensitivity=0.0, peak_width=0.1),
         }
     )
     quant: QuantSettings = field(default_factory=QuantSettings)
     saturation: SaturationSettings = field(default_factory=SaturationSettings)
     report: ReportSettings = field(default_factory=ReportSettings)
+    #: the lcmsdeconv version that wrote the method file (its ``lcmsdeconv_version``); None for a
+    #: file written before 0.1.3, or a method made in code. Not a setting
+    written_by: str | None = field(default=None, compare=False, repr=False,
+                                   metadata={"setting": False})
+    #: what reading the method file changed or noted (:func:`migration_warnings`);
+    #: :func:`lcmsdeconv.process.process_run` adds them to the run's warnings. Not a setting
+    load_warnings: list[str] = field(default_factory=list, compare=False, repr=False,
+                                     metadata={"setting": False})
 
     # ------------------------------------------------------------- (de)serialization
     def to_dict(self) -> dict[str, Any]:
-        return _to_plain(self)
+        """The method as a method file holds it: ``lcmsdeconv_version`` (this package's version)
+        first, then every setting."""
+        from .. import __version__
+
+        return {VERSION_KEY: __version__} | _to_plain(self)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Method:
-        return _from_plain(cls, d)
+        """A method from a method file's content. Where it carries no ``lcmsdeconv_version`` it
+        was written before 0.1.3, and is read as 0.1.2 read it (:func:`migration_warnings`,
+        :func:`uv_defaults`); where it does, its ``deconvolution.mass_type`` must be one of
+        :data:`MASS_TYPES` (:func:`mass_type_check`)."""
+        m = _from_plain(cls, d)
+        version = d.get(VERSION_KEY) if isinstance(d, dict) else None
+        m.written_by = None if version is None else str(version)
+        uv_defaults(m, d)
+        if m.written_by is not None:
+            mass_type_check(m.deconvolution.mass_type)
+            keyword_settings_check(m)
+        m.load_warnings = [] if m.written_by is not None else migration_warnings(m, d or {})
+        return m
 
     def to_yaml(self, path: str | Path | None = None) -> str:
+        """The method as YAML (written to ``path`` where given), ``lcmsdeconv_version`` first."""
         text = yaml.safe_dump(self.to_dict(), sort_keys=False, allow_unicode=True)
         if path is not None:
             Path(path).write_text(text, encoding="utf-8")
@@ -283,8 +652,16 @@ class Method:
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> Method:
-        d = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        return cls.from_dict(d)
+        """A method from a method file. A relative ``acquisition.uv_blank`` names a file in the
+        method file's folder, whatever the working directory, and is held with that folder (the
+        outputs record the blank's file name only)."""
+        path = Path(path)
+        d = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        m = cls.from_dict(d)
+        blank = m.acquisition.uv_blank
+        if blank is not None and not Path(blank).is_absolute():
+            m.acquisition.uv_blank = str(path.absolute().parent / blank)
+        return m
 
     @classmethod
     def load(cls, path_or_name: str | Path | None) -> Method:
@@ -322,12 +699,139 @@ def bundled_methods() -> list[str]:
     return sorted(p.stem for p in d.glob("*.yaml")) if d.exists() else []
 
 
+def uv_defaults(method: Method, d: dict) -> None:
+    """The UV's integration settings a method file ``d`` leaves out, set in ``method`` (read from
+    ``d``). A file written by 0.1.3 or later reads :data:`UV_DEFAULTS` for those its ``uv`` block
+    leaves out; one without an ``integration`` block has the default method's ``uv`` block (the
+    same), and so has one whose ``integration`` block has no ``uv`` block (not the ``tic`` block,
+    which :meth:`Method.integration_for` falls back to). One written before 0.1.3 reads 0.1.2's: a
+    ``uv`` block without a slope threshold is 1.0 by hand (IntegrationSettings' default), none at
+    all (no ``integration`` block) reads it from the noise, an ``integration`` block without a
+    ``uv`` block gives the UV the ``tic`` block's settings, and the noise is read over the whole
+    trace (``slope_noise`` trace)."""
+    uv = method.integration.get("uv")
+    if uv is None:
+        if method.written_by is not None:
+            method.integration["uv"] = default_uv_settings()
+        return
+    blocks = d.get("integration") if isinstance(d, dict) else None
+    has_uv = isinstance(blocks, dict) and "uv" in blocks
+    given = blocks["uv"] if has_uv and isinstance(blocks["uv"], dict) else {}
+    if method.written_by is not None:
+        if has_uv:
+            for key, value in UV_DEFAULTS.items():
+                if key not in given:
+                    setattr(uv, key, value)
+    elif "slope_noise" not in given:
+        uv.slope_noise = "trace"
+
+
+# ------------------------------------------------------------------ files written before 0.1.3
+#: the bundled methods that integrated the UV with a slope threshold of 1.0 (signal units per
+#: minute) in 0.1.2; 0.1.3 reads theirs from the trace's noise (slope_sensitivity 0)
+UV_SLOPE_METHODS_0_1_2 = ("hilic_glycan", "iprp_neg_oligo", "orbitrap_iprp_neg_oligo",
+                          "rda_iprp_neg_oligo", "rplc_pos_protein", "sec_native",
+                          "small_molecule_switching")
+
+#: settings whose value a bundled method changed in 0.1.3: (the methods, the value their 0.1.2
+#: file had). A copy saved by 0.1.2 holds the old value, which missing_bundled_settings cannot see
+CHANGED_IN_0_1_3 = {
+    "integration.uv.slope_sensitivity": (UV_SLOPE_METHODS_0_1_2, 1.0),
+    "integration.uv.peak_width": (("rda_iprp_neg_oligo",), 0.2),
+    "integration.uv.shoulders": (("rda_iprp_neg_oligo",), "off"),
+}
+
+
+def migration_warnings(method: Method, d: dict) -> list[str]:
+    """Read a method file written before 0.1.3 (``d``, its content without
+    ``lcmsdeconv_version``) as 0.1.2 read it: ``deconvolution.mass_type: mono``, which had no
+    effect then, is read as average (``method`` is changed). Returns the warnings: that one, and,
+    where the file's name is a bundled method's, the settings the bundled method now sets that
+    the file lacks (it gets their defaults, not the bundled values, and so none of what the
+    bundled method changed since) and those it holds at the value the bundled method changed in
+    0.1.3 (:data:`CHANGED_IN_0_1_3`)."""
+    out = []
+    if method.deconvolution.mass_type == "mono":
+        method.deconvolution.mass_type = "average"
+        out.append(MONO_MIGRATION_WARNING)
+    name = d.get("name") if isinstance(d, dict) else None
+    path = bundled_method_path(name) if isinstance(name, str) and name else None
+    if path is not None and path.stem == name:
+        bundled = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        missing = missing_bundled_settings(d, bundled)
+        changed = changed_bundled_settings(d, bundled, name)
+        if missing or changed:
+            parts = []
+            if missing:
+                parts.append(f"lacks settings the bundled {name} now has: {', '.join(missing)}; "
+                             "it is read with their defaults")
+            if changed:
+                parts.append(f"holds the 0.1.2 value of settings the bundled {name} changed in "
+                             f"0.1.3: {', '.join(changed)}")
+            out.append("this method file was written before lcmsdeconv 0.1.3 (it carries no "
+                       f"lcmsdeconv_version) and {'; it also '.join(parts)}; copy them from the "
+                       "bundled method to use 0.1.3's changes (docs/changes.md, 'Migrating from "
+                       "0.1.2')")
+    return out
+
+
+def changed_bundled_settings(d: dict, bundled: dict, name: str) -> list[str]:
+    """The settings of :data:`CHANGED_IN_0_1_3` for the bundled method ``name`` that the method
+    file ``d`` holds at their 0.1.2 value while the bundled file ``bundled`` holds another, as
+    "path old (now new)"."""
+    out = []
+    for dotted, (methods, old) in CHANGED_IN_0_1_3.items():
+        if name not in methods:
+            continue
+        here, now = d, bundled
+        for key in dotted.split("."):
+            here = here.get(key) if isinstance(here, dict) else None
+            now = now.get(key) if isinstance(now, dict) else None
+        if here is not None and _same_setting(here, old) and not _same_setting(now, old):
+            out.append(f"{dotted} {old} (now {now})")
+    return out
+
+
+def missing_bundled_settings(d: dict, bundled: dict) -> list[str]:
+    """The settings (dotted paths; a whole block where the file lacks all of it) that the
+    bundled method file ``bundled`` sets to other than the values a method file written before
+    0.1.3 is read with where it lacks them, and the method file ``d`` lacks. Those values are the
+    default method's as 0.1.2 read it (:func:`uv_defaults`), and IntegrationSettings' defaults
+    within a signal's block the file has."""
+    defaults = Method.from_dict({}).to_dict()
+    signal = _to_plain(IntegrationSettings())
+    out: list[str] = []
+
+    def walk(b, f, dflt, prefix):
+        for k, v in b.items():
+            if k == VERSION_KEY:
+                continue
+            here = dflt.get(k) if isinstance(dflt, dict) else None
+            if not isinstance(f, dict) or k not in f:
+                if not (isinstance(dflt, dict) and k in dflt and _same_setting(here, v)):
+                    out.append(prefix + str(k))
+            elif isinstance(v, dict):
+                walk(v, f[k], signal if prefix == "integration." else here, f"{prefix}{k}.")
+
+    walk(bundled, d, defaults, "")
+    return out
+
+
+def _same_setting(a: Any, b: Any) -> bool:
+    """Two setting values as a method file gives them (numbers compared as numbers)."""
+    if (isinstance(a, numbers.Real) and isinstance(b, numbers.Real) and not isinstance(a, bool)
+            and not isinstance(b, bool)):
+        return float(a) == float(b)
+    return a == b
+
+
 # ------------------------------------------------------------------ helpers
 def _to_plain(obj: Any) -> Any:
     if isinstance(obj, InstrumentModel):
         return obj.to_dict()
     if is_dataclass(obj) and not isinstance(obj, type):
-        return {f.name: _to_plain(getattr(obj, f.name)) for f in fields(obj)}
+        return {f.name: _to_plain(getattr(obj, f.name)) for f in fields(obj)
+                if f.metadata.get("setting", True)}
     if isinstance(obj, dict):
         return {k: _to_plain(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -343,7 +847,7 @@ def _from_plain(cls: type, d: Any) -> Any:
     if is_dataclass(cls):
         kwargs = {}
         for f in fields(cls):
-            if f.name not in d:
+            if f.name not in d or not f.metadata.get("setting", True):
                 continue
             v = d[f.name]
             kwargs[f.name] = _convert_field(cls, f, v)
@@ -370,6 +874,23 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             return {k: _from_plain(IntegrationSettings, sv) for k, sv in (v or {}).items()}
     if cls is RegionSettings and name == "rt_window":
         return rt_window_setting(v)
+    if cls is AcquisitionSettings and name == "assume_polarity":
+        return assume_polarity_setting(v)
+    if cls is AcquisitionSettings and name == "uv_ms_delay_ul":
+        return number_setting(v, "acquisition.uv_ms_delay_ul", minimum=None, optional=True)
+    if cls is AcquisitionSettings and name == "flow_rate_ml_min":
+        return number_setting(v, "acquisition.flow_rate_ml_min", optional=True, positive=True)
+    if cls is AcquisitionSettings and name == "uv_blank":
+        if v is not None and (not isinstance(v, str) or not v.strip()):
+            raise ValueError(f"acquisition.uv_blank must be a file path or null, not {v!r}")
+        return v
+    if cls is IntegrationSettings and name == "height_snr_reject":
+        return number_setting(v, "integration.height_snr_reject")
+    if cls is QuantSettings and name in ("uv_ms_min_response", "uv_hump_width",
+                                         "uv_zone_margin"):
+        return number_setting(v, f"quant.{name}")
+    if cls is SaturationSettings and name == "uv_delay_min":
+        return number_setting(v, "saturation.uv_delay_min", minimum=None, optional=True)
     if cls is AcquisitionSettings and name == "lock_mass_mz":
         if v is None:
             return None
@@ -379,8 +900,27 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
         return float(v)
     if cls is DeconvSettings and name == "adducts":
         return _from_plain(AdductSettings, v)
+    if cls is AdductSettings and name == "identify_only":
+        return identify_only_setting(v)
+    if cls is DeconvSettings and name == "mono_min_spacing_fwhm":
+        return mono_spacing_setting(v)
     if cls is QuantSettings and name == "calibration":
         return _from_plain(CalibrationSettings, v)
+    if cls is QuantSettings and name == "merge_adduct_forms":
+        if not isinstance(v, bool):
+            raise ValueError(f"quant.merge_adduct_forms must be true or false, not {v!r}")
+        return v
+    if cls is DeconvSettings and name == "harmonic_comb_test":
+        if not isinstance(v, bool):
+            raise ValueError(f"deconvolution.harmonic_comb_test must be true or false, not {v!r}")
+        return v
+    if cls is LinkSettings and name in ("identify_read_off", "mark_evidenced_only",
+                                        "split_isobaric_forms"):
+        if not isinstance(v, bool):
+            raise ValueError(f"linking.{name} must be true or false, not {v!r}")
+        return v
+    if cls is LinkSettings and name == "isobaric_min_percent":
+        return isobaric_min_percent_setting(v)
     if cls is IntegrationSettings and name == "timed_events":
         out = []
         for ev in v or []:

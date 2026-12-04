@@ -399,21 +399,26 @@ strongest charge states share their m/z windows with other signal can fail it.
 | amounts made comparable, three reviews, comb | 18 / 20 | 23 / 29 | 227 | 13 | 5 | 114 | 54 |
 | section 16, comb | 20 / 20 | 23 / 29 | 228 | 13 | 5 | 115 | 51 |
 | section 17, comb | 20 / 20 | 29 / 29 | 250 | 13 | 3 | 127 | 58 |
-| **now, comb** | **20 / 20** | **29 / 29** | **252** | **13** | **3** | **127** | **60** |
+| harmonic readings dropped, comb | 20 / 20 | 29 / 29 | 252 | 13 | 3 | 127 | 60 |
+| **now, comb** | **20 / 20** | **29 / 29** | **234** | **4** | **3** | **120** | **58** |
 
 (Every row but the first two uses the extracted-ion check described above; those two were scored
-with its first version. The resampling fix and the recalibration it needed are `lessons.md`,
-section 14; "amounts made comparable, three reviews" adds consistent amounts, region boundaries
-that no longer cut species and a region threshold of three times the TIC's noise, with that
-section's review fixes (section 15); "section 16" templates placed by the candidate's own isotope
-comb, template placement and the adduct walk read on its own charge states, a comb of half the
-charge no longer counted as support and deep sodium and potassium forms recognised by their comb
-(its one charge harmonic is counted in no column); "section 17" the known-issue fixes of that
-section, with no charge harmonic reported; and "now" harmonic readings of any ratio dropped and the
-first pass's two strongest candidates held at their mass by the adduct dedupe (below). "Same
-molecule, other time" falls from 5 to 3 because NC's tail and column-wash elutions in the IP-RPLC
-NC run are now named in NC's flags. The LadderNets were trained before the resampling fix and are
-not re-measured.)
+with its first version. The resampling fix and the recalibration it needed are `lessons.md`, section
+14; "amounts made comparable, three reviews" adds consistent amounts, region boundaries that no
+longer cut species and a region threshold of three times the TIC's noise, with that section's review
+fixes (section 15); "section 16" templates placed by the candidate's own isotope comb, template
+placement and the adduct walk read on its own charge states, a comb of half the charge no longer
+counted as support and deep sodium and potassium forms recognised by their comb (its one charge
+harmonic is counted in no column); "section 17" the known-issue fixes of that section, with no
+charge harmonic reported; "harmonic readings dropped" harmonic readings of any ratio dropped and the
+first pass's two strongest candidates held at their mass by the adduct dedupe (below); and "now"
+(0.1.3) the +201.4 Da form identified as an adduct form (`+TBAO`, below): the nine reports classed
+as that form of a found species and ten other reports of the IP-RPLC runs (seven EIC-confirmed,
+three unconfirmed) are now identified as forms and counted with their parents, one unconfirmed
+report of 0.025 % appears, and the IP-HILIC runs report what they did; the base-form amounts are
+unchanged. "Same molecule, other time" falls from 5 to 3 because NC's tail and column-wash elutions
+in the IP-RPLC NC run are now named in NC's flags. The LadderNets were trained before the resampling
+fix and are not re-measured.)
 
 The 29 SI-listed species found need a qualifier: 1908.3, 2887.4 and 3206.4 of the IP-RPLC NC run are
 reported 0.52-0.60 Da light (1909.10, 2887.83 and 3207.18 Da, against 1909.65, 2888.43 and
@@ -462,12 +467,12 @@ further unconfirmed reports are all below 0.02 % of the main species. The alignm
 four more SI-listed impurities and quantifies small shortmers whose templates 1.5 bins could not
 reach (the 1235 Da one from 0.01 % to 4.2 %); 23 of its 35 further reports are EIC-confirmed.
 
-What "now" changed against "section 17": the harmonic-reading rule changes no report of the four
-runs, and the IP-RPLC NC run and both IP-HILIC runs report exactly what they did. In the IP-RPLC
-conjugate run the adduct dedupe no longer moves FLP's candidate onto the 6750.58 Da envelope with
-9 % of its score (two sodium below it, to 0.46 Da), nor 3527.9's onto a 3268.96 Da envelope with
-1 % of its score (two DIPEA below, to 0.48 Da). The 6750 Da species the move hid is reported
-(6750.55 Da, 2.20 %, unconfirmed), and so are 6474.81 Da (0.040 %, EIC-confirmed) and a
+What "harmonic readings dropped" changed against "section 17": the harmonic-reading rule changes no
+report of the four runs, and the IP-RPLC NC run and both IP-HILIC runs report exactly what they did.
+In the IP-RPLC conjugate run the adduct dedupe no longer moves FLP's candidate onto the 6750.58 Da
+envelope with 9 % of its score (two sodium below it, to 0.46 Da), nor 3527.9's onto a 3268.96 Da
+envelope with 1 % of its score (two DIPEA below, to 0.48 Da). The 6750 Da species the move hid is
+reported (6750.55 Da, 2.20 %, unconfirmed), and so are 6474.81 Da (0.040 %, EIC-confirmed) and a
 3587.35 Da sliver (0.000 %); PO moves from 3.96 to 3.80 % (all forms 4.86 to 4.56 %). 3527.9's
 region (14.97-15.69 min) now evidences sodium, and the 3729.15 Da species' new sodium column, 1.4 Da
 from 3749.72 Da (0.004 %, EIC-confirmed), removes that report through the shared-evidence test.
@@ -844,11 +849,17 @@ What is still wrong on these runs:
   ions can carry most of its fit, so that the shared-evidence test drops it (a 3 % impurity
   0.4 Da off one C9H21NO below a synthetic oligonucleotide, which the rename reported).
 - A +201.4 Da form co-elutes with every major species, strongest under IP-RPLC (8 % of NC by
-  extracted-ion chromatogram); the paper does not mention it. It is reported as separate species
-  (its column-wash elution in the IP-RPLC NC run, 5363.31 Da at 25.42 min, is now named in the
-  flags of its own report, 5363.53 Da at 18.28 min, as NC's are in NC's). Its mass matches
-  tributylamine N-oxide (C12H27NO, 201.35 Da), an oxidation product of the IP-RPLC ion-pairing
-  amine, but that is a guess.
+  extracted-ion chromatogram); the paper does not mention it. Its mass matches tributylamine
+  N-oxide (C12H27NO, 201.35 Da), an oxidation product of the IP-RPLC ion-pairing amine, but that
+  is a guess. Until 0.1.3 it was reported as separate species (its column-wash elution in the
+  IP-RPLC NC run, 5363.31 Da at 25.42 min, named in the flags of its own report, 5363.53 Da at
+  18.28 min, as NC's are in NC's). `orbitrap_iprp_neg_oligo` now lists it as an identify-only
+  state, `+TBAO` (`docs/usage.md`): where it co-elutes with a stronger species, up to half that
+  species' base form, it is that species' form, listed with it and counted in its all-forms
+  amount (NC's +TBAO, 5363.53 Da, is now NC's form). Three of its readings on the IP-RPLC runs
+  match a stronger species' +TBA form as well (TBAO is 16.00 Da heavier than tributylamine, a
+  phosphorothioate 16.07 Da heavier than its PS-to-PO form): 6979.44 Da is FLP + TBA or PO +
+  TBAO, and is identified as the latter, which raises PO's all-forms amount from 4.56 to 6.14 %.
 - NC elutes on after its band in the IP-RPLC NC run: a tail at 0.07-0.3 % of its height from 19 to
   25 min and a column-wash peak at 25.4 min (1.3 % of its height). Its pieces that regions report
   at its mass (5162.23 Da at 20.01 min, 1.24 % of NC, and 5162.13 Da at 25.42 min, 1.32 %) are now
@@ -857,8 +868,10 @@ What is still wrong on these runs:
   its own band's. The flags name only the pieces that were reported, about 2.6 of the 5.6 % of NC
   that elutes after its band, not the total, and an isomer of the main species eluting later at
   under a twentieth of it would be named there too.
-- Average masses are reported. For isotope-resolved data a monoisotopic pattern fit would also
-  separate a deaminated form from its parent inside one envelope.
+- Average masses are the primary masses; since 0.1.3 the monoisotopic mass is reported beside
+  them where the isotopes are resolved and its peak is read reliably (on the GalNAc runs the
+  deaminated form of FLP reads on its own tooth, 0.994 Da above FLP's monoisotopic mass against an
+  exact 0.984). A deaminated form inside its parent's envelope is still not separated from it.
 - The multimer rule (`refine.drop_multimers`) drops a weaker component at n times a stronger one's
   mass that co-elutes with it, or that is a harmonic reading of it; a half-mass misreading that won
   the fit would keep the misreading and drop the genuine heavier species. Where co-elution cannot
@@ -866,8 +879,8 @@ What is still wrong on these runs:
   that is not a harmonic is kept, so a genuine dimer co-eluting with its monomer in a region of two
   or three scans is reported. Neither case occurs on the four runs or in the benchmarks.
 - The harmonic-reading rule (`refine.drop_harmonic_readings`) judges a column without a readable
-  isotope ladder, where the instrument would not resolve its isotopes, by its position: within
-  three envelope sigmas of any ion a stronger component fitted, of any size, it is not the judged
+  isotope ladder, where the instrument would not resolve its isotopes, by its position: within three
+  envelope sigmas of any ion a stronger component fitted, of any size, it is not the judged
   component's own. That suits time-of-flight data, where the envelopes of large species are humps
   and the readings' columns lie on the stronger species' ions and adduct forms (judged against the
   ions of stronger components it pairs with by mass alone, the rule keeps a good part of the
@@ -876,12 +889,22 @@ What is still wrong on these runs:
   judged, 3749.72 Da of the IP-RPLC conjugate run (0.004 %, EIC-confirmed), 1.25 times a stronger
   2998.30 Da species, went, its main column 3 Da from 3714.98 Da's potassium form and interleaved
   with another envelope 1.4 Da away, and with `singly_charged_species` on, so did a singly charged
-  ion beside a stronger species' weak adduct column three charges up. A reading stronger than every
-  species it reads is never judged. And the stronger species' adduct forms that readings used to
-  explain away through the shared-evidence test stay once the readings are gone, as species of their
-  own: a main species' tripropylamine N-oxide (TPAO, C9H21NO) form, fitted again as a species in a
-  later pass after an adduct walk. Such a form is folded into the main species where a region of the
-  run evidenced TPAO and the two traces correlate (`fold_adduct_forms`); otherwise
+  ion beside a stronger species' weak adduct column three charges up. Before 0.1.3 a reading
+  stronger than every species it reads, or alone in its region, was never judged; since 0.1.3 such a
+  component is judged by the isotope combs of the lighter species whose ions it holds
+  (`deconvolution.harmonic_comb_test`, `architecture.md`, section 4), where the instrument resolves
+  them, and it is still not judged where it does not. A reading at a multiple of the mass of a
+  species that elutes in a region of its own can still be reported: judged against that species
+  alone, its columns at multiples of the species' charges are read as the species' ions, but its
+  fit on the charges in between, where no species has ions, counts as its own. On the cross-item
+  test's synthetic time-of-flight run with the later species two elution widths after the main
+  species, a reading at three times the later species' mass was reported on 3 of 4 noise draws, at
+  0.6 % of the run, and another heavy reading in its region, at 0.4-0.5 %, on two of them
+  (`tests/test_v013_outputs.py`, the strict xfail). And the stronger species' adduct forms that
+  readings used to explain away through the shared-evidence test stay once the readings are gone, as
+  species of their own: a main species' tripropylamine N-oxide (TPAO, C9H21NO) form, fitted again as
+  a species in a later pass after an adduct walk. Such a form is folded into the main species where
+  a region of the run evidenced TPAO and the two traces correlate (`fold_adduct_forms`); otherwise
   `mark_adduct_forms` marks it as the main species' adduct form where it lies within 0.15 Da (or 15
   ppm, whichever is larger) of one to four TPAO above it and co-elutes with it; it is reported apart
   only where neither applies. The fold declines a form two TPAO above a species (318.54 Da) where an
@@ -890,12 +913,24 @@ What is still wrong on these runs:
   it.
 - On Confidential sample 1 (eleven IP-RP runs of a fully phosphorothioated DNA, base composition
   T13 C4 G6, from a Waters RDa time-of-flight instrument; `training.md`, recipe v5), with the
-  bundled `rda_iprp_neg_oligo` and the lock mass applied as one ratio, the comb leaves a median of
-  about 12 % (2-19 %) of a run's deconvolved signal in species at 1.25 times or more, or 0.8 times
-  or less, the mass of a stronger co-eluting species that is not itself one (judged strongest
-  first), the kind the harmonic-reading rule above judges; the GPU-trained v5 charge networks leave
-  a median of under 1 % (at most 3-4 % in a run; `training.md`, recipe v5). With the lock mass
-  applied scan by scan the comb left 16 % (`architecture.md`, section 5).
+  bundled `rda_iprp_neg_oligo` and the lock mass applied as one ratio, the comb of 0.1.2 left a
+  median of about 12 % (2-19 %) of a run's deconvolved signal in species at 1.25 times or more, or
+  0.8 times or less, the mass of a stronger co-eluting species that is not itself one (judged
+  strongest first), the kind the harmonic-reading rule above judges; the GPU-trained v5 charge
+  networks leave a median of under 1 % (at most 3-4 % in a run; `training.md`, recipe v5). With the
+  lock mass applied scan by scan the comb left 16 % (`architecture.md`, section 5). These readings
+  sit on the partly resolved isotope combs of lighter species (an 8 kDa species' isotopes are 1.9
+  peak widths apart at that resolving power), which the rule reads since 0.1.3. On the synthetic
+  benchmark (comb, `scripts/benchmark_synth.py`, the comb test off against on) precision goes from
+  0.424 to 0.426 on protein_tof and from 0.512 to 0.535 on oligo_iprp (seeds 1000-1039), from 0.755
+  to 0.760 on polymer (1000-1079); false reports fall from 54 to 39 on the flat 15 000
+  time-of-flight oligo_rda preset (its 8 fresh seeds) and from 44 to 37 on centroided scans
+  (oligo_iprp_centroid, its fresh seeds and 1000-1003, with two true species more). No true species
+  is lost: in 40 protein_tof seeds one match goes that the scorer's 0.5 min retention-time tolerance
+  alone made, of a 64 kDa reading in a 37 kDa protein's region paired with a true 64 kDa impurity
+  eluting 0.49 min later. The GPU-trained v5 networks' results change on a few time-of-flight
+  oligonucleotide runs only, none for the worse, and the four public Orbitrap runs are unchanged:
+  the Orbitrap resolves every column the rule would judge there.
 - Knife edges of the region builder: the merge of two IP-RPLC conjugate peaks into one region hangs
   on a float comparison of their apex gap with their width (0.6693310 against 0.6693330 min; a pair
   at 17.65-18.21 min of that run splits by 2e-6 min), and through that region a weak, separate

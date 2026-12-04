@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core.model import Chromatogram, Run, Spectrum
+from .thermo import filter_polarity, word_polarity
 
 # a Waters native ID: "function=N process=P scan=S"
 _WATERS_FUNCTION = re.compile(r"(?:^|\s)function=(\d+)(?=\s|$)")
@@ -46,6 +47,12 @@ _SENSOR_NAMES = (
 )
 # a time array's unit (its UO accession) per minute
 _PER_MINUTE = {"UO:0000028": 60000.0, "UO:0000010": 60.0, "UO:0000031": 1.0, "UO:0000032": 1 / 60}
+# a sensor chromatogram's value array where it has no intensity array (PSI-MS), and the unit its
+# values are in where the array names none (the term's has_units)
+_SENSOR_ARRAYS = {"flow rate array": "UO:0000271", "pressure array": None,
+                  "temperature array": None}
+# the units a chromatogram's values are written in, by UO accession (others: "counts", as before)
+_VALUE_UNITS = {"UO:0000271": "uL/min"}
 
 # what the XML of an mzMLb file is checked for before it is parsed
 _DTD_MARKUP = re.compile(rb"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
@@ -58,15 +65,38 @@ class UnsafeXMLError(ValueError):
     """An mzMLb file's XML declares a DOCTYPE or an ENTITY, or hides its markup from the check."""
 
 
+def _first_scan(sc: dict) -> dict:
+    """The first scan element of a spectrum's scan list ({} where it has none)."""
+    try:
+        first = sc["scanList"]["scan"][0]
+    except (KeyError, IndexError, TypeError):
+        return {}
+    return first if isinstance(first, dict) else {}
+
+
+def _polarity_tag(sc: dict) -> int | None:
+    """The polarity a spectrum's record states, None where it states none: the PSI-MS terms
+    "positive scan" / "negative scan" on the spectrum (a referenceable parameter group it names
+    included) or else on its scan element; else a "scan polarity" or (obsolete) "polarity"
+    parameter valued positive, negative, + or -; else the sign of a Thermo filter string."""
+    scan = _first_scan(sc)
+    for record in (sc, scan):
+        if "positive scan" in record:
+            return 1
+        if "negative scan" in record:
+            return -1
+    for record in (sc, scan):
+        for key in ("scan polarity", "polarity"):
+            tag = word_polarity(record.get(key))
+            if tag is not None:
+                return tag
+    return filter_polarity(scan.get("filter string") or sc.get("filter string"))
+
+
 def _polarity(scan: dict) -> int:
-    if "positive scan" in scan:
-        return 1
-    if "negative scan" in scan:
-        return -1
-    pol = scan.get("polarity")
-    if isinstance(pol, str):
-        return -1 if pol.lower().startswith("neg") else 1
-    return 1
+    """A spectrum's polarity: its tag, +1 where it has none (``Spectrum.polarity_tagged``)."""
+    tag = _polarity_tag(scan)
+    return 1 if tag is None else tag
 
 
 def _rt_minutes(scan: dict) -> float:
@@ -173,17 +203,17 @@ def _declared_span(sc: dict) -> float | None:
     return span if span >= 0 else None
 
 
-def _lockspray(found: list, chosen: int) -> list[tuple[float, np.ndarray, np.ndarray]]:
-    """The scans of the Waters functions other than ``chosen`` that span at most
-    LOCKSPRAY_MAX_SPAN m/z, as (rt in minutes, m/z, intensity) in time order. A function's span
-    is the median of its scans' declared windows, else the data of its first scan, so a wide
-    function (MSE's high-energy scans) is never decoded here."""
+def _other_functions(found: list, chosen: int) -> dict[int, tuple[float, list]]:
+    """The Waters functions other than ``chosen``, in the order they first appear: {N: (span,
+    [(position, declared span, scan), ...])}. A function's span is the median of its scans'
+    declared windows, else the data of its first scan, so a wide function (MSE's high-energy
+    scans) is never decoded here."""
     by_function: dict[int, list] = {}
     for fn, i, span, item in found:
         if fn is not None and fn != chosen:
             by_function.setdefault(fn, []).append((i, span, item))
-    kept: list[Spectrum] = []
-    for scans in by_function.values():
+    out: dict[int, tuple[float, list]] = {}
+    for fn, scans in by_function.items():
         spans = [s for _i, s, _item in scans if s is not None]
         if spans:
             span = float(np.median(spans))
@@ -191,12 +221,55 @@ def _lockspray(found: list, chosen: int) -> list[tuple[float, np.ndarray, np.nda
             i, _s, item = scans[0]
             first = item if isinstance(item, Spectrum) else _spectrum(item, i)
             span = float(first.mz[-1] - first.mz[0]) if first.mz.size else 0.0
+        out[fn] = (span, scans)
+    return out
+
+
+def _lockspray(others: dict[int, tuple[float, list]]) -> list[tuple[float, np.ndarray, np.ndarray]]:
+    """The scans of the Waters functions not read (:func:`_other_functions`) that span at most
+    LOCKSPRAY_MAX_SPAN m/z, as (rt in minutes, m/z, intensity) in time order."""
+    kept: list[Spectrum] = []
+    for span, scans in others.values():
         if span > LOCKSPRAY_MAX_SPAN:
             continue
         kept.extend(item if isinstance(item, Spectrum) else _spectrum(item, i)
                     for i, _s, item in scans)
     kept.sort(key=lambda s: s.rt)
     return [(float(s.rt), s.mz, s.intensity) for s in kept]
+
+
+def _tags(items) -> dict[str, int]:
+    """Scans (Spectrum objects, or mzMLb records, whose tags are read without decoding their
+    arrays) counted by polarity tag, as :meth:`lcmsdeconv.core.model.Run.polarity_tags`."""
+    out = {"positive": 0, "negative": 0, "untagged": 0}
+    for item in items:
+        if isinstance(item, Spectrum):
+            tag = item.polarity if item.polarity_tagged else None
+        else:
+            tag = _polarity_tag(item)
+        out["untagged" if tag is None else "positive" if tag > 0 else "negative"] += 1
+    return out
+
+
+def _function_polarities(spectra: list[Spectrum], chosen: int,
+                         others: dict[int, tuple[float, list]]) -> dict[int, dict[str, int]]:
+    """The polarity tags of the MS scans of each Waters MS function, the function read
+    (``chosen``) and those not read that are no lockspray (wider than LOCKSPRAY_MAX_SPAN m/z),
+    as {N: {"positive": P, "negative": N, "untagged": U}} in function order; {} where they tell
+    nothing the function read does not: a Waters run keeps each polarity of a polarity-switching
+    acquisition in a function of its own, and only one function is read. Given where another MS
+    function holds a tagged polarity the function read has no tagged scan of, or where the
+    function read has scans without a tag and there is another MS function (which may hold the
+    other polarity)."""
+    ms = {fn: _tags(item for _i, _s, item in scans)
+          for fn, (span, scans) in others.items() if span > LOCKSPRAY_MAX_SPAN}
+    if not ms:
+        return {}
+    mine = _tags(spectra)
+    lacking = [w for w in ("positive", "negative") if not mine[w]]
+    if not mine["untagged"] and not any(tags[w] for tags in ms.values() for w in lacking):
+        return {}
+    return dict(sorted({chosen: mine, **ms}.items()))
 
 
 def _spectrum(sc: dict, position: int) -> Spectrum:
@@ -207,15 +280,17 @@ def _spectrum(sc: dict, position: int) -> Spectrum:
     centroided = "centroid spectrum" in sc
     profile = "profile spectrum" in sc
     is_prof = True if profile else (False if centroided else None)
+    tag = _polarity_tag(sc)
     return Spectrum(
         mz=mz,
         intensity=it,
         rt=_rt_minutes(sc),
-        polarity=_polarity(sc),
+        polarity=1 if tag is None else tag,
         ms_level=sc.get("ms level", 1),
         scan_id=str(sc.get("id", position)),
         index=position,
         is_profile=is_prof,
+        polarity_tagged=tag is not None,
     )
 
 
@@ -255,7 +330,10 @@ def read_mzml(path: str | Path, ms_level: int = 1, load_chromatograms: bool = Tr
     narrow (at most LOCKSPRAY_MAX_SPAN m/z: the lockspray, a few scans) are kept apart in
     ``run.meta["lockspray"]`` as (rt in minutes, m/z array, intensity array) in time order, for
     the lock-mass correction (:mod:`lcmsdeconv.io.lockmass`); the key is absent when there are
-    none.
+    none. ``run.meta["waters_polarities"]`` gives the polarity tags of the MS scans of each MS
+    function (the lockspray left out) where another function holds a polarity the function read
+    lacks, as a polarity-switching acquisition does (:func:`_function_polarities`); it is
+    absent otherwise.
 
     UV/PDA traces stored as chromatograms are picked up; UV stored as spectra with a
     non-MS spectrum type is ignored here (rare in practice).
@@ -279,10 +357,14 @@ def read_mzml(path: str | Path, ms_level: int = 1, load_chromatograms: bool = Tr
             s = item if isinstance(item, Spectrum) else _spectrum(item, i)
             s.index = len(spectra)
             spectra.append(s)
-        lockspray = _lockspray(found, chosen) if counts else []
+        others = _other_functions(found, chosen) if counts else {}
+        lockspray = _lockspray(others)
+        polarities = _function_polarities(spectra, chosen, others) if counts else {}
     meta = {"waters_functions": counts, "function": chosen} if counts else {}
     if lockspray:
         meta["lockspray"] = lockspray
+    if polarities:
+        meta["waters_polarities"] = polarities
     chroms: dict[str, Chromatogram] = {}
     if load_chromatograms:
         chroms = _read_chromatograms(path)
@@ -319,9 +401,48 @@ def _chromatogram_kind(ch: dict, name: str) -> str:
     return kind
 
 
+def read_chromatograms(path: str | Path) -> dict[str, Chromatogram]:
+    """The chromatograms of an mzML or mzMLb file (its scans are not read), times in minutes: a
+    blank run's UV trace (:func:`lcmsdeconv.process.process_run`'s ``uv_blank``)."""
+    return _read_chromatograms(Path(path))
+
+
+def read_uv_blank(path: str | Path) -> Run:
+    """A blank run's traces (:func:`lcmsdeconv.process.process_run`'s ``uv_blank``) as a
+    :class:`Run` with no scans, named after the file: an mzML or mzMLb file's chromatograms
+    (:func:`read_chromatograms`), or a two-column CSV/TXT/TSV UV trace (:func:`read_uv_csv`).
+    It never raises: a file that cannot be read gives a run with no traces whose
+    ``meta["read_error"]`` says why, which processing records (the run's UV trace is then
+    integrated without the blank)."""
+    path = Path(path)
+    chroms: dict[str, Chromatogram] = {}
+    meta: dict = {}
+    try:
+        if not path.is_file():
+            raise FileNotFoundError("no such file")
+        suffix = path.suffix.lower()
+        if suffix in (".csv", ".txt", ".tsv"):
+            ch = read_uv_csv(path)
+            chroms = {ch.name: ch}
+        elif suffix == ".raw":
+            raise ValueError("a .raw file is not read as a UV blank: convert it to mzML")
+        else:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                chroms = read_chromatograms(path)
+            if caught and not chroms:
+                raise ValueError(str(caught[0].message))
+    except Exception as exc:
+        meta["read_error"] = f"{type(exc).__name__}: {exc}"
+    return Run([], chroms, path.stem, str(path), meta)
+
+
 def _read_chromatograms(path: Path) -> dict[str, Chromatogram]:
     """The chromatograms of an mzML or mzMLb file, times in minutes.
 
+    A chromatogram's values are its intensity array, or, for the LC's sensors, the flow rate
+    (in uL/min where the array names no unit, as PSI-MS has it), pressure or temperature array
+    it holds instead; ``unit`` names a flow rate's unit ("uL/min"), and is "counts" otherwise.
     A chromatogram that cannot be read ends the reading with those read so far, and a warning
     says so; an mzMLb file whose XML is refused raises :class:`UnsafeXMLError`.
     """
@@ -332,14 +453,20 @@ def _read_chromatograms(path: Path) -> dict[str, Chromatogram]:
             for ch in reader.iterfind("chromatogram"):
                 t = ch.get("time array")
                 y = ch.get("intensity array")
+                array, implied = "intensity array", None
+                if y is None:
+                    array = next((a for a in _SENSOR_ARRAYS if ch.get(a) is not None), None)
+                    if array is not None:
+                        y, implied = ch.get(array), _SENSOR_ARRAYS[array]
                 if t is None or y is None:
                     continue
                 name = str(ch.get("id", "chromatogram"))
                 per_minute = _PER_MINUTE.get(_array_unit(ch, "time array"), 1.0)
+                unit = _VALUE_UNITS.get(_array_unit(ch, array) or implied, "counts")
                 out[name] = Chromatogram(
                     np.asarray(_decoded(t), dtype=float) / per_minute,
                     np.array(_decoded(y), dtype=float), name, _chromatogram_kind(ch, name),
-                    "counts",
+                    unit,
                 )
     except UnsafeXMLError:
         raise

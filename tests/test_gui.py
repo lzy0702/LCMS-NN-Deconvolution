@@ -35,7 +35,11 @@ def test_window_builds(qtbot):
     qtbot.addWidget(win)
     assert win.method.name
     assert win.event_type.count() > 20
-    assert win.species_model.columnCount() == 11
+    # the primary (average) mass and the monoisotopic mass beside it; the merged amount beside the
+    # two areas; both percents (base form, all forms)
+    assert win.species_model.columnCount() == 14
+    assert win.merge_box.text() == "Merge adduct forms into their parents"
+    assert not win.merge_box.isChecked()  # the method's quant.merge_adduct_forms
 
 
 def test_load_run_and_plot(qtbot, demo_run):
@@ -149,6 +153,35 @@ def test_gui_displays_processed_result(qtbot):
     # selecting a species draws its deconvolved chromatogram
     win.on_species_clicked(win.species_model.index(0, 0))
     assert "Deconvolved EIC" in win.mass_plot.plotItem.titleLabel.text
+    # an unscoped UV purity (every bundled method but the RDa one): no reading to choose
+    assert not win.reading_box.isVisible()
+
+
+def test_the_purity_reading_box_shows_each_reading_without_processing(qtbot):
+    """Where the method scopes the UV purity, the purity signal's peak table shows each peak's
+    area % in the reading chosen and whether it counts there, the primary reading first."""
+    from lcmsdeconv.gui.app import MainWindow
+    from lcmsdeconv.process import process_run
+    from tests.test_uv_integration import _oligo_method, _oligo_run
+
+    run, _, _ = _oligo_run()
+    result = process_run(run, _oligo_method(), model_path="comb")
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.run = run
+    win.on_processed(result)
+    win.signal_box.setCurrentText(result.purity["signal"])
+    assert win.reading_box.currentData() == "sample"
+    from PySide6.QtCore import Qt
+
+    heads = [win.peaks_model.headerData(i, Qt.Horizontal) for i in
+             range(win.peaks_model.columnCount())]
+    assert heads[-3:] == ["% (sample)", "Counted", "Note"]
+    counted = [win.peaks_model.row_dict(i)["counted"] for i in range(win.peaks_model.rowCount())]
+    assert "yes" in counted and any(c.startswith("no: ") for c in counted)
+    win.reading_box.setCurrentIndex(win.reading_box.findData("all"))
+    counted = [win.peaks_model.row_dict(i)["counted"] for i in range(win.peaks_model.rowCount())]
+    assert all(c == "yes" for c in counted)
 
 
 def test_aliases_show_in_the_window_and_its_exports(qtbot, tmp_path, monkeypatch):
@@ -181,6 +214,9 @@ def test_aliases_show_in_the_window_and_its_exports(qtbot, tmp_path, monkeypatch
     method.name, method.description = "M-123456", "for project 123456"
     method.instrument.kind = "tof 123456"
     method.deconvolution.model, method.deconvolution.max_components = "comb", 8
+    # the synthetic UV trace is one peak and no baseline (0.8 min): a slope threshold read from
+    # its noise needs a baseline, so it is set by hand, as before 0.1.3
+    method.integration["uv"].slope_sensitivity = 1.0
     method.acquisition.uv_channel = method.quant.purity_signal = "UV 654321"
     method.integration["tic"].timed_events = [IntegrationEvent(0.2, "note 123456", "by 123456")]
     method_file = tmp_path / "method-123456.yaml"
@@ -323,3 +359,367 @@ def test_an_alias_problem_is_shown_in_a_dialog(qtbot, tmp_path, monkeypatch):
     assert boxes == [(QMessageBox.Icon.Warning, "lcmsdeconv: name aliases",
                       f"alias file {missing} holds no pair (its lines are blank or comments): "
                       "no name is aliased")]
+
+
+# ------------------------------------------------------------------ polarity (lcmsdeconv 0.1.3)
+def _bands(n=30, polarity=-1, tagged=True, name="bands"):
+    """A small TIC-only run: one band at 0.25 min."""
+    t = np.arange(n) / 60.0
+    tic = 1000.0 + 2e4 * np.exp(-0.5 * ((t - 0.25) / 0.05) ** 2)
+    return Run([Spectrum(np.array([1000.0, 1001.0]), np.array([y, y / 2]), rt=float(x), index=i,
+                         polarity=polarity, polarity_tagged=tagged)
+                for i, (x, y) in enumerate(zip(t, tic))], name=name)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """process_run as the window's worker calls it, with the deconvolution patched out."""
+    import lcmsdeconv.gui.app as app
+    import lcmsdeconv.process as process
+    from lcmsdeconv.core.model import FrameResult
+
+    real = process.process_run
+    monkeypatch.setattr(process, "deconvolve_spectrum", lambda spec, *a, **k:
+                        FrameResult(spec.rt, spec.polarity, []))
+    monkeypatch.setattr(app, "process_run", lambda run, method, **kw: real(
+        run, method, predictor=object(), assume_polarity=kw.get("assume_polarity")))
+
+
+def _boxes(monkeypatch, click=None):
+    """QMessageBox.exec patched: the boxes shown are kept, and the button whose text starts
+    with ``click`` is clicked."""
+    from PySide6.QtWidgets import QMessageBox
+
+    shown = []
+
+    def exec_(box):
+        shown.append((box.windowTitle(), box.text(), [b.text() for b in box.buttons()]))
+        for b in box.buttons():
+            if click and b.text().startswith(click):
+                b.click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", exec_)
+    return shown
+
+
+def test_untagged_scans_show_the_choice_and_how_they_are_read(qtbot, tmp_path):
+    from lcmsdeconv.core.method import Method
+    from lcmsdeconv.gui.app import MainWindow
+    from lcmsdeconv.io.mzml_writer import write_mzml
+
+    untagged = write_mzml(_bands(tagged=False), tmp_path / "untagged.mzML")
+    tagged = write_mzml(_bands(), tmp_path / "tagged.mzML")
+    win = MainWindow(method_name="iprp_neg_oligo")
+    qtbot.addWidget(win)
+    win.load_run(str(untagged))
+    assert not win.polarity_box.isHidden() and win.polarity_box.currentData() is None
+    assert [win.polarity_box.itemData(i) for i in range(win.polarity_box.count())] == [
+        None, "positive", "negative", "cycle"]
+    # nothing is read as positive by default: the polarity is not stated until it is chosen
+    assert win.statusBar().currentMessage() == (
+        "untagged.mzML: 30 frames, polarities []; 30 without a polarity tag (polarity not "
+        "stated)")
+    assert win.warn_text.toPlainText().startswith(
+        "30 of this run's 30 MS scans carry no polarity tag. The run is processed only once their "
+        "polarity is stated")
+    assert "(no polarity tag, polarity not stated)" in win.spectrum_plot.plotItem.titleLabel.text
+    win.polarity_box.setCurrentIndex(win.polarity_box.findData("negative"))
+    assert win.statusBar().currentMessage().endswith("(read as negative)")
+    assert "(no polarity tag, read as negative)" in win.spectrum_plot.plotItem.titleLabel.text
+    win.polarity_box.setCurrentIndex(win.polarity_box.findData("cycle"))
+    assert win.statusBar().currentMessage().endswith("(read from the switching cycle)")
+    # as the method says: the method's acquisition.assume_polarity
+    win.polarity_box.setCurrentIndex(0)
+    method = Method.load("iprp_neg_oligo")
+    method.acquisition.assume_polarity = "negative"
+    method.to_yaml(tmp_path / "states-negative.yaml")
+    win.on_method_changed(str(tmp_path / "states-negative.yaml"))
+    assert win.statusBar().currentMessage().endswith("(read as negative)")
+    # a run whose scans are all tagged: no choice, no note, the status as before
+    win.load_run(str(tagged))
+    assert win.polarity_box.isHidden() and win.warn_text.toPlainText() == ""
+    assert win.statusBar().currentMessage() == "tagged.mzML: 30 frames, polarities [-1]"
+    assert win.spectrum_plot.plotItem.titleLabel.text.endswith("min (-)")
+
+
+def test_a_refused_run_offers_the_remedy_and_is_processed_with_it(qtbot, tmp_path, monkeypatch,
+                                                                  quick):
+    from lcmsdeconv.gui.app import MainWindow
+    from lcmsdeconv.io.mzml_writer import write_mzml
+
+    path = write_mzml(_bands(tagged=False), tmp_path / "untagged.mzML")
+    shown = _boxes(monkeypatch, click="Read the untagged scans as negative")
+    win = MainWindow(method_name="iprp_neg_oligo")
+    qtbot.addWidget(win)
+    win.load_run(str(path))
+    win.on_process()
+    qtbot.waitUntil(lambda: win.result is not None, timeout=20000)
+    title, text, buttons = shown[0]
+    assert title == "Polarity" and "the run's 30 MS scans carry no polarity tag" in text
+    assert "If the run was acquired in negative mode, state it" in text
+    assert buttons == ["Read the untagged scans as negative", "Cancel"]
+    assert win.polarity_box.currentData() == "negative" and not win.polarity_box.isHidden()
+    assert win.result.polarity == {"tagged": {"positive": 0, "negative": 0}, "untagged": 30,
+                                   "untagged_read_as": "negative", "stated": "option",
+                                   "structure": "all"}
+
+
+def test_a_run_of_either_polarity_offers_both(qtbot, tmp_path, monkeypatch, quick):
+    """A method for every polarity (auto) on an untagged run: the polarity is the user's to
+    choose, so both are offered; nothing is processed as positive by default."""
+    from lcmsdeconv.gui.app import MainWindow
+    from lcmsdeconv.io.mzml_writer import write_mzml
+
+    path = write_mzml(_bands(tagged=False), tmp_path / "untagged.mzML")
+    shown = _boxes(monkeypatch, click="Read the untagged scans as positive")
+    win = MainWindow(method_name="polymer_pos")
+    qtbot.addWidget(win)
+    win.load_run(str(path))
+    win.on_process()
+    qtbot.waitUntil(lambda: win.result is not None, timeout=20000)
+    title, text, buttons = shown[0]
+    assert "State their polarity: --assume-polarity positive or negative" in text
+    assert sorted(buttons) == ["Cancel", "Read the untagged scans as negative",
+                               "Read the untagged scans as positive"]
+    assert win.result.polarity["untagged_read_as"] == "positive"
+
+
+def test_a_switching_run_that_lost_tags_is_read_from_its_cycle(qtbot, tmp_path, monkeypatch,
+                                                               quick):
+    from lcmsdeconv.gui.app import MainWindow
+    from lcmsdeconv.io.mzml_writer import write_mzml
+
+    t = np.arange(48) / 60.0
+    tic = 1000.0 + 2e4 * np.exp(-0.5 * ((t - 0.4) / 0.05) ** 2)
+    lost = {4, 7, 14, 19, 28, 31, 38, 43}  # at the positions of both polarities
+    run = Run([Spectrum(np.array([1000.0, 1001.0]), np.array([y, y / 2]), rt=float(x), index=i,
+                        polarity=1 if i % 2 == 0 else -1, polarity_tagged=i not in lost)
+               for i, (x, y) in enumerate(zip(t, tic))], name="switching")
+    path = write_mzml(run, tmp_path / "switching.mzML")
+    shown = _boxes(monkeypatch, click="Read the untagged scans from the switching cycle")
+    win = MainWindow(method_name="small_molecule_switching")
+    qtbot.addWidget(win)
+    win.load_run(str(path))
+    assert win.statusBar().currentMessage().endswith(
+        "polarities [-1, 1]; 8 without a polarity tag (polarity not stated)")
+    win.on_process()
+    qtbot.waitUntil(lambda: win.result is not None, timeout=20000)
+    title, text, buttons = shown[0]
+    assert "of both polarities" in text and "--assume-polarity cycle" in text
+    assert buttons == ["Read the untagged scans from the switching cycle", "Cancel"]
+    assert win.polarity_box.currentData() == "cycle"
+    assert win.result.polarity["untagged_read_as"] == {"positive": 4, "negative": 4}
+    assert win.result.polarity["structure"] == "cyclic"
+
+
+def test_a_refusal_without_a_remedy_has_one_button(qtbot, tmp_path, monkeypatch, quick):
+    from lcmsdeconv.gui.app import MainWindow
+    from lcmsdeconv.io.mzml_writer import write_mzml
+
+    path = write_mzml(_bands(polarity=1), tmp_path / "positive.mzML")
+    shown = _boxes(monkeypatch)
+    win = MainWindow(method_name="iprp_neg_oligo")
+    qtbot.addWidget(win)
+    win.load_run(str(path))
+    win.on_process()
+    qtbot.waitUntil(lambda: bool(shown), timeout=20000)
+    title, text, buttons = shown[0]
+    assert title == "Polarity" and "its 30 MS scans are tagged positive" in text
+    assert buttons == ["OK"] and win.result is None and win.process_btn.isEnabled()
+
+
+def test_a_waters_refusal_reads_the_function_that_holds_the_polarity(qtbot, tmp_path,
+                                                                     monkeypatch, quick):
+    import warnings
+
+    from psims.mzml import MzMLWriter
+
+    from lcmsdeconv.gui.app import MainWindow
+
+    path = tmp_path / "switching.mzML"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with MzMLWriter(open(path, "wb"), close=True) as out:
+            out.controlled_vocabularies()
+            out.file_description(file_contents=["MS1 spectrum"])
+            out.software_list([{"id": "psims", "params": ["custom unreleased software tool"]}])
+            with out.run(id="run"):
+                with out.spectrum_list(count=60):
+                    for k in range(30):
+                        for fn, pol in ((1, "positive scan"), (2, "negative scan")):
+                            y = 1000.0 + 2e4 * np.exp(-0.5 * ((k / 60 - 0.25) / 0.05) ** 2)
+                            out.write_spectrum(
+                                np.array([1000.0, 1001.0]), np.array([y, y / 2]),
+                                id=f"function={fn} process=0 scan={k + 1}", polarity=pol,
+                                centroided=True, scan_start_time=k / 60 + 0.005 * fn,
+                                scan_window_list=[(400.0, 2000.0)],
+                                params=["MS1 spectrum", {"ms level": 1}])
+    shown = _boxes(monkeypatch, click="Read Waters function 2")
+    win = MainWindow(method_name="iprp_neg_oligo")
+    qtbot.addWidget(win)
+    win.load_run(str(path))
+    assert win.run.meta["function"] == 1
+    win.on_process()
+    qtbot.waitUntil(lambda: win.result is not None, timeout=20000)
+    assert shown[0][2] == ["Read Waters function 2", "Cancel"]
+    assert "function 2 holds 30 negative scans" in shown[0][1]
+    assert win.run.meta["function"] == 2 and win.run.polarities == [-1]
+    assert win.result.regions and {r.polarity for r in win.result.regions} == {-1}
+
+
+def test_the_refusal_is_shown_aliased(qtbot, monkeypatch):
+    from lcmsdeconv.aliases import Aliases
+    from lcmsdeconv.core.polarity import PolarityError
+    from lcmsdeconv.gui.app import MainWindow
+
+    shown = _boxes(monkeypatch)
+    win = MainWindow(aliases=Aliases.parse("123456=保密项目1"))
+    qtbot.addWidget(win)
+    win.on_refused(PolarityError("run-123456: no negative scans", {"positive": 1, "negative": 0,
+                                                                   "untagged": 0}))
+    assert shown == [("Polarity", "run-保密项目1: no negative scans", ["OK"])]
+
+
+def test_a_method_with_a_malformed_setting_is_shown_and_replaced(qtbot, tmp_path, monkeypatch):
+    from lcmsdeconv.core.method import Method
+    from lcmsdeconv.gui.app import MainWindow
+
+    method = Method.load("iprp_neg_oligo")
+    method.acquisition.assume_polarity = "negative"
+    method.to_yaml(tmp_path / "m.yaml")
+    bad = tmp_path / "bad.yaml"
+    bad.write_text((tmp_path / "m.yaml").read_text().replace("assume_polarity: negative",
+                                                             "assume_polarity: neg"))
+    shown = _boxes(monkeypatch)
+    win = MainWindow(method_name=str(bad))
+    qtbot.addWidget(win)
+    assert win.method.name == "rplc_pos_protein"
+    assert shown[0][0] == "Method" and "acquisition.assume_polarity must be" in shown[0][1]
+    assert "rplc_pos_protein is loaded instead" in shown[0][1]
+
+
+def test_the_species_table_shows_both_masses_and_why_one_is_missing(qtbot):
+    """The primary (average) mass, the monoisotopic mass beside it, a dash where there is none and
+    the reason as its tooltip; where some primary mass is monoisotopic, the average mass gets a
+    column of its own."""
+    from PySide6.QtCore import Qt
+
+    from lcmsdeconv.gui.app import MainWindow, species_columns
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    why = "the isotopes are not resolved at its charge states"
+    rows = [{"name": "main", "mass": 2845.43, "mass_type": "average", "mass_average": 2845.43,
+             "mass_mono": 2843.6215, "mass_mono_reason": None},
+            {"name": "impurity", "mass": 12001.5, "mass_type": "average",
+             "mass_average": 12001.5, "mass_mono": None, "mass_mono_reason": why}]
+    model = win.species_model
+    model.set_columns(species_columns(rows))
+    model.set_rows(rows)
+
+    def headers():
+        return [model.headerData(c, Qt.Horizontal) for c in range(model.columnCount())]
+
+    assert headers()[:3] == ["Species", "Average mass (Da)", "Monoisotopic (Da)"]
+    assert model.data(model.index(0, 2)) == "2,843.6215"
+    assert model.data(model.index(1, 2)) == "—"
+    assert model.data(model.index(1, 2), Qt.ToolTipRole) == why
+    rows[0] |= {"mass": 2843.6215, "mass_type": "mono"}
+    model.set_columns(species_columns(rows))
+    model.set_rows(rows)
+    assert headers()[:4] == ["Species", "Mass (Da)", "Monoisotopic (Da)", "Average (Da)"]
+    assert model.data(model.index(0, 3)) == "2,845.43"
+
+
+def test_the_merge_box_switches_the_primary_percent_and_the_form_rows(qtbot, monkeypatch, tmp_path):
+    """Unticked, the identified adduct forms reported apart follow their parent as indented rows
+    and the base form's percent is the primary column; ticked, the rows go, the all-forms percent
+    is the primary and the warning that forms are listed unmerged goes; nothing is reprocessed,
+    and the report exported follows the box."""
+    from PySide6.QtCore import Qt
+
+    from lcmsdeconv.gui.app import MainWindow
+    from lcmsdeconv.process import MERGE_HINT
+
+    from .test_adduct_forms import _method, _process_with, _species_for_run
+
+    result = _process_with(monkeypatch, _method(), _species_for_run())
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.on_processed(result)
+    model = win.species_model
+
+    def headers():
+        return [model.headerData(c, Qt.Horizontal) for c in range(model.columnCount())]
+
+    assert "% (base form, primary)" in headers() and "% (all forms)" in headers()
+    # the merged amount beside the two areas of 0.1.2; a form row's counts in its parent's unless
+    # a guard leaves it out
+    col = headers().index("Area (merged)")
+    assert headers()[col - 2:col + 2] == ["Area (base form)", "Area (all forms)", "Area (merged)",
+                                          "% (base form, primary)"]
+    for i in range(model.rowCount()):
+        r = model.row_dict(i)
+        kept_out = r.get("form_row") and ("contested" in r["annotation"]
+                                          or "ambiguous" in r["annotation"])
+        expected = 0.0 if kept_out else r["area_all_forms"] if r.get("form_row") else None
+        if expected is not None:
+            assert r["area_merged"] == expected
+        assert model.data(model.index(i, col)) == f"{r['area_merged']:,.0f}"
+    names = [model.row_dict(i).get("name") for i in range(model.rowCount())]
+    assert any(n.strip().startswith("+K form of") for n in names)
+    assert any(n.strip().startswith("+TEA form of") for n in names)
+    assert MERGE_HINT in win.warn_text.toPlainText()
+    win.merge_box.setChecked(True)
+    assert result.adduct_forms_merged and result.adduct_forms_merge_from == "desktop application"
+    assert "% (all forms, primary)" in headers()
+    assert model.rowCount() == len(result.impurities)  # the form rows hidden
+    assert all(r["percent"] == r["percent_merged"] for r in result.impurities)
+    assert MERGE_HINT not in win.warn_text.toPlainText()
+    from lcmsdeconv.report.html import build_report
+
+    html = build_report(result, tmp_path / "report.html", plots=False).read_text(encoding="utf-8")
+    assert "% (all forms, primary)" in html
+    win.merge_box.setChecked(False)
+    assert not result.adduct_forms_merged and model.rowCount() > len(result.impurities)
+
+
+def test_the_split_box_shows_split_species_as_their_parent_s_form(qtbot, monkeypatch, tmp_path):
+    """A species split from an adduct form by its elution profile: the "Isobaric with" column
+    names the form and its parent; the box "Show split species as part of their parent's form"
+    (enabled where the run split something) takes the split species' row away and adds its
+    amount to the parent's form, nothing reprocessed, and back; the report exported follows it."""
+    from PySide6.QtCore import Qt
+
+    from lcmsdeconv.gui.app import MainWindow
+
+    from .test_isobaric import _process, _rendered
+
+    run, species = _rendered()
+    result = _process(monkeypatch, species, run)
+    split = next(s for s in result.species if s.isobaric_with is not None)
+    win = MainWindow()
+    qtbot.addWidget(win)
+    assert not win.split_box.isEnabled() and not win.split_box.isChecked()
+    win.on_processed(result)
+    assert win.split_box.isEnabled()
+    model = win.species_model
+    headers = [model.headerData(c, Qt.Horizontal) for c in range(model.columnCount())]
+    assert "Isobaric with" in headers
+    col = headers.index("Isobaric with")
+    rows = [model.row_dict(i) for i in range(model.rowCount())]
+    i = next(k for k, r in enumerate(rows) if r.get("id") == split.id)
+    assert model.data(model.index(i, col)) == "+TPAO form of 8,000.00"
+    n = model.rowCount()
+    win.split_box.setChecked(True)
+    assert result.isobaric_split["view"] == "as forms"
+    assert result.isobaric_split["view_set_by"] == "desktop application"
+    assert split.id not in {model.row_dict(k).get("id") for k in range(model.rowCount())
+                            if not model.row_dict(k).get("form_row")}
+    from lcmsdeconv.report.html import build_report
+
+    html = build_report(result, tmp_path / "report.html", plots=False).read_text(encoding="utf-8")
+    assert "shown here as part of their parents' forms" in html
+    win.split_box.setChecked(False)
+    assert result.isobaric_split["view"] == "split" and model.rowCount() == n

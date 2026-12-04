@@ -180,6 +180,9 @@ def test_process_run_counts_a_coeluting_adduct_form_with_its_parent(monkeypatch)
 
     method = Method.load("rda_iprp_neg_oligo")
     method.acquisition.lock_mass_mz = None
+    # no region is deconvolved here, so none evidences TPAO: the marking takes the method's mode
+    # library with its include (linking.mark_evidenced_only off), as 0.1.2 marked
+    method.linking.mark_evidenced_only = False
     main = _sp(0, 7000.0, 100.0)
     form = _sp(1, 7000.0 + 2 * TPAO + 0.05, 25.0, apex=10.01)  # within 0.15 Da
     short = _sp(2, 6670.8, 5.0, apex=9.7, region=2)
@@ -249,6 +252,36 @@ def test_an_adduct_form_co_elutes_with_a_stronger_parent():
     assert not marked(mass=7500.0 + TPAO + 0.2)
     assert not marked(height=150.0)
     assert not marked(polarity=1)
+
+
+def test_a_form_peaking_one_scan_outside_its_parent_s_band_co_elutes():
+    """At a scan a second a form on its parent's flank can peak one scan after the parent's
+    last scan at half height, 0.1 min after the parent's apex: the trace crosses half height
+    within a step beyond that scan and a sampled apex lies within half a step of the true one,
+    so each band reaches 1.5 scan steps beyond its scans and the form is marked, as a library
+    adduct (+TPAO) and at an identify-only state (+177.16). Two scans outside it is not."""
+    from lcmsdeconv.chem.adducts import UNIT_177, AdductState
+
+    t = 13.0 + np.arange(-60, 61) / 60.0  # a scan a second
+    lib = AdductLibrary.from_mode("iprp", 0, include=("TPAO",))
+    names = AdductLibrary.from_mode("iprp", -1, include=("TPAO",)).names()
+    unit = {"read_apart_states": [AdductState.from_label("+177.16", names)],
+            "read_apart_tolerance": (0.6, 166.7)}
+
+    def sp(i, mass, height, apex):
+        # sigma 4.5 scans: the scans at half height or more lie within 5 scans of the apex
+        y = height * np.exp(-0.5 * ((t - apex) / 0.075) ** 2)
+        return Species(i, mass, "average", -1, "ps_dna", t.copy(), y, {}, {6: height},
+                       region_id=3)
+
+    for scans, marked in ((6, True), (7, False)):
+        for delta, kw in ((TPAO, {}), (ADDUCTS[UNIT_177].avg_mass, unit)):
+            main = sp(0, 7500.0, 100.0, 13.0)
+            form = sp(1, 7500.0 + delta, 20.0, 13.0 + scans / 60.0)
+            mark_adduct_forms([main, form], lib, **kw)
+            assert (form.adduct_form_of == 0) is marked, (scans, delta)
+            if marked:
+                assert form.adduct_form == ("+TPAO" if not kw else "+177.16")
 
 
 def test_a_modification_of_the_class_explaining_the_difference_keeps_the_species():

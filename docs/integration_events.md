@@ -11,13 +11,17 @@ the method, keyed by `tic`, `uv` or `deic`.
 
 | Parameter | Meaning |
 | --- | --- |
-| `slope_sensitivity` | Signal change per minute at which a peak is considered to start. `0` derives it from the noise of the first derivative. Lower values detect smaller peaks and more noise. |
+| `slope_sensitivity` | Signal change per minute at which a peak is considered to start, in the trace's units (AU/min for an AU trace). `0` derives it from the noise of the first derivative: five robust standard deviations (every bundled method's UV). Lower values detect smaller peaks and more noise. |
+| `slope_noise` | Where a derived threshold reads the derivative's noise: `trace` (the whole integrated span, as 0.1.2) or `blocks` (per one-minute block, the median block, which the void, a wash or a crowded cluster does not raise). |
+| `derivative` | `bunched` (the trace averaged over a quarter of a peak width, differentiated point to point; as 0.1.2) or `savgol` (a Savitzky-Golay derivative of order 2 over half a peak width). |
+| `peak_end` | `slope` (as 0.1.2: a peak ends at the first point where the slope falls within the threshold) or `settled` (only where it stays there for one peak width: touching peaks form one cluster). |
+| `height_snr_reject` | Peaks lower than this many times the trace's point noise are not reported; `0` = off. |
 | `peak_width` | Expected width at half height, in minutes. Sets the smoothing and the minimum number of points a peak must span. Too small detects noise; too large merges peaks. |
 | `area_reject` | Peaks with less area are not reported. |
 | `height_reject` | Peaks lower than this are not reported. |
 | `area_pct_reject` | Peaks below this percentage of the total area are not reported. |
 | `max_area`, `max_height` | Upper limits; peaks above them are dropped (useful to exclude a solvent front). |
-| `shoulders` | `off`, `drop` or `tangent`: how unresolved shoulders on a peak flank are treated. |
+| `shoulders` | `off` or `drop`: a shoulder on a peak flank (the slope eases by at least the threshold and steepens again, without a valley) is cut off by a vertical drop line, code `S`. `tangent` is read as `drop`. |
 | `baseline_all_valleys` | When on, the baseline is reset at every valley (valley-to-valley) instead of running under the whole cluster. |
 | `tail_skim_height_ratio` | Parent-to-rider height ratio above which a rider on the tail is tangent-skimmed. `0` disables skimming. |
 | `front_skim_height_ratio` | The same for a rider on the leading edge. |
@@ -69,7 +73,9 @@ Two letters: the first describes the peak start, the second the end.
 
 Peaks that are not baseline-resolved form a cluster. One baseline is drawn from the start of the
 first peak to the end of the last, and the peaks inside are separated by vertical drop lines at
-the valleys. This is Agilent's default and it conserves the cluster's total area: on two
+the valleys (and at shoulders, with `shoulders: drop`). On a noisy trace `peak_end: slope` ends a
+peak where its descent first flattens, just before the valley, so that touching peaks each get a
+baseline of their own; `peak_end: settled` keeps them in one cluster. This is Agilent's default and it conserves the cluster's total area: on two
 overlapping Gaussians, each individual area is within a few percent while the sum is exact.
 Setting `baseline_all_valleys` switches to valley-to-valley baselines, which assigns less area
 to the trailing peaks.

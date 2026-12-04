@@ -1055,7 +1055,10 @@ def test_the_merge_steps_log_what_they_join():
     log = []
     assert fold_adduct_forms([parent, form], AdductLibrary.from_mode("rplc", -1), log=log) == [
         parent]
-    assert log == [("adduct_fold", parent, form, {"adduct_state": "+Na"})]
+    assert log == [("adduct_fold", parent, form, {
+        "adduct_state": "+Na", "delta": pytest.approx(21.98),
+        "tolerance_da": pytest.approx(0.6), "read_apart": False, "read_off": None,
+        "ambiguous": ""})]
 
     # the other polarity's reading, and a later elution set aside
     pos, neg = _sp(0, 500.0, t, band(t), polarity=1), _sp(1, 500.0, t, 0.5 * band(t))
@@ -1258,4 +1261,4 @@ def test_an_earlier_runs_figures_left_in_the_folder_are_flagged(planted):
 def test_the_package_and_its_metadata_agree_on_the_version():
     pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
     found = re.search(r'^version = "([^"]+)"$', pyproject.read_text(encoding="utf-8"), re.M)
-    assert found and found.group(1) == lcmsdeconv.__version__ == "0.1.2"
+    assert found and found.group(1) == lcmsdeconv.__version__ == "0.1.3"

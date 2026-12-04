@@ -24,6 +24,12 @@ class Spectrum:
     index: int = -1
     is_profile: bool | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    #: False where the file stated no polarity for the scan (no polarity tag): a reader gives such
+    #: a scan polarity +1, as the readers always have, and :func:`lcmsdeconv.process.process_run`
+    #: gives it the polarity stated for untagged scans (``assume_polarity``), refusing the run
+    #: where none is stated (:mod:`lcmsdeconv.core.polarity`). True for every scan whose polarity
+    #: the file states, and for every Spectrum made otherwise
+    polarity_tagged: bool = True
 
     @property
     def tic(self) -> float:
@@ -38,7 +44,7 @@ class Spectrum:
         hi = self.mz.size if mz_max is None else int(np.searchsorted(self.mz, mz_max, side="right"))
         return Spectrum(
             self.mz[lo:hi], self.intensity[lo:hi], self.rt, self.polarity, self.ms_level,
-            self.scan_id, self.index, self.is_profile, dict(self.meta),
+            self.scan_id, self.index, self.is_profile, dict(self.meta), self.polarity_tagged,
         )
 
 
@@ -79,6 +85,16 @@ class Run:
     @property
     def polarities(self) -> list[int]:
         return sorted({s.polarity for s in self.spectra})
+
+    def polarity_tags(self) -> dict[str, int]:
+        """The run's scans by polarity tag: those the file tags positive, those it tags negative,
+        and those it states no polarity for (``Spectrum.polarity_tagged`` False)."""
+        out = {"positive": 0, "negative": 0, "untagged": 0}
+        for s in self.spectra:
+            key = ("untagged" if not s.polarity_tagged
+                   else "positive" if s.polarity > 0 else "negative")
+            out[key] += 1
+        return out
 
     def windowed(self, start: float, end: float) -> Run:
         """The run within [start, end] minutes: the scans in it (the same Spectrum objects) and
@@ -189,6 +205,13 @@ class Component:
     #: whether :func:`lcmsdeconv.deconv.refine.align_candidate` placed the templates on a tooth
     #: of the species' own isotope comb (:func:`lcmsdeconv.deconv.refine.report_comb_masses`)
     comb_placed: bool = False
+    #: the monoisotopic reading of the component (:func:`lcmsdeconv.deconv.mono.decide`; set by
+    #: :func:`lcmsdeconv.deconv.mono.read_components`, shared by its per-scan copies)
+    mono: dict | None = field(default=None, repr=False)
+    #: the standard error of each adduct state's amount in ``adducts`` (a per-scan template fit's:
+    #: :meth:`lcmsdeconv.features.quantify.TemplateBank.quantify`), every column of the component,
+    #: read or not; empty where not measured
+    adduct_sigma: dict[str, float] = field(default_factory=dict, repr=False)
 
     @property
     def charge_range(self) -> tuple[int, int]:
@@ -239,6 +262,72 @@ class FrameResult:
 
 
 @dataclass
+class AdductFormRecord:
+    """An adduct form a run identified, recorded with its parent
+    (:func:`lcmsdeconv.features.annotate.identified_adduct_forms` lists a run's): ``how`` is
+    "fitted" (one of the parent's own adduct columns), "folded" (a species reported apart whose
+    traces were counted with the parent's, :func:`lcmsdeconv.features.link.fold_adduct_forms`) or
+    "marked" (a species listed apart as the parent's form,
+    :func:`lcmsdeconv.features.annotate.mark_adduct_forms`). ``amount`` is the form's total over
+    its own columns and ``amount_base`` its own base column, integrated as
+    :attr:`Species.total_intensity` is; ``labels`` the amount it brought under each of the
+    parent's adduct labels (a folded form's own adduct columns count as the combined state).
+    ``id`` is the form species' id (None for a fitted column); ``pieces`` the ids of the forms
+    joined into it where the parent's pieces were merged. ``read_off`` is the offset (Da) of a form
+    identified one isotope off its state ("+1.00 Da"), ``ambiguous`` / ``contested`` say why it
+    is left out of the parent's merged amount, where it is."""
+
+    parent: int
+    adduct: str
+    how: str
+    id: int | None = None
+    mass: float | None = None
+    mass_type: str = "average"
+    mass_average: float | None = None
+    mass_mono: float | None = None
+    rt_apex: float | None = None
+    amount: float = 0.0
+    amount_base: float = 0.0
+    labels: dict[str, float] = field(default_factory=dict)
+    charges: dict[int, float] = field(default_factory=dict)
+    region_id: int = -1
+    flags: list[str] = field(default_factory=list)
+    pieces: list[int] = field(default_factory=list)
+    #: the identification: the mass difference matched, the tolerance it was matched within (Da),
+    #: whether that was the tolerance of a form read apart (an identify-only state)
+    delta: float | None = None
+    tolerance: float | None = None
+    read_apart: bool = False
+    read_off: str | None = None
+    ambiguous: str | None = None
+    contested: str | None = None
+    #: the form's monoisotopic readings, as :attr:`Species.mono_readings` (its masses are set from
+    #: them where the parent's are, :func:`lcmsdeconv.process.apply_mass_type`)
+    mono_readings: list = field(default_factory=list, repr=False)
+    #: the parts of it split off as species isobaric with the form
+    #: (:func:`lcmsdeconv.features.isobaric.split_isobaric_forms`): [{"species", "label",
+    #: "amount"}]; its ``amount`` and ``labels`` are what is left
+    split_off: list = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = self._to_dict()
+        if self.split_off:  # only where a split took part of it
+            d["split_off"] = [dict(x) for x in self.split_off]
+        return d
+
+    def _to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "parent": self.parent, "adduct": self.adduct, "how": self.how,
+                "mass": self.mass, "mass_type": self.mass_type,
+                "mass_average": self.mass_average, "mass_mono": self.mass_mono,
+                "rt_apex": self.rt_apex, "amount": self.amount, "amount_base": self.amount_base,
+                "charges": {int(k): float(v) for k, v in self.charges.items()},
+                "region_id": self.region_id, "pieces": list(self.pieces),
+                "delta": self.delta, "tolerance": self.tolerance, "read_apart": self.read_apart,
+                "read_off": self.read_off, "ambiguous": self.ambiguous,
+                "contested": self.contested, "flags": list(self.flags)}
+
+
+@dataclass
 class Species:
     """A deconvolved neutral species traced across retention time."""
 
@@ -262,6 +351,44 @@ class Species:
     #: (:func:`lcmsdeconv.features.annotate.mark_adduct_forms`)
     adduct_form_of: int | None = None
     adduct_form: str = ""
+    #: the monoisotopic reading of the species (:func:`lcmsdeconv.deconv.mono.combine` of its
+    #: pieces' readings, set by :func:`lcmsdeconv.process.apply_mass_type`; before that, its
+    #: strongest component's)
+    mono: dict | None = field(default=None, repr=False)
+    #: every piece's reading with its amount and polarity, [(reading, amount, polarity)]: the
+    #: components linked into it and those of the pieces merged with it (the same molecule read
+    #: in another region or polarity; not its adduct forms)
+    mono_readings: list = field(default_factory=list, repr=False)
+    #: its average mass (always) and its monoisotopic mass (where it is read reliably, else None
+    #: with ``mass_mono_reason``), set by :func:`lcmsdeconv.process.apply_mass_type`; ``mass`` is
+    #: the one ``mass_type`` names
+    mass_average: float | None = None
+    mass_mono: float | None = None
+    mass_mono_reason: str | None = None
+    #: the adduct forms reported apart and folded into this species
+    #: (:func:`lcmsdeconv.features.link.fold_adduct_forms`), one record each; their traces are
+    #: in ``intensity`` and ``adduct_intensity``
+    folded_forms: list[AdductFormRecord] = field(default_factory=list, repr=False)
+    #: how :func:`lcmsdeconv.features.annotate.mark_adduct_forms` identified this species as
+    #: another's form (tolerance, read apart, delta, read one isotope off), where it did
+    form_match: dict | None = field(default=None, repr=False)
+    #: the adduct forms left out of its merged amount and why
+    #: (:func:`lcmsdeconv.features.annotate.merged_amount_guards`): {label or form id: reason}
+    kept_out: dict = field(default_factory=dict, repr=False)
+    #: the flags the last :func:`lcmsdeconv.features.annotate.mark_adduct_forms` added (a mark
+    #: made again replaces them)
+    mark_flags: list = field(default_factory=list, repr=False)
+    #: per scan, the standard error of each form's reading in ``adduct_intensity`` (the per-scan
+    #: template fit's noise model, :func:`lcmsdeconv.features.quantify.column_sigma`); 0 at a scan
+    #: without a reading; empty where the fit did not measure it. Not written
+    adduct_sigma: dict[str, np.ndarray] = field(default_factory=dict, repr=False)
+    #: (the parent's id, the adduct form's label) this species was split from: a species isobaric
+    #: with that form of the parent, told apart by its elution profile
+    #: (:func:`lcmsdeconv.features.isobaric.split_isobaric_forms`); None for every other species
+    isobaric_with: tuple[int, str] | None = None
+    #: the split's record where ``isobaric_with`` is set: the form's amount before and after the
+    #: split (``form_amount_before``, ``form_amount_after``) and the test that split it
+    isobaric_record: dict = field(default_factory=dict, repr=False)
 
     @property
     def total_intensity(self) -> float:
@@ -328,7 +455,24 @@ class Species:
             "region_id": self.region_id,
             "adduct_form_of": self.adduct_form_of,
             "adduct_form": self.adduct_form,
+            "mass_average": self.mass_average,
+            "mass_mono": self.mass_mono,
+            "mass_mono_reason": self.mass_mono_reason,
+            # only where it applies: outputs without a split are as before
+            **({"isobaric_with": self.isobaric_with_dict()} if self.isobaric_with is not None
+               else {}),
         }
+
+    def isobaric_with_dict(self) -> dict | None:
+        """``isobaric_with`` as results.json writes it: the parent's id, the adduct form's label
+        and the form's amount before and after the split (None where the species was not
+        split from a form)."""
+        if self.isobaric_with is None:
+            return None
+        rec = self.isobaric_record or {}
+        return {"species": int(self.isobaric_with[0]), "adduct_form": self.isobaric_with[1],
+                "form_amount_before": rec.get("form_amount_before"),
+                "form_amount_after": rec.get("form_amount_after")}
 
 
 # ---------------------------------------------------------------- chromatographic peaks
