@@ -8,12 +8,19 @@ The network trains on the **GPU only**: the scripts refuse to start rather than 
 processor. The training spectra are synthesised by data-worker processes on the processor
 while the GPU trains; that part cannot run on the GPU. By default everything stays within
 **half of your computer's RAM, at least 16 GB and at most 48 GB** (12 GB on a computer of 16 GB)
-and **14 GB of GPU memory**, leaving the rest to Windows.
+and **14 GB of GPU memory** (on a GPU of 24 GB or more, such as an RTX 3090 or 4090, an L4 or
+an A100, all of its memory but 1 GB, 2 GB under Windows), leaving the rest to the system.
 
 ## What is trained
 
-Two networks, one after the other, on the same spectra (the same seed), so that they can be
-compared:
+Two networks on the same spectra (the same seed), so that they can be compared. They train
+**together in one process**: each spectrum is made once, and each network takes its own
+training step on every batch, with its own checkpoint, logs, status file, validation and ONNX
+export, as if it trained alone, while the processor makes half as many spectra as for two runs
+one after the other. `--one-at-a-time` (train_all or setup_and_train) trains them one after the
+other, each in a process of its own, as earlier packages did. On the processor the two ways give
+the same networks to the bit (the package's tests check it); on a GPU they agree up to the
+GPU's rounding.
 
 - **`window`** (`runs\ladder_v5_window.pt`): the ladder reads a fixed window of 131 072 grid
   bins, a region's whole spectrum; inference cuts a longer spectrum into such windows.
@@ -87,7 +94,8 @@ their export to ONNX, and whole spectra read with them. It prints which side wil
 the data workers or the GPU, and the expected training time; its output is also in
 `gpu_training\setup.log`.
 
-**2. Train:** `gpu_training\train_all.bat` trains the runs, exports each finished one to ONNX
+**2. Train:** `gpu_training\train_all.bat` trains the runs (the two networks together, above),
+exports each finished one to ONNX
 (checking that the ONNX model computes what the checkpoint does) and reads whole spectra with
 it once, then packs the results. It prints the expected time at the start and the time left
 after every epoch. Expect several hours for the two runs; setup's measurement gives the
@@ -104,8 +112,9 @@ finished run (checkpoint, ONNX model and its `.json` sidecar, training logs and 
   and recomputing them in the backward pass gives the same results in about a third of the
   memory (measured on a processor, about 2.5 GB per step against 7 GB) for about a third more
   time per step without GPU speedups. Setup measures both ways for both networks on your GPU
-  (`gpu_views` in `machine.json`), and a network trains 16 charges at a time whenever it uses
-  GPU speedups (below). Without them it scores all charges at once only where that is faster,
+  (`gpu_views` in `machine.json`), and on a GPU below 20 GiB a network trains 16 charges at a
+  time whenever it uses GPU speedups (below). Without them it scores all charges at once only
+  where that is faster,
   its peak times 1.5 stays 2 GB under the cap (less the CUDA context's 0.75 GB), and the GPU
   rather than the data workers sets the pace (otherwise chunks cost no time); setup prints the
   choice. Why so much room: setup measures the peak on one batch, but the number of bins whose
@@ -117,6 +126,27 @@ finished run (checkpoint, ONNX model and its `.json` sidecar, training logs and 
   a test gave no result within 15 minutes, so the rule covers every speedup. In chunks of 16
   the same speedups took about 105 ms a step with about 4 GB reserved, the fastest way that
   held.
+- **A GPU of 24 GB or more** (20 GiB or more as PyTorch counts it, so that an L4's or A10G's
+  24 GB count whatever they report; setup records the bytes, `gpu_total_bytes` in
+  `machine.json`, and chooses the cap and this rule from that one figure): the cap is by
+  default its memory less 1 GB (2 GB under Windows, where the display needs some), for example
+  23 GB on an RTX 4090 under Linux, and a network with GPU speedups may also score all charges
+  at once, with its peak times 2.0 instead of 1.5. The 4080's 13.2 GB above were 1.48 times
+  setup's 8.9 only because the cap stopped the reserve there: that is a lower bound of what the
+  step needs, not a measurement, and 2.0 is a guess beyond it, never tried on a large GPU. With
+  the 4080's peaks it keeps both networks of one process in chunks on an L4 or a 24 GB card,
+  and lets one network alone there, or both on an A100 of 40 GB, score all charges at once;
+  should even that crawl, the crawl guard (below) stops it within about ten steps and it
+  continues in chunks. Below 20 GiB the cap stays 14 GB and a network with speedups trains in
+  chunks. `--gpu-memory-gb` sets another cap either way.
+- **Both networks in one process** hold their memory at the same time: a network scores all
+  charges at once only where setup's peaks of the two (each in the way it trains: in chunks or
+  all at once) added up, times 1.5 (2.0 with GPU speedups), stay 2 GB under the cap less the
+  CUDA context; otherwise the network that gains least from it goes back to chunks of 16. With
+  the 4080's measurements and a cap of 23 GB that is both in chunks with their speedups (23.5
+  GB with the margin, of 20.25; without speedups one network all at once and the other in
+  chunks, 17.6 GB), and both all at once on an A100 of 40 GB. Should the two not fit
+  under the cap even in chunks, they train one after the other, and train_all says so.
 - **When the GPU runs out of memory or crawls:** should a run scoring all charges at once
   still run out of GPU memory, or its steps slow to seconds with the memory PyTorch reserves
   near the cap (which raises no error: the training's crawl guard watches for it, below), it
@@ -153,7 +183,10 @@ finished run (checkpoint, ONNX model and its `.json` sidecar, training logs and 
   training batch (with the GPU speedups chosen), and gives the step with every spectrum at the
   active-bin cap, the slowest a step can be, as the bound; it prints which side sets the pace
   and the expected time (`pace` in `machine.json`), and every epoch measures it again (see
-  "What the output means"). More workers help only if the workers are the slower one. The
+  "What the output means"). With both networks in one process the GPU takes a step of each on
+  every batch, so their steps add up against the one stream of spectra the workers make
+  (setup prints the pace of each network alone and of the two together, `window+comb`). More
+  workers help only if the workers are the slower one. The
   workers run at below-normal priority, so the computer stays usable (unless setup measured
   normal priority clearly faster, below).
 - **How the data workers run:** setup measures, in a few minutes, which way of running them
@@ -209,7 +242,8 @@ finished run (checkpoint, ONNX model and its `.json` sidecar, training logs and 
   `index_select` (the ladder head reads its rows in a way whose backward pass needs no sort)
   and `fused_adamw` (the optimiser updates every weight in one step). Setup measures them on
   your GPU, each in a process of its own, on the first training batch of both networks with
-  the ladder scoring 16 charges at a time, the only way training uses them (see "GPU memory"):
+  the ladder scoring 16 charges at a time, the way training uses them on a GPU below 20 GiB (see
+  "GPU memory"):
   a step with every switch off, then with each one alone (a few steps to warm up, then the
   median of eight timed steps). A switch is kept if its step is at least 3 % faster and its
   loss and gradients, from the same weights on the same batch, agree with those of the step
@@ -229,6 +263,12 @@ finished run (checkpoint, ONNX model and its `.json` sidecar, training logs and 
   setup that chose switches for all charges at once trains them 16 charges at a time all the
   same; one without the record uses none, and training says that running setup again measures
   them. A paused run may resume with other switches.
+- **Waiting for the GPU:** where the training process must wait for the GPU (each step reads
+  back which bins are active, and the loss lines, the validation and the crawl guard below read
+  results), it sleeps until the GPU is done (a CUDA event made to block) instead of CUDA's own
+  wait, which keeps a processor core at full load the whole time: on a computer with two
+  processor cores, as Colab's GPU machines have, that core is half of what the data workers
+  have. The results are the same either way.
 - **Sleep:** while training, Windows is kept from going to sleep (the screen may still turn off).
   Pause Windows Update for the day before a long run.
 
@@ -245,7 +285,8 @@ epoch 8: charge_acc_given_ion ema 0.903 live 0.907 (comb 0.668) -> keeping live;
   epoch took 21.0 min; 48 spectra/s; of the training time 2 % waiting for data, 95 % GPU busy (79 ms a step); spectra made: performance cores 2410 (2.31/s a busy worker, on processors 0,3-7), efficient cores 3590 (1.42/s a busy worker, on processors 8-23), workers busy 97 %; RAM 11.8 GB of 16; GPU 3.9 GB reserved, 3.4 GB allocated at most, 0 allocator retries; about 4.1 h to go
 ```
 
-(illustrative numbers). The number in brackets is the comb estimator, scored the same way on
+(illustrative numbers; with both networks in one process each line starts with the network's
+name, `window: ` or `comb: `). The number in brackets is the comb estimator, scored the same way on
 the same spectra, as the pipeline runs it. The two lines below split the comparison by kind of
 spectrum, bins weighted by log-SNR and by intensity; a network worth uploading beats the comb in
 all four. The last line gives speed, what set the pace, memory and the time left:
@@ -307,6 +348,25 @@ you see it.
   `gpu_training\train_all.bat`) again, with the same `--runs` if you chose some. A finished run
   is skipped, an interrupted one continues from the saved epoch and step. The state is saved
   every 10 minutes and after every epoch.
+- **Time limit:** `--max-hours 10` (train_all or setup_and_train, whose setup counts against
+  it) stops the training cleanly 10 hours after the start. It keeps time to stop (3 minutes),
+  to export and check each network (5 minutes each) and to pack (1 minute): the training stops
+  that much earlier, after its current step, or after the validation of the epoch it has just
+  completed, with the whole training state saved as a pause saves it. Each network is then
+  exported and checked as its checkpoint holds it (the best of the epochs completed), its
+  `runs\*.status.json` says so (`stop_reason` `time_limit`, with a `time_limit` entry: the
+  epochs done and the epoch the checkpoint holds, and an `export` entry), and
+  `runs\upload_partial_YYYYMMDD-HHMM.zip` holds them; train_all ends with exit code 6. Run it
+  again, with or without a limit, to continue where it stopped. The zip holds the training
+  states as well (`runs\*.resume.pt`), so that a computer that does not keep its files, such as
+  a Colab runtime, can continue: unpack it into the package folder of a fresh copy (with the
+  same package) and run the training again. The zip carries the training states only: setup
+  measures the new runtime, which may have another GPU, and the old runtime's measurements are
+  in it as `gpu_training\machine.source.json` and `setup.source.log`, for the record, so that
+  unpacking it, before or after setup, never replaces the new `machine.json`. With less than 10 minutes of training left, it
+  starts none. Where ONNX Runtime is missing (setup skipped), the networks are exported all the
+  same but not checked: each carries a `runs\*.unchecked` file saying so, and
+  `gpu_training\check_model.py runs\<name>.onnx` checks one where ONNX Runtime is installed.
 - **Abort:** pressing Ctrl+C twice stops at once. The last saved state is kept.
 - **Start over:** `--restart` discards the saved states of the chosen runs.
 - **One at a time:** a second `train_all.bat` started while one is running stops at once.

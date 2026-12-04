@@ -17,14 +17,15 @@ least 16 GB and at most 48 (lcmsdeconv.nn.machine).
 Then it measures the GPU speedups (lcmsdeconv.nn.train.GPU_SPEEDUPS: cuDNN's benchmark, TF32
 matrix products, LadderNet's index_select head, fused AdamW), which change only the rounding of
 the computation, on the runs' first training batch in each view, with the head scoring
-train_all.HEAD_CHUNK charges at a time (the only way runs use speedups: all charges at once with
-them filled the GPU memory cap on the runs' varied batches, train_all.head_chunk_for), each
-configuration in a process of its own (_measure_in_child): a speedup is kept for a view if a
-step with it alone is at least 3 % faster than one without any and its loss and gradients agree
-with that step's; the kept ones are combined greedily, fastest first, each further one only if
-it makes the step at least 2 % faster again (choose_speedups). A profile of the window view's
-step with its speedups lists the CUDA kernels that take the most time. Only then does it choose
-each view's head chunking, from the speedups chosen. Everything goes to
+train_all.HEAD_CHUNK charges at a time (the way runs use speedups on a GPU below
+train_all.LARGE_GPU_GB: all charges at once with them filled the 14 GB cap of a 16 GB GPU on the
+runs' varied batches; on a larger GPU a run may use them all at once, train_all.head_chunk_for),
+each configuration in a process of its own (_measure_in_child): a speedup is kept for a view if
+a step with it alone is at least 3 % faster than one without any and its loss and gradients
+agree with that step's; the kept ones are combined greedily, fastest first, each further one
+only if it makes the step at least 2 % faster again (choose_speedups). A profile of the window
+view's step with its speedups lists the CUDA kernels that take the most time. Only then does it
+choose each view's head chunking, from the speedups chosen. Everything goes to
 gpu_training/machine.json, which train_all.py reads. The pace it reports compares the workers'
 speed with the GPU's on the runs' first training batch (the speedup measurement), and gives the
 GPU's step with every spectrum at the active-bin cap as the bound.
@@ -186,6 +187,17 @@ def gpu_memory_now() -> tuple[float, float] | None:
     return round(free / 2**30, 2), round(total / 2**30, 2)
 
 
+def gpu_total_bytes() -> int | None:
+    """The GPU's memory as PyTorch counts it (torch.cuda.get_device_properties' total_memory,
+    bytes), or None where it cannot be read."""
+    import torch
+
+    try:
+        return int(torch.cuda.get_device_properties(0).total_memory)
+    except Exception:  # no CUDA, or a driver that cannot say
+        return None
+
+
 def gpu_steps(gpu_memory_gb: float, batch_size: int, head_chunk: int | None) -> dict:
     """Both views at ``batch_size`` (halved until a step fits under the cap) in chunks of
     ``head_chunk`` charges, then at the batch that fit with all charges at once
@@ -222,7 +234,10 @@ def gpu_steps(gpu_memory_gb: float, batch_size: int, head_chunk: int | None) -> 
             "batch": views[view]["batch"], "peak_gb": None, "step_seconds": None,
             "error": "out of GPU memory"}
     props = torch.cuda.get_device_properties(0)
-    return {"gpu": props.name, "gpu_total_gb": round(props.total_memory / 2**30, 1),
+    # the bytes as PyTorch counts them: train_all.large_gpu and the default cap (main) read the
+    # same figure, unrounded (train_all.gpu_total_gib)
+    return {"gpu": props.name, "gpu_total_bytes": int(props.total_memory),
+            "gpu_total_gb": round(props.total_memory / 2**30, 2),
             "gpu_views": views, "torch": torch.__version__, "torch_cuda": torch.version.cuda}
 
 
@@ -775,8 +790,10 @@ def pace_lines(estimate: dict) -> list[str]:
     lines = []
     for r in estimate["runs"]:
         gpu = []
+        # runs trained together (window+comb): a step of each network on every batch
+        step = " for the steps of both networks" if "+" in r["name"] else " a step"
         if r["batch"]:
-            gpu.append(f"{r['batch_ms']:.0f} ms a step on the runs' first training batch "
+            gpu.append(f"{r['batch_ms']:.0f} ms{step} on the runs' first training batch "
                        f"({r['batch']:.0f} spectra/s)")
         if r["cap"]:
             gpu.append(f"{r['cap_ms']:.0f} ms with every spectrum at the active-bin cap "
@@ -1753,15 +1770,22 @@ def measure_data_loading(workers: int, rate: float | None, batch_size: int, chun
 def main() -> int:
     from train_all import (
         BATCH,
+        DEFAULT_GPU_GB,
         DEFAULT_RUNS,
         HEAD_CHUNK,
+        LARGE_GPU_GB,
+        LARGE_GPU_SPARE_GB,
+        LARGE_GPU_SPARE_WINDOWS_GB,
         RATE_KEY,
         RATE_WORKERS_KEY,
         RECIPE,
         RUN_TABLE,
+        default_gpu_memory_gb,
         head_chunk_for,
+        head_chunks_for,
         make_run,
         speedups_for,
+        together_problem,
         training_hours,
     )
 
@@ -1774,8 +1798,12 @@ def main() -> int:
                     help=f"RAM budget of the training process and its workers together (default: "
                          f"half this computer's memory, at least 16 GB and at most 48, leaving 4 "
                          f"GB to the system: {default_ram:g} GB here)")
-    ap.add_argument("--gpu-memory-gb", type=float, default=14.0,
-                    help="GPU memory the training process may use, CUDA context included")
+    ap.add_argument("--gpu-memory-gb", type=float, default=None,
+                    help=f"GPU memory the training process may use, CUDA context included "
+                         f"(default {DEFAULT_GPU_GB:g}; on a GPU of {LARGE_GPU_GB:g} GiB or "
+                         f"more as PyTorch counts it, its memory less "
+                         f"{LARGE_GPU_SPARE_GB:g} GB, {LARGE_GPU_SPARE_WINDOWS_GB:g} under "
+                         f"Windows)")
     ap.add_argument("--workers", type=int, default=None,
                     help="measure and train with this many workers (default: as many as the "
                          "processor is given and the RAM budget holds)")
@@ -1810,11 +1838,17 @@ def main() -> int:
     ram = args.ram_gb or default_ram
     if args.no_gpu:
         gpu = {"gpu": None, "gpu_views": {}}
+        if args.gpu_memory_gb is None:
+            args.gpu_memory_gb = default_gpu_memory_gb(None)
     elif not torch.cuda.is_available():
         print("CUDA is not available to PyTorch: run gpu_training/setup.py first.")
         return 1
     else:
         memory = gpu_memory_now()
+        if args.gpu_memory_gb is None:  # the default for this GPU's memory
+            # PyTorch's total_memory, unrounded: the figure train_all.large_gpu reads too
+            total = gpu_total_bytes()
+            args.gpu_memory_gb = default_gpu_memory_gb(total / 2**30 if total else None)
         now = f"; {memory[0]:.1f} of {memory[1]:.1f} GB free now" if memory else ""
         print(f"Measuring training steps of both views on the GPU ({args.batch_size} spectra per "
               f"step, memory capped at {args.gpu_memory_gb:g} GB{now}) ...", flush=True)
@@ -1885,10 +1919,11 @@ def main() -> int:
     same = (before.get("gpu"), before.get("gpu_memory_gb"), before.get("gpu_batch")) == (
         gpu.get("gpu"), args.gpu_memory_gb, args.batch_size)
     failed = (before.get("unchunked_failed") or []) if same else []
-    # the GPU speedups, on the runs' first training batch, with the head in chunks: the only way
-    # runs use them (train_all.head_chunk_for). All charges at once with them filled the GPU
-    # memory cap on the runs' varied batches and slowed to seconds a step (the RTX 4080 SUPER of
-    # the profile of 2026-11-25), which one batch measured again and again does not show
+    # the GPU speedups, on the runs' first training batch, with the head in chunks: the way runs
+    # use them below train_all.LARGE_GPU_GB (train_all.head_chunk_for). All charges at once with
+    # them filled the GPU memory cap on the runs' varied batches and slowed to seconds a step
+    # (the RTX 4080 SUPER of the profile of 2026-11-25), which one batch measured again and again
+    # does not show; a larger GPU's cap leaves the room that estimate asks for
     speed: dict = {"gpu_speedups": {}}
     if gpu["gpu_views"]:
         from lcmsdeconv.nn.train import GPU_SPEEDUPS
@@ -1907,13 +1942,22 @@ def main() -> int:
         speed = {**speed, "speedup_chunks": view_chunks}
         for line in speedup_lines(speed, view_chunks):
             print(line, flush=True)
-    # then each view's head chunking, from the speedups chosen: all charges at once only for a
-    # view that trains without speedups, where that was measured faster with ample room and the
-    # GPU sets the pace
-    chunks = {view: head_chunk_for({**gpu, "unchunked_failed": failed,
-                                    "gpu_speedups": speed.get("gpu_speedups") or {}}, view,
-                                   args.gpu_memory_gb, args.batch_size, rate)
-              for view in gpu["gpu_views"]}
+    # then each view's head chunking, from the speedups chosen, for the views trained together
+    # as train_all trains them (head_chunks_for; one after the other where they do not fit
+    # together): all charges at once where that was measured faster with ample room for every
+    # network of the process and the GPU sets the pace, with GPU speedups only on a large GPU
+    measured_gpu = {**gpu, "unchunked_failed": failed,
+                    "gpu_speedups": speed.get("gpu_speedups") or {}}
+    run_views = list(dict.fromkeys(RUN_TABLE[name]["view"] for name in DEFAULT_RUNS))
+    chunk_views = [v for v in run_views if v in gpu["gpu_views"]]
+    together = not together_problem(measured_gpu, chunk_views, args.gpu_memory_gb,
+                                    args.batch_size)
+    if together:
+        chunks = head_chunks_for(measured_gpu, chunk_views, args.gpu_memory_gb, args.batch_size,
+                                 rate)
+    else:
+        chunks = {view: head_chunk_for(measured_gpu, view, args.gpu_memory_gb, args.batch_size,
+                                       rate) for view in chunk_views}
     # how the data workers deliver spectra fastest at the number chosen: torch's DataLoader, as
     # before, against the ordered loader, bound to cores or not, with and without the opt-out of
     # power throttling, at below-normal and normal priority, in mirrored order under a
@@ -1980,7 +2024,9 @@ def main() -> int:
         st["head_chunk"] = chunks.get(st["view"], HEAD_CHUNK)
         st["gpu_speedups"] = speedups_for(info, st["view"])
         stages.append(st)
-    estimate = training_hours(stages, info, chosen)
+    estimate = training_hours(stages, info, chosen, together=together)
+    # each run's pace alone too (train_all --one-at-a-time), beside the two trained together
+    alone = training_hours(stages, info, chosen) if together else estimate
     if estimate:
         info["expected_hours"] = round(estimate["hours"], 1)
         info["expected_hours_at_most"] = round(estimate["slowest"], 1)
@@ -1988,7 +2034,8 @@ def main() -> int:
             "data_spectra_per_second": round(r["data"], 1),
             "gpu_spectra_per_second": r["batch"] and round(r["batch"], 1),
             "gpu_at_cap_spectra_per_second": r["cap"] and round(r["cap"], 1),
-            "set_by": r["set_by"]} for r in estimate["runs"]}
+            "set_by": r["set_by"]}
+            for r in [*alone["runs"], *(estimate["runs"] if together else [])]}
     args.out.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     for view, chunk in chunks.items():
         how = "all charges at once" if chunk is None else f"{HEAD_CHUNK} charges at a time"
@@ -2022,12 +2069,13 @@ def main() -> int:
           f"{speed_text}", flush=True)
     print(f"Data loading: {data_words(decision)}", flush=True)
     if estimate:
-        for line in pace_lines(estimate):
+        for line in pace_lines(alone) + (pace_lines(estimate) if together else []):
             print(line, flush=True)
         bound = (f" (up to {estimate['slowest']:.1f} h should every step take as long as with "
                  f"every spectrum at the active-bin cap)"
                  if estimate["slowest"] > 1.05 * estimate["hours"] else "")
-        print(f"About {estimate['hours']:.1f} h for the two runs{bound}. Each epoch's pace line "
+        print(f"About {estimate['hours']:.1f} h for the two runs"
+              f"{' trained together' if together else ''}{bound}. Each epoch's pace line "
               f"measures the pace again: a share of the training time waiting for data above a "
               f"few percent means the data workers set it.", flush=True)
     print(f"Written to {args.out}", flush=True)

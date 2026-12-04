@@ -81,13 +81,16 @@ cores and `--max-ram-gb` allow (`lcmsdeconv.nn.machine`), run at lowered priorit
 alive for the whole run: the epoch travels with the item indices (`EpochSampler`), so
 Windows, which starts every worker as a fresh process, starts them once. The validation spectra
 are generated once and kept in memory. A run stopped at the memory budget pauses like Ctrl+C,
-and so does a GPU run whose steps crawl with the memory near the cap (the crawl guard, below);
-the exit code tells the cases apart (0 finished, 3 paused, 4 memory budget, 5 GPU memory crawl).
+and so does a GPU run whose steps crawl with the memory near the cap (the crawl guard, below)
+or that reaches its wall-clock limit (`--max-hours`, below); the exit code tells the cases apart
+(0 finished, 3 paused, 4 memory budget, 5 GPU memory crawl, 6 wall-clock limit).
 
 `gpu_training/README.md` is the guide for training on your own GPU: `setup_windows.bat` (or
 `setup_linux.sh`) installs and measures the machine, `train_all.bat` trains recipe v5 in both
-views (below) within the RAM and GPU memory limits, with the GPU speedups setup measured
-faster, resumes after any interruption and packs what to send back. Its RAM budget is by
+views (below), together in one process on one stream of spectra (`--one-at-a-time`: one after
+the other), within the RAM and GPU memory limits, with the GPU speedups setup measured
+faster, resumes after any interruption, stops cleanly at a wall-clock limit (`--max-hours`)
+and packs what to send back. Its RAM budget is by
 default half the computer's memory, at least 16 GB, at most 48 and at most the memory less 4
 GB (`nn.machine.default_ram_budget_gb`; `--ram-gb` sets another). Setup gives the data workers
 one logical processor each of every core but the one or two the training process keeps
@@ -144,6 +147,36 @@ optimiser, learning-rate schedule, position in the epoch, best checkpoint so far
 `<out>.resume.pt`. The same command with `--resume` continues exactly there. The state is also
 saved every `--save-every` minutes (10) and after every epoch, so an interrupted run loses at
 most that much. `--minutes` ends a session at a time budget the same way.
+
+**The wall-clock limit.** `--max-hours H` (`TrainConfig.max_hours`) counts from the start of
+the session, the networks' set-up, the loaders' start and the comb's score included, and stops
+the run after the step that passes it, or after the validation of the epoch it has just
+completed (an epoch's validation is not cut short), saving the state as a pause does, with the
+stop reason `time_limit` (`nn.train.TIME_LIMIT_REASON`) and exit code 6. The checkpoint holds
+the best of the epochs completed, as always; `<out>.status.json` gets a `time_limit` entry (the
+hours, the epochs done, the epoch the checkpoint holds and a sentence saying so), and
+`--resume` continues, with or without a limit (the limit is no part of the resume check).
+`gpu_training/train_all.py --max-hours H` gives its training process the time left less what
+stopping (`STOP_MINUTES`, 3), exporting and checking each network (`EXPORT_MINUTES`, 5 each)
+and packing (`PACK_MINUTES`, 1) take, and starts none with less than `MIN_TRAIN_MINUTES` (10)
+left. At exit code 6 it exports and checks every checkpoint (`stop_at_time_limit`), adds an
+`export` entry (the ONNX file, whether its checks passed, the epoch exported) to the status of
+each run the limit stopped (`note_export`), and packs `runs/upload_partial_*.zip` with the
+training states (`<out>.resume.pt`) as well, so that a runtime that does not keep its files
+(Colab's) continues from the zip unpacked into a fresh copy of the package; the old runtime's
+`machine.json` and `setup.log` go in as `machine.source.json` and `setup.source.log`, so that
+the zip never replaces the new runtime's measurements (its GPU's cap, size, chunkings and
+speedups, which train_all reads), whichever GPU it has; started again it
+resumes. `setup_and_train` passes on what its setup left of the limit. The export itself needs
+PyTorch only, but its parity check and the predictor's check run the model on ONNX Runtime
+(a core dependency, missing only where setup was skipped or no wheel installed): where
+`onnxruntime` cannot be found, `train_all.export` runs `export-onnx --no-verify`, keeps the
+model, and leaves its `.unchecked` marker saying so (`NO_ONNXRUNTIME`: run
+`gpu_training/check_model.py` on it where ONNX Runtime is installed); the status's `export`
+entry has `checked: false` and that reason (`unchecked`), so the zips hold the models all the
+same. The minutes kept are
+estimates: the README's "a minute or two" for an export, the predictor's check and a validation
+of both views on top; none was measured on Colab.
 
 ### The whole-spectrum recipe (experimental)
 
@@ -238,13 +271,74 @@ on recipe v5 (below) with isotope channels, on the same spectra (seed 0).
   A full-size step at 4 spectra of 131 072 bins, every spectrum at the active-bin cap, peaked
   on the processor at 6.7 GB (window) and 7.1 GB (comb) above the process's baseline, 2.4-2.5
   GB in chunks of 16 charges, for 30 % more step time. The GPU package measures both on the
-  GPU (`gpu_training/probe.py`): `train_all.head_chunk_for` trains 16 at a time a run with GPU
-  speedups (below), and scores all charges at once in a run without them only where that is
-  faster, its peak times 1.5 (`UNCHUNKED_MARGIN`) stays 2 GB (`UNCHUNKED_HEADROOM_GB`) under
-  the cap less the CUDA context, and the GPU rather than the data workers sets the pace.
+  GPU (`gpu_training/probe.py`): `train_all.head_chunk_for` scores all charges at once only
+  where that is faster, its peak times 1.5 (`UNCHUNKED_MARGIN`) stays 2 GB
+  (`UNCHUNKED_HEADROOM_GB`) under the cap less the CUDA context, and the GPU rather than the
+  data workers sets the pace; a run with GPU speedups (below) only on a GPU of `LARGE_GPU_GB`
+  (20 GiB, well below what an L4 or A10G, sold as 24 GB, may report: about 22-22.5 GiB, never
+  measured here) or more, and 16 at a time below, with its peak times 2.0
+  (`SPEEDUPS_UNCHUNKED_MARGIN`). On such a GPU the cap defaults to its memory less 1 GB (2
+  under Windows, `default_gpu_memory_gb`) instead of 14 GB. Setup chooses that cap and
+  `large_gpu` reads the size from one figure, PyTorch's `total_memory` unrounded
+  (`gpu_total_bytes` in `machine.json`, `gpu_total_gib`), so that a GPU just below a threshold
+  cannot get the 14 GB cap beside the large-GPU rule. Why a larger margin with the speedups:
+  the crawl of the profile (below) stopped at 13.17 GB, 1.48 times setup's peak, because the
+  cap left no more (13.25 GB for tensors); 1.48 is a lower bound of the demand, not a
+  measurement, so the margin of 1.5 that covers the measured 1.29 without speedups was never
+  shown to cover it. 2.0 is a guess beyond the bound: with the 4080's peaks it keeps both views
+  of one process in chunks on an L4 or a 24 GB card ((8.87 + 2.86) x 2.0 = 23.5 GB against
+  18.25-20.25 GB of room) and lets one view alone there, or both on an A100 of 40 GB, score all
+  charges at once, which holds while the real factor stays under about 2.3 (one view on an L4)
+  or 2.1 (both on the A100). Not yet measured on a GPU of 24 GB: a run with speedups all at
+  once there records its reserve in the training log (`gpu_reserved_gb`, the largest so far,
+  at every log step), the measurement to set the margin from.
   `train_all.run_stage` continues a run that runs out of GPU memory unchunked, or that the
   crawl guard stops (exit code 5, below), from its last saved state in chunks, with the same
   speedups.
+
+**Both views in one process** (`nn.train.train_views`, `train_charge_net.py --view
+window,comb`). The window view's features are the comb view's without the measured channel,
+which comes last and costs no random draw, and the labels are the same; so one stream of
+spectra made for the comb view serves both: each spectrum is made once, and each network takes
+its step on the batch in turn (the window view on its first `in_ch` channels,
+`_view_features`). Each view keeps everything a run of its own has: its own optimiser,
+learning-rate schedule, moving average, checkpoint, resume state, log, status (with
+`trained_with`, the other views) and validation, and its own options (`PER_VIEW`: the head
+chunking, the crawl guard's expected step and the GPU speedups, given per view as `16/none`,
+`0.18/0.19` or `tf32,index_select/none`, a list of outputs as `a.pt,b.pt`); every other setting
+is the run's. Each network is built from the random state the run started with, so both start
+from the weights a run of their own would have; a step draws no random numbers, so on the
+processor the run trains each network to the bit as a run of its own with the same seed
+(`tests/test_two_views.py` compares the losses of every step, the weights, the moving averages,
+the optimiser states, the histories and the checkpoints). On a GPU they agree up to rounding:
+the process-wide switches of the GPU speedups are set for each view before each of its steps,
+but cuDNN keeps one algorithm per convolution shape for the rest of a process, so the comb
+view's convolutions that share a shape with the window view's use the algorithm chosen first,
+by cuDNN's benchmark where the window view uses it (a choice of rounding, not of what is
+computed). A view resumed at a later step than the other waits for the stream to reach it, and
+a finished view is left out of the process (`train_all.run_job`). The crawl guard of a view
+scoring all charges at once waits for the GPU before the view's step too, so that it times
+that step alone. A view's step that fails prints `the training step of the <view> view
+failed` (`STEP_FAILED`) before the error, so that train_all continues that view in chunks
+after running out of GPU memory; a crawl stops the run with the crawling view named. The
+exit code is the most urgent of the views' (`run_exit_code`: crawl, memory, time limit,
+pause).
+
+`train_all.make_jobs` pairs a run with the first later run of the other view whose settings
+but the view are the same (window with comb, window-plain with comb-plain); `--one-at-a-time`
+keeps one process per run. The GPU then holds both networks, their gradients and optimiser
+states, and both steps' memory: `head_chunks_for` lets a view score all charges at once only
+where setup's peaks of the two, each in its chunking, added (`job_peak_gb`, a conservative sum:
+their steps take turns, so the allocator reuses memory between them), times 1.5 (2.0 where a
+view all at once has GPU speedups) stay 2 GB under the cap less the context, and otherwise puts
+back in chunks the view that saves the least time all at once; with the 4080's peaks (8.87 GB
+all at once, about 2.9 in chunks) and a cap of 23 GB that is both views in chunks with their
+speedups (23.5 GB with the margin, of 20.25; without speedups one view all at once, 17.6 GB),
+and both all at once on an A100 of 40 GB.
+Where even the chunked peaks together exceed the cap (`together_problem`), the two train one
+after the other. The pace is the GPU's time for both steps against the workers' one stream
+(`job_pace`: the views' rates add as 1/(1/r1 + 1/r2)), and probe.py prints it with the runs
+alone (`pace` in `machine.json`, `window+comb`).
 
 **The isotope limit** (channel 6, `nn.features.isotope_limit`): at every bin, the highest charge
 whose isotope spacing the reader resolves at that m/z with the instrument's resolving power, by
@@ -497,7 +591,9 @@ uses). `gpu_training/probe.py` measures each on the user's GPU, each configurati
 of its own (cuDNN keeps the algorithm it first chose for a convolution, with or without its
 benchmark, for the rest of a process), on the runs' first training batch in each view with the
 head scoring 16 charges at a time (`train_all.HEAD_CHUNK`, recorded as `speedup_chunks`), the
-only way runs use them: kept if a step with it alone is at least 3 % faster than one without
+way runs use them on a GPU below `LARGE_GPU_GB` (above, `--head-chunk`; on a larger one the
+choice of chunks or all charges at once is made from setup's steps without speedups): kept if
+a step with it alone is at least 3 % faster than one without
 any and its loss and gradients from the same weights agree (relative loss difference at most
 1e-3, gradient cosine at least 0.999, gradient norms within 1 %), then combined greedily,
 fastest first, each further one only if it makes the step 2 % faster again
@@ -515,14 +611,16 @@ runs' first batch (81 against 125 ms), so both views would have trained that way
 batches, whose active rows vary from 28 000 to 98 000, the unchunked head's largest tensors vary
 with them: with the `index_select` head (alone, or with the other speedups) the caching
 allocator's reserve climbed to 13.2 of the 13.25 GB the cap left for tensors, 1.48 times what
-setup had measured on one batch (without speedups 11.45 GB, 1.29 times), and the steps then
+setup had measured on one batch (a lower bound: the cap stopped it there; without speedups
+11.45 GB, 1.29 times, below the cap), and the steps then
 took seconds (a 90th percentile of 21 s with all four speedups; setup's own choice, and cuDNN's
 benchmark alone, gave no result within 900 s in the window view) with no out-of-memory error
 and no allocator retry, so the out-of-memory fallback could not fire. The rule therefore covers
 every speedup, not the `index_select` head alone. In chunks of 16 the same speedups took about 105 ms a step with about
 4 GB reserved, the fastest configuration that held; a short real training in chunks of 32 ran
 at 109 ms a step, 98 % GPU busy, 5 % of the time waiting for data. Hence the rule above, and
-the margin of 1.5 with 2 GB to spare for a run without speedups. The four 900 s timeouts used
+the margin of 1.5 with 2 GB to spare for a run without speedups (2.0, a guess, for one with
+speedups on a large GPU). The four 900 s timeouts used
 the profile's whole hour, so none of its processor experiments ran.
 
 **The crawl guard** (`nn.train.crawling`) is the runtime defence against a crawl that raises no
@@ -540,19 +638,31 @@ guard stops it after 9 steps, and a run taking 15 s a step from its start after 
 batches without speedups (0.10-0.15 s) and one or two stalls in eight steps never trip it.
 Without setup's step (a run started by hand) the pace is the median of the session's steps 5
 to 20, and a run crawling from its start is then taken for its pace. A LadderNet whose head
-scores all charges at once waits for the GPU (`torch.cuda.synchronize`) at the end of every
-step, so that each time is the step's own, and stops on a crawl through the pause path with the
+scores all charges at once waits for the GPU at the end of every step (below), so that each
+time is the step's own, and stops on a crawl through the pause path with the
 reason `gpu_memory_crawl` (decided before a pause asked for in the same step), which
 `train_charge_net.py` turns into exit code 5; `train_all.run_stage` then resumes it with
 `--head-chunk 16` and the same speedups and records `unchunked_failed` for the view, also when
 Ctrl+C stops train_all meanwhile. Any other CUDA run is timed without that wait (LadderNet's
 `nonzero` keeps it within a step of the GPU) and only warns once: chunks would not help it.
 
+**Waiting for the GPU.** CUDA's own waits (`torch.cuda.synchronize`, and every copy that reads
+a value back, such as LadderNet's `nonzero` of the active bins) spin a processor core at full
+load until the GPU is done; on a computer with two processor cores, as Colab's GPU machines
+have, that is half of what the data workers need. With `--gpu-wait blocking`
+(`TrainConfig.gpu_wait`, the default) a run on CUDA waits on a CUDA event made with
+`blocking=True` (cudaEventBlockingSync), recorded and waited for (`nn.train._GpuWait`), so that
+the process sleeps meanwhile: before LadderNet reads back the active bins' positions
+(`LadderNet.gpu_wait`, `_wait_for_gpu`), at the crawl guard's step ends, before a log step reads
+the losses and before validation reads each batch's losses (`evaluate`). The `nonzero` then
+finds its values ready. Only how the process waits changes, never a result; `--gpu-wait spin`
+waits as CUDA does, and a run may resume with either. The status file records the wait.
+Its effect on a GPU's pace has not been measured yet.
+
 Every epoch records what set its pace, without waiting for the GPU at any step (the crawl
-guard's wait aside): the share of the training time spent waiting for the data loader, and on
-CUDA the median GPU time of every 25th step (CUDA events, read at the epoch's end), that time
-times the steps as a share of the
-training time, the peak reserved and allocated GPU memory and the allocator's retries in the
+guard's wait and the active bins' aside): the share of the training time spent waiting for the
+data loader, and on CUDA the median GPU time of every 25th step (CUDA events, read at the
+epoch's end), that time times the steps as a share of the training time, the peak reserved and allocated GPU memory and the allocator's retries in the
 epoch; with data workers also what they made on each class of core (`pace.workers`: items, a
 busy worker's items a second, the processors, how busy the workers were, items made twice by
 the ordered loader), so that a training whose workers run slower than setup measured shows

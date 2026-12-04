@@ -8,22 +8,30 @@
    end-to-end check). Later it is skipped while that setup still holds
    (gpu_training/setup_done.json); after a new package it measures and checks again, keeping
    the environment.
-2. gpu_training/train_all.py in .venv: trains the runs (the window and the comb view) on the
-   GPU, exports them and packs runs/upload_*.zip. A finished run is skipped and an interrupted
-   one continues, so after a pause, a crash or a reboot the same double-click carries on where
-   the training stopped.
+2. gpu_training/train_all.py in .venv: trains the runs (the window and the comb view, together
+   in one process on one stream of spectra) on the GPU, exports them and packs
+   runs/upload_*.zip. A finished run is skipped and an interrupted one continues, so after a
+   pause, a crash or a reboot the same double-click carries on where the training stopped.
 
 Options, all optional (a double-click passes none):
   --ram-gb N                       RAM budget for setup and training (default: half the
                                    computer's memory, at least 16 GB and at most 48, leaving
                                    4 GB to the system)
-  --gpu-memory-gb N                GPU memory cap for setup and training (default 14)
+  --gpu-memory-gb N                GPU memory cap for setup and training (default 14; on a GPU
+                                   of 24 GB or more its memory less 1 GB, 2 under Windows)
   --workers N                      data workers for the training (default: what setup chose, as
                                    many as the processor is given and the RAM budget holds)
   --batch-size N                   spectra per training step (default 4, the recipe's)
   --runs A,B                       the runs to train (default window,comb; see train_all.py)
   --restart                        train the runs from the beginning (needed after changing
                                    the batch size of a run already started)
+  --one-at-a-time                  train the runs one after the other, each in a process of
+                                   its own, as before
+  --max-hours H                    wall-clock limit in hours, setup included: the training
+                                   stops cleanly in time to export each network's checkpoint
+                                   (the best of the epochs completed) and pack
+                                   runs/upload_partial_*.zip (exit code 6); start it again to
+                                   continue
   --redo-setup                     run the whole setup again even if it still holds
 """
 
@@ -34,13 +42,14 @@ import json
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
 VPY = ROOT / ".venv" / ("Scripts/python.exe" if WINDOWS else "bin/python")
 #: train_all.py's exit codes besides 0 (finished)
-PAUSED, MEMORY, ABORTED = 3, 4, 130
+PAUSED, MEMORY, TIME_LIMIT, ABORTED = 3, 4, 6, 130
 SCRIPT = "gpu_training\\setup_and_train.bat" if WINDOWS else "bash gpu_training/setup_and_train.sh"
 AGAIN = f"double-click {SCRIPT} again" if WINDOWS else f"run {SCRIPT} again"
 
@@ -85,9 +94,17 @@ def main(argv: list | None = None) -> int:
                     help="the runs to train, comma-separated (default window,comb)")
     ap.add_argument("--restart", action="store_true",
                     help="discard the saved training states and train the runs afresh")
+    ap.add_argument("--one-at-a-time", action="store_true",
+                    help="train the runs one after the other, each in a process of its own")
+    ap.add_argument("--max-hours", type=float, default=None,
+                    help="wall-clock limit in hours, setup included (the training stops in time "
+                         "to export and pack what it has; start again to continue)")
     ap.add_argument("--redo-setup", action="store_true",
                     help="run the whole setup again even if it still holds")
     args = ap.parse_args(argv)
+    started = time.time()
+    if args.max_hours is not None and args.max_hours <= 0:
+        ap.error("--max-hours must be positive")
 
     print("=" * 78)
     print("LadderNet training on this computer's GPU")
@@ -132,6 +149,12 @@ def main(argv: list | None = None) -> int:
         train += ["--runs", args.runs]
     if args.restart:
         train.append("--restart")
+    if args.one_at_a_time:
+        train.append("--one-at-a-time")
+    if args.max_hours:
+        # what setup left of the limit; with (almost) none, train_all exports and packs at once
+        left = max(args.max_hours - (time.time() - started) / 3600.0, 0.001)
+        train += ["--max-hours", f"{left:.3f}"]
     rc = run(train)
     if rc == 0:
         print(f"\nFinished. Upload the zip file named above ({rel('runs', 'upload_*.zip')}).",
@@ -141,6 +164,11 @@ def main(argv: list | None = None) -> int:
     elif rc == ABORTED:
         print(f"\nStopped; the last saved state is kept. To continue from it, {AGAIN}.",
               flush=True)
+    elif rc == TIME_LIMIT:
+        print(f"\nStopped at the time limit (--max-hours) with the training states saved; "
+              f"each network's checkpoint (the best of the epochs completed) is exported and "
+              f"packed in {rel('runs', 'upload_partial_*.zip')} (named above). To continue the "
+              f"training, {AGAIN}.", flush=True)
     elif rc == MEMORY:
         budget = args.ram_gb or recorded_budget()
         now = f" (now {budget:g} GB)" if budget else ""

@@ -101,11 +101,11 @@ def fingerprint() -> dict:
     return out
 
 
-def _machine_budget() -> float | None:
+def _machine_budget(key: str = "ram_budget_gb") -> float | None:
     """The RAM budget probe.py recorded in machine.json (the computer's default unless --ram-gb
-    gave one), or None."""
+    gave one), or None; with ``key`` "gpu_memory_gb" the GPU memory cap likewise."""
     try:
-        return json.loads(MACHINE.read_text(encoding="utf-8")).get("ram_budget_gb")
+        return json.loads(MACHINE.read_text(encoding="utf-8")).get(key)
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -258,8 +258,10 @@ def main() -> int:
                     help="RAM the training may use, training process and data workers together "
                          "(default: half the computer's memory, at least 16 GB and at most 48, "
                          "leaving 4 GB to the system; probe.py works it out)")
-    ap.add_argument("--gpu-memory-gb", type=float, default=14.0,
-                    help="GPU memory the training may use (the rest is left to Windows)")
+    ap.add_argument("--gpu-memory-gb", type=float, default=None,
+                    help="GPU memory the training may use, the rest left to the system (default "
+                         "14 GB; on a GPU of 24 GB or more its memory less 1 GB, 2 under "
+                         "Windows: probe.py works it out)")
     ap.add_argument("--torch-build", default=None, choices=[b for b, _v in TORCH_BUILDS],
                     help="install this PyTorch CUDA build instead of choosing one")
     ap.add_argument("--reinstall-torch", action="store_true")
@@ -383,20 +385,22 @@ def main() -> int:
     # default (lcmsdeconv.nn.machine.default_ram_budget_gb), which needs psutil from .venv:
     # probe.py works it out and records it in machine.json, where the smoke and train_all read it
     ram = ["--ram-gb", f"{args.ram_gb:g}"] if args.ram_gb else []
+    # likewise the GPU memory cap: without --gpu-memory-gb the GPU's default (probe.py)
+    gpu = ["--gpu-memory-gb", f"{args.gpu_memory_gb:g}"] if args.gpu_memory_gb else []
     if not args.skip_probe:
-        run([VPY, "gpu_training/probe.py", *ram, "--gpu-memory-gb", str(args.gpu_memory_gb)])
+        run([VPY, "gpu_training/probe.py", *ram, *gpu])
 
     # 6. a short end-to-end check on the GPU: training steps, export, the predictor
     if not args.skip_smoke:
         say("A few minutes' check of both runs on the GPU: training steps, export to ONNX, "
             "whole spectra read by the predictor ...")
-        run([VPY, "gpu_training/train_all.py", "--smoke", *ram, "--gpu-memory-gb",
-             str(args.gpu_memory_gb)])
+        run([VPY, "gpu_training/train_all.py", "--smoke", *ram, *gpu])
 
     DONE.write_text(json.dumps({
         "finished": time.strftime("%Y-%m-%d %H:%M"), "torch": current,
         "probe": not args.skip_probe, "smoke": not args.skip_smoke,
-        "ram_gb": args.ram_gb or _machine_budget(), "gpu_memory_gb": args.gpu_memory_gb,
+        "ram_gb": args.ram_gb or _machine_budget(),
+        "gpu_memory_gb": args.gpu_memory_gb or _machine_budget("gpu_memory_gb"),
         "fingerprint": fingerprint()}, indent=1) + "\n", encoding="utf-8")
     say("")
     if args.if_needed:

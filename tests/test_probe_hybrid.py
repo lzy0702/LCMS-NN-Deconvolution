@@ -675,15 +675,24 @@ def test_every_run_takes_setups_way(tmp_path, monkeypatch, capsys):
     train_all, commands = _train_all(tmp_path, monkeypatch, NEW_MACHINE)
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu"])
     assert train_all.main() == 0
-    assert [_data_of(c) for c in commands] == [CORE_HIGH, CORE_HIGH]
+    # both views in one process, which the data loading options reach
+    assert [_data_of(c) for c in commands] == [CORE_HIGH]
     assert all(c[c.index("--workers") + 1] == "22" for c in commands)
     assert all(c[-1] == "--restart" for c in commands)  # still the last argument
     text = capsys.readouterr().out
     assert ("[train_all] data loading: the ordered loader, each worker on a core of its own, "
             "opted out of power throttling (EcoQoS), below-normal priority (setup's choice: 33 % "
             "more spectra per second") in text
-    # the estimate takes the rate setup measured that way: 36 spectra/s against the GPU's 42
-    assert "window 1.0 h at 36 spectra/s, set by the data workers" in text
+    # the workers' 36 spectra/s against the GPU's 20 for a step of each network (95 ms in the
+    # window view with tf32 and 105 ms in the comb view, for 4 spectra)
+    assert ("window+comb 1.8 h at 20 spectra/s (both views per spectrum), set by the GPU on "
+            "setup's first training batch") in text
+    # one at a time, the rate setup measured that way: 36 spectra/s against the GPU's 42
+    commands.clear()
+    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--one-at-a-time"])
+    assert train_all.main() == 0
+    assert [_data_of(c) for c in commands] == [CORE_HIGH, CORE_HIGH]
+    assert "window 1.0 h at 36 spectra/s, set by the data workers" in capsys.readouterr().out
 
 
 def test_an_earlier_machine_json_trains_exactly_as_before(tmp_path, monkeypatch, capsys):
@@ -692,7 +701,7 @@ def test_an_earlier_machine_json_trains_exactly_as_before(tmp_path, monkeypatch,
     train_all, commands = _train_all(tmp_path, monkeypatch, older)
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu"])
     assert train_all.main() == 0
-    assert [_data_of(c) for c in commands] == [{}, {}]  # train_charge_net.py's defaults
+    assert [_data_of(c) for c in commands] == [{}]  # train_charge_net.py's defaults
     text = capsys.readouterr().out
     assert ("data loading: torch's DataLoader, workers not bound to cores, power throttling left "
             "to Windows, below-normal priority (as before: gpu_training/machine.json does not say "
@@ -701,7 +710,7 @@ def test_an_earlier_machine_json_trains_exactly_as_before(tmp_path, monkeypatch,
     odd = {**NEW_MACHINE, "data_loader": {**CORE_HIGH, "loader": "turbo"}}
     train_all, commands = _train_all(tmp_path / "odd", monkeypatch, odd)
     assert train_all.main() == 0
-    assert [_data_of(c) for c in commands] == [{}, {}]
+    assert [_data_of(c) for c in commands] == [{}]
     assert "names a data loading this package does not know" in capsys.readouterr().out
 
 
@@ -710,7 +719,7 @@ def test_options_override_setups_way_and_the_estimate_follows(tmp_path, monkeypa
     train_all, commands = _train_all(tmp_path, monkeypatch, NEW_MACHINE)
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--loader",
                                       "dataloader", "--cpu-binding", "none", "--worker-qos",
-                                      "system"])
+                                      "system", "--one-at-a-time"])
     assert train_all.main() == 0
     assert [_data_of(c) for c in commands] == [TODAY, TODAY]
     text = capsys.readouterr().out
@@ -721,7 +730,7 @@ def test_options_override_setups_way_and_the_estimate_follows(tmp_path, monkeypa
     # one setting alone: the rest stays setup's
     train_all, commands = _train_all(tmp_path / "one", monkeypatch, NEW_MACHINE)
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--worker-priority",
-                                      "normal"])
+                                      "normal", "--one-at-a-time"])
     assert train_all.main() == 0
     assert [_data_of(c) for c in commands] == [{**CORE_HIGH, "worker_priority": "normal"}] * 2
     # not measured that way: setup's rate for its own choice
@@ -751,14 +760,15 @@ def test_the_ordered_loaders_slots_count_against_the_budget_in_training(tmp_path
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--loader", "ordered"])
     assert train_all.main() == 0
     # setup chose 13 for torch's DataLoader; with the ordered loader's slots 16 GB hold 12
-    assert [c[c.index("--workers") + 1] for c in commands] == ["12", "12"]
+    # (the window and comb views in one process)
+    assert [c[c.index("--workers") + 1] for c in commands] == ["12"]
     # setup's own choice of the ordered loader already counts them: its number is kept
     chosen = {**old, "workers": 12, "data_loader": {**NEW_MACHINE["data_loader"],
                                                     "workers": 12}}
     train_all, commands = _train_all(tmp_path / "chosen", monkeypatch, chosen)
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu"])
     assert train_all.main() == 0
-    assert [c[c.index("--workers") + 1] for c in commands] == ["12", "12"]
+    assert [c[c.index("--workers") + 1] for c in commands] == ["12"]
 
 
 FAILURE = ["epoch 0 step 3/1500 loss 1.2\n", "Traceback (most recent call last):\n",

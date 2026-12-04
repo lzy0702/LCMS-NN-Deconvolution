@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -501,9 +502,21 @@ def test_the_smoke_always_starts_afresh_and_checks_again(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--smoke", "--device", "cpu",
                                       "--workers", "1"])
     assert train_all.main() == 0
-    assert len(commands) == 2 and all(c[-1] == "--restart" for c in commands)
+    # both views of the smoke in one process, as the runs train
+    assert len(commands) == 1 and commands[0][-1] == "--restart"
+    assert _flag(commands[0], "--view") == "window,comb"
+    assert _flag(commands[0], "--out") == "runs/smoke_v5_window.pt,runs/smoke_v5_comb.pt"
     assert sum("export-onnx" in c for c in checks) == 2
     assert sum("gpu_training/check_model.py" in c for c in checks) == 2
+    # one at a time: a process for each, as before
+    commands.clear()
+    checks.clear()
+    monkeypatch.setattr(sys, "argv", ["train_all.py", "--smoke", "--device", "cpu",
+                                      "--workers", "1", "--one-at-a-time"])
+    assert train_all.main() == 0
+    assert len(commands) == 2 and all(c[-1] == "--restart" for c in commands)
+    assert [_flag(c, "--view") for c in commands] == ["window", "comb"]
+    assert sum("export-onnx" in c for c in checks) == 2
 
 
 def test_a_model_failing_the_predictor_check_is_checked_again(tmp_path, monkeypatch):
@@ -586,6 +599,85 @@ def test_an_interrupted_export_or_check_is_done_again(tmp_path, monkeypatch):
     assert not ckpt.with_suffix(".unchecked").exists()
 
 
+def test_without_onnxruntime_the_model_is_exported_unchecked_and_kept(tmp_path, monkeypatch,
+                                                                     capsys):
+    """The export needs PyTorch only; its parity check and the predictor's check run the model
+    on ONNX Runtime. Where that cannot be imported (a runtime whose setup was skipped), the
+    model is exported without the checks, kept and packed, marked unchecked with the reason, and
+    the status of a run the time limit stopped says so; with ONNX Runtime back, it is exported
+    and checked again."""
+    import zipfile
+
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    stage = train_all.make_run("comb")
+    _stopped_at_the_limit(tmp_path, stage)
+    ckpt = tmp_path / stage["out"]
+    calls = []
+
+    def fake_run(cmd, **_kw):
+        calls.append(cmd)
+        if "export-onnx" in cmd:
+            Path(cmd[cmd.index("-o") + 1]).write_text("onnx")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(train_all.subprocess, "run", fake_run)
+    monkeypatch.setattr(train_all, "onnxruntime_importable", lambda: False)
+    assert train_all.export(stage) is None
+    assert len(calls) == 1 and "--no-verify" in calls[0] and "--strict" not in calls[0]
+    assert ckpt.with_suffix(".onnx").exists()
+    reason = train_all.unchecked_reason(stage)
+    assert reason == ("parity and predictor check need onnxruntime; run python "
+                      "gpu_training/check_model.py runs/ladder_v5_comb.onnx where it is "
+                      "installed")
+    train_all.note_export(stage, None)
+    status = json.loads(ckpt.with_suffix(".status.json").read_text())
+    assert status["export"]["onnx"] == "ladder_v5_comb.onnx"
+    assert status["export"]["checked"] is False and status["export"]["unchecked"] == reason
+    names = zipfile.ZipFile(train_all.pack([stage], "partial_", states=True)).namelist()
+    assert "runs/ladder_v5_comb.onnx" in names and "runs/ladder_v5_comb.unchecked" in names
+    # the same at the time limit: exported again (still unchecked), noted and packed
+    assert train_all.stop_at_time_limit([stage], 2.0) == train_all.TIME_LIMIT
+    assert len(calls) == 2 and "--no-verify" in calls[1]
+    assert (f"comb after 3 of 20 epochs, exported from the checkpoint of epoch 2 but not checked "
+            f"({reason})") in capsys.readouterr().out
+    # ONNX Runtime installed later: exported again, with both checks
+    monkeypatch.setattr(train_all, "onnxruntime_importable", lambda: True)
+    assert train_all.export(stage) == ckpt.with_suffix(".onnx")
+    assert "--strict" in calls[2] and "gpu_training/check_model.py" in calls[3]
+    assert not ckpt.with_suffix(".unchecked").exists()
+
+
+def test_the_onnx_export_itself_needs_no_onnxruntime(tmp_path):
+    """export-onnx --no-verify (train_all's export without ONNX Runtime) in a process where
+    onnxruntime cannot be imported writes the model; --strict would fail there."""
+    import subprocess
+
+    import torch
+
+    from lcmsdeconv.nn.model import build_model
+
+    model = build_model("proof", z_max=100, in_ch=4, arch="unet")
+    ckpt = tmp_path / "tiny.pt"
+    torch.save({"arch": "unet", "model_size": "proof", "z_max": 100, "in_ch": 4,
+                "state_dict": model.state_dict()}, ckpt)
+    train_all = _load("train_all")
+    code = ("import sys; sys.modules['onnxruntime'] = None\n"
+            "from lcmsdeconv.cli import main\n"
+            "main(sys.argv[1:])")
+    onnx = tmp_path / "tiny.onnx"
+    done = subprocess.run([sys.executable, "-c", code, "export-onnx", str(ckpt), "-o", str(onnx),
+                           "--length", "4096", "--no-verify"], capture_output=True, text=True,
+                          env=dict(os.environ, PYTHONWARNINGS="ignore"), timeout=600)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert onnx.exists() and onnx.stat().st_size > 0
+    # and train_all's own test of ONNX Runtime agrees with such a process
+    probe = subprocess.run([sys.executable, "-c", "import sys; sys.modules['onnxruntime'] = None;"
+                            "import importlib.util as u; print(u.find_spec('onnxruntime'))"],
+                           capture_output=True, text=True, timeout=120)
+    assert probe.stdout.strip() == "None"
+    assert train_all.onnxruntime_importable()  # installed where the tests run
+
+
 def test_a_view_out_of_gpu_memory_stays_in_chunks_for_its_later_runs(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -616,8 +708,10 @@ def test_measuring_again_keeps_a_view_out_of_gpu_memory_in_chunks(tmp_path, monk
     import lcmsdeconv.nn.machine as nn_machine
 
     probe = _load("probe")
-    step = {"batch": 4, "peak_gb": 3.0, "step_seconds": 0.8,
-            "unchunked": {"batch": 4, "peak_gb": 5.0, "step_seconds": 0.5}}
+    # small enough for the window view all at once beside the comb view in chunks, both in one
+    # process, under either cap: (3.5 + 2.0) x 1.5 <= 12 - 0.75 - 2
+    step = {"batch": 4, "peak_gb": 2.0, "step_seconds": 0.8,
+            "unchunked": {"batch": 4, "peak_gb": 3.5, "step_seconds": 0.5}}
     views = {"window": dict(step), "comb": dict(step)}
     monkeypatch.setattr(probe, "gpu_steps", lambda *_a: {"gpu": "Fake GPU", "gpu_total_gb": 16.0,
                                                          "gpu_views": views})
@@ -935,7 +1029,7 @@ def test_train_all_reads_the_machine_json_of_any_setup(tmp_path, monkeypatch, ca
     monkeypatch.setattr(train_all.subprocess, "run",
                         lambda cmd, **_kw: SimpleNamespace(returncode=0))
     monkeypatch.setattr(train_all.signal, "signal", lambda *_a: None)
-    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu"])
+    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--one-at-a-time"])
     assert train_all.main() == 0
     text = capsys.readouterr().out
     # without machine.json: this computer's default budget and as many workers as it holds
@@ -979,7 +1073,8 @@ def test_more_workers_than_setup_measured_do_not_name_the_gpu_as_the_pace(tmp_pa
     monkeypatch.setattr(train_all.subprocess, "run",
                         lambda cmd, **_kw: SimpleNamespace(returncode=0))
     monkeypatch.setattr(train_all.signal, "signal", lambda *_a: None)
-    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--ram-gb", "48"])
+    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--ram-gb", "48",
+                                      "--one-at-a-time"])
     assert train_all.main() == 0
     assert [_flag(c, "--workers") for c in commands] == ["22"] * 2
     estimate = capsys.readouterr().out.split("[train_all] about ")[1].splitlines()[0]
@@ -1137,11 +1232,14 @@ def test_train_all_trains_the_users_setup_in_chunks_with_its_speedups(tmp_path, 
     monkeypatch.setattr(train_all.signal, "signal", lambda *_a: None)
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu"])
     assert train_all.main() == 0
-    assert [_flag(c, "--view") for c in commands] == ["window", "comb"]
-    assert [_flag(c, "--head-chunk") for c in commands] == ["16", "16"]
-    assert [_flag(c, "--gpu-speedups") for c in commands] == ["cudnn_benchmark,index_select"] * 2
+    # both views in one process: one value for both, or one per view separated by '/'
+    assert [_flag(c, "--view") for c in commands] == ["window,comb"]
+    assert [_flag(c, "--head-chunk") for c in commands] == ["16"]
+    assert [_flag(c, "--gpu-speedups") for c in commands] == ["cudnn_benchmark,index_select"]
     # the crawl guard's pace: setup's step at the cap, in chunks, of each view
-    assert [_flag(c, "--expected-step-seconds") for c in commands] == ["0.1815", "0.1933"]
+    assert [_flag(c, "--expected-step-seconds") for c in commands] == ["0.1815/0.1933"]
+    assert [_flag(c, "--out") for c in commands] == [
+        "runs/ladder_v5_window.pt,runs/ladder_v5_comb.pt"]
     text = capsys.readouterr().out
     assert text.count("scoring 16 charges at a time; GPU speedups cudnn_benchmark, "
                       "index_select") == 2
@@ -1190,8 +1288,10 @@ def test_the_probe_measures_the_speedups_in_chunks_then_chooses_the_chunking(tmp
     import lcmsdeconv.nn.machine as nn_machine
 
     probe = _load("probe")
+    # the two views train together: the window view in chunks and the comb view all at once
+    # take (3 + 4) x 1.5 = 10.5 GB, under the 11.25 a cap of 14 GB leaves with 2 GB to spare
     step = {"batch": 4, "peak_gb": 3.0, "step_seconds": 0.8,
-            "unchunked": {"batch": 4, "peak_gb": 5.0, "step_seconds": 0.5}}
+            "unchunked": {"batch": 4, "peak_gb": 4.0, "step_seconds": 0.5}}
     monkeypatch.setattr(probe, "gpu_steps", lambda *_a: {
         "gpu": "Fake GPU", "gpu_total_gb": 16.0,
         "gpu_views": {"window": dict(step), "comb": dict(step)}})
@@ -1232,6 +1332,11 @@ def test_the_probe_measures_the_speedups_in_chunks_then_chooses_the_chunking(tmp
     # the comb view's "none" was timed in chunks: its run, all at once, is paced by the cap's step
     assert pace["comb"]["gpu_spectra_per_second"] is None
     assert pace["comb"]["gpu_at_cap_spectra_per_second"] == 8.0
+    # the two together: every spectrum takes a step of each network, 1 / (0.8 / 4 + 0.5 / 4)
+    # spectra a second at the cap; the comb view's all at once was not timed on the batch
+    both = pace["window+comb"]
+    assert both["gpu_spectra_per_second"] is None
+    assert both["gpu_at_cap_spectra_per_second"] == 3.1 and both["set_by"] == "gpu_cap"
     assert info["speedup_reserved_gb"] == reserved and info["gpu_free_gb_at_setup"] == 12.5
     text = capsys.readouterr().out
     assert "memory capped at 14 GB; 12.5 of 16.0 GB free now" in text
@@ -1253,3 +1358,388 @@ def test_the_free_gpu_memory_is_read_where_the_driver_tells_it(monkeypatch):
 
     monkeypatch.setattr(torch.cuda, "mem_get_info", no_driver)
     assert probe.gpu_memory_now() is None  # the probe goes on without the reading
+
+
+# ------------------------------------------------------------------ both views in one process
+def test_runs_of_the_two_views_train_together_unless_asked_one_at_a_time():
+    train_all = _load("train_all")
+    runs = {n: train_all.make_run(n) for n in train_all.RUN_TABLE}
+
+    def names(stages, together=True):
+        return [train_all.job_name(j) for j in train_all.make_jobs(stages, together)]
+
+    assert names([runs["window"], runs["comb"]]) == ["window+comb"]
+    assert names([runs["window"], runs["comb"]], together=False) == ["window", "comb"]
+    # each with the first later run of the other view alike in all else
+    assert names([runs[n] for n in ("comb", "window-plain", "window", "comb-plain")]) == [
+        "comb+window", "window-plain+comb-plain"]
+    assert names([runs["window"], runs["window-plain"]]) == ["window", "window-plain"]
+    assert names([runs["window"], runs["comb-plain"]]) == ["window", "comb-plain"]  # isotopes
+    assert names([runs["comb"]]) == ["comb"]
+    assert names([train_all.make_run("window", smoke=True), runs["comb"]]) == ["window", "comb"]
+
+
+def test_a_process_of_both_views_gets_each_views_options():
+    train_all = _load("train_all")
+    window, comb = train_all.make_run("window"), train_all.make_run("comb")
+    window.update(head_chunk=None, gpu_speedups=["tf32", "index_select"],
+                  cap_step_seconds={"chunks": 0.7035, "all": 0.5133})
+    comb.update(head_chunk=16, gpu_speedups=[],
+                cap_step_seconds={"chunks": 0.8101, "all": 0.618})
+    cmd = train_all.job_command([window, comb], "cuda", 2, None, ["--max-ram-gb", "12"],
+                                "--resume", hours=3.25)
+    assert _flag(cmd, "--view") == "window,comb" and cmd.count("--view") == 1
+    assert "--iso-channels" in cmd and _flag(cmd, "--recipe") == "v5"
+    assert _flag(cmd, "--head-chunk") == "none/16"
+    assert _flag(cmd, "--expected-step-seconds") == "0.5133/0.8101"
+    assert _flag(cmd, "--gpu-speedups") == "tf32,index_select/none"
+    assert _flag(cmd, "--out") == "runs/ladder_v5_window.pt,runs/ladder_v5_comb.pt"
+    assert _flag(cmd, "--max-hours") == "3.250" and cmd[-1] == "--resume"
+    # one run alone: its command as before, without a time limit unless one is set
+    alone = train_all.job_command([comb], "cuda", 2, None, [], "--restart")
+    assert _flag(alone, "--view") == "comb" and _flag(alone, "--head-chunk") == "16"
+    assert _flag(alone, "--expected-step-seconds") == "0.8101"
+    assert _flag(alone, "--gpu-speedups") == "none" and "--max-hours" not in alone
+    assert alone[-3:] == ["runs/ladder_v5_comb.pt", "--keep-pause-files", "--restart"]
+
+
+#: the user's measurements (USER_MACHINE) on a GPU of 24 GB, an RTX 4090 say
+LARGE = {**USER_MACHINE, "gpu": "NVIDIA GeForce RTX 4090", "gpu_total_gb": 24.0}
+
+
+@pytest.mark.parametrize("total, windows, cap", [
+    (None, False, 14.0), (14.6, False, 14.0), (16.0, True, 14.0),  # a T4, the user's 4080
+    (22.5, False, 21.5), (22.5, True, 20.5), (24.0, False, 23.0),  # an L4; a 4090
+    (39.6, False, 38.6)])                                            # an A100 of 40 GB
+def test_a_large_gpu_gives_its_memory_to_the_training(total, windows, cap):
+    train_all = _load("train_all")
+    assert train_all.default_gpu_memory_gb(total, windows=windows) == cap
+    assert train_all.large_gpu({"gpu_total_gb": total}) == (cap > 14.0)
+
+
+@pytest.mark.parametrize("mib, cap", [
+    (15095, 14.0), (16376, 14.0),                    # a T4, a 16 GB card
+    (22478, 21.0), (22491, 21.0), (23034, 21.5),     # what an L4 or A10G may report
+    (24564, 23.0), (40537, 38.6)])                   # a 4090, an A100 of 40 GB
+def test_setup_s_cap_and_the_large_gpu_rule_read_one_figure(monkeypatch, mib, cap):
+    """Setup's default cap and train_all.large_gpu both read PyTorch's total_memory, unrounded
+    (setup records the bytes): a GPU just below 22 GiB, as an L4 may report, gets both the cap
+    and the rule of a large GPU, not the 14 GB cap beside the large-GPU rule."""
+    import torch
+
+    train_all, probe = _load("train_all"), _load("probe")
+    total = mib * 2**20
+    monkeypatch.setattr(torch.cuda, "get_device_properties",
+                        lambda *_a: SimpleNamespace(name="Fake GPU", total_memory=total))
+    assert probe.gpu_total_bytes() == total
+    machine = {"gpu_total_bytes": total, "gpu_total_gb": round(total / 2**30, 2)}
+    assert train_all.gpu_total_gib(machine) == total / 2**30
+    assert train_all.default_gpu_memory_gb(probe.gpu_total_bytes() / 2**30, windows=False) == cap
+    assert train_all.default_gpu_memory_gb(train_all.gpu_total_gib(machine), windows=False) == cap
+    assert train_all.large_gpu(machine) == (cap > 14.0)
+    # a machine.json of an earlier setup: its rounded figure
+    assert train_all.large_gpu({"gpu_total_gb": round(total / 2**30, 1)}) == (cap > 14.0)
+    assert train_all.gpu_total_gib({}) is None and not train_all.large_gpu({"gpu_total_gb": "?"})
+
+
+def test_on_a_large_gpu_the_speedups_score_all_charges_at_once_where_the_estimate_fits():
+    """With GPU speedups the estimate takes SPEEDUPS_UNCHUNKED_MARGIN (2.0: the 4080's 1.48 was
+    where its cap stopped the reserve, a lower bound): the user's peaks (window 8.87 GB, comb
+    8.94 GB all at once) give 17.7 and 17.9 GB. On a 24 GB GPU with the cap near its memory
+    (23 GB: 20.25 GB of room once the CUDA context and the 2 GB to spare are taken) a run of one
+    view scores all charges at once with its speedups; with the cap of 14 GB it stays in chunks,
+    as on the 16 GB GPU."""
+    train_all = _load("train_all")
+    assert train_all.SPEEDUPS_UNCHUNKED_MARGIN == 2.0 and train_all.UNCHUNKED_MARGIN == 1.5
+    for view in ("window", "comb"):
+        assert train_all.unchunked_margin(LARGE, view) == 2.0
+        assert train_all.head_chunk_for(LARGE, view, 23.0, 4, 52.0) is None
+        assert train_all.head_chunk_for(LARGE, view, 14.0, 4, 52.0) == 16  # 17.7 > 11.25
+        assert train_all.head_chunk_for(USER_MACHINE, view, 23.0, 4, 52.0) == 16  # 16 GB GPU
+        assert train_all.head_chunk_for({**LARGE, "unchunked_failed": [view]}, view, 23.0,
+                                        4, 52.0) == 16
+        assert train_all.head_chunk_for(LARGE, view, 23.0, 8, 52.0) == 16  # batch unmeasured
+    # an L4 (21.95 GiB as PyTorch may count it, cap 21.0: 18.25 GB of room): one view alone
+    l4 = {**LARGE, "gpu_total_gb": 21.95}
+    assert train_all.head_chunk_for(l4, "window", 21.0, 4, 52.0) is None  # 17.74 <= 18.25
+    assert train_all.speedups_for(LARGE, "window") == ["cudnn_benchmark", "index_select"]
+    # both views in one process: with the comb view in chunks (2.86 GB; it saves the least all
+    # at once) (8.87 + 2.86) x 2.0 = 23.5 GB, too much for 20.25 on the 24 GB card or 18.25 on
+    # the L4: both in chunks, the speedups' fastest way that held on the 4080
+    assert train_all.job_peak_gb(LARGE, {"window": None, "comb": 16}, 4) == pytest.approx(11.73)
+    assert train_all.head_chunks_for(LARGE, ["window", "comb"], 23.0, 4, 52.0) == {
+        "window": 16, "comb": 16}
+    assert train_all.head_chunks_for(l4, ["window", "comb"], 21.0, 4, 52.0) == {
+        "window": 16, "comb": 16}
+    # without speedups the measured factor (1.29) is covered by 1.5: 17.6 GB fits in 20.25
+    plain = {**LARGE, "gpu_speedups": {"window": [], "comb": []}}
+    assert train_all.unchunked_margin(plain, "window") == 1.5
+    assert train_all.head_chunks_for(plain, ["window", "comb"], 23.0, 4, 52.0) == {
+        "window": None, "comb": 16}
+    # an A100 of 40 GB holds both all at once: (8.87 + 8.94) x 2.0 = 35.6 GB under
+    # 38.6 - 0.75 - 2
+    a100 = {**LARGE, "gpu_total_gb": 39.6}
+    assert train_all.head_chunks_for(a100, ["window", "comb"], 38.6, 4, 52.0) == {
+        "window": None, "comb": None}
+    # the cap of 14 GB on the large GPU: in chunks both
+    assert train_all.head_chunks_for(LARGE, ["window", "comb"], 14.0, 4, 52.0) == {
+        "window": 16, "comb": 16}
+
+
+def test_beside_another_network_all_at_once_pays_where_alone_it_would_not():
+    """The GPU takes a step of each network per spectrum: in chunks the window view alone takes
+    22 spectra a second (4 in 0.1815 s), more than workers delivering 15 give it, so chunks cost
+    nothing; beside the comb view's steps the GPU takes 10.7 a second, fewer than 15."""
+    train_all = _load("train_all")
+    assert train_all.head_chunk_for(LARGE, "window", 23.0, 4, 15.0) == 16
+    assert train_all.head_chunk_for(LARGE, "window", 23.0, 4, 15.0,
+                                    others_seconds=0.1933 / 4) is None
+    a100 = {**LARGE, "gpu_total_gb": 39.6}  # where both fit all at once
+    assert train_all.head_chunks_for(a100, ["window", "comb"], 38.6, 4, 15.0)["window"] is None
+    assert train_all.head_chunks_for(a100, ["window", "comb"], 38.6, 4, 5.0) == {
+        "window": 16, "comb": 16}  # the workers set the pace either way
+
+
+def test_two_views_that_do_not_fit_together_train_one_after_the_other(tmp_path, monkeypatch,
+                                                                      capsys):
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    train_all.MACHINE.write_text(json.dumps(USER_MACHINE))
+    assert train_all.together_problem(USER_MACHINE, ["window", "comb"], 14.0, 4) is None
+    problem = train_all.together_problem(USER_MACHINE, ["window", "comb"], 5.0, 4)
+    assert "need about 5.8 GB of GPU memory together" in problem  # 2.98 + 2.86
+    for name in train_all.DEFAULT_RUNS:
+        (tmp_path / train_all.RUN_TABLE[name]["out"]).write_text("checkpoint")
+    commands = []
+    monkeypatch.setattr(train_all.subprocess, "Popen", _FakeTraining(commands, [([], 0)]))
+    monkeypatch.setattr(train_all.subprocess, "run",
+                        lambda cmd, **_kw: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(train_all.signal, "signal", lambda *_a: None)
+    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--gpu-memory-gb", "5"])
+    assert train_all.main() == 0
+    assert [_flag(c, "--view") for c in commands] == ["window", "comb"]
+    assert "they train one after the other" in capsys.readouterr().out
+
+
+def _both(train_all, chunks=(None, None)):
+    window, comb = train_all.make_run("window"), train_all.make_run("comb")
+    for st, chunk in zip((window, comb), chunks):
+        st.update(head_chunk=chunk, gpu_speedups=["index_select"],
+                  cap_step_seconds={"chunks": 0.7, "all": 0.5})
+    return [window, comb]
+
+
+def _saved(tmp_path, stage, reason, epoch=3):
+    import os
+    import time
+
+    out = tmp_path / stage["out"]
+    out.with_suffix(".resume.pt").write_text("state")
+    out.with_suffix(".status.json").write_text(json.dumps(
+        {"epoch": epoch, "step": 40, "epochs": 20, "stop_reason": reason}))
+    later = time.time() + 1.0  # saved in the session, after it started
+    os.utime(out.with_suffix(".resume.pt"), (later, later))
+
+
+def test_a_crawl_in_a_process_of_both_views_puts_that_view_in_chunks(tmp_path, monkeypatch,
+                                                                     capsys):
+    """The crawl guard of the comb view stopped the process (its status says so; the window
+    view's says paused): the comb view resumes in chunks, the window view as it was."""
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    job = _both(train_all)
+    commands = []
+
+    class Crawled(_FakeTraining):
+        def __call__(self, cmd, **kw):
+            proc = super().__call__(cmd, **kw)
+            if len(self.record) == 1:
+                _saved(tmp_path, job[0], "paused")
+                _saved(tmp_path, job[1], "gpu_memory_crawl")
+            return proc
+
+    monkeypatch.setattr(train_all.subprocess, "Popen",
+                        Crawled(commands, [([], train_all.GPU_CRAWL), ([], 0)]))
+    assert train_all.run_job(job, {"workers": 2}, [], "cuda", False) == 0
+    assert len(commands) == 2 and "--head-chunk" not in commands[0]
+    assert _flag(commands[0], "--expected-step-seconds") == "0.5"
+    assert (_flag(commands[1], "--head-chunk"), commands[1][-1]) == ("none/16", "--resume")
+    assert _flag(commands[1], "--expected-step-seconds") == "0.5/0.7"
+    assert json.loads(train_all.MACHINE.read_text())["unchunked_failed"] == ["comb"]
+    assert train_all.failed_views == {"comb"}
+    text = capsys.readouterr().out
+    assert "comb: the GPU slowed to seconds a step scoring all charges at once" in text
+    assert "window: the GPU slowed" not in text
+    # each run's console log holds the whole output of the process
+    for st in job:
+        log = (tmp_path / st["out"]).with_suffix(".console.log").read_text()
+        assert log.count("=== ") == 2 and "--view window,comb" in log
+
+
+@pytest.mark.parametrize("told, chunks", [(True, "16/none"), (False, "16")])
+def test_out_of_gpu_memory_in_a_process_of_both_views(tmp_path, monkeypatch, told, chunks):
+    """The view whose training step failed goes on in chunks; where the output does not tell
+    which (an error outside the training steps), both."""
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    job = _both(train_all)
+    commands = []
+    oom = [*(["the training step of the window view failed\n"] if told else []),
+           "torch.OutOfMemoryError: CUDA out of memory.\n"]
+    monkeypatch.setattr(train_all.subprocess, "Popen",
+                        _FakeTraining(commands, [(oom, 1), ([], 0)]))
+    assert train_all.run_job(job, {"workers": 2}, [], "cuda", False) == 0
+    assert _flag(commands[1], "--head-chunk") == chunks
+    failed = json.loads(train_all.MACHINE.read_text())["unchunked_failed"]
+    assert failed == (["window"] if told else ["window", "comb"])
+
+
+def test_a_restart_resumes_one_view_and_starts_the_other_afresh(tmp_path, monkeypatch):
+    """After a fallback in a restarted process, a view whose state was saved in this session
+    resumes; one whose state is older (the restart's to discard) is not resumed from it."""
+    import os
+
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    job = _both(train_all)
+    stale = (tmp_path / job[1]["out"]).with_suffix(".resume.pt")
+    commands = []
+
+    class Saved(_FakeTraining):
+        def __call__(self, cmd, **kw):
+            proc = super().__call__(cmd, **kw)
+            if len(self.record) == 1:
+                _saved(tmp_path, job[0], "gpu_memory_crawl")
+                stale.write_text("an earlier run's state")
+                os.utime(stale, (1.0, 1.0))
+            return proc
+
+    monkeypatch.setattr(train_all.subprocess, "Popen",
+                        Saved(commands, [([], train_all.GPU_CRAWL), ([], 0)]))
+    assert train_all.run_job(job, {"workers": 2}, [], "cuda", True) == 0
+    assert [c[-1] for c in commands] == ["--restart", "--resume"]
+    assert not stale.exists()  # the comb view starts from the beginning, as the restart asked
+
+
+def test_a_finished_view_is_left_out_of_the_process(tmp_path, monkeypatch, capsys):
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    job = _both(train_all)
+    out = tmp_path / job[0]["out"]
+    out.write_text("checkpoint")
+    out.with_suffix(".resume.pt").write_text("state")
+    out.with_suffix(".status.json").write_text(json.dumps(
+        {"epoch": 20, "step": 0, "epochs": 20, "stop_reason": "finished"}))
+    _saved(tmp_path, job[1], "paused")
+    commands = []
+    monkeypatch.setattr(train_all.subprocess, "Popen", _FakeTraining(commands, [([], 0)]))
+    assert train_all.run_job(job, {"workers": 2}, [], "cuda", False) == 0
+    assert _flag(commands[0], "--view") == "comb" and commands[0][-1] == "--resume"
+    assert "window: already finished" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ the wall-clock limit
+def _stopped_at_the_limit(tmp_path, stage, epochs_done=3):
+    out = tmp_path / stage["out"]
+    out.write_text("checkpoint of epoch 2")
+    out.with_suffix(".resume.pt").write_text("state")
+    out.with_suffix(".status.json").write_text(json.dumps({
+        "epoch": 3, "step": 812, "epochs": 20, "stop_reason": "time_limit",
+        "epochs_done": epochs_done, "checkpoint_epoch": 2,
+        "time_limit": {"hours": 1.77, "epochs_done": epochs_done, "checkpoint_epoch": 2,
+                       "message": "stopped at the wall-clock limit"}}))
+
+
+def test_the_time_limit_exports_and_packs_the_completed_epochs(tmp_path, monkeypatch, capsys):
+    """--max-hours: the training gets the time left less what stopping, the two exports and the
+    zip take; stopped there (exit code 6), each network's checkpoint (the best of the epochs
+    completed) is exported and checked, its status says so, the zip is a partial upload, and
+    train_all ends with exit code 6. Started again, the training resumes."""
+    import zipfile
+
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    commands, checks = [], []
+
+    class Limited(_FakeTraining):
+        def __call__(self, cmd, **kw):
+            proc = super().__call__(cmd, **kw)
+            if len(self.record) == 1:
+                for name in train_all.DEFAULT_RUNS:
+                    _stopped_at_the_limit(tmp_path, train_all.make_run(name))
+            return proc
+
+    def fake_run(cmd, **_kw):
+        checks.append(cmd)
+        if "export-onnx" in cmd:
+            Path(cmd[cmd.index("-o") + 1]).write_text("onnx")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(train_all.subprocess, "Popen",
+                        Limited(commands, [(["wall-clock limit of 1.77 h reached\n"],
+                                            train_all.TIME_LIMIT), ([], 0)]))
+    monkeypatch.setattr(train_all.subprocess, "run", fake_run)
+    monkeypatch.setattr(train_all.signal, "signal", lambda *_a: None)
+    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--max-hours", "2"])
+    assert train_all.main() == train_all.TIME_LIMIT == 6
+    assert len(commands) == 1 and commands[0][-1] == "--restart"
+    # 2 h less 3 minutes to stop, 2 x 5 to export and check, 1 to pack: about 1.767 h
+    assert 1.76 <= float(_flag(commands[0], "--max-hours")) <= 1.767
+    assert sum("export-onnx" in c for c in checks) == 2
+    assert sum("gpu_training/check_model.py" in c for c in checks) == 2
+    for name in train_all.DEFAULT_RUNS:
+        status = json.loads((tmp_path / train_all.RUN_TABLE[name]["out"]).with_suffix(
+            ".status.json").read_text())
+        assert status["stop_reason"] == "time_limit"
+        assert {k: status["export"][k] for k in ("onnx", "checked", "checkpoint_epoch")} == {
+            "onnx": f"ladder_v5_{name}.onnx", "checked": True, "checkpoint_epoch": 2}
+        assert train_all.stage_status(tmp_path / train_all.RUN_TABLE[name]["out"]) == "paused"
+    zips = sorted((tmp_path / "runs").glob("upload_partial_*.zip"))
+    assert len(zips) == 1
+    names = zipfile.ZipFile(zips[0]).namelist()
+    for name in ("ladder_v5_window", "ladder_v5_comb"):
+        assert f"runs/{name}.onnx" in names and f"runs/{name}.status.json" in names
+        # the training states too, for a computer that does not keep its files (Colab)
+        assert f"runs/{name}.resume.pt" in names
+    # but not this runtime's machine.json under its own name: unpacked into a fresh copy on
+    # another GPU, it would replace that runtime's measurements (its cap, size and speedups)
+    assert "gpu_training/machine.json" not in names
+    assert "gpu_training/machine.source.json" in names
+    assert json.loads(zipfile.ZipFile(zips[0]).read("gpu_training/machine.source.json")) == \
+        json.loads(train_all.MACHINE.read_text())
+    text = capsys.readouterr().out
+    assert "time limit: 2 h, until" in text
+    assert ("stopped at the time limit of 2 h with the training states saved: window after 3 "
+            "of 20 epochs, exported from the checkpoint of epoch 2; comb after 3 of 20 epochs, "
+            "exported from the checkpoint of epoch 2. Upload this file: ") in text
+    # started again without a limit: the training resumes where the limit stopped it
+    monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu"])
+    assert train_all.main() == 0
+    assert len(commands) == 2
+    assert commands[1][-1] == "--resume" and "--max-hours" not in commands[1]
+    # the final upload, for the developers, keeps machine.json as it is
+    final = [z for z in (tmp_path / "runs").glob("upload_*.zip") if "partial" not in z.name]
+    assert len(final) == 1
+    assert "gpu_training/machine.json" in zipfile.ZipFile(final[0]).namelist()
+
+
+def test_too_little_time_left_starts_no_training(tmp_path, monkeypatch, capsys):
+    import time
+
+    train_all = _train_all_in(tmp_path, monkeypatch)
+    commands = []
+    monkeypatch.setattr(train_all.subprocess, "Popen", _FakeTraining(commands, [([], 0)]))
+    job = _both(train_all)
+    soon = time.time() + 60.0 * (train_all.MIN_TRAIN_MINUTES - 1)
+    assert train_all.run_job(job, {"workers": 2}, [], "cuda", False, soon) == 6
+    assert commands == []
+    assert "too few to start the training" in capsys.readouterr().out
+    # with time enough, the process gets what is left
+    later = time.time() + 3600.0
+    assert train_all.run_job(job, {"workers": 2}, [], "cuda", False, later) == 0
+    assert 0.99 <= float(_flag(commands[0], "--max-hours")) <= 1.0
+
+
+def test_the_double_click_passes_on_what_setup_left_of_the_time_limit(oneclick, capsys):
+    mod, calls, codes = oneclick
+    codes["train"] = 6
+    assert mod.main(["--max-hours", "4", "--one-at-a-time"]) == 6
+    train = calls[1][1]
+    assert "--one-at-a-time" in train
+    assert 3.99 <= float(train[train.index("--max-hours") + 1]) <= 4.0
+    assert "--max-hours" not in calls[0][1]  # setup itself is not limited
+    assert "Stopped at the time limit (--max-hours)" in capsys.readouterr().out

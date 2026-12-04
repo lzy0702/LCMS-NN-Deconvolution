@@ -1066,6 +1066,17 @@ def _speedups_of(cmd) -> str:
     return cmd[cmd.index("--gpu-speedups") + 1]
 
 
+def _each_view(commands, flag) -> list:
+    """Each view's value of a per-view option over training commands: a command training both
+    views gives one value for both, or one per view separated by '/'."""
+    values = []
+    for c in commands:
+        n = len(c[c.index("--view") + 1].split(","))
+        v = c[c.index(flag) + 1].split("/") if flag in c else [None]
+        values += v * n if len(v) == 1 else v
+    return values
+
+
 def test_each_run_gets_the_speedups_setup_chose_for_its_view(tmp_path, monkeypatch, capsys):
     machine = {"workers": 6, "gpu_speedups": {"window": ["index_select", "tf32"],
                                               "comb": [], "other": ["fused_adamw"]}}
@@ -1079,7 +1090,9 @@ def test_each_run_gets_the_speedups_setup_chose_for_its_view(tmp_path, monkeypat
         monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--workers", "1",
                                           "--restart", *(["--smoke"] if smoke else [])])
         assert train_all.main() == 0
-        assert [_speedups_of(c) for c in commands] == ["tf32,index_select", "none"]
+        # both views in one process, each with its own speedups
+        assert len(commands) == 1 and _speedups_of(commands[0]) == "tf32,index_select/none"
+        assert _each_view(commands, "--gpu-speedups") == ["tf32,index_select", "none"]
         assert all(c[-1] == "--restart" for c in commands)  # still the last argument
     text = capsys.readouterr().out
     assert "scoring 16 charges at a time; GPU speedups tf32, index_select" in text
@@ -1104,8 +1117,8 @@ def test_a_setup_that_chose_speedups_all_at_once_trains_them_in_chunks(tmp_path,
     train_all, commands = _train_all_in(tmp_path, monkeypatch, machine)
     monkeypatch.setattr(sys, "argv", ["train_all.py", "--device", "cpu", "--workers", "1"])
     assert train_all.main() == 0
-    assert [c[c.index("--head-chunk") + 1] for c in commands] == ["16", "16"]
-    assert [_speedups_of(c) for c in commands] == ["cudnn_benchmark,index_select"] * 2
+    assert _each_view(commands, "--head-chunk") == ["16", "16"]
+    assert _each_view(commands, "--gpu-speedups") == ["cudnn_benchmark,index_select"] * 2
     text = capsys.readouterr().out
     assert "scoring 16 charges at a time; GPU speedups cudnn_benchmark, index_select" in text
     assert "all charges at once" not in text
