@@ -53,6 +53,14 @@ Examples:
     python scripts/train_charge_net.py --recipe v4 --iso-channels --loader ordered \\
         --cpu-binding core --worker-qos high --out runs/ladder_v4_iso.pt
 
+    # both views in one process, on one stream of spectra (each spectrum made once, a step of
+    # each network per batch; each keeps its own checkpoint, resume state, log and status).
+    # Per-view values of --head-chunk, --expected-step-seconds and --gpu-speedups are separated
+    # by '/', the outputs by ','; --max-hours stops the run cleanly at a wall-clock limit
+    python scripts/train_charge_net.py --recipe v5 --iso-channels --view window,comb \
+        --head-chunk 16/none --gpu-speedups index_select/none --max-hours 3.5 \
+        --out runs/ladder_v5_window.pt,runs/ladder_v5_comb.pt
+
     # export for inference (ONNX + JSON sidecar next to it)
     lcmsdeconv export-onnx runs/ladder_stage1.pt -o runs/ladder_stage1.onnx
 
@@ -67,7 +75,14 @@ unless ``--restart`` says to discard it.
 On a GPU, a LadderNet run that scores all charges at once (no ``--head-chunk``) stops the same
 way, with exit code 5, when its steps slow to seconds with the GPU memory near the cap, which
 raises no error (the crawl guard, ``lcmsdeconv.nn.train.crawling``): continue it with
-``--resume --head-chunk 16``. gpu_training/train_all.py does so by itself.
+``--resume --head-chunk 16``. gpu_training/train_all.py does so by itself. With ``--max-hours``
+the run stops the same way at that wall-clock limit, with exit code 6 and the stop reason
+"time_limit" in ``<out>.status.json``; the checkpoint holds the best of the epochs completed.
+
+While it waits for the GPU (LadderNet's active bins, the log steps, validation) the training
+process sleeps on a blocking CUDA event (``--gpu-wait blocking``, the default) instead of
+spinning a processor core, which the data workers then have; ``--gpu-wait spin`` waits as CUDA
+does by default.
 """
 
 from __future__ import annotations
@@ -77,7 +92,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from lcmsdeconv.nn.machine import auto_workers, single_threaded_workers
-from lcmsdeconv.nn.train import GPU_SPEEDUPS, TrainConfig, parse_gpu_speedups, train
+from lcmsdeconv.nn.train import (
+    GPU_SPEEDUPS,
+    GPU_WAITS,
+    TrainConfig,
+    parse_gpu_speedups,
+    train,
+    train_views,
+)
 from lcmsdeconv.synth.compounds import DEFAULT_CLASSES, ClassConfig
 from lcmsdeconv.synth.config import SynthConfig
 from lcmsdeconv.synth.pool import LOADERS, choose_loader
@@ -225,19 +247,23 @@ def main():
     ap.add_argument("--iso-channels", action="store_true",
                     help="add the isotope-charge input channels: charge, strength and isotope "
                          "limit (LadderNet only)")
-    ap.add_argument("--view", default="window", choices=["window", "comb"],
+    ap.add_argument("--view", default="window", metavar="VIEW[,VIEW]",
                     help="LadderNet: 'window' reads a fixed window (inference cuts the grid into "
                          "windows of the training length); 'comb' reads any length, the whole "
-                         "grid in one pass at inference (the frames add the measured channel)")
-    ap.add_argument("--head-chunk", type=int, default=None,
+                         "grid in one pass at inference (the frames add the measured channel); "
+                         "'window,comb' trains both in this process on one stream of spectra, "
+                         "a step of each per batch (one --out per view, comma-separated, or one "
+                         "path to which _window and _comb are added)")
+    ap.add_argument("--head-chunk", default=None, metavar="N[/N]",
                     help="LadderNet: score this many charges at a time and recompute them in "
-                         "the backward pass (the same outputs in less GPU memory)")
-    ap.add_argument("--expected-step-seconds", type=float, default=None, metavar="S",
+                         "the backward pass (the same outputs in less GPU memory); none: all "
+                         "at once. One value, or one per view separated by '/' (16/none)")
+    ap.add_argument("--expected-step-seconds", default=None, metavar="S[/S]",
                     help="the training step setup measured on this GPU for this view and head "
                          "chunking with every spectrum at the active-bin cap: the pace against "
                          "which the GPU memory crawl guard judges the steps "
                          "(gpu_training/train_all.py passes it; default: the run's own steps "
-                         "5 to 20)")
+                         "5 to 20). One value, or one per view separated by '/'")
     ap.add_argument("--arch", default="ladder", choices=["ladder", "unet"])
     ap.add_argument("--model-size", default="proof", choices=["small", "proof", "full"])
     ap.add_argument("--singly-charged", default=None, choices=["drop", "ignore", "keep"],
@@ -254,12 +280,21 @@ def main():
                          "sets the default --workers, and the run pauses if it is exceeded")
     ap.add_argument("--max-gpu-memory-gb", type=float, default=None,
                     help="cap on this process's GPU memory, CUDA context included")
-    ap.add_argument("--gpu-speedups", default="none", metavar="LIST",
+    ap.add_argument("--gpu-speedups", default="none", metavar="LIST[/LIST]",
                     help=f"comma-separated GPU speedups, each changing only the rounding of the "
                          f"computation: {', '.join(GPU_SPEEDUPS)}, or none (the default). "
                          f"gpu_training/train_all.py passes those setup measured faster on this "
                          f"GPU with the same loss and gradients; ignored on the processor; a "
-                         f"run may resume with others")
+                         f"run may resume with others. One list, or one per view separated by "
+                         f"'/' (tf32,index_select/none)")
+    ap.add_argument("--gpu-wait", default="blocking", choices=list(GPU_WAITS),
+                    help="how this process waits for the GPU: blocking (the default: asleep on a "
+                         "CUDA event, the processor left to the data workers) or spin (CUDA's "
+                         "own wait, a core at full load); the same results either way")
+    ap.add_argument("--max-hours", type=float, default=None, metavar="H",
+                    help="wall-clock limit of this session: past it the run stops after the "
+                         "current step (or the validation of an epoch just completed), its "
+                         "state saved, with exit code 6; --resume continues")
     ap.add_argument("--loader", default=None, choices=list(LOADERS),
                     help="how the data workers' spectra reach the training: 'dataloader' "
                          "(the default: torch's DataLoader, whole batches to the workers in "
@@ -307,10 +342,19 @@ def main():
     ap.add_argument("--out", default="runs/ladder.pt")
     ap.add_argument("--smoke", action="store_true", help="tiny run to check the installation")
     args = ap.parse_args()
+    views = [v.strip() for v in args.view.split(",") if v.strip()]
+    if not views or any(v not in ("window", "comb") for v in views) or len(set(views)) < len(
+            views):
+        ap.error(f"--view: window, comb or window,comb, not {args.view!r}")
     try:
-        speedups = parse_gpu_speedups(args.gpu_speedups)
+        speedups = per_view(args.gpu_speedups, views, parse_gpu_speedups, "--gpu-speedups")
+        chunks = per_view(args.head_chunk, views, _chunk, "--head-chunk")
+        expected = per_view(args.expected_step_seconds, views, _seconds,
+                            "--expected-step-seconds")
     except ValueError as exc:
         ap.error(str(exc))
+    if args.max_hours is not None and args.max_hours <= 0:
+        ap.error("--max-hours must be positive")
     try:
         import numba  # noqa: F401
     except ImportError:
@@ -334,9 +378,13 @@ def main():
         args.epochs, args.train_len, args.val_len, args.batch_size = 1, 16, 8, 2
         args.out = "runs/smoke.pt"
         restart = not args.resume  # a smoke run is a throwaway: it may overwrite the last one
+    try:
+        outs = view_outs(args.out, views)
+    except ValueError as exc:
+        ap.error(str(exc))
     cfg = TrainConfig(model_size=args.model_size, epochs=args.epochs, train_len=args.train_len,
                       val_len=args.val_len, batch_size=args.batch_size,
-                      num_workers=args.workers, lr=args.lr, base_seed=args.seed, out=args.out,
+                      num_workers=args.workers, lr=args.lr, base_seed=args.seed,
                       max_seconds=args.minutes * 60.0 if args.minutes else None,
                       threads=args.threads, device=args.device, arch=args.arch,
                       singly_charged=args.singly_charged,
@@ -345,31 +393,86 @@ def main():
                       save_every_minutes=args.save_every, max_ram_gb=args.max_ram_gb,
                       clear_pause_files=not args.keep_pause_files,
                       max_gpu_memory_gb=args.max_gpu_memory_gb,
-                      window=args.window, iso_channels=args.iso_channels, view=args.view,
-                      head_chunk=args.head_chunk,
-                      expected_step_seconds=args.expected_step_seconds,
-                      gpu_speedups=speedups, loader=loader,
+                      window=args.window, iso_channels=args.iso_channels, view=views[0],
+                      head_chunk=chunks[0], expected_step_seconds=expected[0],
+                      gpu_speedups=speedups[0], loader=loader,
                       loader_window=args.loader_window, cpu_binding=args.cpu_binding,
-                      worker_priority=args.worker_priority, worker_qos=args.worker_qos)
-    print(f"{args.workers} data workers; spectra are generated on the processor, the network "
-          f"trains on {args.device}", flush=True)
+                      worker_priority=args.worker_priority, worker_qos=args.worker_qos,
+                      gpu_wait=args.gpu_wait, max_hours=args.max_hours, out=outs[0])
+    cfgs = [replace(cfg, view=v, out=o, head_chunk=c, expected_step_seconds=e, gpu_speedups=g)
+            for v, o, c, e, g in zip(views, outs, chunks, expected, speedups)]
+    nets = "networks train" if len(views) > 1 else "network trains"
+    print(f"{args.workers} data workers; spectra are generated on the processor, the {nets} "
+          f"on {args.device}", flush=True)
     if v3:
-        print(f"recipe {args.recipe} (experimental): {args.window}-bin window, {args.view} "
-              f"view, singly charged ions {args.singly_charged}"
-              + (", isotope-charge channels" if args.iso_channels else ""), flush=True)
+        print(f"recipe {args.recipe} (experimental): {args.window}-bin window, "
+              f"{' and '.join(views)} view{'s' if len(views) > 1 else ''}, singly charged ions "
+              f"{args.singly_charged}" + (", isotope-charge channels" if args.iso_channels else ""),
+              flush=True)
         make = {"v3": mixture_v3, "v4": mixture_v4, "v5": mixture_v5}[args.recipe]
         synth = make(args.window, background_ions=args.background_ions)
     else:
         synth = mixture(crop=args.window, background_ions=args.background_ions)
-    train(cfg, synth_config=synth)
-    raise SystemExit(exit_code(Path(cfg.out)))
+    if len(cfgs) == 1:
+        train(cfgs[0], synth_config=synth)
+    else:
+        train_views(cfgs, synth_config=synth)
+    raise SystemExit(run_exit_code([Path(c.out) for c in cfgs]))
+
+
+def per_view(text: str | None, views: list, convert, option: str) -> list:
+    """``text``, one value or one per view of ``views`` separated by '/', as a value per view
+    (``convert`` applied to each); ValueError naming ``option`` otherwise."""
+    parts = [None] if text is None else [t.strip() for t in str(text).split("/")]
+    if len(parts) == 1:
+        parts = parts * len(views)
+    if len(parts) != len(views):
+        raise ValueError(f"{option}: one value, or one per view ({', '.join(views)}) separated "
+                         f"by '/', not {text!r}")
+    return [convert(p) for p in parts]
+
+
+def _chunk(text: str | None) -> int | None:
+    if text in (None, "", "none"):
+        return None
+    try:
+        value = int(text)
+    except ValueError:
+        raise ValueError(f"--head-chunk: a number of charges or none, not {text!r}") from None
+    if value < 1:
+        raise ValueError("--head-chunk: at least 1 charge at a time")
+    return value
+
+
+def _seconds(text: str | None) -> float | None:
+    if text in (None, "", "none"):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        raise ValueError(f"--expected-step-seconds: seconds or none, not {text!r}") from None
+
+
+def view_outs(out: str, views: list) -> list[str]:
+    """The checkpoint of each view: ``out`` holds one path per view, comma-separated, or one
+    path, to which the views' names are added (runs/ladder.pt: runs/ladder_window.pt and
+    runs/ladder_comb.pt) when there are several."""
+    parts = [p.strip() for p in out.split(",") if p.strip()]
+    if len(parts) == 1 and len(views) > 1:
+        p = Path(parts[0])
+        return [str(p.with_name(f"{p.stem}_{v}{p.suffix or '.pt'}")) for v in views]
+    if len(parts) != len(views):
+        raise ValueError(f"--out: one path, or one per view ({', '.join(views)}) "
+                         f"comma-separated, not {out!r}")
+    return parts
 
 
 #: exit codes: the run finished; it was paused (Ctrl+C, a PAUSE file, --minutes); it stopped at
 #: the memory budget (resume it with fewer workers); its GPU steps slowed to seconds with the
 #: GPU memory near the cap, the head scoring all charges at once (the crawl guard,
-#: lcmsdeconv.nn.train.crawling: resume it with --head-chunk)
-FINISHED, PAUSED, MEMORY, GPU_CRAWL = 0, 3, 4, 5
+#: lcmsdeconv.nn.train.crawling: resume it with --head-chunk); it stopped at the wall-clock
+#: limit (--max-hours: resume it to continue)
+FINISHED, PAUSED, MEMORY, GPU_CRAWL, TIME_LIMIT = 0, 3, 4, 5, 6
 
 
 def exit_code(out: Path) -> int:
@@ -381,7 +484,18 @@ def exit_code(out: Path) -> int:
         return FINISHED
     reason = torch.load(resume, map_location="cpu", weights_only=False).get("stop_reason")
     return {"paused": PAUSED, "time": PAUSED, "memory": MEMORY,
-            "gpu_memory_crawl": GPU_CRAWL}.get(reason, FINISHED)
+            "gpu_memory_crawl": GPU_CRAWL, "time_limit": TIME_LIMIT}.get(reason, FINISHED)
+
+
+def run_exit_code(outs: list) -> int:
+    """How a run of one or several views (checkpoints ``outs``) ended: a crawl first (the view
+    that crawled continues in chunks), then the memory budget, the wall-clock limit and a
+    pause; FINISHED once every view finished."""
+    codes = {exit_code(Path(o)) for o in outs}
+    for code in (GPU_CRAWL, MEMORY, TIME_LIMIT, PAUSED):
+        if code in codes:
+            return code
+    return FINISHED
 
 
 if __name__ == "__main__":

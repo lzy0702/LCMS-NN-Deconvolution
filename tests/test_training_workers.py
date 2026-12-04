@@ -94,10 +94,11 @@ def test_training_script_exit_codes(tmp_path):
 
 @pytest.mark.parametrize("reason, code", [
     ("finished", 0), (None, 0), ("paused", 3), ("time", 3), ("memory", 4),
-    ("gpu_memory_crawl", 5)])
+    ("gpu_memory_crawl", 5), ("time_limit", 6)])
 def test_the_exit_code_follows_why_the_run_stopped(tmp_path, reason, code):
     """train_charge_net.exit_code from the state the run left: 5 for the crawl guard's stop
-    (lcmsdeconv.nn.train.crawling), which gpu_training/train_all.py continues in chunks."""
+    (lcmsdeconv.nn.train.crawling), which gpu_training/train_all.py continues in chunks; 6 for
+    the wall-clock limit (--max-hours), after which train_all exports and packs what it has."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("_workers_train_charge_net",

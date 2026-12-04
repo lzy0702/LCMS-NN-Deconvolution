@@ -106,6 +106,18 @@ class TrainConfig:
     #: before: Windows' heuristics decide, and they may slow windowless processes of lowered
     #: priority) or "high" (opted out of EcoQoS: full speed whatever the window state)
     worker_qos: str = "system"
+    #: how the training process waits for the GPU where it must (LadderNet's active bins, the
+    #: crawl guard's step ends, log steps, validation): "blocking", a CUDA event that lets the
+    #: process sleep until the GPU is done, so that the data workers have the processor
+    #: meanwhile, or "spin", CUDA's own wait, which keeps a core at full load. The same results
+    #: either way; free to differ when a run resumes
+    gpu_wait: str = "blocking"
+    #: wall-clock limit of this session in hours, counted from its start (None: none). Past it
+    #: the run stops after the current step, or after the validation of the epoch it has just
+    #: completed, its state saved as a pause saves it, with the stop reason "time_limit"
+    #: (train_charge_net.py's exit code 6); the checkpoint holds the best of the epochs
+    #: completed, and --resume continues. Free to differ when a run resumes
+    max_hours: float | None = None
 
 
 #: speedups of GPU training (``TrainConfig.gpu_speedups``, ``--gpu-speedups``). Each changes how
@@ -151,19 +163,19 @@ def restore_gpu_flags(before: tuple) -> None:
     torch.backends.cudnn.benchmark, torch.backends.cuda.matmul.allow_tf32 = before
 
 
-def _active_speedups(config, device: str, model) -> tuple[str, ...]:
+def _active_speedups(config, device: str, model, tag: str = "") -> tuple[str, ...]:
     """The GPU speedups this run uses: those ``config`` asks for, on CUDA only, index_select only
-    for a LadderNet. Says which, and which are ignored."""
+    for a LadderNet. Says which, and which are ignored (each line after ``tag``)."""
     asked = parse_gpu_speedups(",".join(config.gpu_speedups or ()))
     if not asked:
         return ()
     if not device.startswith("cuda"):
-        print(f"GPU speedups ignored ({', '.join(asked)}): this run trains on {device}")
+        print(f"{tag}GPU speedups ignored ({', '.join(asked)}): this run trains on {device}")
         return ()
     active = tuple(s for s in asked if s != "index_select" or hasattr(model, "head_gather"))
     if len(active) < len(asked):
-        print("GPU speedup index_select ignored: it is LadderNet's")
-    print(f"GPU speedups: {', '.join(active)}")
+        print(f"{tag}GPU speedup index_select ignored: it is LadderNet's")
+    print(f"{tag}GPU speedups: {', '.join(active)}")
     return active
 
 
@@ -415,9 +427,10 @@ class _CrawlGuard:
     end of every step, so that each time is that step's own, and stops on a crawl: in chunks the
     head needs a fraction of the memory. Any other run is timed without that wait (LadderNet
     waits for the GPU at every step's active bins, so the times follow the GPU's within a step)
-    and only says so, once: chunks would not help it."""
+    and only says so, once: chunks would not help it. ``wait`` is how it waits for the GPU (a
+    :class:`_GpuWait`, asleep meanwhile; None: ``torch.cuda.synchronize``, which spins)."""
 
-    def __init__(self, cap_gb: float, stops: bool, expected: float | None = None):
+    def __init__(self, cap_gb: float, stops: bool, expected: float | None = None, wait=None):
         import torch
 
         self._torch = torch
@@ -427,7 +440,14 @@ class _CrawlGuard:
         self.seconds: list[float] = []
         self.warned = False
         self.clock = time.perf_counter
+        self.wait = wait
         self._start = 0.0
+
+    def wait_for_gpu(self) -> None:
+        if self.wait is not None:
+            self.wait()
+        else:
+            self._torch.cuda.synchronize()
 
     def step_starts(self) -> None:
         self._start = self.clock()
@@ -436,7 +456,7 @@ class _CrawlGuard:
         """After a step: why the run stops (a crawl, where the run stops for one), else None."""
         torch = self._torch
         if self.stops:
-            torch.cuda.synchronize()
+            self.wait_for_gpu()
         self.seconds.append(self.clock() - self._start)
         if len(self.seconds) > 4096:  # crawling reads the baseline and the last steps only
             del self.seconds[CRAWL_BASELINE[1] + 1:-CRAWL_RECENT]
@@ -467,44 +487,235 @@ def _crawl_guard(device: str, model, cap_gb: float | None,
                  expected: float | None = None) -> _CrawlGuard | None:
     """The crawl guard of a run on ``device`` (None off CUDA, or without a cap): one that stops
     a LadderNet whose head scores all charges at once (``head_chunk`` None), and only warns
-    any other run; ``expected`` is its pace (TrainConfig.expected_step_seconds)."""
+    any other run; ``expected`` is its pace (TrainConfig.expected_step_seconds). It waits for
+    the GPU as the network does (``model.gpu_wait``)."""
     if not (str(device).startswith("cuda") and cap_gb):
         return None
-    return _CrawlGuard(cap_gb, stops=getattr(model, "head_chunk", 0) is None, expected=expected)
+    return _CrawlGuard(cap_gb, stops=getattr(model, "head_chunk", 0) is None, expected=expected,
+                       wait=getattr(model, "gpu_wait", None))
+
+
+#: how a run waits for the GPU (TrainConfig.gpu_wait)
+GPU_WAITS = ("blocking", "spin")
+
+
+class _GpuWait:
+    """Waits until the GPU has done the work queued so far on the current stream, this process
+    asleep meanwhile: a CUDA event made with ``blocking=True`` (cudaEventBlockingSync), recorded
+    and waited for. CUDA's own waits (``torch.cuda.synchronize``, and every copy that reads a
+    value back, such as LadderNet's active-bin positions) spin a processor core at full load
+    until the GPU is done: on a computer with two cores, as Colab's GPU machines have, half the
+    processor the data workers need. Only how the process waits changes, never a result."""
+
+    def __init__(self):
+        self._event = None
+
+    def __call__(self) -> None:
+        import torch
+
+        if self._event is None:
+            self._event = torch.cuda.Event(blocking=True)
+        self._event.record()
+        self._event.synchronize()
+
+    def __deepcopy__(self, memo):  # the moving average's copy of the network waits the same way
+        return self
+
+
+def _gpu_waiter(device: str, how: str) -> _GpuWait | None:
+    """How a run on ``device`` waits for the GPU: a :class:`_GpuWait` on CUDA where ``how`` is
+    "blocking"; None ("spin", or no GPU: CUDA's own wait)."""
+    if how not in GPU_WAITS:
+        raise ValueError(f"gpu_wait must be one of {GPU_WAITS}, not {how!r}")
+    if how != "blocking" or not str(device).startswith("cuda"):
+        return None
+    return _GpuWait()
+
+
+#: TrainConfig settings each view of a run of several (train_views) sets for itself; every
+#: other one is the run's, the same in all its views (the spectra, the schedule, the process)
+PER_VIEW = ("view", "out", "head_chunk", "expected_step_seconds", "gpu_speedups", "init")
+
+#: what a run of several views prints before the error of a view's training step that failed
+#: (gpu_training/train_all.py reads it to tell which view ran out of GPU memory)
+STEP_FAILED = "the training step of the {view} view failed"
+
+#: the stop reason of a run stopped at its wall-clock limit (TrainConfig.max_hours), which
+#: train_charge_net.py turns into exit code 6
+TIME_LIMIT_REASON = "time_limit"
+
+
+def _synth_configs(synth_config) -> list:
+    """The SynthConfigs of ``synth_config``: one, or a mixture's ([(weight, SynthConfig)])."""
+    if isinstance(synth_config, (list, tuple)):
+        return [c for _w, c in synth_config]
+    return [synth_config]
+
+
+def _as_view(synth_config, comb: bool):
+    """A copy of ``synth_config`` as a run of one view sets it: the measured channel in the comb
+    view only (its resume fingerprint is that run's)."""
+    view_config = copy.deepcopy(synth_config)
+    for sc in _synth_configs(view_config):
+        sc.measured_channel = comb
+    return view_config
+
+
+def _check_views(configs) -> None:
+    """The configs of a run of several views: LadderNets with outputs of their own, alike in
+    every setting but PER_VIEW."""
+    first = asdict(configs[0])
+    for c in configs[1:]:
+        other = asdict(c)
+        diff = sorted(k for k in first if k not in PER_VIEW and first[k] != other[k])
+        if diff:
+            raise ValueError(f"the views of one run differ only in {', '.join(PER_VIEW)}; these "
+                             f"differ too: {', '.join(diff)}")
+    if any(c.arch != "ladder" for c in configs):
+        raise ValueError("a run of several views trains LadderNets (arch='ladder')")
+    outs = [str(Path(c.out).resolve()) for c in configs]
+    if len(set(outs)) != len(outs):
+        raise ValueError("each view of a run needs an output of its own")
+
+
+class _View:
+    """One network of a run (train_views) and its training state: model, optimiser, schedule,
+    moving average, checkpoint and resume state, log, history, position in the run's epochs
+    (``epoch``, ``step``: the next step it trains), crawl guard and epoch watch."""
+
+    def __init__(self, config, tag: str = ""):
+        self.config = config
+        self.name = config.view
+        self.tag = tag  # what its lines start with: "" alone, "window: " beside another view
+        self.out_path = Path(config.out)
+        self.log_path = self.out_path.with_suffix(".log.jsonl")
+        self.resume_path = self.out_path.with_suffix(".resume.pt")
+        self.history: list = []
+        self.best_state = None
+        self.best_loss = float("inf")
+        self.best_key = None
+        self.best_epoch = None  # the epoch whose weights the checkpoint holds
+        self.epoch0 = self.step0 = 0
+        self.epoch = self.step = 0
+        self.comb = None
+        self.guard = None
+        self.watch = None
+        self.first = 0  # its first step in this session's current epoch
+        self.trained = 0  # its steps in this session's current epoch
+
+    def key(self, v: dict) -> tuple:
+        """What the checkpoint is selected by (TrainConfig.select_by) in validation ``v``."""
+        if self.config.select_by == "accuracy":
+            # accuracy on ion bins: what inference uses (the top charges among the ion classes);
+            # an argmax that includes the background class splits the votes
+            return (v[self.metric], -v["val_loss"])
+        return (-v["val_loss"],)
+
+
+def _best_epoch(view: _View) -> int | None:
+    """The epoch of the checkpoint's weights, from the history (resume states written before
+    they recorded it)."""
+    found = None
+    for h in view.history:
+        if view.best_key is not None and view.key(h[h["best"]]) == tuple(view.best_key):
+            found = h["epoch"]
+    return found
+
+
+def _build_view(config, device: str, in_ch: int, wait, tag: str) -> _View:
+    """A view's network (from the random state as it stands) on ``device``, its GPU speedups and
+    waits set, its start (TrainConfig.init) loaded."""
+    import torch
+
+    from .features import N_ISOTOPE_CHANNELS
+    from .model import build_model
+
+    v = _View(config, tag)
+    v.in_ch = in_ch
+    ladder_kw = ({"iso_count": N_ISOTOPE_CHANNELS if config.iso_channels else None,
+                  "view": config.view, "head_chunk": config.head_chunk}
+                 if config.arch == "ladder" else {})
+    model = build_model(config.model_size, z_max=config.z_max, in_ch=in_ch,
+                        comb_prior=config.comb_prior, arch=config.arch, window=config.window,
+                        iso=config.iso_channels, **ladder_kw).to(device)
+    v.speedups = _active_speedups(config, device, model, tag)
+    if "index_select" in v.speedups:
+        model.head_gather = "index_select"  # before the moving average copies the model
+    if wait is not None and hasattr(model, "gpu_wait"):
+        model.gpu_wait = wait
+    v.iso_count = int(getattr(model, "iso_count", 0))
+    if config.init:
+        state = torch.load(config.init, map_location=device, weights_only=False)["state_dict"]
+        model.load_state_dict(state)
+        print(f"{tag}started from {config.init}")
+    print(f"{tag}model {config.arch}/{config.model_size}: {model.num_params()/1e6:.3f}M params "
+          f"on {device}; singly charged ions: {config.singly_charged}")
+    comb_view = config.view == "comb"
+    if config.arch == "ladder" and (config.window != 32768 or config.iso_channels or comb_view):
+        where = (f"comb view: any length (crops of {model.window} bins in training)" if comb_view
+                 else f"window {model.window} bins")
+        print(f"  {tag}{where}, ladders read at up to {model.active_top} bins"
+              + (f"; {v.iso_count} isotope-charge channels" if config.iso_channels else ""))
+    v.model = model
+    return v
 
 
 def train(config: TrainConfig, synth_config=None):
+    """Train the network ``config`` describes on ``synth_config``'s spectra (a SynthConfig or a
+    mixture, [(weight, SynthConfig)], set in place to what the network reads; default
+    ``SynthConfig(z_max=config.z_max)``). Returns the network, with the best weights, and the
+    history of its epochs."""
+    return train_views([config], synth_config)[0]
+
+
+def train_views(configs, synth_config=None) -> list:
+    """Train a network for each config of ``configs`` (a LadderNet of the window view and one of
+    the comb view, say) on one stream of spectra: every spectrum is made once, and each network
+    trains on it in turn, one step each per batch, with an optimiser, schedule, moving average,
+    checkpoint, resume state, log and status of its own. A view reads the stream's first
+    ``in_ch`` channels: the window view's features are the comb view's without the measured
+    channel, which comes last, the labels the same, so each network sees what a run of its own
+    would see, and starts from the same weights (each is built from the random state this call
+    started with). The configs differ only in PER_VIEW. A view resumed at a later step than
+    another waits for the stream to reach it. Returns [(network, history)] in their order."""
     import torch
 
     from ..synth.config import SynthConfig
     from ..synth.dataset import make_dataloaders
     from ..synth.pool import choose_loader
     from .features import N_ISOTOPE_CHANNELS
-    from .model import VIEWS, build_model
+    from .model import VIEWS
 
+    started = time.time()  # the wall-clock limit (TrainConfig.max_hours) counts from here
+    configs = list(configs)
+    if not configs:
+        raise ValueError("no network to train")
+    config = configs[0]  # the run's settings: the same in every view but PER_VIEW
+    several = len(configs) > 1
+    if several:
+        _check_views(configs)
     synth_config = synth_config or SynthConfig(z_max=config.z_max)
     if config.iso_channels and config.arch != "ladder":
         raise ValueError("isotope-charge channels are read by LadderNet only (arch='ladder')")
     if config.iso_channels and config.evidence_channels:
         raise ValueError("isotope-charge channels and comb evidence channels cannot be combined")
-    if config.view not in VIEWS:
-        raise ValueError(f"view must be one of {VIEWS}, not {config.view!r}")
-    comb_view = config.view == "comb"
-    if comb_view and (config.arch != "ladder" or config.evidence_channels):
-        raise ValueError("the comb view is a LadderNet's (arch='ladder'), without evidence "
-                         "channels")
-    for sc in ([c for _w, c in synth_config] if isinstance(synth_config, (list, tuple))
-               else [synth_config]):
+    for c in configs:
+        if c.view not in VIEWS:
+            raise ValueError(f"view must be one of {VIEWS}, not {c.view!r}")
+        if c.view == "comb" and (c.arch != "ladder" or c.evidence_channels):
+            raise ValueError("the comb view is a LadderNet's (arch='ladder'), without evidence "
+                             "channels")
+    comb_stream = any(c.view == "comb" for c in configs)
+    for sc in _synth_configs(synth_config):
         sc.evidence_channels = config.evidence_channels
         sc.singly_charged = config.singly_charged
         sc.iso_channels = config.iso_channels
-        sc.measured_channel = comb_view
+        sc.measured_channel = comb_stream  # last: a window view reads the channels before it
         if config.arch == "ladder":
             # the frames are read at the network's window: its offsets and active-bin cap are
             # fixed for that length (the U-Net reads any length, so its crops stay as set)
             sc.crop_size = config.window
-    in_ch = (4 + config.evidence_channels + (N_ISOTOPE_CHANNELS if config.iso_channels else 0)
-             + (1 if comb_view else 0))
+    base_ch = 4 + config.evidence_channels + (N_ISOTOPE_CHANNELS if config.iso_channels else 0)
     if config.threads:
         torch.set_num_threads(int(config.threads))
     device = _device(config.device)
@@ -519,27 +730,20 @@ def train(config: TrainConfig, synth_config=None):
         gpu_cap_gb = (_cap_gpu_memory(torch, config.max_gpu_memory_gb)
                       if config.max_gpu_memory_gb
                       else torch.cuda.get_device_properties(0).total_memory / 2**30)
-    ladder_kw = ({"iso_count": N_ISOTOPE_CHANNELS if config.iso_channels else None,
-                  "view": config.view, "head_chunk": config.head_chunk}
-                 if config.arch == "ladder" else {})
-    model = build_model(config.model_size, z_max=config.z_max, in_ch=in_ch,
-                        comb_prior=config.comb_prior, arch=config.arch, window=config.window,
-                        iso=config.iso_channels, **ladder_kw).to(device)
-    speedups = _active_speedups(config, device, model)
-    if "index_select" in speedups:
-        model.head_gather = "index_select"  # before the moving average copies the model
-    iso_count = int(getattr(model, "iso_count", 0))
-    if config.init:
-        state = torch.load(config.init, map_location=device, weights_only=False)["state_dict"]
-        model.load_state_dict(state)
-        print(f"started from {config.init}")
-    print(f"model {config.arch}/{config.model_size}: {model.num_params()/1e6:.3f}M params "
-          f"on {device}; singly charged ions: {config.singly_charged}")
-    if config.arch == "ladder" and (config.window != 32768 or config.iso_channels or comb_view):
-        where = (f"comb view: any length (crops of {model.window} bins in training)" if comb_view
-                 else f"window {model.window} bins")
-        print(f"  {where}, ladders read at up to {model.active_top} bins"
-              + (f"; {iso_count} isotope-charge channels" if config.iso_channels else ""))
+    wait = _gpu_waiter(device, config.gpu_wait)
+    rng0 = torch.get_rng_state()
+    views = []
+    for c in configs:
+        # each network from the random state this call started with, as in a run of its own
+        torch.set_rng_state(rng0)
+        views.append(_build_view(c, device, base_ch + (1 if c.view == "comb" else 0), wait,
+                                 f"{c.view}: " if several else ""))
+    if several:
+        print(f"views {' and '.join(v.name for v in views)} train on one stream of spectra, a "
+              f"step of each per batch", flush=True)
+    if wait is not None:
+        print("waiting for the GPU asleep (a blocking CUDA event), leaving the processor to the "
+              "data workers", flush=True)
 
     if config.num_workers > 0:
         _warm_up(synth_config)
@@ -569,8 +773,8 @@ def train(config: TrainConfig, synth_config=None):
         try:
             if getattr(tl, "pool", None) is not None:
                 main.bind(tl)  # its workers have started: this process takes its own cores
-            return _train_loaded(config, synth_config, model, tl, vl, device, speedups, in_ch,
-                                 iso_count, main, gpu_cap_gb)
+            return _train_views_loaded(views, synth_config, tl, vl, device, main, gpu_cap_gb,
+                                       wait, started)
         finally:
             close = getattr(tl, "close", None)  # the ordered loader's workers
             if close is not None:
@@ -579,97 +783,129 @@ def train(config: TrainConfig, synth_config=None):
         main.restore()  # its processors and power throttling, for what follows in this process
 
 
-def _train_loaded(config, synth_config, model, tl, vl, device: str, speedups, in_ch: int,
-                  iso_count: int, main, gpu_cap_gb: float | None = None):
-    """train()'s training proper, on its loaders ``tl`` and ``vl``; ``main`` is the training
+def _view_features(batch: dict, in_ch: int) -> dict:
+    """``batch`` as a view of ``in_ch`` channels reads it: the stream's first ``in_ch``."""
+    feats = batch["features"]
+    if feats.shape[1] <= in_ch:
+        return batch
+    return {**batch, "features": feats[:, :in_ch].contiguous()}
+
+
+def _train_step(v: _View, batch: dict):
+    """One training step of view ``v`` on ``batch``; returns its losses."""
+    import torch
+
+    batch = _view_features(batch, v.in_ch)
+    out = v.model(batch["features"])
+    losses = v.loss_fn(out, batch)
+    v.opt.zero_grad()
+    losses["loss"].backward()
+    torch.nn.utils.clip_grad_norm_(v.model.parameters(), v.config.grad_clip)
+    v.opt.step()
+    if v.sched.last_epoch < v.total_steps - 1:
+        v.sched.step()
+    v.ema.update(v.model)
+    v.running.add(losses["loss"])
+    return losses
+
+
+def _train_views_loaded(views: list, synth_config, tl, vl, device: str, main,
+                        gpu_cap_gb: float | None = None, wait=None,
+                        started: float | None = None) -> list:
+    """train_views' training proper, on its loaders ``tl`` and ``vl``; ``main`` is the training
     process's side of the workers' placement (:class:`_MainPlacement`), ``gpu_cap_gb`` the GPU
-    memory tensors may take on CUDA (the crawl guard's cap)."""
+    memory tensors may take on CUDA (the crawl guard's cap), ``wait`` how to wait for the GPU
+    (:class:`_GpuWait`; None: CUDA's own wait), ``started`` the time the wall-clock limit counts
+    from (None: now)."""
     import torch
     from torch.optim import AdamW
     from torch.optim.lr_scheduler import OneCycleLR
 
     from .losses import ChargeLoss
 
+    config = views[0].config
+    several = len(views) > 1
     steps_per_epoch = len(tl)
-    fused = "fused_adamw" in speedups
-    opt = AdamW(model.parameters(), lr=config.lr, weight_decay=config.weight_decay,
-                fused=True if fused else None)
     steps = max(1, steps_per_epoch) * config.epochs
-    sched = OneCycleLR(opt, max_lr=config.lr, total_steps=steps, pct_start=0.2)
-    loss_fn = ChargeLoss(heat_weight=config.heat_weight,
-                         ignore_charges=(1,) if config.singly_charged == "ignore" else ())
-    ema = EMA(model, config.ema_decay)
-    # the quantity checkpoints are selected by: accuracy on ion bins (z >= 2 only when singly
-    # charged ions are not trained on), the way inference reads charges
-    metric = "charge_acc_given_ion" if config.singly_charged == "keep" else "charge_acc_given_ion_z2"
-
-    out_path = Path(config.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path = out_path.with_suffix(".log.jsonl")
-    resume_path = out_path.with_suffix(".resume.pt")
+    for v in views:
+        c = v.config
+        v.fused = "fused_adamw" in v.speedups
+        v.opt = AdamW(v.model.parameters(), lr=c.lr, weight_decay=c.weight_decay,
+                      fused=True if v.fused else None)
+        v.total_steps = steps
+        v.sched = OneCycleLR(v.opt, max_lr=c.lr, total_steps=steps, pct_start=0.2)
+        v.loss_fn = ChargeLoss(heat_weight=c.heat_weight,
+                               ignore_charges=(1,) if c.singly_charged == "ignore" else ())
+        v.ema = EMA(v.model, c.ema_decay)
+        # the quantity checkpoints are selected by: accuracy on ion bins (z >= 2 only when
+        # singly charged ions are not trained on), the way inference reads charges
+        v.metric = ("charge_acc_given_ion" if c.singly_charged == "keep"
+                    else "charge_acc_given_ion_z2")
+        v.out_path.parent.mkdir(parents=True, exist_ok=True)
+        v.running = _RunningLoss(device)  # this epoch's training losses
 
     def pause_files() -> list[Path]:
         # PAUSE, PAUSE.txt (Explorer's new text file) or PAUSE.txt.txt (Explorer hides the
         # extension it adds): any file named PAUSE, whatever follows the first dot, any case
-        return [f for f in out_path.parent.iterdir()
+        return [f for d in dict.fromkeys(v.out_path.parent for v in views) for f in d.iterdir()
                 if f.is_file() and f.name.lower().split(".")[0] == "pause"]
 
-    history: list = []
-    best_state = None
-    best_loss = float("inf")
-    best_key = None
-    epoch0, step0 = 0, 0
-    running = _RunningLoss(device)  # this epoch's training losses
-    comb = None
-    if resume_path.exists() and not (config.resume or config.restart):
-        raise SystemExit(
-            f"{resume_path} holds the state of a paused or interrupted run. Add --resume to "
-            f"continue it, or --restart to discard it and start again (this overwrites "
-            f"{out_path} too).")
-    synth_key = synth_fingerprint(synth_config)
-    active_top = getattr(model, "active_top", None)
-    if config.resume and resume_path.exists():
-        st = torch.load(resume_path, map_location=device, weights_only=False)
-        saved = dict(st.get("config", {}))
-        saved["active_top"] = st.get("active_top", _default_active_top(saved))
-        # states written before it was recorded: the first layout's two channels
-        saved["iso_count"] = st.get("iso_count", 2 if saved.get("iso_channels") else 0)
-        _check_same_run(saved, {**asdict(config), "active_top": active_top,
-                                "iso_count": iso_count})
-        if st.get("synth") != synth_key:
-            why = ("was written by an earlier version of this package, which did not record its "
-                   "synthetic spectra (and whose training mixture differed)"
-                   if st.get("synth") is None else
-                   "was written by a run that trained on other synthetic spectra")
+    for v in views:
+        if v.resume_path.exists() and not (v.config.resume or v.config.restart):
             raise SystemExit(
-                f"cannot resume: {resume_path} {why}; continuing would mix the two. Finish it "
-                f"with the version that started it, or start again with --restart.")
-        model.load_state_dict(st["model"])
-        ema.shadow.load_state_dict(st["ema"])
-        opt.load_state_dict(st["opt"])
-        _use_fused(opt, fused)  # the speedups may differ from the paused session's
-        sched.load_state_dict(st["sched"])
-        history, best_state, best_loss = st["history"], st["best_state"], st["best_loss"]
-        best_key = tuple(st["best_key"]) if st["best_key"] is not None else None
-        epoch0, step0, comb = st["epoch"], st["step"], st["comb"]
-        running = _RunningLoss(device, *st.get("running", (0.0, 0)))
-        if epoch0 >= config.epochs:
-            print(f"{resume_path}: this run already finished all {config.epochs} epochs")
-        else:
-            print(f"resumed from {resume_path}: epoch {epoch0}, step {step0} of "
-                  f"{steps_per_epoch}")
-    elif config.resume:
-        print(f"nothing to resume at {resume_path}; starting from the beginning")
-    if epoch0 == 0 and step0 == 0 and log_path.exists():
-        # a new run: the log of an earlier one (a restart) is set aside, not appended to
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(log_path.stat().st_mtime))
-        log_path.replace(log_path.with_name(f"{out_path.stem}.log.{stamp}.jsonl"))
+                f"{v.resume_path} holds the state of a paused or interrupted run. Add --resume "
+                f"to continue it, or --restart to discard it and start again (this overwrites "
+                f"{v.out_path} too).")
+    for v in views:
+        v.synth_key = synth_fingerprint(_as_view(synth_config, v.name == "comb"))
+        v.active_top = getattr(v.model, "active_top", None)
+        if v.config.resume and v.resume_path.exists():
+            st = torch.load(v.resume_path, map_location=device, weights_only=False)
+            saved = dict(st.get("config", {}))
+            saved["active_top"] = st.get("active_top", _default_active_top(saved))
+            # states written before it was recorded: the first layout's two channels
+            saved["iso_count"] = st.get("iso_count", 2 if saved.get("iso_channels") else 0)
+            _check_same_run(saved, {**asdict(v.config), "active_top": v.active_top,
+                                    "iso_count": v.iso_count})
+            if st.get("synth") != v.synth_key:
+                why = ("was written by an earlier version of this package, which did not record "
+                       "its synthetic spectra (and whose training mixture differed)"
+                       if st.get("synth") is None else
+                       "was written by a run that trained on other synthetic spectra")
+                raise SystemExit(
+                    f"cannot resume: {v.resume_path} {why}; continuing would mix the two. "
+                    f"Finish it with the version that started it, or start again with "
+                    f"--restart.")
+            v.model.load_state_dict(st["model"])
+            v.ema.shadow.load_state_dict(st["ema"])
+            v.opt.load_state_dict(st["opt"])
+            _use_fused(v.opt, v.fused)  # the speedups may differ from the paused session's
+            v.sched.load_state_dict(st["sched"])
+            v.history, v.best_state, v.best_loss = st["history"], st["best_state"], st["best_loss"]
+            v.best_key = tuple(st["best_key"]) if st["best_key"] is not None else None
+            v.best_epoch = st["best_epoch"] if "best_epoch" in st else _best_epoch(v)
+            v.epoch0, v.step0, v.comb = st["epoch"], st["step"], st["comb"]
+            v.running = _RunningLoss(device, *st.get("running", (0.0, 0)))
+            if v.epoch0 >= config.epochs:
+                print(f"{v.tag}{v.resume_path}: this run already finished all {config.epochs} "
+                      f"epochs")
+            else:
+                print(f"{v.tag}resumed from {v.resume_path}: epoch {v.epoch0}, step {v.step0} of "
+                      f"{steps_per_epoch}")
+        elif v.config.resume:
+            print(f"{v.tag}nothing to resume at {v.resume_path}; starting from the beginning")
+        v.epoch, v.step = v.epoch0, v.step0
+        if v.epoch0 == 0 and v.step0 == 0 and v.log_path.exists():
+            # a new run: the log of an earlier one (a restart) is set aside, not appended to
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(v.log_path.stat().st_mtime))
+            v.log_path.replace(v.log_path.with_name(f"{v.out_path.stem}.log.{stamp}.jsonl"))
     if config.clear_pause_files:
         for f in pause_files():
             f.unlink()
             print(f"removed {f} left from the last pause")
 
-    if comb is None:
+    fresh = [v for v in views if v.comb is None]
+    if fresh:
         # Before spending hours: the true labels must beat every constant answer by a clear
         # margin on real batches, or the optimiser will settle on the constant.
         from .checks import degeneracy_report
@@ -678,35 +914,100 @@ def _train_loaded(config, synth_config, model, tl, vl, device: str, speedups, in
         # would start its persistent workers while the comb's workers below are running too
         first = next(iter(vl), None)
         if first is not None:
-            rep = degeneracy_report(_batch_dict(first, "cpu"), loss_fn)
-            print(f"loss of constant predictors relative to the truth: {rep['margins']}")
-            _log(log_path, {"degeneracy": rep})
-    if comb is None or "by_kind" not in comb:
+            for v in fresh:
+                rep = degeneracy_report(_view_features(_batch_dict(first, "cpu"), v.in_ch),
+                                        v.loss_fn)
+                print(f"{v.tag}loss of constant predictors relative to the truth: "
+                      f"{rep['margins']}")
+                _log(v.log_path, {"degeneracy": rep})
+    need = [v for v in views if v.comb is None or "by_kind" not in v.comb]
+    if need:
         # the bar to clear: the comb as the pipeline runs it (whole spectrum, isotope-spacing
         # charges on Orbitrap spectra) on the validation frames, scored as a network is
         print("scoring the comb estimator, as the pipeline runs it, on the validation frames ...",
               flush=True)
         comb = comb_baseline(vl, num_workers=config.num_workers, placement=main.placement,
                              pool=getattr(tl, "pool", None))
-        _log(log_path, {"comb_baseline": {k: v for k, v in comb.items() if k != "kinds"}})
-    bands = {k: round(v, 3) for k, v in comb["bands_given_ion"].items()}
-    print(f"comb estimator ({comb['estimator']}): {metric} {comb[metric]:.3f} bands {bands}")
-    for line in by_kind_lines(None, comb.get("by_kind")):
-        print(line)
+        for v in need:
+            v.comb = comb
+            _log(v.log_path, {"comb_baseline": {k: x for k, x in comb.items() if k != "kinds"}})
+    shown: list = []
+    for v in views:  # once for the views it is the same for
+        if (id(v.comb), v.metric) in shown:
+            continue
+        shown.append((id(v.comb), v.metric))
+        alike = [o for o in views if o.comb is v.comb and o.metric == v.metric]
+        tag = "" if len(alike) == len(views) else v.tag
+        bands = {k: round(x, 3) for k, x in v.comb["bands_given_ion"].items()}
+        print(f"{tag}comb estimator ({v.comb['estimator']}): {v.metric} {v.comb[v.metric]:.3f} "
+              f"bands {bands}")
+        for line in by_kind_lines(None, v.comb.get("by_kind")):
+            print(line)
 
-    def save_state(epoch: int, step: int, stop_reason: str | None = None) -> None:
-        state = {"model": model.state_dict(), "ema": ema.shadow.state_dict(),
-                 "opt": opt.state_dict(), "sched": sched.state_dict(), "history": history,
-                 "best_state": best_state, "best_key": best_key, "best_loss": best_loss,
-                 "epoch": epoch, "step": step, "comb": comb, "config": asdict(config),
-                 "running": running.state(), "synth": synth_key, "stop_reason": stop_reason,
-                 "active_top": active_top, "iso_count": iso_count,
-                 "gpu_speedups": list(speedups)}
-        _atomic_save(state, resume_path)
-        extra = {"gpu_speedups": list(speedups), "spectrum_draws": _draws_status()}
-        if history and history[-1].get("pace"):
-            extra["pace"] = history[-1]["pace"]  # the last epoch's
-        _write_status(out_path, epoch, step, config.epochs, stop_reason, extra)
+    cuda = str(device).startswith("cuda")
+
+    def save_state(v: _View, stop_reason: str | None = None, extra: dict | None = None) -> None:
+        state = {"model": v.model.state_dict(), "ema": v.ema.shadow.state_dict(),
+                 "opt": v.opt.state_dict(), "sched": v.sched.state_dict(),
+                 "history": v.history, "best_state": v.best_state, "best_key": v.best_key,
+                 "best_loss": v.best_loss, "best_epoch": v.best_epoch, "epoch": v.epoch,
+                 "step": v.step, "comb": v.comb, "config": asdict(v.config),
+                 "running": v.running.state(), "synth": v.synth_key, "stop_reason": stop_reason,
+                 "active_top": v.active_top, "iso_count": v.iso_count,
+                 "gpu_speedups": list(v.speedups)}
+        _atomic_save(state, v.resume_path)
+        status = {"gpu_speedups": list(v.speedups), "spectrum_draws": _draws_status(),
+                  # how the process waited for the GPU: None off CUDA, where it waits for none
+                  "gpu_wait": ("blocking" if wait is not None else "spin") if cuda else None,
+                  "epochs_done": len(v.history), "checkpoint_epoch": v.best_epoch}
+        if several:
+            status["trained_with"] = [o.out_path.name for o in views if o is not v]
+        if v.history and v.history[-1].get("pace"):
+            status["pace"] = v.history[-1]["pace"]  # the last epoch's
+        _write_status(v.out_path, v.epoch, v.step, config.epochs, stop_reason,
+                      {**status, **(extra or {})})
+
+    def unfinished() -> list:
+        return [v for v in views if v.epoch < config.epochs]
+
+    def save_all(stop_reason: str | None = None, crawled: _View | None = None,
+                 extra=None) -> None:
+        for v in unfinished():
+            reason = stop_reason if crawled is None or v is crawled else "paused"
+            save_state(v, reason, extra(v) if extra else None)
+
+    def stop_here(why: str, reason: str = "paused",
+                  then: str = "run the same command with --resume to continue",
+                  crawled: _View | None = None, extra=None) -> list:
+        left = unfinished()
+        save_all(reason, crawled, extra)
+        if several:
+            where = "; ".join(f"{v.name} epoch {v.epoch}, step {v.step}" for v in left)
+            paths = ", ".join(str(v.resume_path) for v in left)
+            print(f"{why}: state saved to {paths}; {then} ({where})", flush=True)
+        else:
+            v = views[0]
+            print(f"{why}: state saved to {v.resume_path}; {then} (epoch {v.epoch}, step "
+                  f"{v.step})", flush=True)
+        for v in views:
+            if v.best_state is not None:
+                v.model.load_state_dict(v.best_state)
+        return [(v.model, v.history) for v in views]
+
+    def time_limit(v: _View) -> dict:
+        done = len(v.history)
+        holds = (f"{v.out_path.name} holds epoch {v.best_epoch}'s weights, the best of those"
+                 if v.best_epoch is not None else f"no checkpoint yet ({v.out_path.name})")
+        return {"time_limit": {
+            "hours": config.max_hours, "epochs_done": done, "checkpoint_epoch": v.best_epoch,
+            "message": (f"stopped at the wall-clock limit of {config.max_hours:g} h after {done} "
+                        f"of {config.epochs} epochs; {holds}; --resume continues from epoch "
+                        f"{v.epoch}, step {v.step}")}}
+
+    def stop_at_time_limit() -> list:
+        return stop_here(f"wall-clock limit of {config.max_hours:g} h reached", TIME_LIMIT_REASON,
+                         "run the same command with --resume to continue; the checkpoint holds "
+                         "the best of the epochs completed", extra=time_limit)
 
     # Ctrl+C asks for a pause: the current step finishes, the state is saved, the run ends.
     # A second Ctrl+C aborts at once. A file named PAUSE next to the output does the same.
@@ -728,36 +1029,42 @@ def _train_loaded(config, synth_config, model, tl, vl, device: str, speedups, in
     def paused() -> bool:
         return pause["requested"] or bool(pause_files())
 
-    def stop_here(epoch: int, step: int, why: str, reason: str = "paused",
-                  then: str = "run the same command with --resume to continue") -> tuple:
-        save_state(epoch, step, reason)
-        print(f"{why}: state saved to {resume_path}; {then} (epoch {epoch}, step {step})",
-              flush=True)
-        if best_state is not None:
-            model.load_state_dict(best_state)
-        return model, history
-
     session_start = time.time()
+    # the wall-clock limit counts the run's start (networks, loaders, the comb's score) too
+    deadline = ((started or session_start) + 3600.0 * config.max_hours if config.max_hours
+                else None)
     last_save = time.time()
     ram = _RamWatch(config.max_ram_gb, extra_gb=getattr(tl, "shared_gb", 0.0))
     stats = getattr(tl, "item_stats", None)  # what the workers made, where
     pool = getattr(tl, "pool", None)
-    pace = {"steps": 0, "seconds": 0.0}  # training steps done in this session, and their time
-    guard = _crawl_guard(device, model, gpu_cap_gb, config.expected_step_seconds)
+    pace = {"steps": 0, "seconds": 0.0}  # training batches done in this session, and their time
+    for v in views:
+        v.guard = _crawl_guard(device, v.model, gpu_cap_gb, v.config.expected_step_seconds)
     awake = _KeepAwake()
     awake.start()
-    flags = set_gpu_flags(speedups) if speedups else None
+    # the speedups' process-wide switches (several views: each view's before each of its steps),
+    # as they were once the run ends
+    flags = set_gpu_flags(views[0].speedups) if several or views[0].speedups else None
     try:
-        for epoch in range(epoch0, config.epochs):
-            model.train()
-            if epoch != epoch0:
-                running.reset()
-            first_step = step0 if epoch == epoch0 else 0
+        left = [v.epoch for v in unfinished()]
+        for epoch in range(min(left) if left else config.epochs, config.epochs):
+            # the views at this epoch; one resumed further on waits for the stream to reach it
+            active = [v for v in views if v.epoch == epoch]
+            if not active:
+                continue
+            first_step = min(v.step for v in active)
+            for v in active:
+                v.model.train()
+                if epoch != v.epoch0:
+                    v.running.reset()
+                v.first, v.trained = v.step, 0
             # new spectra every epoch: epoch e reads items e * train_len ... (EpochSampler)
             tl.sampler.epoch = epoch if config.fresh_each_epoch else 0
             tl.sampler.start = first_step * config.batch_size
             epoch_start = time.time()
             watch = _EpochWatch(device)
+            for v in active:
+                v.watch = _EpochWatch(device) if several else watch
             made0 = stats.snapshot() if stats is not None else None
             twice0 = pool.duplicates if pool is not None else 0
             i = first_step - 1
@@ -768,105 +1075,140 @@ def _train_loaded(config, synth_config, model, tl, vl, device: str, speedups, in
                     # nothing in a step reads a value back from the GPU but the active bins'
                     # positions (LadderNet): the loss is read at log steps only, and the crawl
                     # guard of an unchunked head waits for the GPU at the step's end
-                    watch.step_starts(i - first_step)
-                    if guard is not None:
-                        guard.step_starts()
-                    batch = _batch_dict(sample, device)
-                    out = model(batch["features"])
-                    losses = loss_fn(out, batch)
-                    opt.zero_grad()
-                    losses["loss"].backward()
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), config.grad_clip)
-                    opt.step()
-                    if sched.last_epoch < steps - 1:
-                        sched.step()
-                    ema.update(model)
-                    running.add(losses["loss"])
-                    watch.step_ends()
-                    crawl = guard.step_ends() if guard is not None else None
-                    if i % config.log_every == 0:
-                        print(f"  epoch {epoch} step {i}/{steps_per_epoch} loss "
-                              f"{float(losses['loss'].detach()):.4f} ce "
-                              f"{float(losses['ce']):.4f} heat {float(losses['heat']):.4f}",
-                              flush=True)
+                    batch = None
+                    crawl = None
+                    stepped = []
+                    for v in active:
+                        if i < v.first:  # trained on this batch before its pause
+                            continue
+                        if several:
+                            set_gpu_flags(v.speedups)
+                            if v.guard is not None and v.guard.stops:
+                                v.guard.wait_for_gpu()  # its time its own, not the other's too
+                        v.watch.step_starts(v.trained)
+                        if v.guard is not None:
+                            v.guard.step_starts()
+                        if batch is None:
+                            batch = _batch_dict(sample, device)
+                        try:
+                            losses = _train_step(v, batch)
+                        except Exception:
+                            if several and not pause["requested"]:
+                                print(STEP_FAILED.format(view=v.name), flush=True)
+                            raise
+                        v.watch.step_ends()
+                        why = v.guard.step_ends() if v.guard is not None else None
+                        v.trained += 1
+                        v.step = i + 1
+                        stepped.append((v, losses))
+                        if why and crawl is None:
+                            crawl = (v, why)
+                    if i % config.log_every == 0 and stepped:
+                        if wait is not None:
+                            wait()  # the losses are read once the GPU is done, asleep till then
+                        for v, losses in stepped:
+                            print(f"  {v.tag}epoch {epoch} step {i}/{steps_per_epoch} loss "
+                                  f"{float(losses['loss'].detach()):.4f} ce "
+                                  f"{float(losses['ce']):.4f} heat {float(losses['heat']):.4f}",
+                                  flush=True)
                     # a crawl first: a pause asked for during a crawling step (Ctrl+C, likely
                     # while steps take seconds) still records why the run stopped
                     if crawl:
-                        return stop_here(epoch, i + 1, crawl, "gpu_memory_crawl",
-                                         "run the same command with --resume --head-chunk 16 to "
-                                         "continue in chunks, as gpu_training/train_all.py does "
-                                         "by itself")
+                        then = ("run the same command with --resume --head-chunk 16 to continue "
+                                "in chunks, as gpu_training/train_all.py does by itself")
+                        if several:
+                            then = (f"run the same command with --resume, the {crawl[0].name} "
+                                    f"view's head in chunks of 16 (--head-chunk), to continue, "
+                                    f"as gpu_training/train_all.py does by itself")
+                        return stop_here(crawl[1], "gpu_memory_crawl", then, crawled=crawl[0])
                     if paused():
-                        return stop_here(epoch, i + 1, "paused")
+                        return stop_here("paused")
                     if config.max_seconds and (time.time() - session_start) > config.max_seconds:
-                        return stop_here(epoch, i + 1, "time budget reached", "time")
+                        return stop_here("time budget reached", "time")
+                    if deadline is not None and time.time() >= deadline:
+                        return stop_at_time_limit()
                     if ram.over():
-                        return stop_here(epoch, i + 1,
-                                         f"memory budget of {config.max_ram_gb:g} GB reached "
+                        return stop_here(f"memory budget of {config.max_ram_gb:g} GB reached "
                                          f"({ram.used_gb():.1f} GB in use)", "memory")
                     if time.time() - last_save > 60.0 * config.save_every_minutes:
-                        save_state(epoch, i + 1)
+                        save_all()
                         last_save = time.time()
             except (RuntimeError, OSError):
                 # Ctrl+C also reaches the data-loading workers, which then exit; on Windows the
                 # interrupted wait can surface as an OSError (InterruptedError) instead
                 if pause["requested"]:
-                    return stop_here(epoch, i + 1, "paused")
+                    return stop_here("paused")
                 raise
             trained = time.time() - epoch_start
             pace["steps"] += i + 1 - first_step
             pace["seconds"] += trained
-            measured = watch.summary(trained, i + 1 - first_step)
-            if speedups:
-                measured["gpu_speedups"] = list(speedups)
+            workers = None
             if stats is not None:
-                measured["workers"] = {**main.record(), **stats.summary(made0, main.kind_of_cpu,
-                                                                        trained)}
+                workers = {**main.record(), **stats.summary(made0, main.kind_of_cpu, trained)}
                 if pool is not None:
-                    measured["workers"]["made_twice"] = pool.duplicates - twice0
-            try:
-                val_ema = evaluate(ema.shadow, vl, loss_fn, device, kinds=comb.get("kinds"))
-                val_live = evaluate(model, vl, loss_fn, device, kinds=comb.get("kinds"))
-            except (RuntimeError, OSError):
-                # interrupted while validating: the epoch's training is done, so resuming
-                # starts with this validation
-                if pause["requested"]:
-                    return stop_here(epoch, steps_per_epoch, "paused")
-                raise
-
-            def key(v):
-                if config.select_by == "accuracy":
-                    # accuracy on ion bins: what inference uses (the top charges among the ion
-                    # classes); an argmax that includes the background class splits the votes
-                    return (v[metric], -v["val_loss"])
-                return (-v["val_loss"],)
-
-            best = "ema" if key(val_ema) >= key(val_live) else "live"
-            val = val_ema if best == "ema" else val_live
-            history.append({"epoch": epoch, "train_loss": running.mean(),
-                            "ema": val_ema, "live": val_live, "best": best,
-                            "seconds": time.time() - session_start, "pace": measured})
-            _log(log_path, history[-1])
-            bands = {k: round(v, 3) for k, v in val["bands_given_ion"].items()}
-            print(f"epoch {epoch}: {metric} ema {val_ema[metric]:.3f} live "
-                  f"{val_live[metric]:.3f} (comb {comb[metric]:.3f}) -> keeping {best}; "
-                  f"bands {bands}", flush=True)
-            for line in by_kind_lines(val.get("by_kind"), comb.get("by_kind")):
-                print(line, flush=True)
-            print("  " + _pace_line(pace, epoch, epoch_start, config, steps_per_epoch, ram,
-                                    device, measured), flush=True)
-            if best_state is None or key(val) > best_key:
-                best_key = key(val)
-                best_loss = val["val_loss"]
-                best_state = copy.deepcopy((ema.shadow if best == "ema" else model).state_dict())
-                _save(out_path, best_state, config, in_ch, val, comb, metric, iso_count,
-                      gpu_speedups=speedups)
-                print(f"  saved {out_path} ({metric} {val[metric]:.3f})")
-            running.reset()
-            save_state(epoch + 1, 0, "finished" if epoch + 1 >= config.epochs else None)
+                    workers["made_twice"] = pool.duplicates - twice0
+            measured_of = {}
+            for v in active:
+                measured = v.watch.summary(trained, v.trained)
+                if several:
+                    measured["data_wait_share"] = round(watch.wait / max(trained, 1e-9), 4)
+                    measured["views"] = [o.name for o in active]
+                if v.speedups:
+                    measured["gpu_speedups"] = list(v.speedups)
+                if workers is not None:
+                    measured["workers"] = dict(workers)
+                measured_of[v.name] = measured
+            if several and all("gpu_busy_share" in m for m in measured_of.values()):
+                together = min(1.0, sum(m["gpu_busy_share"] for m in measured_of.values()))
+                for m in measured_of.values():
+                    m["gpu_busy_share_views"] = round(together, 4)
+            for v in active:
+                measured = measured_of[v.name]
+                if several:
+                    set_gpu_flags(v.speedups)
+                try:
+                    val_ema = evaluate(v.ema.shadow, vl, v.loss_fn, device,
+                                       kinds=v.comb.get("kinds"), channels=v.in_ch)
+                    val_live = evaluate(v.model, vl, v.loss_fn, device,
+                                        kinds=v.comb.get("kinds"), channels=v.in_ch)
+                except (RuntimeError, OSError):
+                    # interrupted while validating: the epoch's training is done, so resuming
+                    # starts with this validation
+                    if pause["requested"]:
+                        return stop_here("paused")
+                    raise
+                best = "ema" if v.key(val_ema) >= v.key(val_live) else "live"
+                val = val_ema if best == "ema" else val_live
+                v.history.append({"epoch": epoch, "train_loss": v.running.mean(),
+                                  "ema": val_ema, "live": val_live, "best": best,
+                                  "seconds": time.time() - session_start, "pace": measured})
+                _log(v.log_path, v.history[-1])
+                bands = {k: round(x, 3) for k, x in val["bands_given_ion"].items()}
+                print(f"{v.tag}epoch {epoch}: {v.metric} ema {val_ema[v.metric]:.3f} live "
+                      f"{val_live[v.metric]:.3f} (comb {v.comb[v.metric]:.3f}) -> keeping {best}; "
+                      f"bands {bands}", flush=True)
+                for line in by_kind_lines(val.get("by_kind"), v.comb.get("by_kind")):
+                    print(line, flush=True)
+                print(f"  {v.tag}" + _pace_line(pace, epoch, epoch_start, config,
+                                                 steps_per_epoch, ram, device, measured),
+                      flush=True)
+                if v.best_state is None or v.key(val) > v.best_key:
+                    v.best_key = v.key(val)
+                    v.best_loss = val["val_loss"]
+                    v.best_epoch = epoch
+                    v.best_state = copy.deepcopy(
+                        (v.ema.shadow if best == "ema" else v.model).state_dict())
+                    _save(v.out_path, v.best_state, v.config, v.in_ch, val, v.comb, v.metric,
+                          v.iso_count, gpu_speedups=v.speedups)
+                    print(f"  {v.tag}saved {v.out_path} ({v.metric} {val[v.metric]:.3f})")
+                v.running.reset()
+                v.epoch, v.step = epoch + 1, 0
+                save_state(v, "finished" if epoch + 1 >= config.epochs else None)
             last_save = time.time()
             if paused() and epoch + 1 < config.epochs:
-                return stop_here(epoch + 1, 0, "paused")
+                return stop_here("paused")
+            if deadline is not None and time.time() >= deadline and unfinished():
+                return stop_at_time_limit()
     finally:
         awake.stop()
         if flags is not None:
@@ -874,13 +1216,16 @@ def _train_loaded(config, synth_config, model, tl, vl, device: str, speedups, in
         if old_handler is not None:
             signal.signal(signal.SIGINT, old_handler)
 
-    if best_state is None:
-        best_state = model.state_dict()
-        _save(out_path, best_state, config, in_ch, None, comb, metric, iso_count,
-              gpu_speedups=speedups)
-    print(f"finished; best checkpoint {out_path} (val_loss {best_loss:.4f})")
-    model.load_state_dict(best_state)
-    return model, history
+    out = []
+    for v in views:
+        if v.best_state is None:
+            v.best_state = v.model.state_dict()
+            _save(v.out_path, v.best_state, v.config, v.in_ch, None, v.comb, v.metric,
+                  v.iso_count, gpu_speedups=v.speedups)
+        print(f"{v.tag}finished; best checkpoint {v.out_path} (val_loss {v.best_loss:.4f})")
+        v.model.load_state_dict(v.best_state)
+        out.append((v.model, v.history))
+    return out
 
 
 def _draws_status() -> dict:
@@ -910,9 +1255,7 @@ def _warm_up(synth_config) -> None:
     from ..synth.frames import generate_frame
 
     warm_up()  # every kernel, also those one frame does not reach
-    configs = ([c for _w, c in synth_config] if isinstance(synth_config, (list, tuple))
-               else [synth_config])
-    for cfg in configs:
+    for cfg in _synth_configs(synth_config):
         generate_frame(cfg, _np.random.default_rng(0))
 
 
@@ -1169,6 +1512,8 @@ def _pace_line(pace: dict, epoch: int, epoch_start: float, config, steps_per_epo
             # at most 100 %: _EpochWatch.summary says why the events can read more
             busy = min(1.0, float(m["gpu_busy_share"]))
             share += f", {100 * busy:.0f} % GPU busy ({m['gpu_step_ms']:.0f} ms a step)"
+            if m.get("gpu_busy_share_views") is not None:  # beside other views (train_views)
+                share += f", {100 * float(m['gpu_busy_share_views']):.0f} % with every view"
         parts.append(share)
     workers = _workers_text(m.get("workers"))
     if workers:
@@ -1411,7 +1756,8 @@ def _log(path: Path, record: dict) -> None:
         fh.write(json.dumps(record, default=float) + "\n")
 
 
-def evaluate(model, loader, loss_fn, device, kinds: list[str] | None = None) -> dict:
+def evaluate(model, loader, loss_fn, device, kinds: list[str] | None = None,
+             channels: int | None = None) -> dict:
     """Validation loss and charge metrics (see :func:`lcmsdeconv.nn.checks.charge_metrics`).
 
     ``charge_acc`` is the log-SNR-weighted top-1 accuracy over ion-bearing bins with the
@@ -1419,6 +1765,9 @@ def evaluate(model, loader, loss_fn, device, kinds: list[str] | None = None) -> 
     classes only, as inference does (``..._z2``: on bins of charge two or more), and is the
     quantity checkpoints are selected by. With ``kinds`` (each frame's kind of spectrum, in
     loader order) ``by_kind`` adds per-kind accuracies weighted by log-SNR and by intensity.
+    ``channels``: the network reads the loader's first ``channels`` feature channels (a window
+    view beside a comb view, train_views). A network with a GPU wait (``model.gpu_wait``) waits
+    with it before reading each batch's loss.
     """
     import torch
 
@@ -1432,11 +1781,16 @@ def evaluate(model, loader, loss_fn, device, kinds: list[str] | None = None) -> 
     never = 0
     board = ChargeScoreboard() if kinds else None
     pos = 0
+    wait = getattr(model, "gpu_wait", None)
     with torch.no_grad():
         for sample in loader:
             batch = _batch_dict(sample, device)
+            if channels is not None:
+                batch = _view_features(batch, channels)
             out = model(batch["features"])
             losses = loss_fn(out, batch)
+            if wait is not None:
+                wait()
             tot += float(losses["loss"])
             nb += 1
             if board is not None:

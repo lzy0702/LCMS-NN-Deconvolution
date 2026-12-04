@@ -270,6 +270,11 @@ class LadderNet(nn.Module):
         #: same values; a training setting (the GPU speedup of that name), saved with nothing
         self.head_gather = "index"
         self.dense = False
+        #: called before the sparse path reads the active bins' positions back from the GPU, so
+        #: that the process waits for the GPU asleep instead of spinning a processor core (a
+        #: training setting, lcmsdeconv.nn.train._GpuWait; None: CUDA's own wait). The same
+        #: outputs; saved with nothing
+        self.gpu_wait = None
 
         def shift(z_from: float, z_to: float) -> int | None:
             if z_to < 1:
@@ -401,6 +406,12 @@ class LadderNet(nn.Module):
         del g, feats
         return self.mlp2(nn.functional.silu(hid)).squeeze(-1)
 
+    def _wait_for_gpu(self, t: torch.Tensor) -> None:
+        """Before ``t`` is read back from the GPU: wait for it asleep (``gpu_wait``), where set;
+        else the read-back waits as CUDA does."""
+        if self.gpu_wait is not None and t.is_cuda:
+            self.gpu_wait()
+
     def _sparse(self, q: torch.Tensor, s0: torch.Tensor, active: torch.Tensor,
                 iso: tuple[torch.Tensor, ...] | None = None,
                 meas: torch.Tensor | None = None) -> torch.Tensor:
@@ -409,6 +420,7 @@ class LadderNet(nn.Module):
         the measured channel ``[N, 1, L]`` (comb view)."""
         n_b, n_p, length = q.shape
         out = self.inactive.expand(n_b, self.z_ladder, length).clone()
+        self._wait_for_gpu(active)  # the positions are read back once the GPU has them
         b_idx, i_idx = active.nonzero(as_tuple=True)
         if b_idx.numel() == 0:
             return out
