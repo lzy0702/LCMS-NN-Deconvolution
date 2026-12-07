@@ -1,5 +1,50 @@
 # Changes
 
+## Decided, not released
+
+Decided on 2026-12-07. None of it is in 0.1.3, and development is paused. The numbers come from
+measurements of 0.1.3 with private copies of the source, on a processor.
+
+- **Known issue in 0.1.3, to be fixed in the next version.** A species that lies at the mass of an
+  adduct form of a much stronger species eluting within 0.1 min (its +2Na position, for example)
+  can be counted into that species. `fold_adduct_forms` folds it when the two traces correlate with
+  r >= 0.80, and the profile split that should then report it apart asks for three confirmed charge
+  states. On Confidential sample 1 one reviewed impurity (a depurination product, 0.8 and 1.3 % in
+  the two runs that hold it) sits on this edge: the comb reports it in one of the two runs, GW5 in
+  the other, GC5 in both. The planned fix does not move the correlation limit (0.90 keeps the
+  species, but its r is 0.893 in one run and true adduct forms have 0.90-0.95): a species the
+  decoder found on charge states of its own is not folded where the profile test finds a
+  significant excess in the form's column, and the decoder's charge states count in the split's
+  confirmation. Both were prototyped and partly measured; the results were not reviewed.
+- **A decoder rule for network predictors (never the comb), on by default only after that fix.**
+  No second-choice vote on a bin whose first choice is z = 1; a charge state counts only if a
+  first-choice vote names it; in isotope mode a vote whose charge differs from the isotope
+  reader's is dropped. On the four public runs it takes the reports not confirmed from 96 to 78
+  (GW5) and from 89 to 82 (GC5) with no paper, SI or traced species lost, and runs faster. As it
+  stands each network loses the species above in one run of Confidential sample 1, through the
+  fold and not through the decoder, so the rule is measured again once the fold is fixed. Known
+  cost in isotope mode: 8-9 % of the intensity of real multiply charged envelopes gets no vote
+  (27 % on the IP-RPLC GalNAc run).
+- **How a charge network is judged.** "Reports not confirmed <= 64" on the four public runs is
+  dropped: 53-54 of a network's are real envelopes too weak to confirm (the comb has 43), so no
+  network can meet it and it counts weak real signal as error. In its place:
+  1. no true species lost (paper, SI and traced species; the reviewed rows of Confidential sample 1
+     that the pipeline finds without the change): a hard requirement;
+  2. reports that look like species and are not (singly charged background, harmonics, noise or
+     artifacts) are counted on their own, each carrying its class in the report, and are at most
+     half of today's count (28 for GW5, 22 for GC5; 1 for the comb; with the decoder rule 12 and
+     13). The limit is to be tightened after the fold fix;
+  3. real envelopes that cannot be confirmed are listed apart and are not counted as false
+     positives.
+- **No retraining of the v5 networks in this round.** Their extra reports come from the decoder,
+  not from the weights, and the seed-to-seed spread of a proof-size training (about 5 reports) is
+  larger than the effect a new recipe could show.
+- **One intensity type for the Thermo and mzML readers.** The Thermo reader gives single-precision
+  intensities and the mzML reader double precision, so a run read from the raw file and from an
+  mzML copy differs in the TIC peak table and the purities by up to 9e-6 relative (species and
+  masses are the same). The next version sums in double precision in both; the TIC and purity
+  numbers of raw runs then change in the sixth or seventh significant figure.
+
 ## Changes in 0.1.3
 
 0.1.3 lists every adduct form it identifies beside its parent and merges the forms into their
