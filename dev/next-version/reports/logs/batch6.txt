@@ -1,0 +1,114 @@
+00:29:18 rda run 1 gw5 t0_70 rc=0 146 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:29:37 rda run 2 gw5 t0_70 rc=0 165 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:31:37 rda run 4 gw5 t0_70 rc=0 139 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:31:37 rda run 3 gw5 t0_70 rc=0 285 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:33:28 rda run 5 gw5 t0_70 rc=0 231 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:33:48 rda run 8 gw5 t0_70 rc=0 131 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:34:06 rda run 6 gw5 t0_70 rc=0 149 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:35:48 rda run 11 gw5 t0_70 rc=0 102 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:35:56 rda run 9 gw5 t0_70 rc=0 148 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:36:09 rda run 10 gw5 t0_70 rc=0 141 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:37:44 rda run 1 gc5 t0_70 rc=0 116 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:38:21 rda run 2 gc5 t0_70 rc=0 145 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:39:52 rda run 4 gc5 t0_70 rc=0 128 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:40:17 rda run 3 gc5 t0_70 rc=0 248 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:41:59 rda run 5 gc5 t0_70 rc=0 218 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:42:05 rda run 8 gc5 t0_70 rc=0 107 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:42:33 rda run 7 gc5 t0_70 rc=0 161 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8
+00:44:00 rda run 6 gc5 A@s02 rc=0 114 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.8 s1_share=0.02
+00:44:39 rda run 7 gw5 A@s02 rc=0 160 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.8 s1_share=0.02
+00:45:22 rda run 7 gw5 A@s05 rc=0 169 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.8 s1_share=0.05
+00:45:50 rda run 6 gc5 A@s05 rc=0 110 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.8 s1_share=0.05
+00:47:19 rda run 6 gc5 A@s10 rc=0 117 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.8 s1_share=0.10
+00:47:28 rda run 7 gw5 A@s10 rc=0 168 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.8 s1_share=0.10
+00:47:58 rda run 9 gc5 t0_70 rc=0 128 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8 s1_share=0
+00:48:59 rda run 11 gc5 t0_70 rc=0 91 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8 s1_share=0
+00:49:17 rda run 10 gc5 t0_70 rc=0 118 s sets={"vote_top2_after_z1": 0.7} fold_r=0.8 s1_share=0
+00:51:03 rda run 7 gw5 base@r90 rc=0 185 s sets=none fold_r=0.90 s1_share=0
+00:51:17 rda run 6 gc5 base@r90 rc=0 120 s sets=none fold_r=0.90 s1_share=0
+00:51:28 rda run 6 gw5 base@r90 rc=0 149 s sets=none fold_r=0.90 s1_share=0
+00:51:42 rda run 7 comb base@r90 rc=0 25 s sets=none fold_r=0.90 s1_share=0
+00:52:05 rda run 6 comb base@r90 rc=0 37 s sets=none fold_r=0.90 s1_share=0
+00:53:26 rda run 7 gc5 base@r90 rc=0 143 s sets=none fold_r=0.90 s1_share=0
+00:53:49 rda run 1 gw5 A@r90 rc=0 126 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+00:54:35 rda run 2 gw5 A@r90 rc=0 150 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+00:56:09 rda run 4 gw5 A@r90 rc=0 140 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+00:58:05 rda run 3 gw5 A@r90 rc=0 279 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+00:58:12 trace run 6 gc5 base rc=0
+00:58:26 rda run 5 gw5 A@r90 rc=0 231 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:00:01 trace run 6 gc5 A rc=0
+01:00:30 rda run 6 gw5 A@r90 rc=0 124 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:00:58 trace run 7 gw5 A rc=0
+01:02:03 rda run 8 gw5 A@r90 rc=0 122 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:02:53 rda run 9 gw5 A@r90 rc=0 143 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:03:22 rda run 10 gw5 A@r90 rc=0 144 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:03:41 rda run 11 gw5 A@r90 rc=0 98 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:04:42 rda run 1 gc5 A@r90 rc=0 109 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:05:45 rda run 2 gc5 A@r90 rc=0 143 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:06:41 rda run 4 gc5 A@r90 rc=0 119 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:07:44 rda run 3 gc5 A@r90 rc=0 243 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:08:57 rda run 5 gc5 A@r90 rc=0 192 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:09:02 rda run 7 gc5 A@r90 rc=0 141 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:09:20 rda run 8 gc5 A@r90 rc=0 96 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:10:45 rda run 11 gc5 A@r90 rc=0 85 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:10:54 rda run 10 gc5 A@r90 rc=0 112 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:10:57 rda run 9 gc5 A@r90 rc=0 120 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.90 s1_share=0
+01:11:51 HGA_gw5_t070 rc=0 66s: HGA gw5_t070: done; {'predict_calls': 16}; 4 KiB
+01:11:59 HGA_gw5_Ar90 rc=0 65s: HGA gw5_Ar90: done; {'predict_calls': 16}; 3 KiB
+01:13:46 HNC_gw5_t070 rc=0 169s: HNC gw5_t070: done; {'predict_calls': 40}; 13 KiB
+01:14:27 RGA_gw5_t070 rc=0 148s: RGA gw5_t070: done; {'predict_calls': 33}; 15 KiB
+01:14:29 HNC_gw5_Ar90 rc=0 158s: HNC gw5_Ar90: done; {'predict_calls': 39}; 11 KiB
+01:15:50 RGA_gw5_Ar90 rc=0 124s: RGA gw5_Ar90: done; {'predict_calls': 30}; 12 KiB
+01:16:35 HGA_gc5_t070 rc=0 45s: HGA gc5_t070: done; {'predict_calls': 17}; 4 KiB
+01:17:16 HGA_gc5_Ar90 rc=0 41s: HGA gc5_Ar90: done; {'predict_calls': 16}; 3 KiB
+01:18:09 RNC_gw5_Ar90 rc=0 220s: RNC gw5_Ar90: done; {'predict_calls': 56}; 15 KiB
+01:18:18 RNC_gw5_t070 rc=0 231s: RNC gw5_t070: done; {'predict_calls': 58}; 16 KiB
+01:18:57 HNC_gc5_t070 rc=0 101s: HNC gc5_t070: done; {'predict_calls': 40}; 13 KiB
+01:19:41 HNC_gc5_Ar90 rc=0 91s: HNC gc5_Ar90: done; {'predict_calls': 39}; 12 KiB
+01:19:47 RGA_gc5_t070 rc=0 89s: RGA gc5_t070: done; {'predict_calls': 31}; 14 KiB
+01:20:17 RGA_gc5_Ar90 rc=0 80s: RGA gc5_Ar90: done; {'predict_calls': 30}; 13 KiB
+01:22:01 RNC_gc5_Ar90 rc=0 134s: RNC gc5_Ar90: done; {'predict_calls': 56}; 15 KiB
+01:22:04 RNC_gc5_t070 rc=0 143s: RNC gc5_t070: done; {'predict_calls': 58}; 15 KiB
+01:22:08 rda run 6 gw5 A@r95 rc=0 111 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:24:01 rda run 1 gw5 A@r95 rc=0 117 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:24:34 rda run 2 gw5 A@r95 rc=0 146 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:24:43 rda run 7 gw5 A@r95 rc=0 161 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:26:46 rda run 4 gw5 A@r95 rc=0 132 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:28:22 rda run 3 gw5 A@r95 rc=0 261 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:28:23 rda run 5 gw5 A@r95 rc=0 220 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:28:42 rda run 8 gw5 A@r95 rc=0 115 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:30:14 rda run 11 gw5 A@r95 rc=0 92 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:30:35 rda run 9 gw5 A@r95 rc=0 133 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:30:37 rda run 10 gw5 A@r95 rc=0 134 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:32:07 rda run 6 gc5 A@r95 rc=0 113 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:32:22 rda run 1 gc5 A@r95 rc=0 105 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:32:55 rda run 7 gc5 A@r95 rc=0 140 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:34:21 rda run 2 gc5 A@r95 rc=0 134 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:34:56 rda run 4 gc5 A@r95 rc=0 121 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:36:17 rda run 3 gc5 A@r95 rc=0 235 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:36:34 rda run 8 gc5 A@r95 rc=0 98 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:37:36 rda run 5 gc5 A@r95 rc=0 195 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:38:24 rda run 9 gc5 A@r95 rc=0 127 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:38:33 rda run 10 gc5 A@r95 rc=0 119 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:39:04 rda run 11 gc5 A@r95 rc=0 87 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"} fold_r=0.95 s1_share=0
+01:39:28 HGA_gw5_Ar95 rc=0 64s: HGA gw5_Ar95: done; {'predict_calls': 16}; 3 KiB
+01:41:08 HNC_gw5_Ar95 rc=0 155s: HNC gw5_Ar95: done; {'predict_calls': 39}; 11 KiB
+01:41:15 RGA_gw5_Ar95 rc=0 131s: RGA gw5_Ar95: done; {'predict_calls': 30}; 13 KiB
+01:41:53 HGA_gc5_Ar95 rc=0 45s: HGA gc5_Ar95: done; {'predict_calls': 16}; 3 KiB
+01:43:03 HNC_gc5_Ar95 rc=0 108s: HNC gc5_Ar95: done; {'predict_calls': 39}; 12 KiB
+01:43:17 RNC_gw5_Ar95 rc=0 229s: RNC gw5_Ar95: done; {'predict_calls': 56}; 15 KiB
+01:43:23 RGA_gc5_Ar95 rc=0 90s: RGA gc5_Ar95: done; {'predict_calls': 30}; 13 KiB
+01:43:40 rda run 1 comb base@r90 rc=0 23 s sets=none fold_r=0.90 s1_share=0
+01:43:41 rda run 2 comb base@r90 rc=0 18 s sets=none fold_r=0.90 s1_share=0
+01:43:55 rda run 4 comb base@r90 rc=0 14 s sets=none fold_r=0.90 s1_share=0
+01:44:05 rda run 3 comb base@r90 rc=0 25 s sets=none fold_r=0.90 s1_share=0
+01:44:24 rda run 8 comb base@r90 rc=0 19 s sets=none fold_r=0.90 s1_share=0
+01:44:25 rda run 5 comb base@r90 rc=0 30 s sets=none fold_r=0.90 s1_share=0
+01:44:37 rda run 10 comb base@r90 rc=0 12 s sets=none fold_r=0.90 s1_share=0
+01:44:40 rda run 9 comb base@r90 rc=0 16 s sets=none fold_r=0.90 s1_share=0
+01:44:49 HGA_comb_r90 rc=0 9s: HGA comb_r90: done; {'predict_calls': 16}; 3 KiB
+01:44:50 RNC_gc5_Ar95 rc=0 107s: RNC gc5_Ar95: done; {'predict_calls': 56}; 15 KiB
+01:44:55 rda run 11 comb base@r90 rc=0 18 s sets=none fold_r=0.90 s1_share=0
+01:45:09 HNC_comb_r90 rc=0 20s: HNC comb_r90: done; {'predict_calls': 38}; 9 KiB
+01:45:14 RGA_comb_r90 rc=0 24s: RGA comb_r90: done; {'predict_calls': 29}; 11 KiB
+01:45:25 RNC_comb_r90 rc=0 30s: RNC comb_r90: done; {'predict_calls': 56}; 12 KiB

@@ -1,0 +1,753 @@
+
+--- a/src/lcmsdeconv/deconv/decode.py
++++ b/src/lcmsdeconv/deconv/decode.py
+@@ -16,21 +16,47 @@
+     bin range are then a slice, which keeps histogram accumulation vectorized.
+     """
+ 
+-    __slots__ = ("bins", "charges", "n", "_starts")
++    __slots__ = ("bins", "charges", "n", "_starts", "weights", "top1")
+ 
+-    def __init__(self, bins: np.ndarray, charges: np.ndarray, n: int):
++    def __init__(self, bins: np.ndarray, charges: np.ndarray, n: int,
++                 weights: np.ndarray | None = None, top1: np.ndarray | None = None):
+         order = np.argsort(bins, kind="stable")
+         self.bins = bins[order]
+         self.charges = charges[order]
+         self.n = n
++        # dx-decoder: each vote's weight and whether it is a first-choice vote
++        self.weights = None if weights is None else np.asarray(weights, dtype=np.float64)[order]
++        self.top1 = None if top1 is None else np.asarray(top1, dtype=bool)[order]
+         self._starts = np.searchsorted(self.bins, np.arange(n + 1))
+ 
+-    def charges_in(self, lo: int, hi: int) -> set[int]:
++    def charges_in(self, lo: int, hi: int, min_share: float = 0.0,
++                   min_top1: float = 0.0) -> set[int]:
++        """The charges voting within [lo, hi). dx-decoder options (off at 0): ``min_share``, a
++        charge counts only with at least this share of the window's vote weight; ``min_top1``, only
++        with at least this share of its own weight from first-choice votes (any value above 0 and
++        at most 1e-9: at least one first-choice vote)."""
+         a = int(self._starts[max(0, min(lo, self.n))])
+         b = int(self._starts[max(0, min(hi, self.n))])
+         if b <= a:
+             return set()
+-        return set(np.unique(self.charges[a:b]).tolist())
++        if (min_share <= 0 and min_top1 <= 0) or self.weights is None:
++            return set(np.unique(self.charges[a:b]).tolist())
++        u, inv = np.unique(self.charges[a:b], return_inverse=True)
++        w = self.weights[a:b]
++        wz = np.bincount(inv, weights=w, minlength=u.size)
++        keep = np.ones(u.size, dtype=bool)
++        if min_share > 0:
++            keep &= wz >= min_share * float(wz.sum())
++        if min_top1 > 0:
++            w1 = np.bincount(inv, weights=np.where(self.top1[a:b], w, 0.0), minlength=u.size)
++            ok1 = (w1 > 0) & (w1 >= min_top1 * wz)
++            # pre014 item 7: with PRE014_S1_SHARE = s > 0 the first-choice requirement applies only to
++            # states holding at least s of the window's vote weight (smaller states count as under base)
++            s1_share = float(__import__("os").environ.get("PRE014_S1_SHARE", "0") or 0.0)
++            if s1_share > 0:
++                ok1 |= wz < s1_share * float(wz.sum())
++            keep &= ok1
++        return set(u[keep].tolist())
+ 
+ 
+ @dataclass
+@@ -73,10 +99,20 @@
+     z_min: int = 1,
+     z_max: int = 100,
+     apex_floor: float = 0.2,
++    top2_after_z1: float | None = None,
++    bg_max: float | None = None,
++    iso_z: np.ndarray | None = None,
++    iso_veto: str | None = None,
+ ) -> tuple[np.ndarray, np.ndarray, ChargeSupport]:
+     """Accumulate charge-weighted intensity into a log-mass histogram.
+ 
+     Returns (log_mass_axis, weighted_intensity, charge_support_sets).
++
++    dx-decoder options (all off by default): ``top2_after_z1``, no second-choice vote on a bin
++    whose first choice is z = 1 with at least this probability; ``bg_max``, no vote on a bin whose
++    network background probability (``prediction.bg``) is at least this; ``iso_veto`` with
++    ``iso_z`` (the comb's isotope reader per bin, 0 where it reads nothing): "z1", no vote for
++    z >= 2 on a bin the reader reads as z = 1; "any", no vote for a charge other than the reader's.
+     """
+     thr = snr * noise_sigma
+     lm_min, lm_max = np.log(mass_min), np.log(mass_max)
+@@ -84,10 +120,25 @@
+     hist = np.zeros(n, dtype=np.float64)
+     pair_bins: list[np.ndarray] = []
+     pair_z: list[np.ndarray] = []
++    pair_w: list[np.ndarray] = []
++    pair_t1: list[np.ndarray] = []
+ 
+     u = grid.u
+-    for zarr, parr in ((prediction.top1_z, prediction.top1_p), (prediction.top2_z, prediction.top2_p)):
++    bgp = getattr(prediction, "bg", None)
++    for which, (zarr, parr) in enumerate(((prediction.top1_z, prediction.top1_p),
++                                          (prediction.top2_z, prediction.top2_p))):
+         mask = (intensity > thr) & (zarr >= z_min) & (zarr <= z_max) & (parr >= prob_min)
++        if which == 1 and top2_after_z1 is not None:
++            mask &= ~((prediction.top1_z == 1) & (prediction.top1_p >= top2_after_z1))
++        if bg_max is not None and bgp is not None:
++            mask &= np.asarray(bgp) < bg_max
++        if iso_veto and iso_z is not None:
++            if iso_veto == "z1":
++                mask &= ~((iso_z == 1) & (zarr >= 2))
++            elif iso_veto == "any":
++                mask &= (iso_z <= 0) | (iso_z == zarr)
++            else:
++                raise ValueError(f"iso_veto {iso_veto!r}")
+         if not np.any(mask):
+             continue
+         idx = np.nonzero(mask)[0]
+@@ -102,9 +153,12 @@
+         np.add.at(hist, hb, w)
+         pair_bins.append(hb)
+         pair_z.append(z.astype(np.int32))
++        pair_w.append(np.asarray(w, dtype=np.float64))
++        pair_t1.append(np.full(hb.size, which == 0))
+     lm_axis = lm_min + np.arange(n) * mass_step
+     if pair_bins:
+-        support = ChargeSupport(np.concatenate(pair_bins), np.concatenate(pair_z), n)
++        support = ChargeSupport(np.concatenate(pair_bins), np.concatenate(pair_z), n,
++                                np.concatenate(pair_w), np.concatenate(pair_t1))
+     else:
+         support = ChargeSupport(np.array([], dtype=np.int64), np.array([], dtype=np.int32), n)
+     return lm_axis, hist, support
+@@ -154,9 +208,15 @@
+     smooth_da: float = 1.2,
+     single_charge_ok: bool = False,
+     singly_charged_ok: bool = True,
++    min_state_share: float = 0.0,
++    min_state_top1: float = 0.0,
+ ) -> list[Candidate]:
+     """Peak-pick the mass histogram into candidate masses.
+ 
++    dx-decoder options (off at 0): a voted charge counts as one of the candidate's states only with
++    at least ``min_state_share`` of the vote weight within its support window, and with at least
++    ``min_state_top1`` of its own weight from first-choice votes (:meth:`ChargeSupport.charges_in`).
++
+     ``single_charge_ok`` keeps peaks voted for by a single charge state (z >= 2) as well; the
+     gate (:func:`refine_candidate_masses`) then accepts them only when resolved isotope spacing
+     fixes that charge. A peak voted for by z = 1 alone is a candidate where ``singly_charged_ok``
+@@ -176,7 +236,7 @@
+         # peak is counted, plus the bins of the original fixed window
+         hw = max(smooth_bins * 3, int(round(0.75 * smooth_da / (np.exp(lm_axis[p]) * step))))
+         lo, hi = max(0, p - hw), min(len(hist), p + hw + 1)
+-        support = charge_support.charges_in(lo, hi)
++        support = charge_support.charges_in(lo, hi, min_state_share, min_state_top1)
+         single = len(support) < min_charge_support and (support != {1} or not singly_charged_ok)
+         if single and not (single_charge_ok and len(support) == 1):
+             continue
+@@ -662,9 +722,16 @@
+     coelution_r: float = 0.5,
+     own_comb: bool = True,
+     singly_charged_ok: bool = True,
++    z1_pair_isotopes: str | None = None,
+ ) -> list[Candidate]:
+     """Measure candidate masses on the raw spectrum and drop unsupported candidates.
+ 
++    dx-decoder option ``z1_pair_isotopes`` (off by default): a candidate whose deciding cluster is
++    z = 1 and one other state z is kept only where that state shows its own isotope spacing:
++    "comb", :func:`isotope_comb_charge` reads z there; "ladder", :func:`isotope_charge_unique`
++    fixes z there; "either", one of the two. Where the instrument does not resolve 1.00336/z the
++    test abstains (the candidate is kept).
++
+     A real neutral mass must produce an envelope at its predicted m/z for at least
+     ``min_charges`` charge states, and the masses those envelopes imply must agree. For each
+     charge state a Gaussian-kernel mean shift, started at the predicted position with a kernel
+@@ -865,6 +932,16 @@
+                 continue
+             out.append(c)
+             continue
++        if z1_pair_isotopes and best.size == 2 and 1 in set(zs[best].tolist()):
++            zo = int(max(zs[best]))
++            i_o = int(srt[best][int(np.argmax(zs[best]))])
++            if zo >= 2 and not _shows_own_spacing(z1_pair_isotopes, float(masses[i_o]), zo,
++                                                  where[i_o], raw_mz, raw_int, thr, polarity,
++                                                  compound_class, env_sigma, profile):
++                if drop_unsupported:
++                    continue
++                out.append(c)
++                continue
+         bm, bw = ms[best], ws[best]
+         cw = np.cumsum(bw)
+         med = float(bm[int(np.searchsorted(cw, 0.5 * cw[-1]))])
+@@ -879,6 +956,29 @@
+     return out
+ 
+ 
++def _shows_own_spacing(mode: str, mass: float, z: int, where, raw_mz: np.ndarray,
++                       raw_int: np.ndarray, thr: float, polarity: int, compound_class: str,
++                       env_sigma: float, profile: bool) -> bool:
++    """dx-decoder: whether the envelope of charge ``z`` at ``where`` (position, FWHM, half width,
++    core height, as the gate measured it) shows the isotope spacing 1.00336/z of its own charge
++    (see ``z1_pair_isotopes`` of :func:`refine_candidate_masses`). True where the spacing is not
++    resolved (no test)."""
++    pos, fwhm, _half, core = where
++    if ISOTOPE_SPACING / z < 2.0 * fwhm:
++        return True
++    ok_comb = ok_ladder = False
++    if mode in ("comb", "either"):
++        hw = max(2.0 * env_sigma / z, 3.0 * ISOTOPE_SPACING / z)
++        ok_comb = isotope_comb_charge(pos, hw, raw_mz, raw_int, fwhm, z_max=2 * z + 1,
++                                      is_profile=profile) == z
++    if mode in ("ladder", "either") and not ok_comb:
++        ok_ladder = isotope_charge_unique(mass, z, pos, raw_mz, raw_int, thr, polarity,
++                                          compound_class, fwhm, height=core)
++    if mode not in ("comb", "ladder", "either"):
++        raise ValueError(f"z1_pair_isotopes {mode!r}")
++    return ok_comb or ok_ladder
++
++
+ def suppress_harmonics(candidates: list[Candidate], tol_ppm: float = 500.0,
+                        max_order: int = 6, score_ratio: float = 0.6,
+                        suppress_multimers: bool = True) -> list[Candidate]:
+
+--- a/src/lcmsdeconv/deconv/pipeline.py
++++ b/src/lcmsdeconv/deconv/pipeline.py
+@@ -74,6 +74,26 @@
+     # the monoisotopic reading reads a charge state whose isotope spacing is at least this many
+     # peak widths (FWHM) of the instrument model (deconvolution.mono_min_spacing_fwhm)
+     mono_min_spacing_fwhm: float = 2.0
++    # dx-decoder options (decode.py; all off by default): no second-choice vote behind a z = 1
++    # first choice of at least this probability; no vote where the network's background
++    # probability is at least this; the comb's isotope reader vetoes votes ("z1": z >= 2 on bins
++    # it reads as z = 1; "any": every charge but its own; isotope mode only); a voted charge
++    # counts as a state only with this share of the window's vote weight / of its own weight from
++    # first-choice votes; z = 1 plus one state needs that state's own isotope spacing
++    vote_top2_after_z1: float | None = None
++    vote_bg_max: float | None = None
++    vote_iso_veto: str | None = None
++    state_min_share: float = 0.0
++    state_min_top1: float = 0.0
++    z1_pair_isotopes: str | None = None
++    # dx-decoder: how many multi-state candidates a region's pass keeps (by histogram height; the
++    # single-state allowance is a quarter of it), 200 as pick_candidates' default
++    max_candidates: int = 200
++    # pre014 (mode h of dx-net, as decoder options; off by default): the comb's isotope reader
++    # overrides the estimator's first choice where it reads a charge (p 0.9; isotope mode only),
++    # and no second-choice vote is cast anywhere
++    vote_iso_override: bool = False
++    vote_top1_only: bool = False
+ 
+ 
+ #: the strongest candidates of a region's first pass whose adduct forms decide which adduct
+@@ -159,10 +179,54 @@
+         if keep is not None:  # the residual a later pass reads is changed in place by the fit
+             keep.setdefault("predictions", []).append(
+                 (it, prediction, signal if it == 0 else signal.astype(np.float32)))
++        if (params.vote_iso_override and params.isotope_charges) or params.vote_top1_only:
++            # pre014: dx-net cfrun.py mode h (e then c), global scope, line for line: bins above
++            # min(3, snr) sigma keep a reading, the others none
++            from ..nn.infer import ChargePrediction as _CP
++
++            sig_ = np.asarray(signal)
++            idx_ = np.flatnonzero(sig_ > min(3.0, params.snr) * max(noise_sigma, 1e-12))
++            z1_ = np.asarray(prediction.top1_z)[idx_].copy()
++            p1_ = np.asarray(prediction.top1_p)[idx_].copy()
++            z2_ = np.asarray(prediction.top2_z)[idx_].copy()
++            p2_ = np.asarray(prediction.top2_p)[idx_].copy()
++            if params.vote_iso_override and params.isotope_charges:
++                from .classical import CombPredictor
++
++                ns = max(noise_sigma, 1e-9)
++                s_ = np.clip(np.log10(1.0 + np.clip(sig_, 0, None) / ns), 0.0, 5.0)
++                rd_ = CombPredictor(z_max=min(int(params.charge_range[1]), 60), instrument=instrument)
++                zi_, _c = rd_.isotope_charges(grid, s_, sig_ > rd_.min_snr * ns)
++                zi_ = np.asarray(zi_)[idx_].astype(np.int16)
++                use_ = zi_ > 0
++                n1_ = z1_.copy()
++                z2_[use_] = np.where(n1_[use_] != zi_[use_], n1_[use_], z2_[use_])
++                p2_[use_] = np.where(n1_[use_] != zi_[use_], np.float32(1.0 - 0.9), p2_[use_])
++                z1_[use_] = zi_[use_]
++                p1_[use_] = 0.9
++            if params.vote_top1_only:
++                p2_[:] = 0.0
++            B_ = sig_.size
++            o_ = [np.zeros(B_, dtype=np.int16), np.zeros(B_, dtype=np.float32),
++                  np.zeros(B_, dtype=np.int16), np.zeros(B_, dtype=np.float32),
++                  np.zeros(B_, dtype=np.float32)]
++            for arr_, val_ in zip(o_, (z1_, p1_, z2_, p2_, np.asarray(prediction.apex)[idx_])):
++                arr_[idx_] = val_
++            prediction = _CP(*o_, noise_sigma, bg=getattr(prediction, "bg", None))
++        iso_z = None
++        if params.vote_iso_veto and params.isotope_charges:
++            from .classical import CombPredictor
++
++            ns = max(noise_sigma, 1e-9)
++            s_ = np.clip(np.log10(1.0 + np.clip(signal, 0, None) / ns), 0.0, 5.0)
++            reader = CombPredictor(z_max=min(int(params.charge_range[1]), 60), instrument=instrument)
++            iso_z, _conf = reader.isotope_charges(grid, s_, signal > reader.min_snr * ns)
+         lm_axis, hist, charge_support = accumulate_mass_histogram(
+             grid, signal, prediction, noise_sigma, snr=params.snr, prob_min=params.prob_min,
+             mass_min=params.mass_range[0], mass_max=params.mass_range[1],
+             z_min=params.charge_range[0], z_max=params.charge_range[1],
++            top2_after_z1=params.vote_top2_after_z1, bg_max=params.vote_bg_max,
++            iso_z=iso_z, iso_veto=params.vote_iso_veto if iso_z is not None else None,
+         )
+         if trace is not None:
+             nz = np.flatnonzero(hist)
+@@ -172,7 +236,10 @@
+                                 min_charge_support=params.min_charge_support,
+                                 rel_height=params.min_relative_abundance,
+                                 single_charge_ok=params.single_charge_isotopes,
+-                                singly_charged_ok=params.singly_charged_species)
++                                singly_charged_ok=params.singly_charged_species,
++                                min_state_share=params.state_min_share,
++                                min_state_top1=params.state_min_top1,
++                                max_candidates=params.max_candidates)
+         snap("picked", cands, it)
+         if not cands:
+             return []
+@@ -186,7 +253,8 @@
+                                         single_charge_ok=params.single_charge_isotopes,
+                                         envelope_move=params.isotope_charges,
+                                         frames=frames, coelution_r=params.coelution_r,
+-                                        singly_charged_ok=params.singly_charged_species)
++                                        singly_charged_ok=params.singly_charged_species,
++                                        z1_pair_isotopes=params.z1_pair_isotopes)
+         snap("gated", cands, it)
+         cands = _dedupe_by_mass(cands)
+         cands = suppress_harmonics(cands, suppress_multimers=params.suppress_multimers)
+
+--- a/src/lcmsdeconv/deconv/refine.py
++++ b/src/lcmsdeconv/deconv/refine.py
+@@ -559,6 +559,11 @@
+     return False
+ 
+ 
++#: pre014 item 8 (U2): the candidates the adduct walk moved onto a lighter species in the current
++#: call of deconvolve_spectrum (filled only with "2" in PRE014_U; process_run takes them out)
++PRE014_WALKS: list = []
++
++
+ def refine_frame(
+     candidates: list[Candidate],
+     grid,
+@@ -650,6 +655,7 @@
+     sodium = "Na" in library.names()
+     for cand in remaining:
+         cand_mass0 = cand.mass
++        pre014_voted = set(cand.charges)  # pre014 item 8: the decoder's own charge states
+         if raw_mz is not None and raw_mz.size and cand.charges and cand.charges != {1}:
+             # fit the species' whole observed envelope, not only the charges that voted for it:
+             # charge states the charge map got wrong are otherwise left in the residual, where
+@@ -728,6 +734,14 @@
+                 if raw_mz is not None:
+                     _refine_mass(comp, raw_mz, raw_int, grid.polarity, resolution=resolution)
+                 comp.comb_placed = cand.comb_placed
++                if "2" in __import__("os").environ.get("PRE014_U", ""):
++                    # pre014 item 8 (U2): the fit took a decoder candidate as an adduct form of the
++                    # species it walked onto; kept for the profile split (process.process_run)
++                    PRE014_WALKS.append({
++                        "from": float(cand_mass0), "to": float(comp.mass),
++                        "steps": [float(d) for d in getattr(moved, "pre014_steps", ())],
++                        "deltas": dict(library.avg_deltas()), "voted": sorted(pre014_voted),
++                        "score": float(cand.score), "pass": trace_pass})
+         if full is not None:
+             coeffs_full, used_full, explained_full = full
+             if explained_full >= 0.8 * explained:
+@@ -832,6 +846,7 @@
+     mass = cand.mass
+     current = start_height
+     moved = False
++    pre014_steps: list[float] = []  # pre014 item 8: the adduct steps the walk takes
+     for _ in range(max_steps):
+         best_d, best_h = None, -1.0
+         for d in deltas:
+@@ -845,6 +860,7 @@
+         mass -= best_d
+         current = best_h
+         moved = True
++        pre014_steps.append(float(best_d))
+     if not moved:
+         return cand, full
+     # the lighter form must be an envelope of its own, centred where the walk lands: a weak
+@@ -859,6 +875,7 @@
+     trial = Candidate(mass=mass, score=cand.score, charges=set(cand.charges),
+                       intensity=cand.intensity, gate_charges=cand.gate_charges,
+                       gate_failed=cand.gate_failed, observed_extra=cand.observed_extra)
++    trial.pre014_steps = pre014_steps
+     # the lighter form's isotopologues are its own: the heavier centre's alignment is not theirs.
+     # It is placed by the rule that placed the candidate it is compared with, the adduct-form
+     # guard included: a candidate placed by its comb against a trial pinned at the window's edge
+
+--- a/src/lcmsdeconv/features/isobaric.py
++++ b/src/lcmsdeconv/features/isobaric.py
+@@ -752,14 +752,57 @@
+         r.split_off.append({"species": new_id, "label": lab, "amount": float(part)})
+ 
+ 
++def _decoder_evidence(decoder: dict, p: Species, lab: str, apart: bool, t_apex: float,
++                      names=None) -> dict | None:
++    """pre014 item 8 (prototype). The decoder's own evidence of an envelope at the mass of column
++    ``lab`` of ``p``, on :data:`CONFIRM_STATES` charge states or more: U1, a decoder-found species
++    that :func:`lcmsdeconv.features.link.fold_adduct_forms` counted into that column (its record,
++    ``how == "folded"``, the same adduct state); U2, a decoder candidate that the template fit
++    walked onto ``p`` by that adduct state (``decoder["walks"]``: region, state, masses, voted
++    charge states) in a region whose time range holds the excess apex ``t_apex``, landing within
++    the fit's own same-mass tolerance of ``p`` (0.4 Da or 150 ppm). None without either, and for
++    a form listed apart (``apart``). No threshold of its own."""
++    if not decoder or apart:
++        return None
++    want = AdductState.from_label(lab, names).as_dict()
++    if decoder.get("u1"):
++        for r in p.folded_forms:
++            if r.how != "folded" or AdductState.from_label(r.adduct, names).as_dict() != want:
++                continue
++            n = sum(1 for v in (r.charges or {}).values() if v > 0)
++            if n >= CONFIRM_STATES:
++                return {"rule": "U1", "mass": float(r.mass), "rt_apex": float(r.rt_apex),
++                        "n_charges": int(n), "form_id": r.id,
++                        "text": f"charge states from the decoder: the {r.mass:.2f} Da species "
++                                f"folded into this form ({n} charge states)"}
++    if decoder.get("u2"):
++        for w in decoder.get("walks", ()):
++            if w["polarity"] != p.polarity or not w["start"] <= t_apex <= w["end"]:
++                continue
++            if abs(w["to"] - p.mass) > max(0.4, 150e-6 * p.mass) or w["state"] != want:
++                continue
++            if len(w["voted"]) >= CONFIRM_STATES:
++                return {"rule": "U2", "mass": float(w["from"]), "to": float(w["to"]),
++                        "region": int(w["region"]), "n_charges": len(w["voted"]),
++                        "text": f"charge states from the decoder: its candidate at "
++                                f"{w['from']:.2f} Da, taken by the fit as this form "
++                                f"({len(w['voted'])} charge states)"}
++    return None
++
++
+ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN_EXCESS_Z,
+                          min_scans: int = MIN_BAND_SCANS, log: list | None = None,
+                          names=None, library_states=(), min_ratio: float = MIN_EXCESS_RATIO,
+                          min_percent: float = MIN_RUN_PERCENT,
+                          min_form_share: float = MIN_FORM_SHARE, rho_from: str = "differences",
+-                         join_forms: bool = True, bound_sources: bool = False) -> list[Species]:
++                         join_forms: bool = True, bound_sources: bool = False,
++                         decoder: dict | None = None) -> list[Species]:
+     """Split the excess of adduct-form traces over their parents' profiles into species.
+ 
++    pre014 item 8 (prototype; ``decoder`` None = unchanged): ``decoder`` = {"u1": bool, "u2": bool,
++    "walks": [...]} lets the decoder supply the charge-state confirmation where the reader's count
++    falls short (:func:`_decoder_evidence`).
++
+     For every species (strongest base form first) and each of its adduct forms with per-scan
+     errors (:attr:`~lcmsdeconv.core.model.Species.adduct_sigma`) - its adduct columns, fewest
+     adducts first, and the species marked as its adduct forms
+@@ -961,8 +1004,15 @@
+         keep_q = [i for i, y in enumerate(shares) if float(y[lo:hi + 1].max()) > 0]
+         others = [others[i] for i in keep_q]
+         shares = [shares[i] for i in keep_q]
++        # pre014 item 8 (U3): with the decoder's evidence of a species at this column's mass, a
++        # source takes no more than its form can put into the column (the bound_sources bound)
++        pre014_cap = (decoder is not None and decoder.get("u3") and bool(others)
++                      and _decoder_evidence(decoder, p, lab, apart, float(t[k]), names)
++                      is not None)
++        if pre014_cap:
++            rec["decoder_caps"] = True
+         caps = ([source_cap(t, q, col_mass, names, library_states) for q in others]
+-                if bound_sources else None)
++                if bound_sources or pre014_cap else None)
+         resid = np.where(use, first["resid"], 0.0)
+         dec = decompose_excess(resid, first["sigma"], use, first["kept"], shares,
+                                [N.intensity if not N.adduct_intensity
+@@ -1052,11 +1102,19 @@
+         rec["share_of_form"], rec["percent_of_run"] = share, pct
+         rec["confirm"] = confirm
+         why = []
++        dec_ev = None
+         if confirm is not None:
+             n_c = int(confirm.get("n", 0))
+             expected = {int(z) for z in confirm.get("expected", ())}
+             n_e = sum(1 for z in confirm.get("charges", ()) if int(z) in expected)
+-            if n_c < CONFIRM_STATES:
++            if n_c < CONFIRM_STATES and decoder:
++                # pre014 item 8: the decoder found an envelope at this column's mass on
++                # CONFIRM_STATES charge states or more (a species folded into the column, U1; a
++                # candidate the fit walked onto the parent by this state, U2)
++                dec_ev = _decoder_evidence(decoder, p, lab, apart, float(t[k]), names)
++                if dec_ev is not None:
++                    rec["decoder"] = dec_ev
++            if n_c < CONFIRM_STATES and dec_ev is None:
+                 why.append(f"its ions stand above the form on {n_c} charge state"
+                            + ("" if n_c == 1 else "s"))
+             elif n_e < ceil(CONFIRM_EXPECTED * len(expected) - 1e-9):
+@@ -1082,7 +1140,8 @@
+             flags=[ISOBARIC_FLAG + f"the {lab} form of {p.mass:.2f} Da: split from it by its "
+                    f"elution profile (z {dec['z']:.1f}, apex {t[k]:.2f} min, parent "
+                    f"{p.rt_apex:.2f} min, {100 * share:.0f} % of the form, {ratio:.1f} x what "
+-                   f"its share of the parent predicts; template mass {form_mass:.2f} Da)"],
++                   f"its share of the parent predicts; template mass {form_mass:.2f} Da)"
++                   + ("" if dec_ev is None else "; " + dec_ev["text"])],
+             adduct_sigma={"base": np.where(e > 0, first["sigma"], 0.0)},
+             isobaric_with=(p.id, lab),
+         )
+@@ -1110,6 +1169,8 @@
+                                "share_of_form": float(share), "percent_of_run": float(pct),
+                                "read_apart": bool(apart),
+                                "confirm": confirm}
++        if dec_ev is not None:
++            new.isobaric_record["decoder"] = dec_ev
+         out.append(new)
+         rec["outcome"] = "split"
+         rec["species"] = new
+@@ -1329,6 +1390,10 @@
+             row["share_of_form"] = _f(r.get("share_of_form"))
+         if r.get("candidate_reason"):
+             row["candidate_reason"] = r["candidate_reason"]
++        if r.get("decoder"):  # pre014 item 8
++            row["decoder_evidence"] = r["decoder"]
++        if r.get("decoder_caps"):
++            row["decoder_caps"] = True
+         if "confirm" in r:
+             c = r.get("confirm")
+             row["confirmation"] = (None if c is None
+
+--- a/src/lcmsdeconv/nn/infer.py
++++ b/src/lcmsdeconv/nn/infer.py
+@@ -42,6 +42,9 @@
+     top2_p: np.ndarray  # float32 [B]
+     apex: np.ndarray  # float32 [B] in [0, 1]
+     noise_sigma: float
++    #: dx-decoder: the network's background probability per bin (class 0 of the softmax, before
++    #: the ion classes are renormalised); None for estimators without a background class
++    bg: np.ndarray | None = None
+ 
+ 
+ #: the values of ORT_DISABLE_TELEMETRY that onnxruntime's Linux build takes as "off"
+@@ -201,6 +204,7 @@
+         top2_z = np.zeros(B, dtype=np.int16)
+         top2_p = np.zeros(B, dtype=np.float32)
+         apex = np.zeros(B, dtype=np.float32)
++        bgp = np.ones(B, dtype=np.float32)  # dx-decoder: background probability (1 off windows)
+         best_w = np.zeros(B, dtype=np.float32)  # blending weight already applied
+ 
+         W = self.window
+@@ -254,8 +258,9 @@
+             top2_z[gi] = z2[idx]
+             top2_p[gi] = w2[idx]
+             apex[gi] = _sigmoid(apx[idx])
++            bgp[gi] = probs[0, idx]
+             best_w[gi] = wl[idx]
+-        return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma)
++        return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma, bg=bgp)
+ 
+     def comb_input(self, grid: LogMzGrid, intensity: np.ndarray, noise_sigma: float,
+                    iso: np.ndarray | None) -> np.ndarray:
+@@ -286,8 +291,9 @@
+         top2_z = np.zeros(B, dtype=np.int16)
+         top2_p = np.zeros(B, dtype=np.float32)
+         apex = np.zeros(B, dtype=np.float32)
++        bgp = np.ones(B, dtype=np.float32)  # dx-decoder: background probability
+         if B == 0 or intensity.max(initial=0.0) <= 3.0 * max(noise_sigma, 1e-9):
+-            return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma)
++            return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma, bg=bgp)
+         logits, apx = self._run(self.comb_input(grid, intensity, noise_sigma, iso))
+         probs = _softmax(logits[:, :B], axis=0)
+         # the charge among the ion classes, renormalised (see predict_grid)
+@@ -300,7 +306,8 @@
+         top2_z[:] = order[1] + 1
+         top2_p[:] = ion[order[1], cols]
+         apex[:] = _sigmoid(apx[:B])
+-        return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma)
++        bgp[:] = probs[0]
++        return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma, bg=bgp)
+ 
+ 
+ def _softmax(x: np.ndarray, axis: int = 0) -> np.ndarray:
+
+--- a/src/lcmsdeconv/process.py
++++ b/src/lcmsdeconv/process.py
+@@ -510,6 +510,20 @@
+ 
+ 
+ def _deconv_params(method: Method) -> DeconvParams:
++    params = _deconv_params0(method)
++    # pre014: decoder options for a run made through the CLI (whose method files carry no such
++    # keys): PRE014_SETS, a JSON object of DeconvParams fields; unset = nothing changes
++    import os as _os
++
++    sets = _os.environ.get("PRE014_SETS")
++    if sets:
++        import json as _json
++
++        params = dataclasses.replace(params, **_json.loads(sets))
++    return params
++
++
++def _deconv_params0(method: Method) -> DeconvParams:
+     d = method.deconvolution
+     return DeconvParams(
+         compound_class=d.compound_class,
+@@ -536,6 +550,16 @@
+         isotope_charges=_isotope_mode(method),
+         coelution_r=float(getattr(d, "coelution_r", 0.5)),
+         mono_min_spacing_fwhm=float(getattr(d, "mono_min_spacing_fwhm", 2.0)),
++        # dx-decoder options (set on method.deconvolution; absent = off)
++        vote_top2_after_z1=getattr(d, "vote_top2_after_z1", None),
++        vote_bg_max=getattr(d, "vote_bg_max", None),
++        vote_iso_veto=getattr(d, "vote_iso_veto", None),
++        state_min_share=float(getattr(d, "state_min_share", 0.0) or 0.0),
++        state_min_top1=float(getattr(d, "state_min_top1", 0.0) or 0.0),
++        z1_pair_isotopes=getattr(d, "z1_pair_isotopes", None),
++        max_candidates=int(getattr(d, "max_candidates", 200) or 200),
++        vote_iso_override=bool(getattr(d, "vote_iso_override", False)),
++        vote_top1_only=bool(getattr(d, "vote_top1_only", False)),
+     )
+ 
+ 
+@@ -710,6 +734,11 @@
+     evidenced: dict[int, set[str]] = {}
+     # the boundaries two regions share (polarity, time) and the scan spacing, by polarity
+     boundaries: list[tuple[int, float]] = []
++    # pre014 item 8: decoder evidence for the profile split (U1, U2; env PRE014_U, default off)
++    from .deconv import refine as _pre014_refine
++    pre014_u = __import__("os").environ.get("PRE014_U", "")
++    pre014_walks: list[dict] = []
++    del _pre014_refine.PRE014_WALKS[:]
+     steps: dict[int, float] = {}
+     sid = 0
+     for pol in polarities:
+@@ -746,6 +775,16 @@
+             keep: dict | None = {} if recorder is not None else None
+             fr = deconvolve_spectrum(summed, predictor, params, instrument, trace=region_trace,
+                                      keep=keep)
++            for w in _pre014_refine.PRE014_WALKS:  # pre014 item 8 (U2): this region's walks
++                state: dict[str, int] = {}
++                for d in w["steps"]:
++                    name = min(w["deltas"], key=lambda n: abs(w["deltas"][n] - d))
++                    state[name] = state.get(name, 0) + 1
++                pre014_walks.append({"region": region.id, "start": float(region.start),
++                                     "end": float(region.end), "polarity": pol, "state": state,
++                                     "from": w["from"], "to": w["to"], "voted": w["voted"],
++                                     "score": w["score"], "pass": w["pass"]})
++            del _pre014_refine.PRE014_WALKS[:]
+             if trace is not None:
+                 trace.append({"region": region.id, "start": region.start, "end": region.end,
+                               "polarity": pol, "stages": region_trace, "species": []})
+@@ -816,7 +855,10 @@
+     merges: list | None = [] if recorder is not None else None
+     all_species = fold_adduct_forms(
+         all_species, fold_libraries, tolerance_da=0.6, tolerance_ppm=apart_ppm, log=merges,
+-        read_apart_states=read_apart, read_off=read_off)
++        read_apart_states=read_apart, read_off=read_off,
++        # pre014 item 7 (measurement knob, default unchanged): the trace correlation a form must
++        # reach to be counted with its parent
++        min_r=float(__import__("os").environ.get("PRE014_FOLD_R", "0.8")))
+     all_species = merge_adjacent_species(all_species, method.linking.mass_tolerance_ppm,
+                                          method.linking.mass_tolerance_da, log=merges)
+     # a piece of a band that its region read up to a dalton off, and, where the method sets them
+@@ -865,7 +907,10 @@
+         # species marked as a form): told apart by elution profile, then the forms marked again
+         all_species = _split_isobaric(all_species, result, method, view, instrument, polarities,
+                                       fold_libraries, read_apart, region_names, mass_type,
+-                                      run_width)
++                                      run_width,
++                                      decoder=({"u1": "1" in pre014_u, "u2": "2" in pre014_u,
++                                                "u3": "3" in pre014_u,
++                                                "walks": pre014_walks} if pre014_u else None))
+         if any(s.isobaric_with is not None for s in all_species):
+             all_species.sort(key=lambda s: -s.base_intensity)
+             result.species = all_species
+@@ -937,12 +982,81 @@
+     if result.saturation and result.saturation.messages:
+         result.warnings.extend(result.saturation.messages)
+ 
++    # pre014 prototype (off unless deconvolution.drop_no_signal is set): a species whose main
++    # charge state has no scan with signal around its apex is dropped (kept in
++    # result.no_signal_dropped); deconvolution.no_signal_snr > 0 asks for a point above that many
++    # sigma of the scan's own noise estimate (profile data with a noise floor), 0 for any point
++    if getattr(method.deconvolution, "drop_no_signal", False) and result.species:
++        flags = no_signal_species(result.species, view,
++                                  snr=float(getattr(method.deconvolution, "no_signal_snr", 0.0) or 0.0))
++        result.no_signal_pairs = list(zip(result.species, flags))
++        result.no_signal_dropped = [s for s, f in zip(result.species, flags) if f.get("drop")]
++        result.species = [s for s, f in zip(result.species, flags) if not f.get("drop")]
+     if recorder is not None:
+         result.provenance = recorder.finish(result, merges)
+     result.timings["total_s"] = time.perf_counter() - t_start
+     return result
+ 
+ 
++_PROTON = 1.00727646688
++
++
++def no_signal_species(species, view, snr: float = 0.0, apex_window: float = 0.25,
++                      context_window: float = 1.5, tol_da: float = 1.2, min_scans: int = 3):
++    """pre014 prototype. For each species: its main charge state (the largest share of
++    ``charges``), the scans of its polarity within ``apex_window`` min of its apex, and how many
++    of them hold a point (above ``snr`` times the scan's noise estimate; any point at ``snr`` 0)
++    within ``tol_da``/z of the state's average m/z, (M -/+ z 1.00728)/z: the measure stage's
++    main_trace count. ``drop`` is set where at least ``min_scans`` scans lie within
++    ``context_window`` min, at least one within ``apex_window``, the m/z lies inside the range
++    those scans cover, and none holds signal. Returns one record per species."""
++    from .chem.instrument import estimate_noise_sigma
++
++    cache: dict = {}
++    out = []
++    for s in species:
++        rec: dict = {"drop": False}
++        out.append(rec)
++        ch = sorted(((int(z), float(x)) for z, x in s.charges.items() if x > 0), key=lambda kv: -kv[1])
++        if not ch:
++            continue
++        pol = -1 if s.polarity < 0 else 1
++        if pol not in cache:
++            fr = view.frames(pol)
++            cache[pol] = (fr, np.array([f.rt for f in fr]), {})
++        fr, times, noise = cache[pol]
++        z = ch[0][0]
++        m = getattr(s, "mass_average", None)
++        m = float(s.mass if m is None else m)
++        centre = (m + pol * z * _PROTON) / z
++        rt = float(s.rt_apex)
++        ctx = np.flatnonzero(np.abs(times - rt) <= context_window)
++        near = ctx[np.abs(times[ctx] - rt) <= apex_window]
++        rec.update(z=z, mz=centre, n_scans=int(near.size))
++        if ctx.size < min_scans or near.size == 0:
++            continue
++        lo, hi = centre - tol_da / z, centre + tol_da / z
++        if not (min(float(fr[i].mz[0]) for i in near if len(fr[i].mz))
++                <= centre <= max(float(fr[i].mz[-1]) for i in near if len(fr[i].mz))):
++            continue
++        n = 0
++        for i in near:
++            f = fr[i]
++            a, b = np.searchsorted(f.mz, lo), np.searchsorted(f.mz, hi)
++            if b <= a:
++                continue
++            thr = 0.0
++            if snr > 0:
++                if i not in noise:
++                    noise[i] = estimate_noise_sigma(f.intensity)
++                thr = snr * noise[i]
++            if float(np.max(f.intensity[a:b])) > thr:
++                n += 1
++        rec["n_signal"] = n
++        rec["drop"] = n == 0
++    return out
++
++
+ def _lock_mass(run: Run, method: Method, result: ProcessResult) -> Run:
+     """The run whose scans are analysed: corrected against its lockspray scans where the method
+     sets ``acquisition.lock_mass_mz`` (once: a run corrected already keeps its correction), as
+@@ -1300,7 +1414,7 @@
+ 
+ 
+ def _split_isobaric(all_species, result, method, view, instrument, polarities, fold_libraries,
+-                    read_apart, region_names, mass_type, run_width):
++                    read_apart, region_names, mass_type, run_width, decoder=None):
+     """:func:`lcmsdeconv.features.isobaric.split_isobaric_forms` on the run's species, with the
+     run's adduct states (the fold's libraries: cations and the adducts some region evidenced,
+     and the identify-only states the run uses) and a band reader on its scans; the split species'
+@@ -1324,7 +1438,8 @@
+     out = split_isobaric_forms(
+         all_species, reader=_band_reader(view, instrument, steps), log=log,
+         names=region_names, library_states=states,
+-        min_percent=float(getattr(method.linking, "isobaric_min_percent", 0.5)))
++        min_percent=float(getattr(method.linking, "isobaric_min_percent", 0.5)),
++        **({} if decoder is None else {"decoder": decoder}))
+     new = out[n_before:]
+     if new:
+         apply_mass_type(new, mass_type, None, run_width=run_width, context=out)

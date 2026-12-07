@@ -1,0 +1,82 @@
+{
+ "clean": false,
+ "issues": [
+  {
+   "where": "recipe_v6 V6-1(a), the groups of z=1 ions offset by 0.50 / 0.33 / 0.25 Th (±0.03)",
+   "problem": "A z=1 group drawn this way often is, in m/z, a correctly spaced z=2-4 envelope, because each background ion carries its own +1.00336 isotope. Two z=1 series offset by 1.00336/z give peaks at x, x+0.5017, x+1.0034, x+1.505, which is exactly a z=2 envelope. Labelling these z=1 teaches the network that real multiply charged envelopes are z=1. That is ROOTCAUSE cause 2's failure (z=1 taking z=2-5), and it would undo v5's lone-envelope reading.",
+   "evidence": "My calculation (assumed Orbitrap FWHM model R = 140k·sqrt(200/mz); TOF 15k): the share of the ±0.03 offset draws within 1 FWHM of the exact 1.00336/z is 0.19 at m/z 500, 0.29 at 660, 0.53 at 1000, 0.96 at 1500 and 1.00 at 2000 for Orbitrap at 140k; 0.75-1.00 at 35k@200; 1.00 at every m/z on TOF. The real case the design cites is in fact resolvable. I read the raw RNC spectrum (3 scans around 27.43 min, tools/rawpeaks.py): 659.0695 (100 %) / 660.0731 (21 %) and 659.5489 (46 %) / 660.5533 (17 %) are two z=1 series offset by 0.4794 Th. That is 0.022 Th, about 2.5 FWHM, off the z=2 spacing, and there is no peak at 659.571. So the evidence confirms the 1321.26 mechanism, but only because the offset was not exactly 1.00336/z.",
+   "fix": "Draw offsets that keep at least about 2-3 FWHM from 1.00336/z at the frame's resolving power and m/z, i.e. exclude the band around the exact spacing. Restrict V6-1 to spectra where 1.00336/z is resolved: Orbitrap components only, never TOF, and only where the isotope reader would resolve that z. Apply the same restriction to V6-1(b) ladder-position pairs, which are label-contradictory with real two-state ladders wherever the isotope spacing is not resolved. Add a guard for exact-spacing synthetic envelopes of z=2-4 read as z=2-4.",
+   "severity": "blocker"
+  },
+  {
+   "where": "proof_plan gate 3 (not confirmed with decoder A <= control - 5, averaged over seeds; reading-class network-only <= half the control's), and the design's 'retrain could reach at best about 75'",
+   "problem": "The gate is set above the effect the design itself says v6 can have. Under equal decoder rules, almost none of what is left for v6 is specific to the network, so the gate can be passed or failed mostly by seed noise.",
+   "evidence": "I measured this with my own rule-A implementation (out/*_A.json; tools/vsum.py). After A, GW5 has 3 reading-class network-only reports by dx-class's labels: 1082.69, 1321.26 and 5375.80. The comb under the same rules (comb_A) reports all 3. GC5 has 7: 1660.12, 1082.69, 3620.05, 2557.19, 1842.92, 1321.26 and 5375.80. comb_A reports 5 of them, so only 1660.12 and 1842.92 are GC5-specific. Matching was by mass within 1 Da and RT within 0.35 min only. So what a training change could remove is about 0 (GW5) and 2 (GC5), against a gate of 5. The seed spread at proof size from docs/training.md is 81 vs 86 (v5) and 84 vs 72 (v4) not confirmed, and singly charged background 3 vs 9. That is comparable to or larger than the threshold. The seed noise at medium size is unmeasured. Gate 2 (singly charged background <= 3, plain decoder) is absolute rather than relative to the control, and A1G5 seed 0 already scored 3.",
+   "fix": "State gate 3 per view and relative to a measured seed spread. Better, base it on per-report counts the arm should change: network-only reading-class reports under the plain decoder, matched across arms, plus the lone-envelope and real-envelope guards. Make gate 2 relative to the control on matched seeds. Either measure the medium-size seed variance first (two control seeds) or drop the claim that v6 could reach 75. With equal decoder rules the remaining reading-class reports are mostly not network misreadings. This strengthens retrain_needed=false, but then the 14-18 CU proof plan has a near-zero expected effect to detect.",
+   "severity": "blocker"
+  },
+  {
+   "where": "decoder_change A, vote_iso_veto='any' plumbing, and the synthetic evidence for A",
+   "problem": "The isotope veto is active only where the method is in isotope mode: dx-decoder computes iso_z only when params.isotope_charges. All three synthetic presets the design cites (oligo_iprp, oligo_iprp_centroid, oligo_rda) are TOF, isotope mode off. So the quoted synthetic precision gains test only top2_after_z1 + state_min_top1, not the iso veto (dx-decoder's own isoany = base on them, +0/+0). The design does not say the veto must be gated on isotope mode. If it is applied whenever an instrument exists, it destroys TOF recall.",
+   "evidence": "I ran E0's scripts/benchmark_synth.py through tools/synwrap.py, oligo_iprp, GW5, seeds 1000-1003. My implementation ran the veto whenever an instrument is set, here at TOF 20-40k. Base: 23 reports, 15 matched, precision 0.652, detectable recall >=10% 7/8 (identical to dx-decoder's base). With A and the veto forced on: 12 reports, 10 matched, detectable recall >=10% 4/8, 1-10% 4/7, 0.01-0.1% 0/2. Where the veto belongs (oligo_orbitrap preset, 120-160k, isotope mode on), A does no harm. GW5: 23 → 23 reports, matched 19 → 20, precision 0.826 → 0.870, recall unchanged or +1 (0.1-1% 2/6 → 3/6). GC5: precision 0.864 → 0.870, the same recall gain.",
+   "fix": "In 0.1.4, compute iso_z and apply vote_iso_veto only when the run is in isotope mode (_isotope_mode(method)). Add a test that TOF output is bit-identical with the option on. Cite the oligo_orbitrap synthetic result, not the TOF presets, as the synthetic evidence for the veto. Measure A on the RDa TOF runs and on IPRPLC_GalNAc z>=2 before shipping, as the design's alternative paragraph already asks for mode h.",
+   "severity": "should_fix"
+  },
+  {
+   "where": "decoder_change 'Separate scoring...': 'Under A, 8 of GW5's 78 ... in the IP-RPLC column wash ... mostly real ions of 4842 / 5269 eluting in the wash'",
+   "problem": "3 of GW5's 8 wash reports under A have no signal: 0 of 13 scans on their main trace, 0.000 % share. They are copies of one mass at other RTs (4841.993 @26.00 and @26.54; 5565.069 @26.46), not real ions eluting there. They come from linking or splitting, which a no-signal rule in the pipeline could drop. They are not a scoring or analysis-window question.",
+   "evidence": "My GW5_A RNC run (out/RNC_gw5_A.json, measure-stage evidence): 4841.993@26.54 rt_signal [26.347, 26.732], main_trace z=3, n_signal 0 of 13, share 0.0; 4841.993@26.00, n_signal 0; 5565.069@26.462, n_signal 0, class 'spike'. Base GW5 already had 2 such reports (4841.99 at 26.00 and 26.54), and dx-class labels them 'spike: 0 scans with signal'. GC5-A has 1 (5269.21@26.00, 0.003 %).",
+   "fix": "Reword: of the wash reports under A, 3 (GW5) and 1 (GC5) are zero-signal copies, a pipeline defect. Add to 0.1.4 a rule that drops a species with no scan above threshold on its main state, with a test. Only the rest (5269.21, 5565.07@25.46, 5363.38, 4841.99@27.63 and 1321.26) is the wash or windows question for the lead (#85).",
+   "severity": "should_fix"
+  },
+  {
+   "where": "open_questions 'Bar of 64' and verdict 'With equal decoder rules the networks match the comb' (comb 72, wash excluded 71 vs GW5 70)",
+   "problem": "Re-basing the bar on the comb run with rule A compares against a comb setting the design itself rules out: on the comb, A loses SI 3206.4 and adds 14 reports. The comb that ships stays at 58, or 58 with the wash left out. So 'level with the comb' holds only against a degraded comb. Presenting the comb + A figure as a fair baseline makes it easier to drop the bar without a real improvement.",
+   "evidence": "My comb_A runs: 72 not confirmed (24 / 20 / 23 / 5), SI 28/29, 3206.4 missed; comb plain: 58, SI 29/29 (HNC comb_off rerun 14, as measure). GW5-A 78 and GC5-A 82 include 8 wash reports each, 3 / 1 of them zero-signal. Against the shipped comb's 58, the networks with A are +20 / +24, and +12 / +16 with the wash excluded.",
+   "fix": "Show the shipped-comb comparison (58 vs 78 / 82, wash excluded 58 vs 70 / 74) first. Keep comb + A only as a mechanism lens, not as the baseline for a re-based bar.",
+   "severity": "should_fix"
+  },
+  {
+   "where": "recipe_v6 V6-2 'real-like Orbitrap spectra only (the V5_REAL_LIKE share)' vs its code 'set the fields on mix[2], mix[3]'",
+   "problem": "The change and its code disagree. mix[2] and mix[3] are the two halves of the Orbitrap component split by resolving power: the whole 35-280k range and the real runs' 130-185k. V5_REAL_LIKE (0.75) is a per-compound charge-model probability inside both halves. Setting background_strong_prob and background_ions_range on mix[2] and mix[3] changes every Orbitrap spectrum, including the non-real-like quarter and the 35k-resolution half. The 'real-like only' scope cannot be expressed through component fields.",
+   "evidence": "E0 scripts/train_charge_net.py: mixture_v3 lines ~136-148 split mix[2] / mix[3] by resolution_range. mixture_v5 sets cfg.oligo_real_like_prob = V5_REAL_LIKE (0.75) on every Orbitrap component. synth/frames.py draws n_bg and background_strong_prob per frame from the component cfg (lines ~238-252).",
+   "fix": "Say which is meant. Either (i) mix[3] only (real resolving power), via component fields, or (ii) all Orbitrap spectra (mix[2] and mix[3]). A truly 'real-like frames only' version needs a new per-frame config gate in synth/frames.py, with LATER_DEFAULTS kept so v5 fingerprints are unchanged. Also add a TOF z=2-5 accuracy guard: more background raised z=1 bias on time-of-flight spectra in ROOTCAUSE stage 2 (-0.10).",
+   "severity": "should_fix"
+  },
+  {
+   "where": "verdict (iii) and design 'dx-class summary.txt F: GW5 would still make 66'",
+   "problem": "Two small arithmetic and attribution slips. Removing the reading classes (23) and the decoder classes (6) gives 96 - 29 = 67, not 66; 66 also removes the 1 'other'. And 'Ga equals the comb's run' is approximate: mode a keeps the network's apex weights.",
+   "evidence": "dx-class summary F: 96 → 81 → 71 → 69 → 67 (after adduct) → 66 (after other). dx-net cfsum: Ga per run 13/20/20/5 vs comb 14/19/20/5, with 2 network-only reports and 4 new reports in Ga.",
+   "fix": "Write 67 for GW5 (reading + decoder classes) or say the 66 includes 'other'. Write 'Ga is within 1 report per run of the comb (apex weights differ)'.",
+   "severity": "note"
+  },
+  {
+   "where": "recipe_v6 V6-1 evidence 'RGA 5491.39: its z=11 state sits on a z=1 ion at 497.15'",
+   "problem": "The z=1 ion is real. But 5491.39 also has a genuine z=4 envelope, so it is a real weak species with charge weight contaminated by background, not a pure background report. The two classifiers disagree: measure says 'other: charges agree with isotopes', dx-class says 'singly charged background'.",
+   "evidence": "Raw RGA, 3 scans at 21.03 min (tools/rawpeaks.py): z=1 ion at 497.1691 (100 %) with +1.0034 partner 498.1725 (25 %), which lies on the z=11 average m/z (498.21). Peaks at 1371.40 / 1371.65 / 1371.90 / 1372.15 / 1372.40 are spaced 0.25 Th, a z=4 envelope of 5491 at about S/N 12. The measure record has z=4 iso 4.",
+   "fix": "Cite 5491.39 as a real envelope whose quoted mass takes charge weight from a z=1 ion, not as a background misreading. Use 1321.26 as the clean example. Note that under rule A the comb itself also reports 1321.26.",
+   "severity": "note"
+  },
+  {
+   "where": "decoder_change 'Tests should check that E0 output is unchanged when the options are off; dx-decoder measured this (base_again = base)'",
+   "problem": "base_again was run for one run and estimator only: HGA GW5.",
+   "evidence": "dx-decoder out/*.json: base_again present only in HGA_gw5.json (11 / 4 / 6). I reran HGA GW5 and HNC comb with my src and the rules off (gw5_off 11, comb_off 14); both equal the measure base.",
+   "fix": "For the 0.1.4 test, cover all estimators and at least one IP-RPLC run with the options off. Make the comb path bit-identical by construction: the options are ignored for CombPredictor.",
+   "severity": "note"
+  }
+ ],
+ "checks": [
+  "REPRODUCED decoder rule A on GW5 (independent re-implementation, not dx-decoder's code). Copy of E0 src at sw086/dx-verify/src, lcmsdeconv imported from it (asserted). Rule A in deconv/pipeline.py: the second-choice vote is zeroed behind any z=1 first choice; votes that disagree with CombPredictor.isotope_charges are zeroed; charge support is built from first-choice votes only. Scored by the measure stage's mrun.py (full evidence, merged scoring), network-only judged against measure/out base comb, run by tools/vrun.sh / tools/batch.sh. GW5: not confirmed 96 → 78 (per run HNC 21, RNC 28, RGA 24, HGA 5), singly charged background (measure class, network-only) 9 → 1, network-only 43 → 25, paper 20/20, SI 28/29, traced 7/8 (only 3206.4 missed, as base). Identical to dx-decoder.",
+  "REPRODUCED rule A on GC5: 89 → 82 (24 / 28 / 25 / 5), singly charged background 6 → 1, network-only 35 → 29, paper 20/20, SI 28/29, traced 7/8. Identical to dx-decoder.",
+  "REPRODUCED rule A on the comb: 58 → 72 (24 / 20 / 23 / 5), SI 29/29 → 28/29 (3206.4 lost). Confirms that A must never apply to the comb predictor.",
+  "REPRODUCED that the code is unchanged with the rules off: my src with DXV_RULES=0 gives HGA GW5 11 and HNC comb 14, the same as the measure base.",
+  "REPRODUCED the V6-1 mechanism on raw data for RNC 1321.26@27.43 (tools/rawpeaks.py, 3 scans): two z=1 series 659.0695/660.0731 and 659.5489/660.5533, offset 0.4794 Th, no z=2 M+1 at 659.571. NEW: under rule A the comb also reports 1321.26, and comb_A reports all 3 of GW5's remaining reading-class network-only reports and 5 of GC5's 7 (1660.12 and 1842.92 are the only GC5-specific ones). Matched by mass within 1 Da and RT within 0.35 min.",
+  "REPRODUCED the base synthetic result: oligo_iprp GW5 base 0.652 precision, 23 reports / 15 matched, as dx-decoder. NEW: that preset and the other two cited are TOF, so the veto is inactive there in dx-decoder. With the veto forced on (my implementation), recall at >=10% drops 7/8 → 4/8. On oligo_orbitrap (veto active, isotope mode), A is harmless and slightly better: GW5 0.826 → 0.870, GC5 0.864 → 0.870, detectable recall equal or +1.",
+  "CHECKED zero-signal wash reports: 3 of GW5-A's 8 wash reports (4841.993@26.00 and @26.54, 5565.069@26.46) have n_signal 0 of 13 on the main trace and share 0.000 %. They are not real ions eluting in the wash.",
+  "CHECKED the class arithmetic against dx-class summary.txt: reading 23 / 17, decoder 6 / 5, other 14 / 13 and totals 43 / 35 match. The floor of 66 for GW5 includes the 'other' report (67 without it). The 9-of-13 claim matches the xlens comb_uncrowded column.",
+  "CHECKED that recipe v6 follows ROOTCAUSE: z=1 stays labelled and counted, the two-state gate is not relaxed in general, the model stays at full size, nothing targets cause 3. V6-3 is only an optional arm. Rule A's top2_after_z1=0 is broader than ROOTCAUSE's 'confident z=1' but was measured on 1234.2 / 1563.2 / 1579.2 (kept), as ROOTCAUSE item 4 requires.",
+  "CHECKED the compute figures: design/tools/arm_cu.py reruns to the quoted CU values (medium L4 2.0-3.5, central 2.8; T4 standard 3.3-4.2; full L4 6.5-10.4). Full = 20 x 6000 matches gpu_training/train_all.py EPOCHS, TRAIN_LEN. The pace model itself is not re-verified.",
+  "NOT MEASURED: dx-net mode h, bg50 combined with A, the per-class split by dx-class's classifier (I used the measure-stage classes plus dx-class labels by mass), IPRPLC_GalNAc z>=2 accuracy, the RDa TOF runs, oligo_iprp_centroid and oligo_rda, synthetic data for GC5 on TOF, and run-time cost. Run times varied with machine load (HGA GW5 A 94 s vs off 46 s; comb A 18 s vs 19 s), so they are inconclusive.",
+  "Files: $SP/sw086/dx-verify/src/lcmsdeconv/deconv/pipeline.py (rule A, behind env DXV_RULES); tools/vrun.sh, batch.sh, vsum.py, rawpeaks.py, rawjob.sh, synwrap.py, synjob.sh, batch3.sh; out/{RUN}_{gw5,gc5,comb}_A.json, HGA_gw5_off.json, HNC_comb_off.json, syn_*.json; logs/batch.txt, batch2.txt, batch3.txt, rawpeaks.txt (all under sw086/dx-verify/)."
+ ]
+}

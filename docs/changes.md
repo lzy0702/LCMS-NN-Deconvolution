@@ -2,8 +2,10 @@
 
 ## Decided, not released
 
-Decided on 2026-12-07. None of it is in 0.1.3, and development is paused. The numbers come from
-measurements of 0.1.3 with private copies of the source, on a processor.
+Decided on 2026-12-07. None of it is in 0.1.3. The next version brings these together with
+peptide support and retrained networks; `dev/next-version/` holds the work in development (the
+prototypes as a diff, the measurements and their reports), none of it part of the package. The
+numbers come from measurements of 0.1.3 with private copies of the source, on a processor.
 
 - **Known issue in 0.1.3, to be fixed in the next version.** A species that lies at the mass of an
   adduct form of a much stronger species eluting within 0.1 min (its +2Na position, for example)
@@ -36,9 +38,11 @@ measurements of 0.1.3 with private copies of the source, on a processor.
      13). The limit is to be tightened after the fold fix;
   3. real envelopes that cannot be confirmed are listed apart and are not counted as false
      positives.
-- **No retraining of the v5 networks in this round.** Their extra reports come from the decoder,
-  not from the weights, and the seed-to-seed spread of a proof-size training (about 5 reports) is
-  larger than the effect a new recipe could show.
+- **The networks are retrained for the next version**, with peptides in the training data. The
+  recipe is not set. What the diagnosis of the v5 networks says for it: their extra reports come
+  from the decoder, not from the weights, and the seed-to-seed spread of a proof-size training
+  (about 5 reports) is larger than the effect the last recipe draft could show, so a retraining
+  is not expected to lower that count by itself.
 - **One intensity type for the Thermo and mzML readers.** The Thermo reader gives single-precision
   intensities and the mzML reader double precision, so a run read from the raw file and from an
   mzML copy differs in the TIC peak table and the purities by up to 9e-6 relative (species and

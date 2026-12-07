@@ -1,0 +1,121 @@
+22:06:08 chain g01.sh waits for lane heavy.lock
+22:06:08 chain g02.sh waits for lane heavy3.lock
+22:06:09 chain g03.sh waits for lane heavy2.lock
+Terminated
+22:06:21 chain g02.sh end 13s
+22:06:29 chain g04.sh waits for lane heavy3.lock
+22:08:07 chain g01.sh has a lane
+22:08:41 chain g03.sh has a lane
+22:09:23 chain g04.sh has a lane
+22:09:43 HGA_gc5 rc=0 96s: HGA gc5: done; {'predict_calls': 27, 'cache_hits': 39}; 12 KiB
+22:13:39 RGA_gc5 rc=0 236s: RGA gc5: done; {'predict_calls': 59, 'cache_hits': 62}; 51 KiB
+22:13:39 chain g01.sh end 451s
+22:13:47 chain g05.sh waits for lane heavy.lock
+22:14:32 RNC_gc5 rc=0 309s: RNC gc5: done; {'predict_calls': 95, 'cache_hits': 131}; 59 KiB
+22:16:09 RNC_gw5 rc=0 448s: RNC gw5: done; {'predict_calls': 102, 'cache_hits': 124}; 59 KiB
+22:17:31 cap lone rc=0 179s
+22:17:31 chain g04.sh end 662s
+22:17:39 chain g06.sh waits for lane heavy3.lock
+22:18:58 HNC_gc5 rc=0 169s: HNC gc5: done; {'predict_calls': 69, 'cache_hits': 88}; 49 KiB
+22:18:58 chain g03.sh end 769s
+22:19:06 chain g12.sh waits for lane heavy2.lock
+22:21:09 chain g12.sh has a lane
+22:22:16 chain g05.sh has a lane
+22:22:36 rda run 1 gw5 A rc=0 87 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:24:43 synth_oligo_orbitrap_gw5 rc=0 147s: done {'predict_calls': 25, 'cache_hits': 31}
+22:24:44 rda run 2 gw5 A rc=0 128 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:25:22 chain g06.sh has a lane
+22:27:53 synth_oligo_orbitrap_gc5 rc=0 151s: done {'predict_calls': 28, 'cache_hits': 28}
+22:28:02 synth_oligo_iprp_gw5 rc=0 199s: done {'predict_calls': 26, 'cache_hits': 30}
+22:28:02 chain g05.sh end 855s
+22:28:10 chain g16.sh waits for lane heavy.lock
+22:28:10 chain g16.sh has a lane
+22:28:54 rda run 3 gw5 A rc=0 250 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:30:12 HGA_gw5 rc=0 122s: HGA gw5: done; {'predict_calls': 28, 'cache_hits': 37}; 13 KiB
+22:30:14 ev HNC rc=0 HNC 185 reports
+22:30:16 ev RNC rc=0 RNC 209 reports
+22:30:20 ev RGA rc=0 RGA 193 reports
+22:30:21 ev HGA rc=0 HGA 48 reports
+22:30:21 chain g16.sh end 131s
+22:30:27 synth_oligo_iprp_gc5 rc=0 154s: done {'predict_calls': 27, 'cache_hits': 29}
+22:30:27 chain g06.sh end 768s
+22:30:29 chain g13.sh waits for lane heavy.lock
+22:30:29 chain g13.sh has a lane
+22:30:35 chain g07.sh waits for lane heavy3.lock
+22:30:35 chain g07.sh has a lane
+22:30:51 rda run 4 gw5 A rc=0 117 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:32:13 rda run 1 gc5 A rc=0 104 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:34:23 rda run 2 gc5 A rc=0 130 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:34:35 rda run 5 gw5 A rc=0 224 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:35:05 synth_oligo_iprp_centroid_gw5 rc=0 270s: done {'predict_calls': 29, 'cache_hits': 27}
+22:36:40 rda run 6 gw5 A rc=0 125 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:38:22 rda run 3 gc5 A rc=0 239 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:39:31 rda run 7 gw5 A rc=0 171 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:40:20 rda run 4 gc5 A rc=0 118 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:41:35 rda run 8 gw5 A rc=0 124 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:43:32 rda run 5 gc5 A rc=0 192 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:43:53 rda run 9 gw5 A rc=0 138 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:45:11 synth_oligo_rda_gw5 rc=0 606s: done {'predict_calls': 79, 'cache_hits': 73}
+22:45:11 chain g07.sh end 876s
+22:45:19 chain g11.sh waits for lane heavy3.lock
+22:45:19 chain g11.sh has a lane
+22:45:22 rda run 6 gc5 A rc=0 110 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:46:07 rda run 10 gw5 A rc=0 134 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:47:32 rda run 1 gw5 base rc=0 133 s sets=none
+22:47:48 rda run 7 gc5 A rc=0 146 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:47:50 rda run 11 gw5 A rc=0 103 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:47:50 chain g12.sh end 1724s
+22:47:58 chain g08.sh waits for lane heavy2.lock
+22:47:58 chain g08.sh has a lane
+22:49:30 rda run 8 gc5 A rc=0 102 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:50:11 rda run 2 gw5 base rc=0 159 s sets=none
+22:51:41 rda run 9 gc5 A rc=0 131 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:51:55 synth_oligo_iprp_centroid_gc5 rc=0 237s: done {'predict_calls': 27, 'cache_hits': 29}
+22:52:11 rda run 1 gc5 base rc=0 120 s sets=none
+22:53:50 rda run 10 gc5 A rc=0 129 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:54:41 rda run 2 gc5 base rc=0 150 s sets=none
+22:54:41 chain g11.sh end 562s
+22:54:49 chain g14.sh waits for lane heavy3.lock
+22:54:49 chain g14.sh has a lane
+22:55:17 rda run 11 gc5 A rc=0 87 s sets={"vote_top2_after_z1": 0.0, "state_min_top1": 1e-09, "vote_iso_veto": "any"}
+22:55:17 chain g13.sh end 1488s
+22:55:25 chain g15.sh waits for lane heavy.lock
+22:55:25 chain g15.sh has a lane
+22:56:44 rda run 1 gw5 h rc=0 115 s sets={"vote_iso_override": true, "vote_top1_only": true}
+22:56:59 rda run 1 gc5 h rc=0 94 s sets={"vote_iso_override": true, "vote_top1_only": true}
+22:59:05 rda run 2 gc5 h rc=0 126 s sets={"vote_iso_override": true, "vote_top1_only": true}
+22:59:05 rda run 2 gw5 h rc=0 141 s sets={"vote_iso_override": true, "vote_top1_only": true}
+22:59:20 synth_oligo_rda_gc5 rc=0 445s: done {'predict_calls': 76, 'cache_hits': 76}
+22:59:20 chain g08.sh end 682s
+22:59:28 chain g10.sh waits for lane heavy2.lock
+22:59:28 chain g10.sh has a lane
+23:02:46 cap real rc=0 198s
+23:02:46 chain g10.sh end 198s
+23:02:55 chain g09.sh waits for lane heavy2.lock
+23:02:55 chain g09.sh has a lane
+23:02:57 rda run 3 gc5 h rc=0 232 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:03:29 rda run 3 gw5 h rc=0 264 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:03:31 synth_oligo_orbitrap_comb rc=0 36s: done {'predict_calls': 20, 'cache_hits': 8}
+23:04:37 rda run 4 gc5 h rc=0 100 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:04:39 synth_oligo_iprp_comb rc=0 68s: done {'predict_calls': 21, 'cache_hits': 7}
+23:05:35 rda run 4 gw5 h rc=0 126 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:06:32 synth_oligo_iprp_centroid_comb rc=0 113s: done {'predict_calls': 21, 'cache_hits': 7}
+23:07:34 rda run 5 gc5 h rc=0 177 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:09:00 rda run 5 gw5 h rc=0 205 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:09:16 rda run 6 gc5 h rc=0 102 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:09:59 synth_oligo_rda_comb rc=0 207s: done {'predict_calls': 57, 'cache_hits': 19}
+23:09:59 chain g09.sh end 425s
+23:10:38 rda run 6 gw5 h rc=0 97 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:10:55 rda run 7 gc5 h rc=0 99 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:11:54 rda run 8 gc5 h rc=0 59 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:12:23 rda run 7 gw5 h rc=0 105 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:13:12 rda run 9 gc5 h rc=0 78 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:13:36 rda run 8 gw5 h rc=0 73 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:14:24 rda run 10 gc5 h rc=0 72 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:15:11 rda run 9 gw5 h rc=0 95 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:15:23 rda run 11 gc5 h rc=0 59 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:15:23 chain g15.sh end 1198s
+23:16:37 rda run 10 gw5 h rc=0 86 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:17:31 rda run 11 gw5 h rc=0 54 s sets={"vote_iso_override": true, "vote_top1_only": true}
+23:17:31 chain g14.sh end 1362s
+23:17:39 batch4 done

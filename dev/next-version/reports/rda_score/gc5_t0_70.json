@@ -1,0 +1,917 @@
+{
+ "name": "gc5_t0_70",
+ "slot": "gc5",
+ "runs": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11
+ ],
+ "merged": {
+  "strict": {
+   "P": 0.6019417475728155,
+   "R": 0.7065217391304348,
+   "F1": 0.650052423582547
+  },
+  "lenient": {
+   "P": 0.7380952380952381,
+   "R": 0.7065217391304348,
+   "F1": 0.7219634539591545
+  },
+  "totals": {
+   "T": 92,
+   "found": 65,
+   "reports": 103,
+   "matched_reports": 62,
+   "duplicate_reports": 1,
+   "adduct_reports": 18,
+   "unexplained_reports": 22,
+   "lenient_reports": 84,
+   "not_in_table": 41
+  },
+  "per_run": {
+   "1": {
+    "T": 12,
+    "found": 11,
+    "reports": 12,
+    "matched_reports": 9,
+    "not_in_table": 3,
+    "duplicate": 0,
+    "adduct": 2,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 0.6
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8120.678,
+      "rt": 14.25,
+      "percent": 1.58
+     },
+     {
+      "mass": 8275.304,
+      "rt": 14.35,
+      "percent": 1.169
+     },
+     {
+      "mass": 8119.202,
+      "rt": 13.667,
+      "percent": 0.521
+     }
+    ]
+   },
+   "2": {
+    "T": 6,
+    "found": 3,
+    "reports": 5,
+    "matched_reports": 3,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 0,
+    "unexplained": 2,
+    "missed_rows": [
+     {
+      "smi_pct": 3.5
+     },
+     {
+      "smi_pct": 1.6
+     },
+     {
+      "smi_pct": 1.5
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 9458.42,
+      "rt": 13.267,
+      "percent": 1.671
+     },
+     {
+      "mass": 7500.753,
+      "rt": 13.25,
+      "percent": 1.104
+     }
+    ]
+   },
+   "3": {
+    "T": 5,
+    "found": 4,
+    "reports": 9,
+    "matched_reports": 5,
+    "not_in_table": 4,
+    "duplicate": 0,
+    "adduct": 2,
+    "unexplained": 2,
+    "missed_rows": [
+     {
+      "smi_pct": 1.3
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8918.263,
+      "rt": 12.934,
+      "percent": 6.612
+     },
+     {
+      "mass": 8459.261,
+      "rt": 13.034,
+      "percent": 3.058
+     },
+     {
+      "mass": 8325.036,
+      "rt": 12.5,
+      "percent": 0.62
+     },
+     {
+      "mass": 10131.256,
+      "rt": 12.967,
+      "percent": 0.611
+     }
+    ]
+   },
+   "4": {
+    "T": 5,
+    "found": 3,
+    "reports": 6,
+    "matched_reports": 3,
+    "not_in_table": 3,
+    "duplicate": 0,
+    "adduct": 2,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 4.0
+     },
+     {
+      "smi_pct": 1.9
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8601.208,
+      "rt": 12.934,
+      "percent": 4.119
+     },
+     {
+      "mass": 8620.282,
+      "rt": 12.967,
+      "percent": 2.968
+     },
+     {
+      "mass": 7971.798,
+      "rt": 12.984,
+      "percent": 2.037
+     }
+    ]
+   },
+   "5": {
+    "T": 12,
+    "found": 11,
+    "reports": 13,
+    "matched_reports": 9,
+    "not_in_table": 4,
+    "duplicate": 0,
+    "adduct": 2,
+    "unexplained": 2,
+    "missed_rows": [
+     {
+      "smi_pct": 1.5
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8123.262,
+      "rt": 14.067,
+      "percent": 1.332
+     },
+     {
+      "mass": 8317.014,
+      "rt": 14.4,
+      "percent": 0.77
+     },
+     {
+      "mass": 8107.332,
+      "rt": 14.05,
+      "percent": 0.723
+     },
+     {
+      "mass": 8439.535,
+      "rt": 14.15,
+      "percent": 0.636
+     }
+    ]
+   },
+   "6": {
+    "T": 12,
+    "found": 9,
+    "reports": 22,
+    "matched_reports": 8,
+    "not_in_table": 14,
+    "duplicate": 0,
+    "adduct": 5,
+    "unexplained": 9,
+    "missed_rows": [
+     {
+      "smi_pct": 2.0
+     },
+     {
+      "smi_pct": 1.4
+     },
+     {
+      "smi_pct": 1.0
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8070.824,
+      "rt": 13.884,
+      "percent": 2.591
+     },
+     {
+      "mass": 8541.581,
+      "rt": 14.1,
+      "percent": 2.234
+     },
+     {
+      "mass": 8234.182,
+      "rt": 13.134,
+      "percent": 1.947
+     },
+     {
+      "mass": 7613.979,
+      "rt": 14.1,
+      "percent": 1.705
+     },
+     {
+      "mass": 8119.773,
+      "rt": 13.3,
+      "percent": 1.658
+     },
+     {
+      "mass": 8582.343,
+      "rt": 13.9,
+      "percent": 1.651
+     },
+     {
+      "mass": 8284.451,
+      "rt": 13.9,
+      "percent": 1.621
+     },
+     {
+      "mass": 8281.567,
+      "rt": 13.134,
+      "percent": 1.502
+     },
+     {
+      "mass": 8884.153,
+      "rt": 14.017,
+      "percent": 0.67
+     },
+     {
+      "mass": 8762.384,
+      "rt": 13.184,
+      "percent": 0.594
+     },
+     {
+      "mass": 9053.513,
+      "rt": 13.2,
+      "percent": 0.565
+     },
+     {
+      "mass": 7636.796,
+      "rt": 13.184,
+      "percent": 0.558
+     },
+     {
+      "mass": 8087.04,
+      "rt": 15.8,
+      "percent": 0.536
+     },
+     {
+      "mass": 8120.507,
+      "rt": 15.817,
+      "percent": 0.525
+     }
+    ]
+   },
+   "7": {
+    "T": 12,
+    "found": 8,
+    "reports": 12,
+    "matched_reports": 8,
+    "not_in_table": 4,
+    "duplicate": 1,
+    "adduct": 2,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 1.5
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.8
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8120.009,
+      "rt": 13.234,
+      "percent": 2.727
+     },
+     {
+      "mass": 7629.051,
+      "rt": 13.917,
+      "percent": 2.105
+     },
+     {
+      "mass": 8602.589,
+      "rt": 13.934,
+      "percent": 1.871
+     },
+     {
+      "mass": 8761.267,
+      "rt": 13.784,
+      "percent": 0.895
+     }
+    ]
+   },
+   "8": {
+    "T": 10,
+    "found": 5,
+    "reports": 7,
+    "matched_reports": 5,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 2.7
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.8
+     },
+     {
+      "smi_pct": 0.6
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8425.339,
+      "rt": 13.9,
+      "percent": 2.242
+     },
+     {
+      "mass": 8264.661,
+      "rt": 14.084,
+      "percent": 0.962
+     }
+    ]
+   },
+   "9": {
+    "T": 4,
+    "found": 3,
+    "reports": 5,
+    "matched_reports": 3,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 3.4
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 7971.239,
+      "rt": 13.0,
+      "percent": 3.065
+     },
+     {
+      "mass": 8325.118,
+      "rt": 12.467,
+      "percent": 0.533
+     }
+    ]
+   },
+   "10": {
+    "T": 6,
+    "found": 3,
+    "reports": 4,
+    "matched_reports": 3,
+    "not_in_table": 1,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 0,
+    "missed_rows": [
+     {
+      "smi_pct": 1.9
+     },
+     {
+      "smi_pct": 0.7
+     },
+     {
+      "smi_pct": 0.5
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8443.424,
+      "rt": 12.934,
+      "percent": 4.814
+     }
+    ]
+   },
+   "11": {
+    "T": 8,
+    "found": 5,
+    "reports": 8,
+    "matched_reports": 6,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 0,
+    "unexplained": 2,
+    "missed_rows": [
+     {
+      "smi_pct": 2.1
+     },
+     {
+      "smi_pct": 1.0
+     },
+     {
+      "smi_pct": 0.57
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8895.296,
+      "rt": 13.167,
+      "percent": 3.486
+     },
+     {
+      "mass": 8527.373,
+      "rt": 13.267,
+      "percent": 0.785
+     }
+    ]
+   }
+  }
+ },
+ "base_basis": {
+  "strict": {
+   "P": 0.6391752577319587,
+   "R": 0.7065217391304348,
+   "F1": 0.6711632941960196
+  },
+  "lenient": {
+   "P": 0.7469879518072289,
+   "R": 0.7065217391304348,
+   "F1": 0.726191548788179
+  },
+  "totals": {
+   "T": 92,
+   "found": 65,
+   "reports": 97,
+   "matched_reports": 62,
+   "duplicate_reports": 1,
+   "adduct_reports": 13,
+   "unexplained_reports": 21,
+   "lenient_reports": 83,
+   "not_in_table": 35
+  },
+  "per_run": {
+   "1": {
+    "T": 12,
+    "found": 11,
+    "reports": 14,
+    "matched_reports": 11,
+    "not_in_table": 3,
+    "duplicate": 0,
+    "adduct": 2,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 0.6
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8120.678,
+      "rt": 14.25,
+      "percent": 2.696
+     },
+     {
+      "mass": 8275.304,
+      "rt": 14.35,
+      "percent": 1.247
+     },
+     {
+      "mass": 8119.202,
+      "rt": 13.667,
+      "percent": 0.639
+     }
+    ]
+   },
+   "2": {
+    "T": 6,
+    "found": 3,
+    "reports": 6,
+    "matched_reports": 3,
+    "not_in_table": 3,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 2,
+    "missed_rows": [
+     {
+      "smi_pct": 3.5
+     },
+     {
+      "smi_pct": 1.6
+     },
+     {
+      "smi_pct": 1.5
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 7500.753,
+      "rt": 13.25,
+      "percent": 1.825
+     },
+     {
+      "mass": 8601.715,
+      "rt": 12.967,
+      "percent": 0.692
+     },
+     {
+      "mass": 9458.42,
+      "rt": 13.267,
+      "percent": 0.641
+     }
+    ]
+   },
+   "3": {
+    "T": 5,
+    "found": 4,
+    "reports": 9,
+    "matched_reports": 5,
+    "not_in_table": 4,
+    "duplicate": 0,
+    "adduct": 2,
+    "unexplained": 2,
+    "missed_rows": [
+     {
+      "smi_pct": 1.3
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8918.263,
+      "rt": 12.934,
+      "percent": 10.725
+     },
+     {
+      "mass": 8459.261,
+      "rt": 13.034,
+      "percent": 1.981
+     },
+     {
+      "mass": 8325.036,
+      "rt": 12.5,
+      "percent": 1.096
+     },
+     {
+      "mass": 10131.256,
+      "rt": 12.967,
+      "percent": 0.533
+     }
+    ]
+   },
+   "4": {
+    "T": 5,
+    "found": 3,
+    "reports": 5,
+    "matched_reports": 3,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 4.0
+     },
+     {
+      "smi_pct": 1.9
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 7971.798,
+      "rt": 12.984,
+      "percent": 1.944
+     },
+     {
+      "mass": 8620.282,
+      "rt": 12.967,
+      "percent": 1.153
+     }
+    ]
+   },
+   "5": {
+    "T": 12,
+    "found": 11,
+    "reports": 13,
+    "matched_reports": 9,
+    "not_in_table": 4,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 3,
+    "missed_rows": [
+     {
+      "smi_pct": 1.5
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8317.014,
+      "rt": 14.4,
+      "percent": 1.247
+     },
+     {
+      "mass": 8126.783,
+      "rt": 14.35,
+      "percent": 0.736
+     },
+     {
+      "mass": 8107.332,
+      "rt": 14.05,
+      "percent": 0.694
+     },
+     {
+      "mass": 8123.262,
+      "rt": 14.067,
+      "percent": 0.664
+     }
+    ]
+   },
+   "6": {
+    "T": 12,
+    "found": 9,
+    "reports": 16,
+    "matched_reports": 7,
+    "not_in_table": 9,
+    "duplicate": 0,
+    "adduct": 2,
+    "unexplained": 7,
+    "missed_rows": [
+     {
+      "smi_pct": 2.0
+     },
+     {
+      "smi_pct": 1.4
+     },
+     {
+      "smi_pct": 1.0
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8582.343,
+      "rt": 13.9,
+      "percent": 2.547
+     },
+     {
+      "mass": 8284.451,
+      "rt": 13.9,
+      "percent": 2.5
+     },
+     {
+      "mass": 8281.567,
+      "rt": 13.134,
+      "percent": 2.316
+     },
+     {
+      "mass": 8119.773,
+      "rt": 13.3,
+      "percent": 2.139
+     },
+     {
+      "mass": 8234.182,
+      "rt": 13.134,
+      "percent": 1.336
+     },
+     {
+      "mass": 8070.824,
+      "rt": 13.884,
+      "percent": 0.861
+     },
+     {
+      "mass": 7636.796,
+      "rt": 13.184,
+      "percent": 0.65
+     },
+     {
+      "mass": 8321.091,
+      "rt": 13.984,
+      "percent": 0.625
+     },
+     {
+      "mass": 8120.507,
+      "rt": 15.817,
+      "percent": 0.547
+     }
+    ]
+   },
+   "7": {
+    "T": 12,
+    "found": 8,
+    "reports": 10,
+    "matched_reports": 7,
+    "not_in_table": 3,
+    "duplicate": 1,
+    "adduct": 1,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 1.5
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.8
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8120.009,
+      "rt": 13.234,
+      "percent": 2.135
+     },
+     {
+      "mass": 7629.051,
+      "rt": 13.917,
+      "percent": 0.881
+     },
+     {
+      "mass": 8761.267,
+      "rt": 13.784,
+      "percent": 0.639
+     }
+    ]
+   },
+   "8": {
+    "T": 10,
+    "found": 5,
+    "reports": 7,
+    "matched_reports": 5,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 2.7
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.9
+     },
+     {
+      "smi_pct": 0.8
+     },
+     {
+      "smi_pct": 0.6
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8425.339,
+      "rt": 13.9,
+      "percent": 1.785
+     },
+     {
+      "mass": 8264.661,
+      "rt": 14.084,
+      "percent": 1.03
+     }
+    ]
+   },
+   "9": {
+    "T": 4,
+    "found": 3,
+    "reports": 5,
+    "matched_reports": 3,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 1,
+    "missed_rows": [
+     {
+      "smi_pct": 3.4
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 7971.239,
+      "rt": 13.0,
+      "percent": 2.401
+     },
+     {
+      "mass": 8325.118,
+      "rt": 12.467,
+      "percent": 1.005
+     }
+    ]
+   },
+   "10": {
+    "T": 6,
+    "found": 3,
+    "reports": 4,
+    "matched_reports": 3,
+    "not_in_table": 1,
+    "duplicate": 0,
+    "adduct": 1,
+    "unexplained": 0,
+    "missed_rows": [
+     {
+      "smi_pct": 1.9
+     },
+     {
+      "smi_pct": 0.7
+     },
+     {
+      "smi_pct": 0.5
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8443.424,
+      "rt": 12.934,
+      "percent": 4.171
+     }
+    ]
+   },
+   "11": {
+    "T": 8,
+    "found": 5,
+    "reports": 8,
+    "matched_reports": 6,
+    "not_in_table": 2,
+    "duplicate": 0,
+    "adduct": 0,
+    "unexplained": 2,
+    "missed_rows": [
+     {
+      "smi_pct": 2.1
+     },
+     {
+      "smi_pct": 1.0
+     },
+     {
+      "smi_pct": 0.57
+     }
+    ],
+    "unmatched": [
+     {
+      "mass": 8895.296,
+      "rt": 13.167,
+      "percent": 1.964
+     },
+     {
+      "mass": 8527.373,
+      "rt": 13.267,
+      "percent": 1.15
+     }
+    ]
+   }
+  }
+ }
+}

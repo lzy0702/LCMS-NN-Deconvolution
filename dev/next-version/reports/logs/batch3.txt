@@ -1,0 +1,9 @@
+21:46:34 chain g01.sh waits for a lane
+21:46:34 chain g02.sh waits for a lane
+21:50:15 chain g03.sh waits for a lane
+22:05:48 chain g02.sh has a lane
+22:06:06 HGA_comb rc=0 18s: HGA comb: done; {'predict_calls': 20, 'cache_hits': 12}; 6 KiB
+22:06:07 batch3 done
+22:06:56 RGA_comb rc=0 50s: RGA comb: done; {'predict_calls': 40, 'cache_hits': 19}; 23 KiB
+22:07:37 HNC_comb rc=0 41s: HNC comb: done; {'predict_calls': 54, 'cache_hits': 23}; 21 KiB
+22:08:41 RNC_comb rc=0 64s: RNC comb: done; {'predict_calls': 78, 'cache_hits': 34}; 24 KiB

@@ -1,0 +1,2 @@
+21:44:48 RGA_gw5 rc=0 967s: RGA gw5: done; {'predict_calls': 64, 'cache_hits': 59}; 50 KiB
+21:50:12 HNC_gw5 rc=0 324s: HNC gw5: done; {'predict_calls': 74, 'cache_hits': 84}; 47 KiB

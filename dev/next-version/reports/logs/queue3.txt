@@ -1,0 +1,12 @@
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g04.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g05.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g06.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g12.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g13.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g07.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g08.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g14.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g15.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g10.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g09.sh
+$SP/sw086/pre014/tools/chain.sh $SP/sw086/pre014/tools/groups/g11.sh

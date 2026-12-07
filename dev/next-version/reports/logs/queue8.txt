@@ -1,0 +1,63 @@
+$SP/sw086/pre014/tools/rda1.sh 1 gc5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 2 comb base@u123
+$SP/sw086/pre014/tools/rda1.sh 2 gw5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 2 gw5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 2 gc5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 2 gc5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 3 comb base@u123
+$SP/sw086/pre014/tools/rda1.sh 3 gw5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 3 gw5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 3 gc5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 3 gc5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 4 comb base@u123
+$SP/sw086/pre014/tools/rda1.sh 4 gw5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 4 gw5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 4 gc5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 4 gc5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 5 comb base@u123
+$SP/sw086/pre014/tools/rda1.sh 5 gw5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 5 gw5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 5 gc5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 5 gc5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 8 comb base@u123
+$SP/sw086/pre014/tools/rda1.sh 8 gw5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 8 gw5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 8 gc5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 8 gc5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 9 comb base@u123
+$SP/sw086/pre014/tools/rda1.sh 9 gw5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 9 gw5 A@u123
+$SP/sw086/pre014/tools/rda1.sh 9 gc5 base@u123
+$SP/sw086/pre014/tools/rda1.sh 9 gc5 A@u123
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HGA comb_u comb --configs $SP/sw086/pre014/tools/configs.json --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HGA gw5_u gw5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HGA gc5_u gc5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HNC comb_u comb --configs $SP/sw086/pre014/tools/configs.json --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HNC gw5_u gw5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HNC gc5_u gc5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RGA comb_u comb --configs $SP/sw086/pre014/tools/configs.json --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RGA gw5_u gw5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RGA gc5_u gc5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RNC comb_u comb --configs $SP/sw086/pre014/tools/configs.json --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RNC gw5_u gw5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RNC gc5_u gc5 --configs $SP/sw086/pre014/tools/configs.json --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_rda comb comb --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_rda gw5 gw5 --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_rda gc5 gc5 --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_orbitrap comb comb --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_orbitrap gw5 gw5 --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_orbitrap gc5 gc5 --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_iprp comb comb --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_iprp gw5 gw5 --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_iprp gc5 gc5 --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_iprp_centroid comb comb --only base
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_iprp_centroid gw5 gw5 --only base,A
+PRE014_U=123 OUTDIR=$SP/sw086/pre014/out/synth8 $SP/sw086/pre014/tools/ps1.sh oligo_iprp_centroid gc5 gc5 --only base,A
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HGA gw5_parts gw5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HGA gc5_parts gc5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HNC gw5_parts gw5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh HNC gc5_parts gc5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RGA gw5_parts gw5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RGA gc5_parts gc5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RNC gw5_parts gw5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
+OUTDIR=$SP/sw086/pre014/out/pub8 $SP/sw086/pre014/tools/p1.sh RNC gc5_parts gc5 --configs $SP/sw086/pre014/tools/configs.json --only t0,s1
