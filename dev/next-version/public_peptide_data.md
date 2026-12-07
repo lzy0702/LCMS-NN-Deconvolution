@@ -41,3 +41,27 @@ Windows).
 | --- | --- | --- | --- |
 | MassIVE MSV000097766 (PXD063511), "Intact Mass Deconvolution Benchmarking" | single spectra of proteins from 10 kDa to antibodies and AAVs, made to compare deconvolution programs | Orbitrap Eclipse, Agilent 6545 Q-TOF, Bruker maXis II, ZenoTOF 7600 | 13 files, 26 MB |
 | Zenodo 7516718, oligonucleotide mapping of mRNA | LC-MS/MS of digested mRNA (oligonucleotides) | Thermo `.raw` | 5 files of about 1.4 GB, CC0 |
+
+## Converted files received (2026-12-07)
+
+Zenodo 15198131 (nine of its folders) and the Mendeley record were converted to mzMLb with
+msconvert: 136 mzMLb files, 58 GB. All files up to 100 MB (117 files, 1.9 GB) and one of the 37
+large ones were fetched and compared with the listing by size; one file of each kind was read
+with the package's reader.
+
+| kind | files | what the reader finds |
+| --- | --- | --- |
+| `MAA-01-NNN_<date>` (Agilent Q-TOF) | 14-19 MB each | positive, profile with the baseline left out (about 3000 points a scan), 900 scans in 15 min, m/z 100-3200, with the 214 nm UV trace and the pump traces |
+| `MAA-01-NNN_MS_<date>` (Agilent Q-TOF) | 37 files of 1.5-1.6 GB | positive, full profile (about 450 000 points a scan), 708 scans from 1.3 to 13.0 min, m/z 100-3200, with the 214 nm UV trace; read in 30 s |
+| `hrSYN_MAA-01-NNN_polarposi_<date>` (Waters Synapt) | 12-33 MB each | positive, **centroided** as acquired or converted (about 13 000-16 000 sticks a scan), 540 scans in 10 min, m/z 100-2000; the lock-spray function (68 scans) is recognised and left out |
+| Mendeley, six peptides (Agilent Q-TOF) | 8-10 MB each | positive, **centroided**, 2408 scans in 40 min, m/z 100-1700, no UV trace |
+
+`GHRH/analytics/MAA-01-036_20241212` holds 7 scans (0.13 min): an aborted injection, not a
+transfer fault. `labbook.xlsx`, `uzh_data_clean.csv`, `readme.md` and `Synthesis_data.zip` came
+with the files.
+
+One run (`Barstar/analytics/MAA-01-053_20241115`) was processed with the bundled
+`rplc_pos_protein` method to see what the package does with a peptide today: it finishes, and the
+result is of no use (656 species, the largest at 70-100 kDa with 25-60 charges). The protein
+method's mass and charge ranges do not fit a peptide of a few kDa; a peptide method does not
+exist yet.

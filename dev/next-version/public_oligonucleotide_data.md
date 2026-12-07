@@ -63,16 +63,37 @@ does, and the trace can be handed over as a two-column file (`--uv-csv`).
 
 Package 0.1.3 with the bundled `orbitrap_iprp_neg_oligo` method and default settings processed
 both runs to the end (52 and 98 species, a saturation warning in both). The results were not
-reviewed, and the record has no table of assigned impurities; the paper's supporting information
-was not read (the publisher's site refused the automated request).
+reviewed.
+
+The record has no table of assigned impurities, but the paper's supporting information has
+(Tables S1, S2 and S4: sequences, theoretical average masses and the masses the authors read with
+UniDec; Tables S6 and S8: UV areas of every peak in each dimension; Tables S7 and S9: MS areas).
+First comparison of the 0.1.3 output with Tables S2 and S4, a row counted as found when a species
+within 2.0 Da of the reference mass (theoretical where given, else the authors' reading) has its
+apex within 0.45 min of the peak:
+
+| run | rows | found | not found |
+| --- | --- | --- | --- |
+| ASO | 9 | 7 (mass differences -0.92 to +0.43 Da) | PO form inside the first-dimension main peak (16 Da below the product, co-eluting); the 6590.3 Da species in the second dimension (0.3 % of the UV area there) |
+| siRNA antisense strand | 9 | 6 (+0.26 to +1.51 Da) | the product in its second first-dimension peak (19.4 min; 7643.61 Da reported there); the product in the second dimension (36.8 min; 7644.67 Da reported); peak XII (7852.28 Da, 0.15 % of the UV area) |
+
+The comparison is a first pass by one script; the tolerances were not tuned and the rows were not
+checked one by one.
 
 Two things these runs bring that the runs in use do not:
 
 - Two separations in one file. Each dimension needs its own analysis window, and the same product
   appears twice.
-- One observation to diagnose, not diagnosed: in the siRNA run the second-dimension main peak
-  (36.8 min) is reported as 7644.67 Da, and the 7663.47 Da species has no peak there. In the raw
-  spectra the z = 4 envelope of that peak sits at m/z 1914.68 (about 7662.8 Da), where it also
-  sits in the first dimension (m/z 1914.59), so the reported mass is about 18.8 Da low. The peak
-  carries more potassium and sodium forms than its first-dimension counterpart. The antisense
-  oligonucleotide run does not show this (6794.0 and 6794.1 Da).
+- One observation to diagnose, not diagnosed: in the siRNA run the product is reported about
+  19 Da low in two of its three peaks (7643.61 Da at 19.4 min, 7644.67 Da at 36.8 min; the paper
+  reads 7662.07 and 7662.08 Da). At 36.8 min the 7663.47 Da species has no peak, and in the raw
+  spectra the z = 4 envelope sits at m/z 1914.68 (about 7662.8 Da), where it also sits in the
+  first dimension (m/z 1914.59). The second-dimension peak carries more potassium and sodium
+  forms than its first-dimension counterpart. The antisense oligonucleotide run does not show
+  this (6794.0 and 6794.1 Da).
+
+## Converted copies of Zenodo 21958692
+
+The three mzXML files were also converted to mzMLb. The package's reader stops on them (the files
+have no chromatogram index, which the mzMLb reader expects), and the spectra are centroided, so
+they were not processed.
