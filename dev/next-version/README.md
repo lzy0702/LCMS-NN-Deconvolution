@@ -60,24 +60,18 @@ intensity type for the Thermo and mzML readers, and retrained networks.
 3. Peptide support and the retraining recipe are not started. `diagnosis/design.json` and
    `diagnosis/dx-verify.json` hold the last recipe draft and what was wrong with it.
 
-## Decisions of 2026-12-07 on the public data (recorded, no work started)
+## Decisions of 2026-12-07 on the public data
 
 - **Peptide data**: the 37 full-profile Agilent runs (`MAA-01-NNN_MS_<date>`, converted from
   Zenodo 15198131) are the main peptide data for development and scoring. The other converted
-  files (the smaller Agilent runs, the centroided Waters and Mendeley runs) are secondary.
-- **siRNA product reported about 19 Da low** (Zenodo 18592075, `public_oligonucleotide_data.md`):
-  the cause is to be found and the defect fixed in the next version. Not diagnosed. One thing
-  seen in the 0.1.3 output, not followed up: at 36.8 min the 7644.67 Da species has a fitted +Na
-  form at 7666.66 Da holding 0.86 of the parent's amount, so the product's signal may have been
-  placed on the sodium column of a base 19 Da below it; the report at 19.4 min (7643.61 Da) has a
-  +2K form holding 0.60.
-- **Paper and deposit must be shown to correspond** before the 2D-LC runs are used as reference
-  data. Done so far, from the numbers already read: the area percentages of the siRNA run's UV
-  peak table in the `.cdf` agree with Table S8 of the supporting information (main peak 64.98
-  against 65.17 %, second-dimension product 29.93 against 30.01 %, the smaller peaks within
-  0.01 %), and the apex times of the MS peaks agree with Tables S7 and S9 (18.75 and 36.81 min;
-  14.19 against 14.27 and 31.21 min). Not done: absolute UV areas, the ASO run's table row by
-  row (its PO and DA peaks differ in area share from Table S6), the acquisition settings against
-  the paper's experimental section, and the masses against the theoretical values from the
-  sequences.
-- Work stays paused until the user resumes it.
+  files (the smaller Agilent runs, the centroided Waters and Mendeley runs) are secondary. Not
+  started; one of the 37 files is fetched.
+- **siRNA product reported about 19 Da low** (Zenodo 18592075): diagnosed and fixed on
+  2026-12-09. The fix is in the source (`deconv/decode.py`, `dedupe_adduct_candidates`) with its
+  tests, measured with the comb on the two 2D-LC runs and the four public runs (the 11 runs of
+  Confidential sample 1 and the synthetic presets are in progress); not measured with the
+  networks. Cause and
+  numbers: `public_oligonucleotide_data.md` and `docs/changes.md`.
+- **Paper and deposit correspond** (checked 2026-12-09: UV peak areas, acquisition settings,
+  retention times, masses; the differences are listed in `public_oligonucleotide_data.md`). The
+  2D-LC runs can serve as reference data with Tables S2 and S4 as the expected species.

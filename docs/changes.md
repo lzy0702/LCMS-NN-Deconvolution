@@ -2,7 +2,8 @@
 
 ## Decided, not released
 
-Decided on 2026-12-07. None of it is in 0.1.3. The next version brings these together with
+Decided on 2026-12-07. None of it is in 0.1.3 (one fix is in the source already and is marked
+so). The next version brings these together with
 peptide support and retrained networks; `dev/next-version/` holds the work in development (the
 prototypes as a diff, the measurements and their reports), none of it part of the package. The
 numbers come from measurements of 0.1.3 with private copies of the source, on a processor.
@@ -43,6 +44,28 @@ numbers come from measurements of 0.1.3 with private copies of the source, on a 
   from the decoder, not from the weights, and the seed-to-seed spread of a proof-size training
   (about 5 reports) is larger than the effect the last recipe draft could show, so a retraining
   is not expected to lower that count by itself.
+- **In the source since 2026-12-09, not released: a candidate renamed onto its lighter adduct
+  partner takes that partner's gate verdicts.** Where a species' adduct form (+Na, for example)
+  outscores the species itself, the adduct dedupe keeps the stronger candidate and moves it down
+  to the species' mass. 0.1.3 then cleared the candidate's gate record, because its gate had
+  measured the heavier form. Without accepted charge states the templates are placed by the
+  overlap search alone, which stops at the edge of its window; on an Orbitrap frame at this
+  mass that is one grid bin short of the isotope peaks, so the first fit held about 8 % of the
+  envelope, a real species 20 Da lighter took most of the rest as its +Na form in the second
+  pass, and the product itself was dropped as evidence shared with that column. In the
+  second-dimension peak of the siRNA antisense strand of Zenodo 18592075 the product was so
+  reported at 7644.67 Da in place of 7663.48 Da (theoretical 7662.90). The moved candidate now
+  takes the gate verdicts of the partner it was moved onto when that partner has at least half
+  its score (`hold_ratio`, the ratio the function already used for a partner that keeps its own
+  place); under that it has none, as before, since a much weaker partner may be a species of
+  its own that would take the stronger one as its adduct form. Measured with the comb, before
+  and after: the siRNA run reports the product at 36.81 min at 7663.48 Da (rows of the paper's
+  Table S4 found: 6 to 7 of 9), with changes only inside that peak; the antisense
+  oligonucleotide run of the same record is unchanged (52 species); of the four public runs
+  three are unchanged and IP-RPLC GalNAc gains one report (3012.88 Da at 14.46 min, 0.007 %,
+  EIC-confirmed), paper and SI species 20/20 and 29/29 as before. The 11 runs of Confidential
+  sample 1 and the synthetic presets are being measured (five of the 11 compared so far, all
+  unchanged). Not measured with the networks.
 - **One intensity type for the Thermo and mzML readers.** The Thermo reader gives single-precision
   intensities and the mzML reader double precision, so a run read from the raw file and from an
   mzML copy differs in the TIC peak table and the purities by up to 9e-6 relative (species and

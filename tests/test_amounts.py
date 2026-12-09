@@ -554,7 +554,7 @@ def test_the_gate_keeps_the_charge_states_that_passed_apart():
     assert out[0].gate_failed == {9}
 
 
-def test_a_candidate_renamed_to_a_lighter_adduct_partner_loses_its_gate_charges():
+def test_a_candidate_renamed_to_a_much_weaker_lighter_adduct_partner_loses_its_gate_charges():
     from lcmsdeconv.deconv.decode import dedupe_adduct_candidates
 
     strong = Candidate(6794.08, 1.34e6, {3, 4, 5}, gate_charges={3, 4, 5})
@@ -562,6 +562,28 @@ def test_a_candidate_renamed_to_a_lighter_adduct_partner_loses_its_gate_charges(
     kept = dedupe_adduct_candidates([strong, weak], {"Na": ADDUCTS["Na"].avg_mass})
     assert len(kept) == 1 and abs(kept[0].mass - 6750.58) < 1e-9
     # its gate measured FLP's envelopes, not this mass's
+    assert kept[0].gate_charges is None and kept[0].gate_failed is None
+
+
+def test_a_candidate_renamed_to_a_comparable_lighter_adduct_partner_takes_its_gate_verdicts():
+    """The sodium form of a strand scored above the strand itself (its votes were split): the
+    kept candidate moves down to the strand's mass and takes the verdicts of the strand's own
+    gate, so that the fit can place the templates on the strand's isotope comb."""
+    from lcmsdeconv.deconv.decode import dedupe_adduct_candidates
+
+    na = ADDUCTS["Na"].avg_mass
+    form = Candidate(7663.02 + na, 85167.0, {4, 5, 6, 7, 8, 9, 10}, gate_charges={4, 5, 6, 7},
+                     gate_failed={10})
+    strand = Candidate(7663.02, 59491.0, {4, 5, 6, 7, 8, 9, 13}, gate_charges={4, 5, 6, 7, 8, 9},
+                       gate_failed={13})
+    kept = dedupe_adduct_candidates([form, strand], {"Na": na})
+    assert len(kept) == 1 and abs(kept[0].mass - 7663.02) < 1e-9
+    assert kept[0].gate_charges == {4, 5, 6, 7, 8, 9} and kept[0].gate_failed == {13}
+    assert kept[0].gate_charges is not strand.gate_charges  # a copy
+    assert kept[0].charges == {4, 5, 6, 7, 8, 9, 10, 13}
+    # a partner with no gate record gives none
+    form = Candidate(7663.02 + na, 85167.0, {4, 5}, gate_charges={4, 5}, gate_failed=set())
+    kept = dedupe_adduct_candidates([form, Candidate(7663.02, 59491.0, {4, 5})], {"Na": na})
     assert kept[0].gate_charges is None and kept[0].gate_failed is None
 
 

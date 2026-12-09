@@ -234,6 +234,10 @@ def dedupe_adduct_candidates(
     candidate's trial no longer lies on its adduct forms, the region fits no adduct columns,
     and its species' adduct ladders are reported as species. Other candidates still move:
     whether a weak partner is a base form or another species is left to the fit.
+
+    A candidate moved down keeps no gate record of its own (its gate measured the heavier
+    form). It takes the partner's where the partner has at least ``hold_ratio`` of its score,
+    and none otherwise.
     """
     kept: list[Candidate] = []
     for c in sorted(candidates, key=lambda x: -x.score):
@@ -255,8 +259,25 @@ def dedupe_adduct_candidates(
                         # gate measured the heavier form's envelopes, not this mass's: they no
                         # longer say where this mass's isotopologues sit
                         base.mass = c.mass
-                        base.gate_charges = None
-                        base.gate_failed = None
+                        if c.score >= hold_ratio * base.score:
+                            # a partner of comparable score is the base form of the ladder,
+                            # and its own gate measured this mass's envelopes: its verdicts
+                            # are taken. Without them the templates stay where the overlap
+                            # search stops, and when that is its window's edge, short of the
+                            # isotope comb, the fit holds a fraction of the species and a
+                            # lighter candidate's adduct column takes the rest (a 7.66 kDa
+                            # strand under a heavy sodium/potassium load was fitted at a
+                            # tenth and reported 19 Da low)
+                            base.gate_charges = (None if c.gate_charges is None
+                                                 else set(c.gate_charges))
+                            base.gate_failed = (None if c.gate_failed is None
+                                                else set(c.gate_failed))
+                        else:
+                            # a much weaker partner may be a species of its own a ladder
+                            # below (see ``hold``): which it is is left to the fit, and placed
+                            # on its own comb it took the stronger species as its adduct form
+                            base.gate_charges = None
+                            base.gate_failed = None
                     merged = True
                     break
                 if merged:
