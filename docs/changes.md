@@ -1,33 +1,42 @@
 # Changes
 
-## Decided, not released
+## In development: the next version
 
-Decided on 2026-12-07. None of it is in 0.1.3 (one fix is in the source already and is marked
-so). The next version brings these together with
-peptide support and retrained networks; `dev/next-version/` holds the work in development (the
-prototypes as a diff, the measurements and their reports), none of it part of the package. The
-numbers come from measurements of 0.1.3 with private copies of the source, on a processor.
+In the source of this branch, not released: the version string is still 0.1.3. The numbers were
+measured on a processor with the bundled methods; real runs with their analysis windows where
+the method sets none.
 
-- **Known issue in 0.1.3, to be fixed in the next version.** A species that lies at the mass of an
-  adduct form of a much stronger species eluting within 0.1 min (its +2Na position, for example)
-  can be counted into that species. `fold_adduct_forms` folds it when the two traces correlate with
-  r >= 0.80, and the profile split that should then report it apart asks for three confirmed charge
-  states. On Confidential sample 1 one reviewed impurity (a depurination product, 0.8 and 1.3 % in
-  the two runs that hold it) sits on this edge: the comb reports it in one of the two runs, GW5 in
-  the other, GC5 in both. The planned fix does not move the correlation limit (0.90 keeps the
-  species, but its r is 0.893 in one run and true adduct forms have 0.90-0.95): a species the
-  decoder found on charge states of its own is not folded where the profile test finds a
-  significant excess in the form's column, and the decoder's charge states count in the split's
-  confirmation. Both were prototyped and partly measured; the results were not reviewed.
-- **A decoder rule for network predictors (never the comb), on by default only after that fix.**
-  No second-choice vote on a bin whose first choice is z = 1; a charge state counts only if a
-  first-choice vote names it; in isotope mode a vote whose charge differs from the isotope
-  reader's is dropped. On the four public runs it takes the reports not confirmed from 96 to 78
-  (GW5) and from 89 to 82 (GC5) with no paper, SI or traced species lost, and runs faster. As it
-  stands each network loses the species above in one run of Confidential sample 1, through the
-  fold and not through the decoder, so the rule is measured again once the fold is fixed. Known
-  cost in isotope mode: 8-9 % of the intensity of real multiply charged envelopes gets no vote
-  (27 % on the IP-RPLC GalNAc run).
+- **A species folded into a stronger neighbour's adduct form is reported apart**
+  (`linking.isobaric_decoder_evidence`, on in `rda_iprp_neg_oligo`, off elsewhere and in method
+  files that do not name it). In 0.1.3 a species at the mass of an adduct form of a much stronger
+  species eluting within 0.1 min (its +2Na position, for example) could be counted into that
+  species: the fold takes it when the two traces correlate with r >= 0.80, and the profile split
+  that should then report it apart asked for three charge states read off the band. The
+  correlation limit is not moved (0.90 would keep the species that showed the problem, but its
+  r is 0.893 in one run and true adduct forms have 0.90-0.95). Where the profile test finds a
+  significant excess in the form's column and the reader counts fewer than three charge states,
+  the decoder's own finding now confirms in their place: a species it found on three charge
+  states or more that the fold counted into the form, or a candidate with as many voted charge
+  states that the fit took as the form; the co-eluting species the excess could come from take
+  no more of it than their forms can hold. On the 11 runs of Confidential sample 1 (92 reviewed
+  rows) no reviewed row found before is lost and each estimator finds one more: comb 63 to 64,
+  window-view network 64 to 65, comb-view network 65 to 66. Each also reports one more species
+  in one run (8248.47 Da at 13.77 min, 0.7 to 1.3 %): the phosphodiester form of the product,
+  which the reviewed table lists in that run at 8246.49 Da and in the neighbouring run at
+  8247.85 Da, so it scores as outside the table. Reports: comb 81 to 83, networks 97 to 99 and
+  100 to 102. The synthetic `oligo_rda` preset (8 runs) scores the same with and without it.
+- **A charge network's votes can be restrained** (`deconvolution.restrain_network_votes`, off by
+  default, never the comb's): no second-choice vote on a bin whose first choice is z = 1; a
+  charge counts as one of a candidate's states only if a first-choice vote names it; where
+  charges are read from resolved isotopes, no vote for a charge other than the isotope reader's.
+  With the v5 networks on the four public runs the reports not confirmed fall from 96 to 78
+  (window view) and from 89 to 82 (comb view), with the paper's and the SI's species found as
+  before (20 of 20, 28 of 29) and shorter run times; on Confidential sample 1, together with the
+  setting above, no reviewed row is lost (65 and 66 of 92) and the reports fall to 97 and 99.
+  Known cost in isotope mode: 8-9 % of the intensity of real multiply charged envelopes gets no
+  vote (27 % on the IP-RPLC GalNAc run). Whether it becomes the default is decided with the
+  retrained networks: of the reports that look like species and are not, the window-view v5
+  network keeps 12 (limit 14) and the comb-view network 13 (limit 11).
 - **How a charge network is judged.** "Reports not confirmed <= 64" on the four public runs is
   dropped: 53-54 of a network's are real envelopes too weak to confirm (the comb has 43), so no
   network can meet it and it counts weak real signal as error. In its place:
@@ -35,43 +44,52 @@ numbers come from measurements of 0.1.3 with private copies of the source, on a 
      that the pipeline finds without the change): a hard requirement;
   2. reports that look like species and are not (singly charged background, harmonics, noise or
      artifacts) are counted on their own, each carrying its class in the report, and are at most
-     half of today's count (28 for GW5, 22 for GC5; 1 for the comb; with the decoder rule 12 and
-     13). The limit is to be tightened after the fold fix;
+     half of the v5 networks' count without the restraint (28 and 22, so 14 and 11; the comb
+     has 1);
   3. real envelopes that cannot be confirmed are listed apart and are not counted as false
      positives.
-- **The networks are retrained for the next version**, with peptides in the training data. The
-  recipe is not set. What the diagnosis of the v5 networks says for it: their extra reports come
-  from the decoder, not from the weights, and the seed-to-seed spread of a proof-size training
-  (about 5 reports) is larger than the effect the last recipe draft could show, so a retraining
-  is not expected to lower that count by itself.
-- **In the source since 2026-12-09, not released: a candidate renamed onto its lighter adduct
-  partner takes that partner's gate verdicts.** Where a species' adduct form (+Na, for example)
-  outscores the species itself, the adduct dedupe keeps the stronger candidate and moves it down
-  to the species' mass. 0.1.3 then cleared the candidate's gate record, because its gate had
-  measured the heavier form. Without accepted charge states the templates are placed by the
-  overlap search alone, which stops at the edge of its window; on an Orbitrap frame at this
-  mass that is one grid bin short of the isotope peaks, so the first fit held about 8 % of the
-  envelope, a real species 20 Da lighter took most of the rest as its +Na form in the second
-  pass, and the product itself was dropped as evidence shared with that column. In the
-  second-dimension peak of the siRNA antisense strand of Zenodo 18592075 the product was so
-  reported at 7644.67 Da in place of 7663.48 Da (theoretical 7662.90). The moved candidate now
-  takes the gate verdicts of the partner it was moved onto when that partner has at least half
-  its score (`hold_ratio`, the ratio the function already used for a partner that keeps its own
-  place); under that it has none, as before, since a much weaker partner may be a species of
-  its own that would take the stronger one as its adduct form. Measured with the comb, before
-  and after: the siRNA run reports the product at 36.81 min at 7663.48 Da (rows of the paper's
-  Table S4 found: 6 to 7 of 9), with changes only inside that peak; the antisense
-  oligonucleotide run of the same record is unchanged (52 species); of the four public runs
-  three are unchanged and IP-RPLC GalNAc gains one report (3012.88 Da at 14.46 min, 0.007 %,
-  EIC-confirmed), paper and SI species 20/20 and 29/29 as before; the 11 runs of Confidential
-  sample 1 (frozen analysis windows) are unchanged species by species (27 to 186 each); the
+- **Synthetic peptides on a Q-TOF** (`qtof_rplc_pos_peptide`, a new bundled method, and
+  `lcmsdeconv synth --preset peptide`). Full-profile spectra of resin-made peptides of 0.8 to
+  6 kDa: charges read from resolved isotopes on a time-of-flight instrument
+  (`isotope_charges: true`), a peak's reading shared with its neighbour
+  (`isotope_neighbour_share`), the floor under a full-profile spectrum taken off before it is
+  read (`subtract_baseline`), and a monoisotopic mass reported where the isotope pattern is
+  resolved. The synthetic generator makes what a solid-phase synthesis leaves beside the
+  product (deletions, truncations, double incorporations, and modifications of the full chain:
+  oxidation, water and ammonia loss, tBu, Pbf, acetyl, trifluoroacetyl, piperidide). See `docs/usage.md`, "Full-profile spectra", and `docs/benchmarks.md`,
+  "Synthetic peptides on a Q-TOF".
+- **Training recipe v6**: v5 with a sixth component, resin-made peptides on a Q-TOF, whose
+  frames carry the isotope channels whatever the instrument; a network trained so records it
+  (`iso_by_method`) and reads the channels by the method's `isotope_charges` setting. Earlier
+  networks read as before. The GPU training package trains v6. See `docs/training.md`.
+- **A candidate renamed onto its lighter adduct partner takes that partner's gate verdicts.**
+  Where a species' adduct form (+Na, for example) outscores the species itself, the adduct
+  dedupe keeps the stronger candidate and moves it down to the species' mass. 0.1.3 then cleared
+  the candidate's gate record, because its gate had measured the heavier form. Without accepted
+  charge states the templates are placed by the overlap search alone, which stops at the edge of
+  its window; on an Orbitrap frame at this mass that is one grid bin short of the isotope peaks,
+  so the first fit held about 8 % of the envelope, a real species 20 Da lighter took most of the
+  rest as its +Na form in the second pass, and the product itself was dropped as evidence shared
+  with that column. In the second-dimension peak of the siRNA antisense strand of Zenodo
+  18592075 the product was so reported at 7644.67 Da in place of 7663.48 Da (theoretical
+  7662.90). The moved candidate now takes the gate verdicts of the partner it was moved onto
+  when that partner has at least half its score (`hold_ratio`); under that it has none, as
+  before, since a much weaker partner may be a species of its own that would take the stronger
+  one as its adduct form. Measured with the comb, before and after: the siRNA run reports the
+  product at 36.81 min at 7663.48 Da (rows of the paper's Table S4 found: 6 to 7 of 9), with
+  changes only inside that peak; the antisense oligonucleotide run of the same record is
+  unchanged (52 species); of the four public runs three are unchanged and IP-RPLC GalNAc gains
+  one report (3012.88 Da at 14.46 min, 0.007 %, EIC-confirmed), paper and SI species 20/20 and
+  29/29 as before; the 11 runs of Confidential sample 1 are unchanged species by species; the
   synthetic presets (`protein_tof`, `oligo_iprp`, `polymer`, `oligo_rda`, three runs each) score
-  the same. Not measured with the networks.
-- **One intensity type for the Thermo and mzML readers.** The Thermo reader gives single-precision
+  the same. With the networks the public runs change by one weak unconfirmed report each on
+  two of them.
+- **One intensity type for the Thermo and mzML readers.** The Thermo reader gave single-precision
   intensities and the mzML reader double precision, so a run read from the raw file and from an
-  mzML copy differs in the TIC peak table and the purities by up to 9e-6 relative (species and
-  masses are the same). The next version sums in double precision in both; the TIC and purity
-  numbers of raw runs then change in the sixth or seventh significant figure.
+  mzML copy differed in the TIC peak table and the purities by up to 9e-6 relative (species and
+  masses the same). Both now keep the file's intensities and sum in double precision; the TIC
+  and purity numbers of raw runs change in the sixth or seventh significant figure.
+- **mzMLb files without a chromatogram index are read** (files written with the spectra only).
 
 ## Changes in 0.1.3
 

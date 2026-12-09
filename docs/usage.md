@@ -173,8 +173,8 @@ linking:
   isobaric_min_percent: 0.5    # ... a split below this % of the run stays a candidate
   isobaric_decoder_evidence: false  # true: with split_isobaric_forms, a species the decoder
                                     # found on charge states of its own is split out of the
-                                    # form it was folded into (see "Species isobaric with an
-                                    # adduct form" below)
+                                    # form it was folded into (rda_iprp_neg_oligo; see "Species
+                                    # isobaric with an adduct form" below)
 quant:
   purity_signal: uv        # uv | tic
   impurity_floor_pct: 0.01
@@ -617,6 +617,29 @@ results:
 A full-profile run takes several times the memory of a thresholded one: a 15-minute run of
 1.5 GB (mzMLb) took 8.2 GB and seven minutes on one processor core pair.
 
+### Charge networks: restrained votes
+
+A charge network gives every m/z bin a first and a second choice of charge, and the decoder
+counts both as votes for a mass. The comb estimator's second choices are part of how it works;
+a network's are where most of its reports that look like species and are not come from (singly
+charged background read as a ladder, harmonics of a real species, noise). With
+`deconvolution.restrain_network_votes: true` a network's votes are restrained in three ways,
+never the comb's:
+
+- a bin whose first choice is z = 1 casts no second-choice vote;
+- a charge counts as one of a candidate's charge states only if a first-choice vote names it;
+- where charges are read from resolved isotopes (`isotope_charges`), a vote for a charge other
+  than the isotope reader's is dropped.
+
+Measured with the two v5 networks on the four public Orbitrap runs: reports that no extracted-ion
+check confirms fall from 96 to 78 (window view) and from 89 to 82 (comb view), the species of the
+paper and its supporting information are found as before (20 of 20 and 28 of 29), and the runs
+are faster (the fit has fewer candidates). On the 11 runs of Confidential sample 1 no reviewed
+row is lost and the reports fall by two (window view) and three (comb view). The known cost is in
+isotope mode: 8 to 9 % of the intensity of real multiply charged envelopes gets no vote (27 % on
+the IP-RPLC GalNAc run), which a weak species seen on few charge states may not survive. The
+setting is off by default; it has no effect with the comb estimator.
+
 ### Compound class
 
 Set `compound_class` to the class you are running: it selects the average composition used to
@@ -950,6 +973,29 @@ candidate; and an adduct form of an unlisted species that lies on the column on 
 states looks like a species isobaric with the form - it is split at the form's mass unless the band
 shows that species' taller envelope an adduct step or two lighter (the split species' flags and
 `isobaric_with` then say what it was split from).
+
+**The decoder's own evidence** (`linking.isobaric_decoder_evidence: true`; on in
+`rda_iprp_neg_oligo`, off elsewhere). The confirmation above reads the ions of an excess off the
+band's spectrum, after the form's own ions are taken off; where the species lies within a dalton
+or two of a strong form, few charge states stand clear and the species stays a candidate. With
+this setting the decoder's own finding confirms in their place, where the reader counts fewer than
+three charge states: a species the decoder found on three charge states or more that the adduct
+fold then counted into that form, or a decoder candidate with as many voted charge states that the
+region's fit took as that form. The profile statistics, the 1.5 times rule and the floors (0.5 %
+of the run, 10 % of the form) are as without it, and the co-eluting species an excess could come
+from take no more of it than their forms can hold. The split species' record in
+`adduct_profile_checks` carries the evidence (`decoder_evidence`: the folded species or the
+fitted candidate, its mass and its charge-state count). Measured on the 11 runs of Confidential
+sample 1 (frozen analysis windows, 92 reviewed rows): no reviewed row found without it is lost,
+with the comb or with either v5 network, and each estimator finds one more (the comb and the
+window-view network a depurination product of 0.8 and 1.3 % lying at its parent's +2Na position,
+the comb-view network the phosphodiester form of the product, 2.0 %, lying at the parent's +TPAO
+position); each also splits one more species in one run, at 8248.47 Da, 13.77 min (0.7 to 1.3 %
+of the run). That species is the phosphodiester form again, which the reviewed table lists in
+that run at 8246.49 Da and in the neighbouring run at 8247.85 Da; it scores as a report outside
+the table because the masses differ by more than the scorer's tolerance. The mass of a species that lies between a form of its parent
+and its own position is read to no better than that: the band holds both. On the synthetic
+`oligo_rda` preset (8 runs) every score is the same with and without the setting.
 
 ### Monoisotopic and average masses
 

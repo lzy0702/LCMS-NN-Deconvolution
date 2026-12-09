@@ -1,19 +1,19 @@
 # Next version: work in development
 
-**Status: in development, paused on 2026-12-07. Nothing in this directory is part of the
-package.** `src/` on this branch is 0.1.3 plus the training-code changes; it does not contain the
-prototypes below. What was decided for the next version is in `docs/changes.md`, "Decided, not
-released".
-
-The next version is to bring, together: the fix for species folded into a stronger neighbour's
-adduct form, the decoder rule for network predictors (once that fix passes), peptide support, one
-intensity type for the Thermo and mzML readers, and retrained networks.
+**Status: a record. Nothing in this directory is part of the package.** The work it describes was
+paused on 2026-12-07 and taken up again on 2026-12-09; the fold/split fix and the decoder rule are
+now in `src/` as method settings (`linking.isobaric_decoder_evidence`,
+`deconvolution.restrain_network_votes`), with tests, and were measured again there (the results
+equal the prototypes'; see `docs/changes.md`, "In development: the next version"). The reader
+fixes, the peptide method and training recipe v6 are in `src/` too. `prototype.diff` is kept as
+the record of what was measured here; it was written against 0.1.3 (commit cc41c38) and no
+longer applies to this branch.
 
 ## What is here
 
 | path | what | state |
 | --- | --- | --- |
-| `prototype.diff` | the prototypes as a diff against `src/lcmsdeconv` of 0.1.3 (commit cc41c38); applies to this branch with `git apply dev/next-version/prototype.diff` | scratch code, switched by environment variables and private settings, defaults unchanged; not reviewed, no tests |
+| `prototype.diff` | the prototypes as a diff against `src/lcmsdeconv` of 0.1.3 (commit cc41c38); superseded by the settings now in `src/`, and no longer applies | scratch code, switched by environment variables and private settings, defaults unchanged; not reviewed, no tests |
 | `tools/` | the scripts that ran the measurements and built the tables | written for one machine's scratch directory (`$SP`, `$UPLOADS`); a record, not runnable as they are |
 | `reports/REPORT.md` | the measurements, items 1-7, with commands | items 1-6 spot-checked, item 7 checked against the score and trace files |
 | `reports/item8_screen_unreviewed.md` | item 8, step 1: the two runs that hold the lost species, with the fold/split prototypes | not reviewed |

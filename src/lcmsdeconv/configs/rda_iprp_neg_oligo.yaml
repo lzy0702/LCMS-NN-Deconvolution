@@ -159,6 +159,11 @@ linking:
   # --no-isobaric-split turns it off for a run
   split_isobaric_forms: true
   isobaric_min_percent: 0.5
+  # where the ions of such an excess stand above the form on fewer than three charge states, the
+  # decoder's own finding confirms it in their place: a species it found on three charge states
+  # or more that was counted into that form, or a candidate with as many voted charge states
+  # that the fit took as that form
+  isobaric_decoder_evidence: true
 integration:
   tic:
     slope_sensitivity: 1.0

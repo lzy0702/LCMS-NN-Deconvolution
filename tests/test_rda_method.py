@@ -52,13 +52,17 @@ def test_the_rda_method():
         d["deconvolution"]["adducts"].pop("identify_only")
         # the RDa's monoisotopic reading reads isotopes 1.5 peak widths apart (to 10 kDa)
         d["deconvolution"].pop("mono_min_spacing_fwhm")
-        # species isobaric with an adduct form are split from it by elution profile
+        # species isobaric with an adduct form are split from it by elution profile, the
+        # decoder's own evidence counting in the split's confirmation
         d["linking"].pop("split_isobaric_forms")
+        d["linking"].pop("isobaric_decoder_evidence")
         d["integration"].pop("uv")
         for key in ("uv_purity_scope", "uv_hump_width"):
             d["quant"].pop(key)
     assert a == b
     assert rda.linking.split_isobaric_forms is True and tof.linking.split_isobaric_forms is False
+    assert (rda.linking.isobaric_decoder_evidence, tof.linking.isobaric_decoder_evidence) == (
+        True, False)
     assert rda.deconvolution.mono_min_spacing_fwhm == 1.5
     assert tof.deconvolution.mono_min_spacing_fwhm == 2.0
 
