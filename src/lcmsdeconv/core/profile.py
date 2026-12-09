@@ -121,7 +121,58 @@ def scan_points(mz, intensity) -> tuple[np.ndarray, np.ndarray]:
     return x, v
 
 
-def profiles_on_union(scans, axis: np.ndarray, factor: float = GAP_FACTOR) -> np.ndarray:
+#: a region whose scans hold more linear pieces than this is summed one slice of the axis at a
+#: time (:func:`profiles_on_union`). The sweep holds about twenty arrays as long as the pieces,
+#: some 160 bytes for each: a region of 25 million points of full-profile scans took 4 GB at
+#: once. Below it the sum is computed in one pass, as it always was
+UNION_ONE_PASS = 8_000_000
+#: the pieces of one such slice, about (the slices divide the axis evenly)
+UNION_SLICE = 2_000_000
+
+
+def _sweep(kept, axis: np.ndarray, span: tuple[float, float] | None) -> np.ndarray:
+    """The sum at ``axis`` of the linear pieces of the scans ``kept`` (``(x, v, piece)`` as
+    :func:`profiles_on_union` prepares them); with ``span`` = (first, last axis value) only of
+    the pieces that reach into it, which are all that ``axis`` can meet."""
+    starts, ends, c0, c1 = [], [], [], []
+    for x, v, piece in kept:
+        if span is None:
+            k = np.flatnonzero(piece)
+        else:
+            # piece k covers [x[k], x[k + 1]): it starts at or before the last axis value and
+            # ends after the first
+            lo = max(int(np.searchsorted(x, span[0], side="right")) - 1, 0)
+            hi = min(int(np.searchsorted(x, span[1], side="right")), piece.size)
+            if hi <= lo:
+                continue
+            k = lo + np.flatnonzero(piece[lo:hi])
+        slope = (v[k + 1] - v[k]) / (x[k + 1] - x[k])
+        starts.append(x[k])
+        ends.append(x[k + 1])
+        c1.append(slope)
+        c0.append(v[k] - slope * x[k])
+    if not starts:
+        return np.zeros(axis.size)
+    s, e = np.concatenate(starts), np.concatenate(ends)
+    a0, a1 = np.concatenate(c0), np.concatenate(c1)
+    del starts, ends, c0, c1
+    os_, oe = np.argsort(s, kind="stable"), np.argsort(e, kind="stable")
+    cs0 = np.concatenate([[0.0], np.cumsum(a0[os_])])
+    cs1 = np.concatenate([[0.0], np.cumsum(a1[os_])])
+    ce0 = np.concatenate([[0.0], np.cumsum(a0[oe])])
+    ce1 = np.concatenate([[0.0], np.cumsum(a1[oe])])
+    del a0, a1
+    i_s = np.searchsorted(s[os_], axis, side="right")
+    i_e = np.searchsorted(e[oe], axis, side="right")
+    part = (cs0[i_s] - ce0[i_e]) + axis * (cs1[i_s] - ce1[i_e])
+    # pieces have positive width, so those started minus those ended are the active ones
+    part[i_s == i_e] = 0.0
+    return part
+
+
+def profiles_on_union(scans, axis: np.ndarray, factor: float = GAP_FACTOR,
+                      one_pass: int = UNION_ONE_PASS, slice_pieces: int = UNION_SLICE
+                      ) -> np.ndarray:
     """The sum of thresholded profile scans ``[(mz, intensity), ...]``, each read at the sorted
     m/z positions ``axis`` as :func:`profile_on_axis` reads it.
 
@@ -136,41 +187,36 @@ def profiles_on_union(scans, axis: np.ndarray, factor: float = GAP_FACTOR) -> np
     The cumulative sums carry terms of order y * x / spacing, so they cancel to rounding, not
     exactly: where no piece is active the sum is set to exactly zero (the active pieces are
     counted in integers), and with non-negative scans it is kept non-negative.
+
+    With more than ``one_pass`` pieces the sweep runs on one slice of the axis after another,
+    each with the pieces that reach into it (about ``slice_pieces``), so its working memory is
+    that of a slice and not of the region. The values then differ from a single sweep's by the
+    rounding of the cumulative sums (shorter sums cancel closer).
     """
     axis = np.asarray(axis, dtype=float)
     total = np.zeros(axis.size)
-    starts, ends, c0, c1, knots, kvals = [], [], [], [], [], []
+    kept, knots, kvals = [], [], []
     nonneg = True
+    n_pieces = 0
     for mz, y in scans:
         x, v = scan_points(mz, y)
         if x.size == 0:
             continue
         nonneg = nonneg and bool(v.min() >= 0.0)
         piece = ~gap_mask(x, factor) if x.size > 1 else np.zeros(0, dtype=bool)
-        k = np.flatnonzero(piece)
-        slope = (v[k + 1] - v[k]) / (x[k + 1] - x[k])
-        starts.append(x[k])
-        ends.append(x[k + 1])
-        c1.append(slope)
-        c0.append(v[k] - slope * x[k])
         alone = np.ones(x.size, dtype=bool)
-        alone[k] = False
+        alone[:piece.size] = ~piece
         knots.append(x[alone])
         kvals.append(v[alone])
-    if starts:
-        s, e = np.concatenate(starts), np.concatenate(ends)
-        a0, a1 = np.concatenate(c0), np.concatenate(c1)
-        os_, oe = np.argsort(s, kind="stable"), np.argsort(e, kind="stable")
-        cs0 = np.concatenate([[0.0], np.cumsum(a0[os_])])
-        cs1 = np.concatenate([[0.0], np.cumsum(a1[os_])])
-        ce0 = np.concatenate([[0.0], np.cumsum(a0[oe])])
-        ce1 = np.concatenate([[0.0], np.cumsum(a1[oe])])
-        i_s = np.searchsorted(s[os_], axis, side="right")
-        i_e = np.searchsorted(e[oe], axis, side="right")
-        part = (cs0[i_s] - ce0[i_e]) + axis * (cs1[i_s] - ce1[i_e])
-        # pieces have positive width, so those started minus those ended are the active ones
-        part[i_s == i_e] = 0.0
-        total += part
+        kept.append((x, v, piece))
+        n_pieces += int(np.count_nonzero(piece))
+    if kept and (n_pieces <= one_pass or axis.size < 2):
+        total += _sweep(kept, axis, None)
+    elif kept:
+        cuts = np.linspace(0, axis.size, -(-n_pieces // max(int(slice_pieces), 1)) + 1)
+        cuts = np.unique(cuts.astype(int))
+        for i0, i1 in zip(cuts[:-1], cuts[1:]):
+            total[i0:i1] += _sweep(kept, axis[i0:i1], (axis[i0], axis[i1 - 1]))
     if knots:
         p = np.concatenate(knots)
         np.add.at(total, np.clip(np.searchsorted(axis, p), 0, max(axis.size - 1, 0)),

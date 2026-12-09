@@ -616,7 +616,10 @@ results:
 
 A full-profile run takes several times the memory of a thresholded one: runs of 1.5 GB (mzMLb,
 708 scans of 450 000 points) took 7 to 13 GB (median 8.2 GB) and 2.5 to 9 minutes each with two
-threads.
+threads when a region's scans were summed in one sweep. The sum of a large region is now made one
+slice of the m/z axis at a time (regions of more than 8 million profile points; smaller ones are
+summed as before, to the bit): the one run measured again took 6.0 GB in place of 8.4 GB, of
+which 4.3 GB is the run's spectra themselves.
 
 ### Charge networks: restrained votes
 

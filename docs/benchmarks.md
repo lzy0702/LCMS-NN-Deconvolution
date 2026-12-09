@@ -1027,9 +1027,28 @@ What the table says:
   the average is that of the blend. The other runs were not checked this way. Read a peptide's
   monoisotopic mass where there is one.
 - **Cost**: 150 to 551 s a run (median 248 s) with two threads, and 7.1 to 13.2 GB of memory
-  (median 8.2 GB). A full-profile run of this size does not fit in 8 GB.
+  (median 8.2 GB). A full-profile run of this size did not fit in 8 GB. The peaks arose where a
+  region's scans are summed on the union of their m/z axes (4 GB at once for a region of some
+  25 million points, on top of the 4.3 GB of the run's spectra). That sum is now made slice by
+  slice: the first barstar run, measured again, peaks at 6.0 GB in place of 8.4 GB and takes
+  214 s in place of 237 s, with the same 59 species and every number of the result within
+  3e-7 relative of before. The other runs were not measured again.
 
 Known limits on these runs: the charge list of a species can name charge states that hold almost
 none of its signal (`docs/usage.md`, "Full-profile spectra"); a form 1 Da from a co-eluting
 species is not reported apart; and three of every four species have only an average mass,
 because their isotope peaks do not stand clear of the floor.
+
+**Simulated peptide runs.** The synthetic benchmark has a preset of resin-made peptides on a
+Q-TOF (`scripts/benchmark_synth.py --presets peptide_qtof --runs 8 --seed0 2000 --predictor
+comb`; 0.8-6 kDa, resolving power 40 000-50 000, two peaks a run, 12 s a run). Its truth is
+exact, which the real runs' is not:
+
+| | Precision | Main (>= 10 %) | 1-10 % | 0.1-1 % | 0.01-0.1 % | Median mass error |
+| --- | --- | --- | --- | --- | --- | --- |
+| peptide_qtof, comb | 76 % (44/58) | 100 % (16/16) | 83 % (15/18) | 47 % (8/17) | 38 % (5/13) | 15.9 ppm |
+
+Recall counts detectable species. Of the 14 reports that match no true species, 4 are harmonics
+of a true one, 1 an adduct-shifted reading, 2 lie outside the mass tolerance and 7 are
+unexplained. The three species lost at 1-10 % went at the votes, at the gate and at the adduct
+dedupe, one each.

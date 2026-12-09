@@ -90,6 +90,13 @@ the method sets none.
   masses the same). Both now keep the file's intensities and sum in double precision; the TIC
   and purity numbers of raw runs change in the sixth or seventh significant figure.
 - **mzMLb files without a chromatogram index are read** (files written with the spectra only).
+- **Less memory on full-profile runs.** A region's scans are summed on the union of their m/z
+  axes in one sweep, which holds about twenty arrays as long as the region's points: 4 GB for a
+  region of 25 million points. Regions of more than 8 million points are now swept one slice of
+  the axis at a time (`core/profile.py`, `profiles_on_union`). Smaller regions are summed exactly as before, to the bit (a
+  95-scan region of a thresholded time-of-flight run holds 1.3 million); in the sliced sum the
+  values differ from a single sweep's in the rounding (results within 3e-7 relative on the run
+  measured, the same species). A 1.5 GB full-profile peptide run went from 8.4 to 6.0 GB.
 
 ## Changes in 0.1.3
 

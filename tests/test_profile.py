@@ -234,6 +234,28 @@ def test_union_sum_equals_the_scans_read_one_by_one():
     assert np.all(got[~covered] == 0.0) and got.min() >= 0.0
 
 
+def test_a_large_region_is_summed_slice_by_slice_to_the_same_values():
+    """Above ``one_pass`` pieces the sweep runs on slices of the axis (its working memory is a
+    slice's): the same sum to rounding, exact zeros where nothing lies, whatever the slices."""
+    rng = np.random.default_rng(13)
+    scans = _random_scans(rng)
+    axis = np.unique(np.concatenate([x for x, _ in scans] + [np.linspace(998.0, 1010.0, 6001)]))
+    whole = profiles_on_union(scans, axis)
+    ref = sum(profile_on_axis(axis, x, v) for x, v in scans)
+    covered = sum(profile_on_axis(axis, x, np.ones(x.size)) for x, _ in scans) > 0
+    for pieces in (1, 7, 300, 10 ** 9):
+        got = profiles_on_union(scans, axis, one_pass=0, slice_pieces=pieces)
+        np.testing.assert_allclose(got, ref, rtol=1e-7, atol=1e-8 * ref.max())
+        assert np.all(got[~covered] == 0.0) and got.min() >= 0.0
+    # one slice holding everything is the single sweep itself
+    np.testing.assert_array_equal(
+        profiles_on_union(scans, axis, one_pass=0, slice_pieces=10 ** 9), whole)
+    # two pieces and a slice for each
+    x, v = np.array([1000.0, 1000.01, 1000.02]), np.array([1.0, 2.0, 4.0])
+    np.testing.assert_allclose(profiles_on_union([(x, v)], x, one_pass=0, slice_pieces=1), v,
+                               rtol=1e-9)
+
+
 def test_a_repeated_mz_is_read_once_not_as_an_infinite_slope():
     """A converted file can write one m/z twice: the zero-width piece between the two must not
     turn the rest of the sum into NaN."""
