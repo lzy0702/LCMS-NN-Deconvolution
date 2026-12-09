@@ -133,10 +133,20 @@ ISOTOPE_CHANNELS_FIRST_LAYOUT = 2
 ISOTOPE_KINDS = ("orbitrap", "fticr")
 
 
+#: the share of a peak's height its larger isotope neighbour holds at the least: per dalton of
+#: the mass the charge implies (the first isotope peak of the monoisotopic one grows by about
+#: 4 to 5.5 % per 100 Da, oligonucleotides to peptides; half of the lower figure), and its
+#: ceiling (past about 1.5 kDa every isotope peak has a neighbour of its own size or larger; the
+#: grid reads a neighbour on its flank at times, which costs height)
+ISOTOPE_SHARE_PER_DA = 2e-4
+ISOTOPE_SHARE_MAX = 0.3
+
+
 def isotope_reading(grid, s: np.ndarray, active: np.ndarray, instrument,
                     z_max: int = ISOTOPE_Z_MAX,
                     resolution_factor: float = ISOTOPE_RESOLUTION_FACTOR,
-                    agreement: float = ISOTOPE_AGREEMENT) -> tuple[np.ndarray, np.ndarray]:
+                    agreement: float = ISOTOPE_AGREEMENT,
+                    intensity: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Charge per bin read from resolved isotope spacing: ``(zraw, best)``, both ``[B]``.
 
     For each charge z whose isotope spacing 1.00336/z ``instrument`` resolves at a bin's m/z
@@ -149,6 +159,15 @@ def isotope_reading(grid, s: np.ndarray, active: np.ndarray, instrument,
     :meth:`lcmsdeconv.deconv.classical.CombPredictor.isotope_charges`, which adds its own rule
     on the strength of the evidence, and of the network's isotope channels
     (:func:`isotope_channels`).
+
+    ``intensity``, the signal on its linear scale, adds the neighbour's share: a charge counts
+    at a bin only where the larger of its two neighbours holds at least the share of the bin's
+    height that an isotope peak of that mass holds (``ISOTOPE_SHARE_PER_DA`` times the mass
+    the charge implies, at most ``ISOTOPE_SHARE_MAX``). On the logarithmic scale alone, the
+    tail or the ringing of a strong peak - a few per cent of its height, more than half of its
+    log-SNR at a signal-to-noise ratio of 10^4 or more - stands in for the isotope peak of
+    every charge the instrument resolves, and the largest of them is read. Full-profile
+    spectra need it; thresholded ones hold nothing between their peaks.
     """
     B = s.size
     zraw = np.zeros(B, dtype=np.int16)
@@ -168,6 +187,13 @@ def isotope_reading(grid, s: np.ndarray, active: np.ndarray, instrument,
         f = x - i0
         return s[i0] * (1.0 - f) + s[np.minimum(i0 + 1, B - 1)] * f
 
+    lin = None if intensity is None else np.clip(np.asarray(intensity, dtype=float), 0.0, None)
+
+    def lin_at(x):  # the larger of the two bins around a fractional position
+        x = np.clip(x, 0, B - 1.000001)
+        i0 = np.floor(x).astype(np.int64)
+        return np.maximum(lin[i0], lin[np.minimum(i0 + 1, B - 1)])
+
     best = np.zeros(idx.size)
     ev_all = []
     for z in range(1, z_max + 1):
@@ -183,6 +209,9 @@ def isotope_reading(grid, s: np.ndarray, active: np.ndarray, instrument,
         # the first and last isotopologue have a neighbour on one side only
         near = 0.75 * np.maximum(up, dn) + 0.25 * np.minimum(up, dn)
         ev = np.where(resolved, s[idx] * near, 0.0)
+        if lin is not None:
+            share = np.minimum(ISOTOPE_SHARE_PER_DA * z * off, ISOTOPE_SHARE_MAX)
+            ev[np.maximum(lin_at(idx + n), lin_at(idx - n)) < share * lin[idx]] = 0.0
         ev_all.append((z, ev))
         best = np.maximum(best, ev)
     if not ev_all:

@@ -1,0 +1,196 @@
+# the lcmsdeconv version this method file is written for. A file without it was written
+# before 0.1.3 and is read as 0.1.2 read it (docs/changes.md, "Migrating from 0.1.2")
+lcmsdeconv_version: 0.1.3
+name: qtof_rplc_pos_peptide
+description: Reversed-phase LC, positive ESI on a Q-TOF, full-profile spectra; synthetic peptides and their impurities
+# For peptides of 0.5 to 12 kDa whose isotopes the instrument resolves (resolving power about
+# 45 000 here; set instrument.resolution to your instrument's). The charge is read from the
+# isotope spacing, and the monoisotopic mass is reported beside the average mass. The method
+# expects full-profile spectra - signal at every point - and takes the floor under them off
+# (deconvolution.subtract_baseline); thresholded or centroided spectra have no floor and are
+# read the same with it on. Measured on public Agilent Q-TOF runs of crude resin-made
+# peptides: docs/benchmarks.md
+instrument:
+  kind: tof
+  resolution: 45000.0
+  mz_ref: 1000.0
+  mz_exponent: 0.0
+  shape: gaussian
+  eta: 0.0
+  saturation_level: null
+  saturation_kind: clip
+  points_per_fwhm: 5.0
+acquisition:
+  # the scans processed: auto | positive | negative | both (auto and both: every polarity in the run)
+  polarity: positive
+  # the polarity of scans the file gives no polarity tag (some converters leave it out). null: a
+  # run with such scans stops with an error (exit code 3) that names the remedy; positive or
+  # negative states theirs; cycle gives each the polarity of its position in the run's
+  # polarity-switching cycle. Refused where the run's tags contradict it; where every scan is
+  # tagged it is not used, and scans the file tags keep their polarity (lcmsdeconv 0.1.3 and
+  # later; 0.1.2 and earlier ignore this key and read untagged scans as positive)
+  assume_polarity: null
+  uv_channel: null
+deconvolution:
+  mass_range:
+  - 500.0
+  - 12000.0
+  charge_range:
+  - 1
+  - 8
+  mz_range:
+  - null
+  - null
+  compound_class: peptide
+  class_candidates:
+  - peptide
+  # the primary mass (`mass`). The monoisotopic mass is reported beside the average mass
+  # (mass_mono) where the isotopes are resolved and its peak is read reliably; mono makes it the
+  # primary mass where it is read; average (and auto, as before 0.1.3) keeps the average mass
+  mass_type: average
+  # a charge state's isotopes are read for the monoisotopic mass where their spacing is at least
+  # this many peak widths (FWHM) of the instrument model; on a time-of-flight instrument a mass
+  # limit, 1.00336 x resolution / this
+  mono_min_spacing_fwhm: 2.0
+  adducts:
+    mode: rplc
+    include: []
+    exclude: []
+    max_per_type: 2
+    max_total: 3
+    max_types_mixed: 2
+    min_fraction_report: 0.005
+  min_relative_abundance: 0.0001
+  snr_threshold: 3.0
+  model: null
+  providers:
+  - CPUExecutionProvider
+  per_frame_nn: false
+  refine_iterations: 2
+  nn_probability_min: 0.05
+  min_charge_support: 2
+  # read charges from resolved isotope spacing (unset: on for Orbitrap and FT-ICR, off for
+  # time-of-flight; on here, where every charge state of a peptide is isotope-resolved)
+  isotope_charges: true
+  # an isotope-spacing reading needs the neighbouring peak to hold an isotope peak's share of
+  # the signal on the linear scale: the tail or the ringing of a strong peak in a full-profile
+  # spectrum (a few per cent of its height) is otherwise read as the isotope peak of the
+  # largest charge the instrument resolves
+  isotope_neighbour_share: true
+  # take the floor under each spectrum off before it is read (its rolling median over 2 % of
+  # the m/z) and take the noise level from the spread about that floor
+  subtract_baseline: true
+  suppress_multimers: true
+  grid_step: 2.0e-05
+  max_components: 200
+  quantify_frames: true
+regions:
+  source: tic
+  window_min: 0.5
+  margin_min: 0.05
+  min_frames: 2
+  min_snr: 10.0
+linking:
+  mass_tolerance_ppm: 30.0
+  mass_tolerance_da: 0.5
+  min_frames: 2
+  max_gap_frames: 2
+  noise_peak_ratio: 3.0
+  # true: an adduct form reported apart whose mass difference to a stronger co-eluting species
+  # matches an adduct state only one isotope off (a weak form's mass can read a dalton off) is
+  # identified as that species' form; never where a modification of the class explains it as
+  # well (the pair is flagged ambiguous). Off: on the synthetic benchmark it took a true
+  # impurity for an amine form one isotope off
+  identify_read_off: false
+  # true: adduct forms listed apart are marked with the adducts the run evidences (cations, the
+  # adducts some region fitted, identify_only's states), as the run-level fold does, rather than
+  # with every adduct of the mode. Off: on the synthetic benchmark it left weak amine forms
+  # unmarked where no region evidenced the amine
+  mark_evidenced_only: false
+integration:
+  tic:
+    slope_sensitivity: 1.0
+    peak_width: 0.15
+    area_reject: 0.0
+    height_reject: 0.0
+    area_pct_reject: 0.0
+    shoulders: 'off'
+    tangent_skim_mode: standard
+    tail_skim_height_ratio: 0.0
+    front_skim_height_ratio: 0.0
+    skim_valley_ratio: 20.0
+    baseline_all_valleys: false
+    detect_negative_peaks: false
+    fixed_peak_width: false
+    max_area: 0.0
+    max_height: 0.0
+    area_unit: signal*s
+    timed_events: []
+  # The UV's slope threshold is read from the trace's noise (slope_sensitivity 0: five robust
+  # deviations of its derivative, in the median one-minute block, slope_noise blocks), whatever the
+  # trace's unit (AU, mAU, counts). A number above 0 sets it by hand instead, in the trace's units
+  # per minute (0.1.2 set 1.0, which on a trace in AU starts only peaks taller than about 0.07 AU
+  # at a peak width of 0.1 min)
+  uv:
+    slope_sensitivity: 0.0
+    slope_noise: blocks
+    peak_width: 0.15
+    area_reject: 0.0
+    height_reject: 0.0
+    area_pct_reject: 0.0
+    shoulders: 'off'
+    tangent_skim_mode: standard
+    tail_skim_height_ratio: 0.0
+    front_skim_height_ratio: 0.0
+    skim_valley_ratio: 20.0
+    baseline_all_valleys: false
+    detect_negative_peaks: false
+    fixed_peak_width: false
+    max_area: 0.0
+    max_height: 0.0
+    area_unit: signal*s
+    timed_events: []
+  deic:
+    slope_sensitivity: 1.0
+    peak_width: 0.15
+    area_reject: 0.0
+    height_reject: 0.0
+    area_pct_reject: 0.0
+    shoulders: 'off'
+    tangent_skim_mode: standard
+    tail_skim_height_ratio: 0.0
+    front_skim_height_ratio: 0.0
+    skim_valley_ratio: 20.0
+    baseline_all_valleys: false
+    detect_negative_peaks: false
+    fixed_peak_width: false
+    max_area: 0.0
+    max_height: 0.0
+    area_unit: signal*s
+    timed_events: []
+quant:
+  purity_signal: uv
+  impurity_floor_pct: 0.01
+  main_species: largest
+  calibration:
+    mode: none
+    levels: []
+    weighting: none
+    force_zero: false
+    response_factor: 1.0
+    amount_unit: mg/mL
+  sample_amount: null
+  # false lists the identified adduct forms beside their parents, and each species' primary %
+  # is its base form's share; true counts them into their parents, and the primary % is the
+  # all-forms share (forms left out as contested or ambiguous excepted); both are always written
+  # (--merge-adduct-forms / --no-merge-adduct-forms set it for a run)
+  merge_adduct_forms: false
+saturation:
+  esi_ratio_drop: 0.25
+  flat_top_fraction: 0.2
+  detector_level: null
+  uv_delay_min: null
+report:
+  title: null
+  plots: true
+  max_species_plots: 12

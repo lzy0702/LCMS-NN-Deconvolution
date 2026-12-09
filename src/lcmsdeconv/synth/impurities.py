@@ -7,7 +7,7 @@ import numpy as np
 from ..chem.classes import class_isotope_pattern
 from ..chem.formula import Formula
 from ..chem.isotopes import isotope_pattern
-from .compounds import AA_FORMULA, ClassConfig, peptide_formula, sample_compound
+from .compounds import ClassConfig, peptide_formula, sample_compound
 from .spec import Compound
 
 # Class-specific mass deltas (Da) that generate a realistic impurity.
@@ -76,8 +76,11 @@ def sample_spps_impurities(
     A deletion lacks one residue (a failed coupling); a truncation is a C-terminal piece, since
     the chain grows from the C-terminus, acetylated in three of ten cases (capping); a double
     incorporation carries one residue twice; a modification is one of
-    :data:`SPPS_MODIFICATIONS` on the full chain, where the chain holds a residue that takes it. Each has the isotope pattern of its own
-    composition. Abundances as :func:`sample_impurities`.
+    :data:`SPPS_MODIFICATIONS` on the full chain, where the chain holds a residue that takes
+    it. Each has the isotope pattern of its own composition, and carries its own chain
+    (``meta["sequence"]``, and ``meta["capped"]`` where its N-terminus is acetylated), from
+    which it takes its charges (:func:`lcmsdeconv.synth.charge.peptide_charge_shape`).
+    Abundances as :func:`sample_impurities`.
     """
     seq = list(parent.meta["sequence"])
     kinds = [k for k, _w in SPPS_KINDS]
@@ -88,18 +91,22 @@ def sample_spps_impurities(
     for _ in range(n):
         kind = kinds[int(rng.choice(len(kinds), p=weights / weights.sum()))]
         at = int(rng.integers(len(seq)))
+        chain, capped = seq, False
         if kind == "deletion":
-            label, formula = f"des-{seq[at]}{at + 1}", peptide_formula(seq[:at] + seq[at + 1:], True)
+            chain = seq[:at] + seq[at + 1:]
+            label, formula = f"des-{seq[at]}{at + 1}", peptide_formula(chain, True)
             key = f"des-{seq[at]}"
         elif kind == "truncation":
             first = int(rng.integers(1, max(2, len(seq) - 2)))
             capped = bool(rng.random() < 0.3)
-            formula = peptide_formula(seq[first:], True)
+            chain = seq[first:]
+            formula = peptide_formula(chain, True)
             if capped:
                 formula = formula + Formula("C2H2O")
             label = key = f"{'Ac-' if capped else ''}{first + 1}-{len(seq)}"
         elif kind == "double incorporation":
-            label, formula = f"+{seq[at]}", peptide_formula(seq, True) + Formula(AA_FORMULA[seq[at]])
+            chain = seq[:at] + [seq[at]] + seq[at:]
+            label, formula = f"+{seq[at]}", peptide_formula(chain, True)
             key = label
         else:
             name, gain, loss, needs = SPPS_MODIFICATIONS[int(rng.integers(len(SPPS_MODIFICATIONS)))]
@@ -111,6 +118,7 @@ def sample_spps_impurities(
             if loss:
                 formula = formula - Formula(loss)
             label = key = name
+            capped = name == "+acetyl"
         abundance = float(np.exp(rng.uniform(np.log(abundance_range[0]), np.log(abundance_range[1]))))
         if key in used or len(seq) < 4:
             continue
@@ -118,7 +126,9 @@ def sample_spps_impurities(
         pat = isotope_pattern(formula, 1e-4)
         comp = Compound(pat.average_mass, parent.compound_class, pat, name=f"{parent.name} [{label}]",
                         parent_id=parent_id, kind="impurity",
-                        meta={"delta": pat.average_mass - parent.mass, "spps": kind})
+                        meta={"delta": pat.average_mass - parent.mass, "spps": kind,
+                              "synthesis": "spps", "sequence": "".join(chain),
+                              "capped": capped})
         out.append((comp, abundance))
     return out
 

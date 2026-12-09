@@ -486,7 +486,8 @@ def _csv_names(names: list[str]) -> dict[str, str]:
 
 @main.command(cls=_AliasedCommand)
 @click.option("--preset", default="protein",
-              type=click.Choice(["protein", "oligo", "polymer", "small_molecule", "mixture"]))
+              type=click.Choice(["protein", "peptide", "oligo", "polymer", "small_molecule",
+                                 "mixture"]))
 @click.option("--out", "-o", default="runs/demo", type=click.Path(file_okay=False))
 @click.option("--peaks", default=3, help="Number of chromatographic peaks.")
 @click.option("--minutes", default=6.0, help="Run length in minutes.")
@@ -511,6 +512,10 @@ def synth(preset, out, peaks, minutes, rate, saturate, switch_polarity, seed):
 
     presets = {
         "protein": ([ClassConfig("peptide", (8000.0, 150000.0))], "rplc", 1),
+        # resin-made peptides (C-terminal amides) with the impurities of their synthesis, at a
+        # Q-TOF's resolving power: the run the qtof_rplc_pos_peptide method reads
+        "peptide": ([ClassConfig("peptide", (800.0, 6000.0), extra={"synthesis": "spps"})],
+                    "rplc", 1),
         "oligo": ([ClassConfig("ps_rna", (4000.0, 25000.0)), ClassConfig("rna", (4000.0, 25000.0))], "iprp", -1),
         "polymer": ([ClassConfig("peg", (1000.0, 20000.0))], "polymer", 1),
         "small_molecule": ([ClassConfig("small_molecule", (150.0, 900.0))], "rplc", 1),
@@ -518,6 +523,8 @@ def synth(preset, out, peaks, minutes, rate, saturate, switch_polarity, seed):
     }
     classes, mode, polarity = presets[preset]
     cfg = SynthConfig(classes=classes, mode=mode, polarity=polarity)
+    if preset == "peptide":
+        cfg.instrument_kind, cfg.resolution_range = "tof", (40000.0, 50000.0)
     rng = np.random.default_rng(seed)
     run, truth = generate_run(cfg, rng, n_peaks=peaks, rt_range=(0.5, 0.5 + minutes),
                               scan_rate_hz=rate, polarity_switching=switch_polarity,

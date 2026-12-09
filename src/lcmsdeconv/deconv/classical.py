@@ -25,7 +25,8 @@ class CombPredictor:
 
     def __init__(self, z_max: int = 60, neighbours: tuple[int, ...] = (1, 2, 3),
                  window: int = 65536, min_snr: float = 3.0, instrument=None,
-                 isotope_resolution_factor: float = 2.5, isotope_agreement: float = 0.6):
+                 isotope_resolution_factor: float = 2.5, isotope_agreement: float = 0.6,
+                 isotope_neighbour_share: bool = False):
         self.z_max = z_max
         self.neighbours = neighbours
         self.window = window
@@ -37,6 +38,9 @@ class CombPredictor:
         self.instrument = instrument
         self.isotope_resolution_factor = isotope_resolution_factor
         self.isotope_agreement = isotope_agreement
+        #: an isotope reading also needs the neighbour to hold an isotope peak's share of the
+        #: bin's height (:func:`lcmsdeconv.nn.features.isotope_reading`, ``intensity``)
+        self.isotope_neighbour_share = isotope_neighbour_share
 
     def predict_grid(self, grid: LogMzGrid, intensity: np.ndarray, noise_sigma: float) -> ChargePrediction:
         B = intensity.size
@@ -87,7 +91,7 @@ class CombPredictor:
         top2_p[~active] = 0.0
 
         if self.instrument is not None:
-            zi, conf = self.isotope_charges(grid, s, active)
+            zi, conf = self.isotope_charges(grid, s, active, intensity)
             use = zi > 0
             # resolved isotope spacing is direct evidence of the charge; it overrides the ladder
             # comb, whose evidence is weakest exactly where isotopes are easiest to resolve (low
@@ -104,7 +108,8 @@ class CombPredictor:
         return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma)
 
 
-    def isotope_charges(self, grid: LogMzGrid, s: np.ndarray, active: np.ndarray):
+    def isotope_charges(self, grid: LogMzGrid, s: np.ndarray, active: np.ndarray,
+                        intensity: np.ndarray | None = None):
         """Charge per bin from resolved isotope spacing: (charge or 0, confidence).
 
         For each charge z whose isotope spacing 1.00336/z the instrument resolves at a bin's m/z,
@@ -114,7 +119,9 @@ class CombPredictor:
         ``isotope_agreement`` of the best is therefore the answer
         (:func:`lcmsdeconv.nn.features.isotope_reading`, which the charge network's isotope
         channels share). It counts only where the neighbours carry a real share of the bin's
-        signal (best evidence at least a quarter of the bin's own log-SNR squared).
+        signal (best evidence at least a quarter of the bin's own log-SNR squared), and, with
+        ``isotope_neighbour_share`` and the signal on its linear scale (``intensity``), an
+        isotope peak's share of its height.
         """
         B = s.size
         zout = np.zeros(B, dtype=np.int16)
@@ -123,7 +130,8 @@ class CombPredictor:
         if idx.size == 0:
             return zout, conf
         zraw, best_all = isotope_reading(grid, s, active, self.instrument, self.z_max,
-                                         self.isotope_resolution_factor, self.isotope_agreement)
+                                         self.isotope_resolution_factor, self.isotope_agreement,
+                                         intensity if self.isotope_neighbour_share else None)
         chosen = zraw[idx]
         best = best_all[idx]
         strong = best >= 0.25 * s[idx] ** 2  # neighbours carry a real share of the bin's signal
@@ -133,7 +141,8 @@ class CombPredictor:
         return zout, conf
 
 
-def make_predictor(model_path: str | None, providers=None, z_max: int = 60, instrument=None):
+def make_predictor(model_path: str | None, providers=None, z_max: int = 60, instrument=None,
+                   isotope_neighbour_share: bool = False):
     """Return a network predictor, or the deterministic comb predictor when asked for it.
 
     ``model_path`` of ``"comb"`` or ``"none"`` selects the deterministic estimator; ``None``
@@ -144,7 +153,9 @@ def make_predictor(model_path: str | None, providers=None, z_max: int = 60, inst
     from ..nn.infer import ChargePredictor, bundled_model_path
 
     if model_path in ("comb", "none", "classical"):
-        return CombPredictor(z_max=z_max, instrument=instrument)
+        return CombPredictor(z_max=z_max, instrument=instrument,
+                             isotope_neighbour_share=isotope_neighbour_share)
     if model_path is None and bundled_model_path() is None:
-        return CombPredictor(z_max=z_max, instrument=instrument)
+        return CombPredictor(z_max=z_max, instrument=instrument,
+                             isotope_neighbour_share=isotope_neighbour_share)
     return ChargePredictor(model_path, providers=providers, instrument=instrument)

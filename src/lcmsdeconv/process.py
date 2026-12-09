@@ -500,6 +500,8 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "isobaric_decoder_evidence": bool(getattr(
                     method.linking, "isobaric_decoder_evidence", False)),
                 "restrain_network_votes": bool(getattr(d, "restrain_network_votes", False)),
+                "isotope_neighbour_share": bool(getattr(d, "isotope_neighbour_share", False)),
+                "subtract_baseline": bool(getattr(d, "subtract_baseline", False)),
                 "uv_purity_scope": uv_purity_scope_setting(method),
             }}
 
@@ -542,6 +544,8 @@ def _deconv_params(method: Method) -> DeconvParams:
         single_charge_isotopes=bool(getattr(d, "single_charge", False)),
         singly_charged_species=bool(getattr(d, "singly_charged_species", True)),
         isotope_charges=_isotope_mode(method),
+        isotope_neighbour_share=bool(getattr(d, "isotope_neighbour_share", False)),
+        subtract_baseline=bool(getattr(d, "subtract_baseline", False)),
         coelution_r=float(getattr(d, "coelution_r", 0.5)),
         mono_min_spacing_fwhm=float(getattr(d, "mono_min_spacing_fwhm", 2.0)),
     )
@@ -685,7 +689,8 @@ def process_run(
         predictor = make_predictor(model_path or method.deconvolution.model,
                                    providers=list(method.deconvolution.providers),
                                    z_max=min(int(method.deconvolution.charge_range[1]), 60),
-                                   instrument=instrument if _isotope_mode(method) else None)
+                                   instrument=instrument if _isotope_mode(method) else None,
+                                   isotope_neighbour_share=params.isotope_neighbour_share)
     if getattr(predictor, "iso_channels", False) and getattr(predictor, "instrument", None) is None:
         # a network's isotope-charge input channels need the instrument whether or not the comb
         # reads isotope charges: its kind decides whether they are read (as in training), its

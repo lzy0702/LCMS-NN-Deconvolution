@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..chem.adducts import AdductLibrary
-from ..chem.instrument import InstrumentModel
+from ..chem.instrument import InstrumentModel, remove_baseline
 from ..core.model import Component, FrameResult, Spectrum
 from ..nn.grid import spectrum_to_grid
 from ..nn.infer import ChargePredictor
@@ -69,6 +69,10 @@ class DeconvParams:
     # displaced by peaks that inherit an envelope's ladder charge, and the gate lets them climb
     # to the envelope's centre from anywhere within its half-width
     isotope_charges: bool = False
+    isotope_neighbour_share: bool = False
+    # the floor under a full-profile spectrum is taken off before anything reads it, and the
+    # noise level is the spread about that floor (chem.instrument.remove_baseline)
+    subtract_baseline: bool = False
     # a summed spectrum's charge states must co-elute over its scans (Pearson r of their
     # scan-by-scan traces at least this; 0 turns the test off); see deconv.coelution
     coelution_r: float = 0.5
@@ -133,6 +137,9 @@ def deconvolve_spectrum(
     grid, observed, noise_sigma = spectrum_to_grid(
         spectrum.mz, spectrum.intensity, polarity, params.grid_step, params.grid_mz_max,
         spectrum.is_profile, instrument, frames=spectrum.meta.get("frames"))
+    baseline = None
+    if params.subtract_baseline:
+        observed, noise_sigma, baseline = remove_baseline(observed)
     if keep is not None:
         keep.update(grid=grid, observed=observed, noise_sigma=noise_sigma)
     if observed.max() <= 0:
@@ -144,6 +151,11 @@ def deconvolve_spectrum(
                                       max_total=params.adduct_max_total)
     raw_order = np.argsort(spectrum.mz)
     raw_mz, raw_int = spectrum.mz[raw_order], spectrum.intensity[raw_order]
+    if baseline is not None and baseline.any():
+        # the spectrum's own points stand on the same floor as its grid view
+        floor = np.interp(raw_mz, grid.bin_to_mz(np.arange(grid.size)), baseline,
+                          left=0.0, right=0.0)
+        raw_int = np.clip(raw_int - floor, 0.0, None).astype(raw_int.dtype)
     # profile points, or centroided sticks (the summed spectrum's type, Run.sum_frames)
     raw_profile = spectrum.is_profile is not False
     # the scans a region's spectrum sums: their own point spacing, and the co-elution of charge
@@ -175,8 +187,10 @@ def deconvolve_spectrum(
             ns = max(noise_sigma, 1e-9)
             s_log = np.clip(np.log10(1.0 + np.clip(signal, 0, None) / ns), 0.0, 5.0)
             reader = CombPredictor(z_max=min(int(params.charge_range[1]), 60),
-                                   instrument=instrument)
-            iso_z, _conf = reader.isotope_charges(grid, s_log, signal > reader.min_snr * ns)
+                                   instrument=instrument,
+                                   isotope_neighbour_share=params.isotope_neighbour_share)
+            iso_z, _conf = reader.isotope_charges(grid, s_log, signal > reader.min_snr * ns,
+                                                  signal)
         lm_axis, hist, charge_support = accumulate_mass_histogram(
             grid, signal, prediction, noise_sigma, snr=params.snr, prob_min=params.prob_min,
             mass_min=params.mass_range[0], mass_max=params.mass_range[1],

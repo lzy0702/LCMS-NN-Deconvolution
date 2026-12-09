@@ -143,6 +143,16 @@ class DeconvSettings:
     #: for Orbitrap and FT-ICR instruments, off for time-of-flight, where isotopes of low charge
     #: states are only marginally resolved and the evidence cost precision on synthetic runs
     isotope_charges: bool | None = None
+    #: an isotope-spacing reading also needs the neighbouring peak to hold an isotope peak's
+    #: share of the signal on the linear scale: the tail or ringing of a strong peak in a
+    #: full-profile spectrum (a few per cent of its height) is otherwise read as the isotope
+    #: peak of the largest charge the instrument resolves
+    isotope_neighbour_share: bool = False
+    #: take the floor under each spectrum off before it is read (its rolling median over 2 % of
+    #: the m/z), and take the noise level from the spread about that floor. For full-profile
+    #: spectra, which hold signal at every point; a thresholded spectrum has no floor and is
+    #: read as without this
+    subtract_baseline: bool = False
     #: also accept a species seen at a single charge state (z >= 2) when the measured spacing
     #: of its resolved isotopes fixes that charge. Off by default: on four real Orbitrap
     #: oligonucleotide runs it found 2 more of 20 known species (impurities that ion-pairing

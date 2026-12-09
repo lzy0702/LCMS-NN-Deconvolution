@@ -257,6 +257,8 @@ def test_results_json_names_the_version_and_the_effective_new_settings(run):
                      "merge_adduct_forms": False, "identify_read_off": False,
                      "mark_evidenced_only": False, "harmonic_comb_test": True,
                      "split_isobaric_forms": False, "isobaric_min_percent": 0.5,
+                     "isobaric_decoder_evidence": False, "restrain_network_votes": False,
+                     "isotope_neighbour_share": False, "subtract_baseline": False,
                      "uv_purity_scope": "all"}}
     assert not [w for w in summary["warnings"] if "mass_type" in w]
 

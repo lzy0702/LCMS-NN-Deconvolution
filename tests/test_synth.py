@@ -112,3 +112,40 @@ def _residue(letter):
     from lcmsdeconv.synth.compounds import AA_FORMULA
 
     return AA_FORMULA[letter]
+
+
+def test_a_resin_made_peptide_charges_by_its_basic_sites():
+    """Lys, Arg, His and the free N-terminus hold the protons: a 16-residue amide with three
+    sites shows 2+ and 3+, its des-Arg impurity one charge fewer, and an acetylated chain has
+    lost its N-terminal site. The class-wide power law, fitted to proteins, gave such peptides
+    a dozen charges."""
+    from lcmsdeconv.chem.adducts import AdductLibrary
+    from lcmsdeconv.chem.isotopes import isotope_pattern
+    from lcmsdeconv.synth.adduct_sampler import member_distributions
+    from lcmsdeconv.synth.charge import mean_charge, peptide_charge_shape
+    from lcmsdeconv.synth.compounds import peptide_formula
+    from lcmsdeconv.synth.config import SynthConfig
+    from lcmsdeconv.synth.spec import Compound
+
+    rng = np.random.default_rng(4)
+    shapes = [peptide_charge_shape("ILARDEATIGCKFESI", 1765.0, rng) for _ in range(200)]
+    assert all(2.2 <= s.centre <= 3.0 and s.second is None for s in shapes)
+    fewer = [peptide_charge_shape("ILADEATIGCKFESI", 1609.0, rng) for _ in range(200)]
+    assert all(1.5 <= s.centre <= 2.0 for s in fewer)
+    capped = [peptide_charge_shape("GCKFESI", 780.0, rng, capped=True) for _ in range(50)]
+    assert all(s.centre == 1.0 for s in capped)
+    # crowding: a long chain with many sites stays near one charge per kilodalton
+    long = [peptide_charge_shape("K" * 12 + "A" * 28, 3550.0, rng) for _ in range(200)]
+    assert all(3.8 <= s.centre <= 5.0 for s in long)
+
+    def compound(seq, **meta):
+        pat = isotope_pattern(peptide_formula(seq, True), 1e-4)
+        return Compound(pat.average_mass, "peptide", pat, name=seq,
+                        meta={"synthesis": "spps", "sequence": seq, **meta})
+
+    members = [(compound("ILARDEATIGCKFESI"), 1.0), (compound("ILADEATIGCKFESI"), 0.1)]
+    cfg = SynthConfig(classes=[], mode="rplc", polarity=1)
+    library = AdductLibrary.from_mode("rplc", 1)
+    (main, _a), (des_r, _b) = member_distributions(cfg, members, library, {}, rng)
+    assert set(main) <= {1, 2, 3, 4} and 2.2 < mean_charge(main) < 3.1
+    assert mean_charge(des_r) < mean_charge(main) and max(des_r, key=des_r.get) == 2

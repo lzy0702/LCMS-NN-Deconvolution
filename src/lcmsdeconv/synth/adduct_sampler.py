@@ -217,16 +217,30 @@ def member_distributions(cfg, members, library: AdductLibrary, run_adducts: dict
     ``run_adducts`` is either a per-ion adduct load (default) or, when ``cfg.adduct_max_lambda``
     is set, the legacy per-charge propensities. Impurities inherit their parent's charge
     envelope unless ``cfg.impurity_charge_from_parent`` is off. ``real_like``: oligonucleotides
-    charge as in real ion-pairing runs (``synth.charge.sample_charge_shape``).
+    charge as in real ion-pairing runs (``synth.charge.sample_charge_shape``). A resin-made
+    peptide and each of its impurities charge by their own chains
+    (``synth.charge.peptide_charge_shape``).
     """
-    from .charge import distribution_from_shape, related_shape, sample_charge_shape
+    from .charge import (
+        distribution_from_shape,
+        peptide_charge_shape,
+        related_shape,
+        sample_charge_shape,
+    )
 
     legacy_adducts = cfg.adduct_max_lambda is not None
     out = []
     parent_shape = None
     parent_mass = 0.0
     for idx, (comp, _rel) in enumerate(members):
-        if (idx > 0 and parent_shape is not None and cfg.impurity_charge_from_parent
+        if comp.meta.get("synthesis") == "spps" and comp.meta.get("sequence"):
+            # a resin-made peptide charges by its own chain: an impurity that lacks a basic
+            # residue lacks a charge
+            shape = peptide_charge_shape(comp.meta["sequence"], comp.mass, rng,
+                                         capped=bool(comp.meta.get("capped")))
+            if idx == 0:
+                parent_shape, parent_mass = shape, comp.mass
+        elif (idx > 0 and parent_shape is not None and cfg.impurity_charge_from_parent
                 and comp.kind == "impurity"):
             shape = related_shape(parent_shape, parent_mass, comp.mass, comp.compound_class, rng,
                                   real_like=real_like)

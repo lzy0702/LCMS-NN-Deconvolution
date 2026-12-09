@@ -134,6 +134,42 @@ def estimate_noise_sigma(intensity: np.ndarray) -> float:
     return float(sigma)
 
 
+#: the floor under a grid spectrum is its median over this many bins (2 % of the m/z at the
+#: grid's step of 2e-5: tens of times an isotope envelope's share of them), read every
+#: ``BASELINE_STRIDE`` bins
+BASELINE_WINDOW = 1001
+BASELINE_STRIDE = 4
+
+
+def remove_baseline(observed: np.ndarray) -> tuple[np.ndarray, float, np.ndarray]:
+    """A grid spectrum without the floor under it: ``(signal, noise_sigma, baseline)``.
+
+    A full-profile spectrum - one the instrument did not threshold - holds signal at every
+    point: the detector's floor and, under a strong peak, a grass of scattered ions and ringing
+    at about 1e-4 of its height. The floor is the rolling median over ``BASELINE_WINDOW`` bins;
+    the signal is what stands above it, and the noise level the larger of
+    :func:`estimate_noise_sigma` of that signal and the spread of the spectrum about its floor
+    (1.4826 times the median absolute deviation, over the bins the floor is under). In a
+    thresholded spectrum more than half of any window is empty: the floor is zero, the spread
+    is zero, and both the signal and the noise level are what they were.
+    """
+    from scipy.ndimage import median_filter
+
+    y = np.asarray(observed, dtype=float)
+    if y.size < 4 * BASELINE_STRIDE:
+        return y, estimate_noise_sigma(y), np.zeros_like(y)
+    at = np.arange(0, y.size, BASELINE_STRIDE)
+    coarse = median_filter(y[at], size=max(3, BASELINE_WINDOW // BASELINE_STRIDE) | 1,
+                           mode="nearest")
+    baseline = np.interp(np.arange(y.size), at, coarse)
+    signal = np.clip(y - baseline, 0.0, None)
+    sigma = estimate_noise_sigma(signal)
+    under = baseline > 0
+    if under.any():
+        sigma = max(sigma, 1.4826 * float(np.median(np.abs(y[under] - baseline[under]))))
+    return signal, float(sigma), baseline
+
+
 def is_profile(mz: np.ndarray, intensity: np.ndarray) -> bool:
     """Heuristic: profile data has many zero/near-zero points and dense, regular spacing."""
     if mz.size < 50:

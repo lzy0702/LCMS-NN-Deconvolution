@@ -80,6 +80,12 @@ PRESETS = {
     "protein_tof": (dict(classes=[ClassConfig("peptide", (8000.0, 80000.0))], mode="rplc",
                          polarity=1, instrument_kind="tof",
                          resolution_range=(20000.0, 40000.0)), "rplc_pos_protein"),
+    # resin-made peptides (C-terminal amides, the impurities of their synthesis) at a Q-TOF's
+    # resolving power; not in the default preset list
+    "peptide_qtof": (dict(classes=[ClassConfig("peptide", (800.0, 6000.0),
+                                               extra={"synthesis": "spps"})], mode="rplc",
+                          polarity=1, instrument_kind="tof",
+                          resolution_range=(40000.0, 50000.0)), "qtof_rplc_pos_peptide"),
     "oligo_iprp": _OLIGO_IPRP,
     "polymer": (dict(classes=[ClassConfig("peg", (1500.0, 12000.0))], mode="polymer",
                      polarity=1, instrument_kind="tof",

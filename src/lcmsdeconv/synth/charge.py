@@ -76,6 +76,29 @@ def sample_charge_shape(mass: float, cls: str, mode: str, rng: np.random.Generat
     return ChargeShape(zc, width, skew, second)
 
 
+#: the residues that hold a proton in positive ESI beside the free N-terminus
+BASIC_RESIDUES = "KRH"
+
+
+def peptide_charge_shape(sequence: str, mass: float, rng: np.random.Generator,
+                         capped: bool = False) -> ChargeShape:
+    """The envelope of a peptide of a few kilodaltons in acidic reversed-phase eluent.
+
+    Such a peptide carries about one proton per basic site - Lys, Arg, His and the free
+    N-terminus (none when it is acetylated, ``capped``) - until the charges crowd: the apex is
+    the number of sites less U(0, 0.5), and at most ``0.7 + M / 1000 x U(0.9, 1.2)``; the width
+    is U(0.35, 0.6) charges, so two or three charge states show. In a public Q-TOF run of a
+    crude 16-residue amide with three sites (docs/benchmarks.md) the product held 58 % of its
+    signal at 3+ and 40 % at 2+, and its des-Arg impurity, with two, 91 % at 2+. The
+    class-wide power law (:func:`apex_charge`), fitted to proteins, gives a 4 kDa peptide
+    twelve charges.
+    """
+    sites = sum(sequence.count(r) for r in BASIC_RESIDUES) + (0 if capped else 1)
+    centre = min(max(sites, 1) - rng.uniform(0.0, 0.5),
+                 0.7 + mass / 1000.0 * rng.uniform(0.9, 1.2))
+    return ChargeShape(max(1.0, centre), rng.uniform(0.35, 0.6), rng.uniform(-0.4, 0.4), None)
+
+
 def distribution_from_shape(shape: ChargeShape, z_max: int = 100,
                             min_fraction: float = 1e-3) -> dict[int, float]:
     """Normalized ``{z: fraction}`` for an envelope shape."""
