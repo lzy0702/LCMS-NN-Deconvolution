@@ -168,11 +168,12 @@ def test_the_strongest_candidates_keep_their_mass_against_a_much_weaker_partner(
     assert [round(c.mass, 2) for c in kept] == [M, round(below, 2)]
     assert kept[0].gate_charges == {11, 12, 13} and kept[0].charges == {11, 12, 13}
     # a partner with half its score or more is taken for its base form, as are much weaker
-    # partners of candidates beyond the held ones
-    for partner_score, hold in ((0.6, 2), (0.05, 0)):
+    # partners of candidates beyond the held ones. The moved candidate takes the gate verdicts
+    # of a partner of comparable score and has none after a much weaker one
+    for partner_score, hold, gate in ((0.6, 2, {11, 12}), (0.05, 0, None)):
         kept = run(partner_score, hold)
         assert len(kept) == 1 and abs(kept[0].mass - below) < 1e-9
-        assert kept[0].gate_charges is None and kept[0].charges == {11, 12, 13}
+        assert kept[0].gate_charges == gate and kept[0].charges == {11, 12, 13}
     # only the strongest candidates are held: the third keeps moving onto a weak partner
     cands = [Candidate(M, 1.0, {11, 12, 13}), Candidate(5000.0, 0.8, {5, 6}),
              Candidate(6000.0, 0.5, {6, 7}), Candidate(6000.0 - _tpao_avg(), 0.01, {6, 7})]
