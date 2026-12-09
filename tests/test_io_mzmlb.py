@@ -152,6 +152,28 @@ def test_a_run_without_functions_is_read_whole(tmp_path):
             read_mzml(path, function=1)
 
 
+def test_an_mzmlb_file_without_a_chromatogram_index_is_read(tmp_path):
+    """A converter that writes no chromatograms may leave the chromatogram index out of the HDF5
+    file altogether; pyteomics' own reader stops on the missing dataset before the first scan."""
+    scans = _scans(n=6, lock_after=())
+    path = _write(tmp_path / "run.mzMLb", scans, chromatograms=False)
+    whole = read_mzml(path)
+    with h5py.File(path, "r+") as h5:
+        for name in ("mzML_chromatogramIndex", "mzML_chromatogramIndex_idRef"):
+            if name in h5:
+                del h5[name]
+        assert "mzML_chromatogramIndex_idRef" not in h5
+    run = read_mzml(path)
+    assert [s.scan_id for s in run.spectra] == [s.scan_id for s in whole.spectra]
+    assert all(np.array_equal(a.intensity, b.intensity) and np.array_equal(a.mz, b.mz)
+               for a, b in zip(run.spectra, whole.spectra))
+    assert run.chromatograms == {}
+    # with only the names of the spectra gone, the scans are still read in file order
+    with h5py.File(path, "r+") as h5:
+        del h5["mzML_spectrumIndex_idRef"]
+    assert len(read_mzml(path).spectra) == 6
+
+
 def test_chromatogram_kinds_and_units(waters):
     for path in waters:
         chroms = _read_chromatograms(path)

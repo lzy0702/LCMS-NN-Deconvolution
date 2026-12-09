@@ -156,6 +156,36 @@ def _check_mzmlb_xml(path: Path, block: int = 1 << 22) -> None:
             tail = text[-8:]
 
 
+def _mzmlb_reader_class():
+    """pyteomics' MzMLb reader, reading also a file that lacks one of the two offset indexes.
+
+    An mzMLb file keeps the byte offsets of its spectra and of its chromatograms as two pairs of
+    datasets (``mzML_spectrumIndex`` with ``mzML_spectrumIndex_idRef``, and the same for
+    ``chromatogram``). A file written without chromatograms may hold no chromatogram pair, and
+    pyteomics 5 then fails with a KeyError on the dataset's name before any scan is read. The
+    spectra are read in file order here and chromatograms by searching the document, so neither
+    needs its index: a list whose index is absent or incomplete simply has no entries in it.
+    """
+    from pyteomics.auxiliary.file_helpers import HierarchicalOffsetIndex
+    from pyteomics.mzmlb import MzMLb
+
+    class IndexTolerantMzMLb(MzMLb):
+        def build_byte_index(self):
+            index = HierarchicalOffsetIndex()
+            for label in ("spectrum", "chromatogram"):
+                sub = index[label]
+                ids = self.handle.get(f"mzML_{label}Index_idRef")
+                offsets = self.handle.get(f"mzML_{label}Index")
+                if ids is None or offsets is None:
+                    continue
+                names = bytearray(np.array(ids)).split(b"\x00")
+                for name, offset in zip(names, offsets[:-1]):
+                    sub[name.decode("utf8")] = offset
+            return index
+
+    return IndexTolerantMzMLb
+
+
 def _open_reader(path: Path):
     """pyteomics' reader of an mzML file, or of an mzMLb file once its XML has passed the check.
 
@@ -169,10 +199,8 @@ def _open_reader(path: Path):
 
     if _is_mzmlb(path):
         _check_mzmlb_xml(path)
-        from pyteomics.mzmlb import MzMLb
-
         # MzMLb passes cv on to the mzML parser it reads the document with
-        return MzMLb(str(path), decode_binary=False, cv=reader_vocabulary())
+        return _mzmlb_reader_class()(str(path), decode_binary=False, cv=reader_vocabulary())
     from pyteomics import mzml
 
     # what mzml.read(path) makes, with the vocabulary: read() takes a cv but does not pass it on
@@ -274,7 +302,8 @@ def _function_polarities(spectra: list[Spectrum], chosen: int,
 
 def _spectrum(sc: dict, position: int) -> Spectrum:
     mz = np.asarray(_decoded(sc["m/z array"]), dtype=np.float64)
-    it = np.asarray(_decoded(sc["intensity array"]), dtype=np.float64)
+    # single precision, as the Thermo reader gives it and as mzML's 32-bit arrays hold it
+    it = np.asarray(_decoded(sc["intensity array"]), dtype=np.float32)
     order = np.argsort(mz)
     mz, it = mz[order], it[order]
     centroided = "centroid spectrum" in sc
@@ -449,7 +478,9 @@ def _read_chromatograms(path: Path) -> dict[str, Chromatogram]:
     path = Path(path)
     out: dict[str, Chromatogram] = {}
     try:
-        with _open_reader(path) as reader:
+        with _open_reader(path) as reader, warnings.catch_warnings():
+            # pyteomics says so for every mzMLb file whose chromatogram index is empty or absent
+            warnings.filterwarnings("ignore", message="Non-indexed iterator created")
             for ch in reader.iterfind("chromatogram"):
                 t = ch.get("time array")
                 y = ch.get("intensity array")

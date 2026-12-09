@@ -54,7 +54,7 @@ def detect_detector_saturation(
         m = s.base_peak
         if m <= 0:
             continue
-        thr = 0.995 * (ceiling if ceiling else m)
+        thr = np.float64(0.995 * (ceiling if ceiling else m))  # compared in double precision
         run = _longest_run(s.intensity >= thr)
         if ceiling is not None and m >= 0.995 * ceiling and run >= flat_top_points:
             flagged.append(s.rt)

@@ -74,11 +74,11 @@ def read_thermo_raw(path: str | Path, ms_level: int = 1, prefer_profile: bool = 
         profile = prefer_profile and str(meta.get("scan_mode", "")).lower() == "profile"
         mz, inten = raw.profile(scan) if profile else raw.peaks(scan)
         mz = np.asarray(mz, dtype=np.float64)
-        inten = np.asarray(inten, dtype=np.float64)
+        inten = np.asarray(inten, dtype=np.float32)  # as the file holds it, and as mzML is read
         order = np.argsort(mz)
         tag = _polarity_tag(meta)
         spectra.append(Spectrum(
-            mz=mz[order], intensity=inten[order].astype(np.float32),
+            mz=mz[order], intensity=inten[order],
             rt=float(meta.get("retention_time", 0.0)), polarity=1 if tag is None else tag,
             ms_level=ms_level, scan_id=f"scan={scan}", index=len(spectra), is_profile=profile,
             meta={"filter": meta.get("filter_string", ""),

@@ -16,6 +16,9 @@ class Spectrum:
     """One MS frame."""
 
     mz: np.ndarray
+    #: the file readers give single precision (what the vendors' files and mzML's 32-bit arrays
+    #: hold), whatever the file format; every sum over a frame's intensities is taken in double
+    #: precision, so a run reads the same from a vendor file and from a converted copy of it
     intensity: np.ndarray
     rt: float  # minutes
     polarity: int = 1  # +1 / -1
@@ -33,7 +36,7 @@ class Spectrum:
 
     @property
     def tic(self) -> float:
-        return float(np.sum(self.intensity))
+        return float(np.sum(self.intensity, dtype=np.float64))
 
     @property
     def base_peak(self) -> float:
@@ -133,7 +136,7 @@ class Run:
         for i, s in enumerate(fr):
             lo = np.searchsorted(s.mz, mz_lo)
             hi = np.searchsorted(s.mz, mz_hi, side="right")
-            y[i] = float(np.sum(s.intensity[lo:hi]))
+            y[i] = float(np.sum(s.intensity[lo:hi], dtype=np.float64))
         return Chromatogram(t, y, f"EIC {mz_lo:.3f}-{mz_hi:.3f}", "eic")
 
     def sum_frames(self, frames: list[Spectrum]) -> Spectrum:
@@ -163,7 +166,7 @@ class Run:
         same_axis = all(f.mz.size == ref.mz.size and np.array_equal(f.mz, ref.mz)
                         for f in frames[1:])
         if same_axis:
-            total = np.sum([f.intensity for f in frames], axis=0)
+            total = np.sum([f.intensity for f in frames], axis=0, dtype=np.float64)
             mz = ref.mz.copy()
         else:
             ref = max(frames, key=lambda f: f.mz.size)

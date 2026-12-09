@@ -48,3 +48,27 @@ def test_run_helpers():
     assert eic.intensity.max() > 0
     summed = run.sum_frames(run.frames(polarity=1))
     assert summed.mz.size == 400
+
+
+def test_file_readers_give_single_precision_and_sums_are_double(tmp_path):
+    """One run reads the same from a vendor file and from an mzML copy of it: both readers give
+    the intensities in single precision, and every sum over a frame's points is taken in double
+    precision, so it does not depend on the order or the block size of a single-precision sum."""
+    run = _demo_run()
+    for f in run.spectra:  # values a 32-bit array holds exactly, large and tiny side by side
+        f.intensity = f.intensity.astype(np.float32).astype(float)
+        f.intensity[::7] *= 3.0e7
+        f.intensity = f.intensity.astype(np.float32).astype(float)
+    back = read_mzml(write_mzml(run, tmp_path / "demo.mzML"))
+    assert all(s.intensity.dtype == np.float32 for s in back.spectra)
+    assert all(s.mz.dtype == np.float64 for s in back.spectra)
+    for a, b in zip(run.spectra, back.spectra):
+        assert np.array_equal(a.intensity, b.intensity)  # the values themselves are unchanged
+        assert b.tic == float(np.sum(a.intensity))       # summed as doubles
+    for pol in (1, -1):
+        assert np.array_equal(run.tic(pol).intensity, back.tic(pol).intensity)
+        assert np.array_equal(run.eic(600.0, 1900.0, pol).intensity,
+                              back.eic(600.0, 1900.0, pol).intensity)
+        want = run.sum_frames(run.frames(pol)).intensity
+        got = back.sum_frames(back.frames(pol)).intensity
+        assert np.array_equal(want, got)
