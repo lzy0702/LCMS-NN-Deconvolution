@@ -969,3 +969,67 @@ What is still wrong on these runs:
   judged on their own isotopologues, DIPEA would be evidenced in NC's region of the IP-RPLC
   conjugate run (NC all forms 1.69 to 1.72 %, eight species with +DIPEA columns, n+1's +DIPEA form
   deduped instead of folded).
+
+## Synthetic peptides on a Q-TOF
+
+The public record Zenodo 15198131 ("Amino Acid Composition drives Peptide Aggregation", Hartrampf
+group, University of Zurich; CC BY 4.0) holds LC-MS runs of crude products of solid-phase
+syntheses: seven C-terminally amidated peptides of 16 to 30 residues (shuffled sequences of
+GLP-1, NBDY, MYC 123-143, GHRH, the PCP-4 C-terminus, barstar and hGH), each made several times
+under different conditions. 37 of its runs are full-profile Agilent Q-TOF files (about 450 000
+points a scan, 708 scans in 12 minutes, 1.5 GB each as mzMLb). 34 of them were processed with
+the bundled `qtof_rplc_pos_peptide` method and the comb estimator, whole runs, no analysis
+window; the other three could not be fetched when this was measured. The record gives each
+run's sequence and no assignment of its impurities, so two things are scored:
+
+- **the target**: the amide of the run's sequence must be reported;
+- **every other species** is compared with what a synthesis of that sequence can leave: chains
+  short of one to four residues, C-terminal pieces (the chain grows from the C-terminus) with
+  and without an acetyl cap, a residue coupled twice, the usual modifications of each (oxidation,
+  loss of water or ammonia, tBu, Pbf, Trt, Fmoc, trifluoroacetyl, piperidide, acetyl, formyl,
+  sodium and potassium for a proton), N-terminal pieces made in the source, and dimers: 3000 to
+  5600 candidates a run. A monoisotopic mass is compared within 15 ppm, a species with only an
+  average mass within 0.3 Da and only with the unmodified candidates; where several candidates
+  lie within the tolerance the one with the fewest changes is taken. How many of the matches
+  chance alone gives is estimated by moving every candidate by eight offsets of 7 to 28 Da and
+  matching again.
+
+| peptide | residues | monoisotopic mass (Da) | runs | target found | at rank 1 | monoisotopic error (ppm) | average-mass error (Da) | species | with monoisotopic mass: explained | without: explained (by chance) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Shuffled GLP-1 | 30 | 3295.6626 | 5 | 5 | 5 | +2.1 to +2.4 | +0.09 to +0.32 | 342 | 33 of 39 | 154 of 303 (66) |
+| Shuffled NBDY 28mer | 28 | 2687.4031 | 5 | 5 | 5 | +2.6 to +3.6 | +0.11 to +0.12 | 258 | 51 of 57 | 68 of 201 (10) |
+| Shuffled MYC 123-143 | 20 | 2241.1439 | 5 | 5 | 3 | +2.1 to +2.6 | -0.09 to +0.25 | 343 | 82 of 88 | 101 of 255 (28) |
+| Shuffled GHRH | 29 | 3252.7983 | 6 | 6 | 6 | +1.9 to +2.4 (5 runs) | +0.09 to +0.32 | 265 | 32 of 32 | 102 of 233 (34) |
+| Shuffled PCP-4 C-terminus | 20 | 2235.2600 | 6 | 6 | 6 | +2.2 to +3.4 | +0.11 to +0.34 | 277 | 68 of 74 | 71 of 203 (14) |
+| Shuffled barstar | 16 | 1763.9240 | 5 | 5 | 5 | +2.6 to +3.2 | +0.03 to +0.22 | 464 | 130 of 152 | 70 of 312 (24) |
+| Shuffled hGH | 16 | 1814.8920 | 2 | 2 | 2 | +2.7 to +3.3 | +0.05 to +0.24 | 161 | 42 of 46 | 50 of 115 (15) |
+| all | | | 34 | 34 | 32 | +1.9 to +3.6 (33 runs) | -0.09 to +0.34 | 2110 | 438 of 488 | 616 of 1622 (191) |
+
+What the table says:
+
+- **The target is reported in all 34 runs**, as the strongest species in 32. In the other two
+  (both of the MYC peptide) a deletion product is the strongest and the target is fourth and
+  fifth: the syntheses of this record were made to fail in different ways. In 33 runs the
+  target has a monoisotopic mass, 1.9 to 3.6 ppm above the sequence's (median 2.6 ppm: the
+  instrument's calibration, the same sign and size in every run); in one it has only an average
+  mass.
+- **A species with a monoisotopic mass is the firm report**: 438 of 488 are explained by the
+  sequence (90 %), and chance explains 0.1 of them. Of the 1622 species with only an average
+  mass 616 are explained (38 %), of which chance alone gives about 190: this tier is for review.
+  Nothing says what the 1056 unexplained species are; the record has no assignment, and both
+  real side products outside the candidate list and readings of the grass under a full-profile
+  spectrum are among them.
+- **The average mass of the target reads 0.2 Da high** (median +0.21 Da, -0.09 to +0.34 Da, up to
+  150 ppm), while its monoisotopic mass is right. In the one run checked against its raw
+  spectrum (the first barstar run, doubly charged ion at the apex) the isotope pattern itself is
+  heavier than the sequence's by 0.23 Da, with the higher isotope peaks displaced towards lower
+  m/z: a form 0.98 Da heavier co-elutes (the acid in place of the amide, or a deamidation) and
+  the average is that of the blend. The other runs were not checked this way. Read a peptide's
+  monoisotopic mass where there is one.
+- **Cost**: 150 to 551 s a run (median 248 s) with two threads, and 7.1 to 13.2 GB of memory
+  (median 8.2 GB). A full-profile run of this size does not fit in 8 GB.
+
+Known limits on these runs: the charge list of a species can name charge states that hold almost
+none of its signal (`docs/usage.md`, "Full-profile spectra"); a form 1 Da from a co-eluting
+species is not reported apart; and three of every four species have only an average mass,
+because their isotope peaks do not stand clear of the floor.

@@ -614,8 +614,9 @@ results:
   2 % of the strongest), but the list is not evidence that the species was seen at those
   charges.
 
-A full-profile run takes several times the memory of a thresholded one: a 15-minute run of
-1.5 GB (mzMLb) took 8.2 GB and seven minutes on one processor core pair.
+A full-profile run takes several times the memory of a thresholded one: runs of 1.5 GB (mzMLb,
+708 scans of 450 000 points) took 7 to 13 GB (median 8.2 GB) and 2.5 to 9 minutes each with two
+threads.
 
 ### Charge networks: restrained votes
 

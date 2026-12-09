@@ -65,3 +65,12 @@ One run (`Barstar/analytics/MAA-01-053_20241115`) was processed with the bundled
 result is of no use (656 species, the largest at 70-100 kDa with 25-60 charges). The protein
 method's mass and charge ranges do not fit a peptide of a few kDa; a peptide method does not
 exist yet.
+
+## Scored (2026-12-09)
+
+34 of the 37 full-profile `MAA-01-NNN_MS` runs were processed with the bundled
+`qtof_rplc_pos_peptide` method and scored against their sequences: `docs/benchmarks.md`,
+"Synthetic peptides on a Q-TOF". The other three (060 to 062, the hGH peptide) could not be
+fetched that day (the share's download quota). The small `MAA-01-NNN_<date>` files of the same
+injections hold the profile with the baseline left out and were not scored.
+
