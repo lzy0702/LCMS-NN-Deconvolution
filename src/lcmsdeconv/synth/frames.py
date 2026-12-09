@@ -8,7 +8,7 @@ import numpy as np
 
 from ..chem.adducts import AdductLibrary, AdductState
 from ..chem.instrument import InstrumentModel
-from ..nn.features import featurize, isotope_channels
+from ..nn.features import ISOTOPE_KINDS, featurize, isotope_channels
 from ..nn.grid import LogMzGrid
 from .adduct_sampler import member_distributions, run_adduct_draw
 from .charge import charge_distribution
@@ -279,7 +279,10 @@ def generate_frame_profile(cfg: SynthConfig, rng: np.random.Generator,
     g_lo = grid.mz_min
     # isotope-charge channels: absolute m/z and the instrument's resolving power, over the
     # whole grid as the predictor computes them (nn.features.isotope_channels), then cropped
-    iso = isotope_channels(grid, observed, noise_sigma, inst) if cfg.iso_channels else None
+    iso = (isotope_channels(grid, observed, noise_sigma, inst,
+                            kinds=None if cfg.iso_any_instrument else ISOTOPE_KINDS,
+                            neighbour_share=cfg.iso_neighbour_share)
+           if cfg.iso_channels else None)
 
     L = cfg.crop_size
     b0 = _choose_crop(scene, grid, cfg, rng) if grid.size > L else 0
@@ -345,6 +348,11 @@ def generate_frame_profile(cfg: SynthConfig, rng: np.random.Generator,
             "n_sum": n_sum, "gain": gain, "grid_lo": g_lo, "raw": raw, "scans": scans}
     if cfg.scan_range != "sticks":
         meta["scan_range"] = (lo, hi)
+    if cfg.iso_any_instrument:
+        # a frame of a method that reads isotope charges whatever the instrument
+        meta["isotope_mode"] = True
+    if cfg.iso_neighbour_share:
+        meta["isotope_neighbour_share"] = True
     if "oligo_real_like" in scene.meta:
         meta["oligo_real_like"] = scene.meta["oligo_real_like"]
     return FrameSample(feats, labels["topk_z"], labels["topk_w"], labels["heat"], b0,

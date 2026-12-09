@@ -93,6 +93,7 @@ def export_onnx(checkpoint: str | Path, out_path: str | Path, length: int = 3276
             "active_top": int(model.active_top) if ladder else None,
             "iso_channels": bool(getattr(model, "iso", False)),
             "iso_count": int(getattr(model, "iso_count", 0)),
+            "iso_by_method": bool(ckpt.get("iso_by_method", False)),
             "view": getattr(model, "view", "window")}
     import json
 

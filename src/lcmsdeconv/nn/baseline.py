@@ -26,6 +26,13 @@ def spectrum_kind(meta: dict) -> str:
     return "orbitrap" if meta.get("kind") in ISOTOPE_KINDS else "tof"
 
 
+def isotope_mode(meta: dict) -> bool:
+    """Whether the pipeline reads this frame's charges from isotope spacing: Orbitrap and FT-ICR
+    spectra, and the frames of a method that reads them on any instrument (the frame says so:
+    ``SynthConfig.iso_any_instrument``)."""
+    return spectrum_kind(meta) == "orbitrap" or bool(meta.get("isotope_mode"))
+
+
 def frame_grid(cfg, fs):
     """``(grid, intensity, noise sigma)`` of the whole spectrum frame ``fs`` was cut from, as
     ``spectrum_to_grid`` builds it at inference; None for a frame rendered onto its crop alone."""
@@ -47,8 +54,9 @@ def pipeline_comb(meta: dict, z_max: int = 60, isotope_charges: bool | None = No
     the frame's true resolving power, which favours it slightly over a method's nominal one."""
     from ..deconv.classical import CombPredictor
 
-    iso = spectrum_kind(meta) == "orbitrap" if isotope_charges is None else isotope_charges
-    return CombPredictor(z_max=z_max, instrument=frame_instrument(meta) if iso else None)
+    iso = isotope_mode(meta) if isotope_charges is None else isotope_charges
+    return CombPredictor(z_max=z_max, instrument=frame_instrument(meta) if iso else None,
+                         isotope_neighbour_share=bool(meta.get("isotope_neighbour_share")))
 
 
 def frame_instrument(meta: dict):
@@ -70,6 +78,8 @@ def charges_on_crop(predictor, cfg, fs, grid=None) -> np.ndarray | None:
     full, intensity, noise = g
     if getattr(predictor, "iso_channels", False):
         predictor.instrument = frame_instrument(fs.meta)
+        predictor.isotope_mode = isotope_mode(fs.meta)
+        predictor.isotope_neighbour_share = bool(fs.meta.get("isotope_neighbour_share"))
     top = predictor.predict_grid(full, intensity, noise).top1_z
     length = fs.features.shape[1]
     out = np.zeros(length, dtype=np.int64)

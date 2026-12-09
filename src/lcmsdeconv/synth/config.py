@@ -100,6 +100,15 @@ class SynthConfig:
     #: (``nn.features.isotope_channels``: read on Orbitrap and FT-ICR frames, empty on
     #: time-of-flight ones)
     iso_channels: bool = False
+    #: read those channels on this config's frames whatever their instrument: a time-of-flight
+    #: frame of a class whose methods read isotope charges (resin-made peptides on a Q-TOF, whose
+    #: charge states are all resolved) then carries them as an Orbitrap frame does. A network
+    #: trained with such frames reads the channels wherever the method reads isotope charges
+    #: (``TrainConfig.iso_by_method``)
+    iso_any_instrument: bool = False
+    #: read them with the neighbour's share, as a method whose
+    #: ``deconvolution.isotope_neighbour_share`` is on has them read (the bundled peptide method)
+    iso_neighbour_share: bool = False
     #: append the measured channel last: 1 on the crop's bins the frame's grid covers, 0 on the
     #: zero-padded tail (a comb-view LadderNet's input; no draws, so the frames are otherwise
     #: those drawn without it)
@@ -110,7 +119,8 @@ class SynthConfig:
 #: left out of :func:`settings_repr` while they keep them
 LATER_DEFAULTS = {"scan_range": "sticks", "background_strong_prob": 0.0,
                   "oligo_real_like_prob": 0.0, "iso_channels": False, "measured_channel": False,
-                  "oligo_single_state_prob": 0.0, "oligo_single_state_max_mass": None}
+                  "oligo_single_state_prob": 0.0, "oligo_single_state_max_mass": None,
+                  "iso_any_instrument": False, "iso_neighbour_share": False}
 
 
 def settings_repr(obj) -> str:

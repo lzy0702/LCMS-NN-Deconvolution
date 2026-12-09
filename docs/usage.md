@@ -35,7 +35,12 @@ synth` writes mzML, with the PSI-MS and Units of Measurement Ontology vocabulari
 package (`src/lcmsdeconv/data/cv/`), which pyteomics (5 and later) would otherwise fetch from
 purl.obolibrary.org for every file it reads, and psims for the first file a process writes. A
 term the saved PSI-MS lacks is read with a warning, as pyteomics reads any term it has no type
-for, instead of failing the file. A Waters run's scan IDs carry
+for, instead of failing the file. An mzMLb file that holds no chromatogram index (a converter may
+leave it out when it writes no chromatograms) is read all the same. Intensities are kept in
+single precision whatever the file, as the vendors' files and mzML's 32-bit arrays hold them, and
+every sum over them (the TIC, extracted-ion traces, summed scans) is taken in double precision,
+so a run gives the same numbers from a Thermo raw file and from an mzML copy of it. A Waters
+run's scan IDs carry
 its function numbers (`function=N process=P scan=S`); one function is read, the one with the
 most MS1 scans (on a tie the lowest number, the low-energy function of MSE data), so the
 lockspray reference scans interleaved with it stay out, and `--waters-function N` reads another.
@@ -70,6 +75,7 @@ lcmsdeconv process run.mzML -m my_method.yaml -o results/
 | Template | For |
 | --- | --- |
 | `rplc_pos_protein` | reversed-phase, positive, intact protein or peptide |
+| `qtof_rplc_pos_peptide` | Q-TOF (resolving power about 45 000), reversed-phase, positive, synthetic peptides of 0.5-12 kDa and their synthesis impurities (z 1-8; charges read from the isotope spacing with the neighbour's share, the floor of full-profile spectra taken off: see "Full-profile spectra" below) |
 | `iprp_neg_oligo` | ion-pairing reversed-phase (triethylamine/hexafluoroisopropanol), negative, oligonucleotides |
 | `orbitrap_iprp_neg_oligo` | Orbitrap, ion-pairing reversed phase or HILIC, negative, oligonucleotides and conjugates (800-60 000 Da, z 1-40, singly charged species off; a +201.35 Da form (tributylamine N-oxide, `+TBAO`) identified at the run level, `deconvolution.adducts.identify_only`; set it to `[]` for a mobile phase without tributylamine) |
 | `rda_iprp_neg_oligo` | Waters RDa (BioAccord) time-of-flight, resolving power 15 000, lockspray correction on Leu-enkephalin [M-H]-, ion-pairing reversed phase with tripropylamine/HFIP (TPAO adducts, and the forms of a +177.16 Da unit of unknown composition identified at the run level, `deconvolution.adducts.identify_only`; for TEA/HFIP remove TPAO from `deconvolution.adducts.include`, and the unit's states then go unused), negative, oligonucleotides and conjugates |
@@ -121,6 +127,16 @@ deconvolution:
                                  # isotope combs of lighter species goes (false: as 0.1.2)
   coelution_r: 0.5         # charge states of a region must co-elute (Pearson r); 0 = no test
                            # (multimers then go only as harmonic readings)
+  isotope_charges: null    # read charges from resolved isotope spacing: null (on for Orbitrap and
+                           # FT-ICR instruments), true, false (true in qtof_rplc_pos_peptide)
+  isotope_neighbour_share: false  # with isotope charges: a charge counts at a point only where
+                                  # an isotope neighbour holds the share of its height that an
+                                  # isotope peak would (qtof_rplc_pos_peptide; see below)
+  subtract_baseline: false  # take the floor under a spectrum off before it is read, and set
+                            # the noise level by what is left of it (qtof_rplc_pos_peptide; see
+                            # "Full-profile spectra" below)
+  restrain_network_votes: false  # a charge network's votes, restrained (see "Charge networks:
+                                 # restrained votes" below; never the comb estimator's)
   adducts:
     mode: rplc             # rplc | rplc_tfa | iprp | hilic | ip-hilic | sec | native | polymer
     include: []            # extra adducts, e.g. ["TEA"], ["TPAO", "TPA"] or a formula "C7H17N"
@@ -155,6 +171,10 @@ linking:
                                # co-eluting species is split from that form by its elution
                                # profile (rda_iprp_neg_oligo; --no-isobaric-split, see below)
   isobaric_min_percent: 0.5    # ... a split below this % of the run stays a candidate
+  isobaric_decoder_evidence: false  # true: with split_isobaric_forms, a species the decoder
+                                    # found on charge states of its own is split out of the
+                                    # form it was folded into (see "Species isobaric with an
+                                    # adduct form" below)
 quant:
   purity_signal: uv        # uv | tic
   impurity_floor_pct: 0.01
@@ -546,6 +566,56 @@ among the tagged ones (`structure`: `all`, `alternating`, `cyclic`, `blocks` or 
 run whose scans are all tagged gives the same outputs as before. `acquisition.assume_polarity`
 needs lcmsdeconv 0.1.3 or later: 0.1.2 and earlier ignore the key and read untagged scans as
 positive.
+
+### Full-profile spectra
+
+Most profile files are thresholded by the instrument or the converter: between the peaks they
+hold nothing, or zeros. Some hold a value at every point (Agilent Q-TOF profile data converted
+without a threshold): a floor of a few hundred counts under the whole spectrum, and "grass" that
+rises and falls with the strongest peak (about 1e-4 of it). Read as it stands, such a spectrum
+misleads the pipeline in two ways. Its noise level is taken from the quiet points and comes out
+several times under the floor, so that most of the grid counts as signal (70 % of the points
+above three sigma on the run measured here). And the reader of isotope spacing works on a
+logarithmic scale, on which the tail of a strong peak - 1 to 3 % of its height a third of an
+m/z unit away, still thousands of times the noise - stands in for the isotope peak of every
+charge the instrument resolves, and the largest of them is read: a peptide's 2+ and 3+ ions
+were read as 8+, and the peptide itself was not reported.
+
+Two settings, both off by default and on in `qtof_rplc_pos_peptide`, read such spectra:
+
+- `deconvolution.subtract_baseline` takes the floor off each summed spectrum before it is read:
+  a rolling median over 1 001 grid points, which follows the floor and the grass and stays under
+  the peaks. The noise level is then the larger of the usual estimate and the spread of what is
+  left of the floor, and the floor is taken off the spectrum's own points too, for the mass and
+  the monoisotopic readings. A thresholded spectrum has a floor of zero and is read exactly as
+  without the setting.
+- `deconvolution.isotope_neighbour_share` has the isotope reader count a charge at a point only
+  where the larger of the two neighbours one isotope spacing away holds at least the share of
+  the point's height that an isotope peak of that mass holds (0.02 % per dalton of the mass the
+  charge implies, at most 30 %). A tail fails this at every charge but the true one. On the
+  four public Orbitrap runs, whose spectra are thresholded, the setting changes little and not
+  clearly for the better (0 to 3 reports under 0.12 % differ per run, and on one run the
+  amounts of seven species move by up to 28 %), so the Orbitrap methods leave it off.
+
+`qtof_rplc_pos_peptide` reads isotope charges (`isotope_charges: true`; on a Q-TOF of 45 000
+resolving power every charge state of a peptide up to 12 kDa is resolved), masses of 500 to
+12 000 Da and charges 1 to 8. What it reports on public runs of crude synthetic peptides is in
+`docs/benchmarks.md` ("Synthetic peptides on a Q-TOF"). Two things to know when reading its
+results:
+
+- A species with a monoisotopic mass is the firmer report. On those runs nearly every species
+  whose monoisotopic mass was read is explained by the peptide's sequence (a deletion, a
+  truncation, a protecting group left on), while most species without one are not; both are
+  reported, the second kind for review.
+- The charge list of a species (`charges`) can name charge states that hold almost none of its
+  signal (z up to 9 for a 1.8 kDa peptide, at under 0.5 % of its amount): the grass co-elutes
+  with the main peak and passes the co-elution test. The mass and the amount are not affected
+  (the fit weights a state by its signal, and the monoisotopic reading leaves out states under
+  2 % of the strongest), but the list is not evidence that the species was seen at those
+  charges.
+
+A full-profile run takes several times the memory of a thresholded one: a 15-minute run of
+1.5 GB (mzMLb) took 8.2 GB and seven minutes on one processor core pair.
 
 ### Compound class
 

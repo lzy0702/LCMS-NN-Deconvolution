@@ -231,19 +231,64 @@ V5_SINGLE_STATE_MAX_MASS = 5000.0
 V5_REAL_LIKE = 0.75
 
 
+def mixture_v6(window: int = V3_WINDOW, background_ions: int | None = None
+               ) -> list[tuple[float, SynthConfig]]:
+    """Recipe v6 (experimental): :func:`mixture_v5` with resin-made peptides on a Q-TOF.
+
+    A sixth component, :data:`V6_PEPTIDE_WEIGHT` of the spectra (the five of v5 keep their
+    proportions in the rest): peptides of 0.8-6 kDa made on a resin, with the impurities of that
+    synthesis (deletions, truncations, doubled residues, protecting groups left on), charging by
+    their basic sites (``synth.charge.peptide_charge_shape``: one to four charges, often a single
+    state), recorded in positive mode on a time-of-flight instrument of 40 000-55 000 resolving
+    power, over an instrument's scan range and with v3's background.
+
+    Its frames carry the isotope-charge channels although the instrument is a time-of-flight
+    one (``SynthConfig.iso_any_instrument``): every charge state of such a peptide is resolved
+    there, the bundled peptide method reads isotope charges (with the neighbour's share, as
+    these frames' channels are read: ``SynthConfig.iso_neighbour_share``), and a peptide that
+    shows one charge state has no ladder to be read from (the lesson of v4 for lone
+    oligonucleotide envelopes). The other time-of-flight components stay without them, as in v5, so a network
+    trained with this recipe reads the channels wherever the method reads isotope charges and
+    not by the instrument's kind (``TrainConfig.iso_by_method``, recorded with the network)."""
+    mix = [(w * (1.0 - V6_PEPTIDE_WEIGHT), cfg) for w, cfg in mixture_v5(window, background_ions)]
+    like = mix[0][1]  # a time-of-flight component of v3: its scan range and background
+    peptides = SynthConfig(
+        classes=[ClassConfig("peptide", V6_PEPTIDE_MASS, extra={"synthesis": "spps"})],
+        mode="rplc", polarity=1, crop_size=window, instrument_kind="tof",
+        resolution_range=V6_PEPTIDE_RESOLUTION, scan_range=like.scan_range,
+        background_ions_range=like.background_ions_range,
+        background_strong_prob=like.background_strong_prob, iso_any_instrument=True,
+        iso_neighbour_share=True)
+    mix.append((V6_PEPTIDE_WEIGHT, peptides))
+    return mix
+
+
+#: recipe v6: the share of resin-made peptide spectra, their mass range (Da) and the resolving
+#: power they are recorded at (the public Agilent Q-TOF runs of docs/benchmarks.md measure
+#: about 45 000)
+V6_PEPTIDE_WEIGHT = 0.15
+V6_PEPTIDE_MASS = (800.0, 6000.0)
+V6_PEPTIDE_RESOLUTION = (40000.0, 55000.0)
+
+#: the whole-spectrum recipes, by name
+RECIPES = {"v3": mixture_v3, "v4": mixture_v4, "v5": mixture_v5, "v6": mixture_v6}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--recipe", default="default", choices=["default", "v3", "v4", "v5"],
+    ap.add_argument("--recipe", default="default", choices=["default", *RECIPES],
                     help="training spectra and settings: 'default' (the mixture above, "
                          "32 768-bin crops), 'v3', the whole-spectrum recipe (experimental: "
                          "one 131 072-bin window, singly charged ions kept, instrument scan "
                          "ranges, strong background, real-like ion-pairing oligonucleotides), "
                          "'v4', v3 with lone multiply charged oligonucleotides in the "
-                         "real-like Orbitrap spectra, or 'v5', v4 with those limited to 5 kDa "
-                         "(where the isotope reader reads them right)")
+                         "real-like Orbitrap spectra, 'v5', v4 with those limited to 5 kDa "
+                         "(where the isotope reader reads them right), or 'v6', v5 with "
+                         "resin-made peptides on a Q-TOF, whose spectra carry the isotope-charge "
+                         "channels")
     ap.add_argument("--window", type=int, default=None,
                     help="LadderNet window in grid bins (default 32 768; 131 072 with --recipe "
-                         "v3, v4 or v5)")
+                         "v3 to v6)")
     ap.add_argument("--iso-channels", action="store_true",
                     help="add the isotope-charge input channels: charge, strength and isotope "
                          "limit (LadderNet only)")
@@ -361,7 +406,7 @@ def main():
         print("WARNING: numba is not installed, so spectra are generated about 20 times slower. "
               "Install it with: pip install numba", flush=True)
     restart = args.restart
-    v3 = args.recipe in ("v3", "v4", "v5")  # v4 and v5 are v3 with other spectra
+    v3 = args.recipe in RECIPES  # v4 to v6 are v3 with other spectra
     if args.singly_charged is None:
         args.singly_charged = "keep" if v3 else "ignore"
     if args.window is None:
@@ -393,7 +438,8 @@ def main():
                       save_every_minutes=args.save_every, max_ram_gb=args.max_ram_gb,
                       clear_pause_files=not args.keep_pause_files,
                       max_gpu_memory_gb=args.max_gpu_memory_gb,
-                      window=args.window, iso_channels=args.iso_channels, view=views[0],
+                      window=args.window, iso_channels=args.iso_channels,
+                      iso_by_method=args.recipe == "v6" and args.iso_channels, view=views[0],
                       head_chunk=chunks[0], expected_step_seconds=expected[0],
                       gpu_speedups=speedups[0], loader=loader,
                       loader_window=args.loader_window, cpu_binding=args.cpu_binding,
@@ -409,8 +455,10 @@ def main():
               f"{' and '.join(views)} view{'s' if len(views) > 1 else ''}, singly charged ions "
               f"{args.singly_charged}" + (", isotope-charge channels" if args.iso_channels else ""),
               flush=True)
-        make = {"v3": mixture_v3, "v4": mixture_v4, "v5": mixture_v5}[args.recipe]
-        synth = make(args.window, background_ions=args.background_ions)
+        synth = RECIPES[args.recipe](args.window, background_ions=args.background_ions)
+        if not args.iso_channels:
+            for _w, sc in synth:  # no channels at all: nothing to read by the method
+                sc.iso_any_instrument = sc.iso_neighbour_share = False
     else:
         synth = mixture(crop=args.window, background_ions=args.background_ions)
     if len(cfgs) == 1:

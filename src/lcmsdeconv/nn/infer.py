@@ -10,7 +10,12 @@ from pathlib import Path
 import numpy as np
 
 from .constants import DOWNSAMPLE
-from .features import ISOTOPE_CHANNELS_FIRST_LAYOUT, featurize, isotope_channels
+from .features import (
+    ISOTOPE_CHANNELS_FIRST_LAYOUT,
+    ISOTOPE_KINDS,
+    featurize,
+    isotope_channels,
+)
 from .grid import LogMzGrid
 
 #: a comb-view network's features are computed on the grid followed by at least this many zero
@@ -108,6 +113,16 @@ class ChargePredictor:
         #: and how many (2 in the first layout, 3 with the isotope limit)
         self.iso_channels = False
         self.iso_count = 0
+        #: the network was trained with isotope channels on the frames of every method that
+        #: reads isotope charges, whatever the instrument (recipe v6: resin-made peptides on a
+        #: Q-TOF): it then reads them wherever ``isotope_mode`` says the method does. Without
+        #: it, on Orbitrap and FT-ICR spectra only, as every earlier network was trained
+        self.iso_by_method = False
+        #: whether the method reads isotope charges (``process._isotope_mode``; process_run
+        #: sets it) and whether it reads them with the neighbour's share
+        #: (``deconvolution.isotope_neighbour_share``)
+        self.isotope_mode = False
+        self.isotope_neighbour_share = False
         #: "window" (windows of the training length) or "comb" (the whole grid in one pass)
         self.view = "window"
         #: the LadderNet's active-bin cap (recorded with the model; informational)
@@ -146,6 +161,7 @@ class ChargePredictor:
                 self.iso_count = int(info.get("iso_count") or (ISOTOPE_CHANNELS_FIRST_LAYOUT
                                                                if self.iso_channels else 0))
                 self.view = info.get("view") or "window"
+                self.iso_by_method = bool(info.get("iso_by_method", False))
 
     def _init_torch(self, path: Path):
         from .export import load_torch_model
@@ -161,6 +177,7 @@ class ChargePredictor:
             self.iso_channels = bool(self.torch_model.iso)
             self.iso_count = int(self.torch_model.iso_count)
             self.view = self.torch_model.view
+            self.iso_by_method = bool(ckpt.get("iso_by_method", False))
         self.backend = "torch"
 
     # ------------------------------------------------------------- run
@@ -191,8 +208,11 @@ class ChargePredictor:
                     "(make_predictor and process_run do), or set predictor.instrument before "
                     "calling predict_grid")
             # over the whole grid (absolute m/z), once; each window takes its slice
+            any_kind = self.iso_by_method and self.isotope_mode
             iso = isotope_channels(grid, intensity, noise_sigma, self.instrument,
-                                   count=self.iso_count)
+                                   kinds=None if any_kind else ISOTOPE_KINDS,
+                                   count=self.iso_count,
+                                   neighbour_share=self.isotope_neighbour_share)
         if self.view == "comb":
             return self._predict_whole(grid, intensity, noise_sigma, iso)
         B = intensity.size

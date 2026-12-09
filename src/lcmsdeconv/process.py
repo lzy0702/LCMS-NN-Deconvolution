@@ -696,6 +696,10 @@ def process_run(
         # reads isotope charges: its kind decides whether they are read (as in training), its
         # resolving power what they read
         predictor.instrument = instrument
+    if isinstance(predictor, ChargePredictor):
+        # what a network that reads its isotope channels by the method needs to know of it
+        predictor.isotope_mode = _isotope_mode(method)
+        predictor.isotope_neighbour_share = params.isotope_neighbour_share
     if (getattr(method.deconvolution, "restrain_network_votes", False)
             and isinstance(predictor, ChargePredictor)):
         # a charge network's votes, restrained (never the comb estimator's: its second choices

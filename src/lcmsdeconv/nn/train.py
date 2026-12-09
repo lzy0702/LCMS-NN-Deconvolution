@@ -72,6 +72,11 @@ class TrainConfig:
     #: strength and the isotope limit (``lcmsdeconv.nn.features.isotope_channels``), computed
     #: over the whole spectrum of Orbitrap and FT-ICR frames (empty on time-of-flight ones)
     iso_channels: bool = False
+    #: the frames of some of the mixture's configs carry those channels whatever their
+    #: instrument (``SynthConfig.iso_any_instrument``: recipe v6's resin-made peptides on a
+    #: Q-TOF). Recorded with the network, which then reads the channels wherever the method
+    #: reads isotope charges and not on Orbitrap and FT-ICR spectra alone
+    iso_by_method: bool = False
     #: LadderNet: "window" (a fixed window, read at inference window by window) or "comb" (any
     #: length, the whole grid in one pass at inference; the frames get the measured channel and
     #: are otherwise the window view's, crops of ``window`` bins included)
@@ -706,6 +711,12 @@ def train_views(configs, synth_config=None) -> list:
             raise ValueError("the comb view is a LadderNet's (arch='ladder'), without evidence "
                              "channels")
     comb_stream = any(c.view == "comb" for c in configs)
+    any_instrument = any(sc.iso_any_instrument for sc in _synth_configs(synth_config))
+    if any_instrument != bool(config.iso_by_method and config.iso_channels):
+        raise ValueError(
+            "iso_by_method goes with isotope channels and a mixture in which some config's "
+            "frames carry them whatever the instrument (SynthConfig.iso_any_instrument): the "
+            "network records how its channels were read in training")
     for sc in _synth_configs(synth_config):
         sc.evidence_channels = config.evidence_channels
         sc.singly_charged = config.singly_charged
@@ -1572,7 +1583,8 @@ def synth_fingerprint(synth_config) -> str:
 
 
 #: settings a resume state written before they existed was trained with
-_LATER_RUN_DEFAULTS = {"window": 32768, "iso_channels": False, "view": "window", "iso_count": 0}
+_LATER_RUN_DEFAULTS = {"window": 32768, "iso_channels": False, "view": "window", "iso_count": 0,
+                       "iso_by_method": False}
 
 
 def _default_active_top(saved: dict) -> int | None:
@@ -1589,7 +1601,7 @@ def _check_same_run(saved: dict, now: dict) -> None:
     keys = ("arch", "model_size", "singly_charged", "epochs", "train_len", "batch_size", "lr",
             "base_seed", "z_max", "evidence_channels", "comb_prior", "fresh_each_epoch",
             "weight_decay", "heat_weight", "window", "active_top", "iso_channels", "iso_count",
-            "view")
+            "view", "iso_by_method")
 
     def get(d: dict, k: str):
         return d.get(k, _LATER_RUN_DEFAULTS.get(k))
@@ -1647,6 +1659,7 @@ def _save(path: Path, state, config, in_ch: int, val, comb, metric: str,
                   "grid_step": DEFAULT_STEP, "window": int(config.window),
                   "active_top": ladder_active_top(config.window) if ladder else None,
                   "iso_channels": bool(config.iso_channels), "iso_count": int(iso_count),
+                  "iso_by_method": bool(getattr(config, "iso_by_method", False)),
                   "view": view if ladder else "window",
                   "gpu_speedups": list(gpu_speedups or ()),
                   "val": val, "comb_baseline": comb}, path)

@@ -355,7 +355,8 @@ def _settling_is_exact() -> bool:
 def isotope_channels(grid, intensity: np.ndarray, noise_sigma: float, instrument,
                      z_max: int = ISOTOPE_Z_MAX, min_snr: float = ISOTOPE_MIN_SNR,
                      kinds: tuple[str, ...] | None = ISOTOPE_KINDS,
-                     count: int = N_ISOTOPE_CHANNELS) -> np.ndarray:
+                     count: int = N_ISOTOPE_CHANNELS,
+                     neighbour_share: bool = False) -> np.ndarray:
     """The isotope-charge input channels of a whole grid spectrum, ``[count, B]`` float32.
 
     Channel 0 is the charge :func:`isotope_reading` reads at each bin (0 = none), channel 1 its
@@ -369,6 +370,9 @@ def isotope_channels(grid, intensity: np.ndarray, noise_sigma: float, instrument
     the predictor once per spectrum) and then cut to each window: one function for both, so
     that training and inference see the same input. They are read on the instrument ``kinds``
     only (None: on every instrument) and empty for the rest, the limit included.
+    ``neighbour_share`` reads the charge with the neighbour's share (:func:`isotope_reading`'s
+    ``intensity``), as a method's ``deconvolution.isotope_neighbour_share`` has the comb
+    estimator read it.
     """
     if count not in (ISOTOPE_CHANNELS_FIRST_LAYOUT, N_ISOTOPE_CHANNELS):
         raise ValueError(f"isotope channels come as 2 (charge, strength) or 3 (and the isotope "
@@ -380,7 +384,8 @@ def isotope_channels(grid, intensity: np.ndarray, noise_sigma: float, instrument
     ns = max(noise_sigma, 1e-9)
     s = np.clip(np.log10(1.0 + np.clip(y, 0, None) / ns), 0.0, 5.0)
     active = y > min_snr * ns
-    zraw, best = isotope_reading(grid, s, active, instrument, z_max)
+    zraw, best = isotope_reading(grid, s, active, instrument, z_max,
+                                 intensity=y if neighbour_share else None)
     on = zraw > 0
     out[0] = zraw
     out[1, on] = np.clip(best[on] / s[on] ** 2, 0.0, 1.0)
