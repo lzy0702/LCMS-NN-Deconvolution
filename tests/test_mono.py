@@ -695,3 +695,32 @@ def test_a_small_molecule_run_reads_no_mass_off_its_ions(monkeypatch):
     assert any(abs(m - Formula(SMALL[2]).mono_mass) < 0.002 for m in read)
     # the halogen compounds' isotopologues were reported, and refused as a family
     assert any((s.mono or {}).get("decision") == "isotope_family" for s in result.species)
+
+
+def test_a_charge_state_with_a_sliver_of_the_amount_is_not_read(monkeypatch):
+    """The fit gives every charge it is offered some of a full-profile spectrum's floor, and
+    where such a charge would put the species another one's isotopes may stand. Its window is
+    not read: a state with under 2 % of the strongest one's amount says nothing the strong ones
+    do not."""
+    from lcmsdeconv.deconv import mono
+
+    grid = LogMzGrid(150.0, 3000.0, 2e-5, 1)
+    y, pats = _render([PEPTIDE], (2, 3), 1, ORBI, grid)
+    # other signal where charges 7 to 9 would put the peptide: the same comb, two teeth higher
+    other, _ = _render([PEPTIDE], (7, 8, 9), 1, ORBI, grid, heights=(3e4,))
+    y = y + np.roll(other, int(round(np.log1p(2 * 1.00336 / pats[0].average_mass) / grid.step)))
+
+    def read(share):
+        monkeypatch.setattr(mono, "MIN_STATE_SHARE", share)
+        c = _component(pats[0].average_mass, (2, 3), "peptide")
+        for z in (7, 8, 9):
+            c.charges[z] = 0.004
+            c.columns[(z, "")] = 1e-9
+        read_components([c], y, grid, ORBI, noise_sigma=1.0)
+        return c.mono
+
+    share = mono.MIN_STATE_SHARE
+    assert read(0.0)["decision"] != "mono"  # read with the others, the slivers spoil the reading
+    r = read(share)
+    assert r["decision"] == "mono" and abs(r["mass"] - pats[0].mono_mass) < 2e-6 * pats[0].mono_mass
+    assert r["states"] == [2, 3]

@@ -328,6 +328,11 @@ def peak_width_ratio(rmz, rint, mz_t: float, instrument, core_fwhm: float = 1.5)
     return float(min((right - left) / fw, 2.0 * core_fwhm))
 
 
+#: the least amount of a charge state, as a share of the species' strongest, for its isotopes to
+#: be read for the monoisotopic mass
+MIN_STATE_SHARE = 0.02
+
+
 def tooth_evidence(c, signal: OwnSignal, grid, instrument, noise_sigma: float,
                    min_spacing_fwhm: float = 2.0, raw=None, core_fwhm: float = 1.5,
                    raw_profile: bool = True) -> dict:
@@ -347,6 +352,11 @@ def tooth_evidence(c, signal: OwnSignal, grid, instrument, noise_sigma: float,
           "a": [float(x) for x in a], "states": {}, "delta": None, "T": None,
           "template_mono": float(teeth[0])}
     zs = resolved_charges(tmass, c.charges, instrument, grid.polarity, min_spacing_fwhm)
+    # a charge state that holds a few per cent of the strongest one's amount says nothing of the
+    # monoisotopic peak that the strong ones do not, and its window holds mostly other signal:
+    # the fit gives every charge it is offered some of a full-profile spectrum's floor
+    top = max((float(v) for v in c.charges.values()), default=0.0)
+    zs = [z for z in zs if float(c.charges.get(z, 0.0)) >= MIN_STATE_SHARE * top]
     ev["resolved"] = zs
     ev["fitted_states"] = sorted(int(z) for z, v in c.charges.items() if v > 0)
     if not zs:
