@@ -22,17 +22,19 @@ other, each in a process of its own, as earlier packages did. On the processor t
 the same networks to the bit (the package's tests check it); on a GPU they agree up to the
 GPU's rounding.
 
-- **`window`** (`runs\ladder_v5_window.pt`): the ladder reads a fixed window of 131 072 grid
+- **`window`** (`runs\ladder_v6_window.pt`): the ladder reads a fixed window of 131 072 grid
   bins, a region's whole spectrum; inference cuts a longer spectrum into such windows.
-- **`comb`** (`runs\ladder_v5_comb.pt`): the same ladder for a spectrum of any length, read
+- **`comb`** (`runs\ladder_v6_comb.pt`): the same ladder for a spectrum of any length, read
   whole in one pass. Its layers do not depend on the input's length, it is told which bins were
   measured, and where a rung of a charge ladder falls outside the spectrum it reads a learned
   "not measured" value instead of zeros.
 
-Both use **recipe v5**, the whole-spectrum recipe in which every oligonucleotide of 0.9 to
+Both use **recipe v6**, the whole-spectrum recipe in which every oligonucleotide of 0.9 to
 5 kDa in the real-like Orbitrap spectra (three in four) shows a single charge state, so that the
 network learns that a lone envelope can be multiply charged where its isotope spacing says so
-(above 5 kDa the spacing no longer tells z from z + 1 reliably): full size, 20 epochs of 6 000
+(above 5 kDa the spacing no longer tells z from z + 1 reliably), and in which 15 % of the
+spectra are resin-made peptides of 0.8-6 kDa on a Q-TOF, read with the isotope-charge channels
+as the bundled peptide method reads them (recipe v5 plus those peptides): full size, 20 epochs of 6 000
 new spectra each (singly charged ions included), learning rate 0.002, and the **isotope-charge
 channels**: the charge the comb's isotope reader reads from resolved isotope spacing, the
 strength of that reading, and the **isotope limit**, the highest charge whose isotope spacing
@@ -66,8 +68,8 @@ place, for example `C:\lcms`; let Windows replace the files). The environment `.
 PyTorch is not downloaded again; because the package changed, the setup measures the computer
 and runs its check again (10-15 minutes). Delete `gpu_training\run_stage1.bat` and
 `run_stage2.bat` if they are still there: they belong to the earlier two-stage training. The
-earlier runs' files in `runs` are not touched. This package trains recipe v5 into new files
-(`runs\ladder_v5_*`): a run of an earlier recipe (v3 or v4) that has not finished is not
+earlier runs' files in `runs` are not touched. This package trains recipe v6 into new files
+(`runs\ladder_v6_*`): a run of an earlier recipe (v3 to v5) that has not finished is not
 continued by it, so finish that one with the earlier package first if you want it.
 
 **The easy way: one double-click.** Double-click `gpu_training\setup_and_train.bat`. The first

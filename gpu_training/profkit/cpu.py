@@ -1,5 +1,5 @@
 """Processor experiments: synthesis of the runs' training spectra (items of train_all's recipe,
-v5 today, exactly as training makes them: FrameDataset with the GPU package's settings, singly
+v6 today, exactly as training makes them: FrameDataset with the GPU package's settings, singly
 charged ions kept, isotope-charge channels, the measured channel as setup's probe measures the
 workers, 131 072-bin crops), by single-threaded workers as in training.
 

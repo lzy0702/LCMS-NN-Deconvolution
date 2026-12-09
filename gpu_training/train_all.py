@@ -4,9 +4,9 @@
     bash gpu_training/train_all.sh           (Linux)
 
 The runs are those of RUN_TABLE (by default "window" and "comb": LadderNet at full size on
-recipe v5, the whole-spectrum recipe with lone multiply charged oligonucleotides of 0.9-5 kDa,
-with isotope-charge channels, one in each view); --runs chooses others, for example --runs comb
-or --runs window,comb,window-plain. Two runs alike but for the view (window and comb, or
+recipe v6, the whole-spectrum recipe with lone multiply charged oligonucleotides of 0.9-5 kDa
+and resin-made peptides on a Q-TOF, with isotope-charge channels, one in each view); --runs
+chooses others, for example --runs comb or --runs window,comb,window-plain. Two runs alike but for the view (window and comb, or
 window-plain and comb-plain) train together in one process on one stream of spectra: each
 spectrum is made once, and each network takes a training step on it in turn, with a checkpoint,
 resume state, log, status file, validation and ONNX export of its own, the same as a run of its
@@ -104,7 +104,7 @@ SPECTRA = EPOCHS * TRAIN_LEN
 #: the recipe the runs train (train_charge_net.py --recipe). Setup records it in machine.json
 #: ("recipe") with the data workers' speed on its spectra (RATE_KEY), so a machine.json from a
 #: setup of another recipe gives no time estimate and asks for setup to run again
-RECIPE = "v5"
+RECIPE = "v6"
 RATE_KEY, RATE_WORKERS_KEY = f"{RECIPE}_spectra_per_second", f"{RECIPE}_workers"
 #: what every run shares: the recipe at full size, singly charged ions labelled
 COMMON = ["--recipe", RECIPE, "--arch", "ladder", "--model-size", "full", "--singly-charged",

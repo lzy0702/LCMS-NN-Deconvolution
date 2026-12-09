@@ -1,6 +1,6 @@
 """Read whole spectra with a trained charge model, the way the pipeline reads them.
 
-    python gpu_training/check_model.py runs/ladder_v5_comb.onnx [more models]
+    python gpu_training/check_model.py runs/ladder_v6_comb.onnx [more models]
 
 Each model (.onnx, or a .pt checkpoint) is loaded through ChargePredictor with the instrument of
 the Orbitrap oligonucleotide method and reads two whole grids: an Orbitrap spectrum of the

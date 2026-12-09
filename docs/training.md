@@ -555,9 +555,50 @@ nine; in the tenth the laptop has one of 0.005 % fewer, and in the eleventh GW5 
 of co-eluting forms differently (a form of 7 % of the run's largest joined to its neighbour, the
 run's largest 6.5 % lower): its reading of that cluster is the least stable result of the three.
 
-`gpu_training` trains v5 (`train_all.RECIPE`): `runs/ladder_v5_window.pt` and
-`runs/ladder_v5_comb.pt`, checked by `check_model.py` on a v5 Orbitrap spectrum. Setup measures
-the data workers on v5's spectra and records the recipe in `machine.json`; with a `machine.json`
+The package that trained these networks trained v5 (`train_all.RECIPE` was `v5`:
+`runs/ladder_v5_window.pt` and `runs/ladder_v5_comb.pt`). It now trains v6, below.
+
+### Recipe v6: v5 with resin-made peptides on a Q-TOF
+
+`--recipe v6` adds a sixth kind of spectrum to v5's five, 15 % of the spectra
+(`V6_PEPTIDE_WEIGHT`; the five keep their proportions in the rest): peptides of 0.8 to 6 kDa
+made on a resin (`ClassConfig("peptide", ..., extra={"synthesis": "spps"})`), with the
+impurities of that synthesis (deletions, truncations, doubled residues, protecting groups left
+on; `synth.impurities`), in positive mode on a time-of-flight instrument of 40 000 to 55 000
+resolving power, over an instrument's scan range and with v3's background. They charge by their
+basic sites and not by the power law fitted to proteins, which gave a 4 kDa peptide 6 to 18
+charges (`synth.charge.peptide_charge_shape`: K, R, H and the N-terminus are the sites, the
+centre of the envelope at most that many and at most 0.7 + M / 1000 x U(0.9, 1.2), one to four
+charge states, often one alone; a 16-residue peptide with three sites measured here showed 58 %
+of its signal at 3+ and 40 % at 2+, its two-site deletion product 91 % at 2+).
+
+What is new for the network is where the isotope-charge channels are read. Until v5 they are
+read on Orbitrap and FT-ICR spectra and empty on time-of-flight ones, where the reader is mostly
+outside the range it works in. A resin-made peptide on a Q-TOF is inside it (every charge state
+resolved), the bundled method for it (`qtof_rplc_pos_peptide`) reads isotope charges, and a
+peptide that shows one charge state has no ladder to be read from, which is v4's lesson for
+lone oligonucleotide envelopes. So the peptide spectra carry the channels although their
+instrument is a time-of-flight one (`SynthConfig.iso_any_instrument`), read with the
+neighbour's share as that method reads them (`iso_neighbour_share`); the other time-of-flight
+spectra stay without, as in v5. A network trained so records it (`iso_by_method` in the
+checkpoint and the ONNX sidecar; `TrainConfig.iso_by_method`, which `--recipe v6
+--iso-channels` sets), and the predictor then gives it the channels wherever the method reads
+isotope charges (`deconvolution.isotope_charges`; `process_run` tells it) and not by the
+instrument's kind. An earlier network gets them on Orbitrap and FT-ICR spectra only, whatever
+the method says, as it was trained. The comb bar of such a frame reads isotope charges too
+(`nn.baseline.isotope_mode`). The two settings stay out of the resume fingerprints of the
+earlier recipes (`synth.config.LATER_DEFAULTS`), so their runs resume as before.
+
+What is not in v6, although the diagnosis of the v5 networks' extra reports drafted it
+(`dev/next-version/diagnosis/design.json`): singly charged background built to mimic multiply
+charged ions, denser background in the real-like Orbitrap spectra, and a loss term against
+stray second choices. Each aims at reports the restrained votes already remove
+(`deconvolution.restrain_network_votes`), and each risks weak real envelopes, which may not be
+lost; the diagnosis itself expected no gain from a retraining beyond the seed-to-seed spread.
+
+`gpu_training` trains v6 (`train_all.RECIPE`): `runs/ladder_v6_window.pt` and
+`runs/ladder_v6_comb.pt`, checked by `check_model.py` on a v6 Orbitrap spectrum. Setup measures
+the data workers on v6's spectra and records the recipe in `machine.json`; with a `machine.json`
 measured for another recipe, train_all gives no time estimate and asks for setup to run again.
 
 ### GPU speedups and the pace of an epoch
