@@ -63,9 +63,10 @@ numbers come from measurements of 0.1.3 with private copies of the source, on a 
   Table S4 found: 6 to 7 of 9), with changes only inside that peak; the antisense
   oligonucleotide run of the same record is unchanged (52 species); of the four public runs
   three are unchanged and IP-RPLC GalNAc gains one report (3012.88 Da at 14.46 min, 0.007 %,
-  EIC-confirmed), paper and SI species 20/20 and 29/29 as before. The 11 runs of Confidential
-  sample 1 and the synthetic presets are being measured (five of the 11 compared so far, all
-  unchanged). Not measured with the networks.
+  EIC-confirmed), paper and SI species 20/20 and 29/29 as before; the 11 runs of Confidential
+  sample 1 (frozen analysis windows) are unchanged species by species (27 to 186 each); the
+  synthetic presets (`protein_tof`, `oligo_iprp`, `polymer`, `oligo_rda`, three runs each) score
+  the same. Not measured with the networks.
 - **One intensity type for the Thermo and mzML readers.** The Thermo reader gives single-precision
   intensities and the mzML reader double precision, so a run read from the raw file and from an
   mzML copy differs in the TIC peak table and the purities by up to 9e-6 relative (species and

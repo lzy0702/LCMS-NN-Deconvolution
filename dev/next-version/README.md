@@ -68,9 +68,8 @@ intensity type for the Thermo and mzML readers, and retrained networks.
   started; one of the 37 files is fetched.
 - **siRNA product reported about 19 Da low** (Zenodo 18592075): diagnosed and fixed on
   2026-12-09. The fix is in the source (`deconv/decode.py`, `dedupe_adduct_candidates`) with its
-  tests, measured with the comb on the two 2D-LC runs and the four public runs (the 11 runs of
-  Confidential sample 1 and the synthetic presets are in progress); not measured with the
-  networks. Cause and
+  tests, measured with the comb on the two 2D-LC runs, the four public runs, the 11 runs of
+  Confidential sample 1 and four synthetic presets; not measured with the networks. Cause and
   numbers: `public_oligonucleotide_data.md` and `docs/changes.md`.
 - **Paper and deposit correspond** (checked 2026-12-09: UV peak areas, acquisition settings,
   retention times, masses; the differences are listed in `public_oligonucleotide_data.md`). The
