@@ -16,21 +16,34 @@ class ChargeSupport:
     bin range are then a slice, which keeps histogram accumulation vectorized.
     """
 
-    __slots__ = ("bins", "charges", "n", "_starts")
+    __slots__ = ("bins", "charges", "n", "_starts", "weights", "top1")
 
-    def __init__(self, bins: np.ndarray, charges: np.ndarray, n: int):
+    def __init__(self, bins: np.ndarray, charges: np.ndarray, n: int,
+                 weights: np.ndarray | None = None, top1: np.ndarray | None = None):
         order = np.argsort(bins, kind="stable")
         self.bins = bins[order]
         self.charges = charges[order]
         self.n = n
+        # each vote's weight and whether it is the estimator's first choice for its bin
+        self.weights = None if weights is None else np.asarray(weights, dtype=np.float64)[order]
+        self.top1 = None if top1 is None else np.asarray(top1, dtype=bool)[order]
         self._starts = np.searchsorted(self.bins, np.arange(n + 1))
 
-    def charges_in(self, lo: int, hi: int) -> set[int]:
+    def charges_in(self, lo: int, hi: int, min_top1: float = 0.0) -> set[int]:
+        """The charges voting within [lo, hi). With ``min_top1`` above 0 a charge counts only
+        when at least that share of its own vote weight comes from first-choice votes (any value
+        up to 1e-9: at least one first-choice vote names it)."""
         a = int(self._starts[max(0, min(lo, self.n))])
         b = int(self._starts[max(0, min(hi, self.n))])
         if b <= a:
             return set()
-        return set(np.unique(self.charges[a:b]).tolist())
+        if min_top1 <= 0 or self.weights is None:
+            return set(np.unique(self.charges[a:b]).tolist())
+        u, inv = np.unique(self.charges[a:b], return_inverse=True)
+        w = self.weights[a:b]
+        wz = np.bincount(inv, weights=w, minlength=u.size)
+        w1 = np.bincount(inv, weights=np.where(self.top1[a:b], w, 0.0), minlength=u.size)
+        return set(u[(w1 > 0) & (w1 >= min_top1 * wz)].tolist())
 
 
 @dataclass
@@ -58,6 +71,9 @@ class Candidate:
     # isotope comb (where the overlap search ran into its window's edge, or stopped between the
     # comb's teeth)
     comb_placed: bool = False
+    # the adduct mass steps refine's adduct walk took down to this candidate's mass (set on the
+    # lighter candidate the walk returns; empty on a candidate that did not walk)
+    walk_steps: tuple = ()
 
 
 def accumulate_mass_histogram(
@@ -73,10 +89,17 @@ def accumulate_mass_histogram(
     z_min: int = 1,
     z_max: int = 100,
     apex_floor: float = 0.2,
+    top2_after_z1: float | None = None,
+    iso_z: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, ChargeSupport]:
     """Accumulate charge-weighted intensity into a log-mass histogram.
 
     Returns (log_mass_axis, weighted_intensity, charge_support_sets).
+
+    Two options restrain a network's votes (both off by default; the comb estimator needs
+    neither): ``top2_after_z1``, no second-choice vote on a bin whose first choice is z = 1 with
+    at least this probability; ``iso_z`` (the isotope reader's charge per bin, 0 where it reads
+    none), no vote for a charge other than the reader's on a bin it reads.
     """
     thr = snr * noise_sigma
     lm_min, lm_max = np.log(mass_min), np.log(mass_max)
@@ -84,10 +107,17 @@ def accumulate_mass_histogram(
     hist = np.zeros(n, dtype=np.float64)
     pair_bins: list[np.ndarray] = []
     pair_z: list[np.ndarray] = []
+    pair_w: list[np.ndarray] = []
+    pair_t1: list[np.ndarray] = []
 
     u = grid.u
-    for zarr, parr in ((prediction.top1_z, prediction.top1_p), (prediction.top2_z, prediction.top2_p)):
+    for which, (zarr, parr) in enumerate(((prediction.top1_z, prediction.top1_p),
+                                          (prediction.top2_z, prediction.top2_p))):
         mask = (intensity > thr) & (zarr >= z_min) & (zarr <= z_max) & (parr >= prob_min)
+        if which == 1 and top2_after_z1 is not None:
+            mask &= ~((prediction.top1_z == 1) & (prediction.top1_p >= top2_after_z1))
+        if iso_z is not None:
+            mask &= (iso_z <= 0) | (iso_z == zarr)
         if not np.any(mask):
             continue
         idx = np.nonzero(mask)[0]
@@ -102,9 +132,12 @@ def accumulate_mass_histogram(
         np.add.at(hist, hb, w)
         pair_bins.append(hb)
         pair_z.append(z.astype(np.int32))
+        pair_w.append(np.asarray(w, dtype=np.float64))
+        pair_t1.append(np.full(hb.size, which == 0))
     lm_axis = lm_min + np.arange(n) * mass_step
     if pair_bins:
-        support = ChargeSupport(np.concatenate(pair_bins), np.concatenate(pair_z), n)
+        support = ChargeSupport(np.concatenate(pair_bins), np.concatenate(pair_z), n,
+                                np.concatenate(pair_w), np.concatenate(pair_t1))
     else:
         support = ChargeSupport(np.array([], dtype=np.int64), np.array([], dtype=np.int32), n)
     return lm_axis, hist, support
@@ -154,8 +187,13 @@ def pick_candidates(
     smooth_da: float = 1.2,
     single_charge_ok: bool = False,
     singly_charged_ok: bool = True,
+    min_state_top1: float = 0.0,
 ) -> list[Candidate]:
     """Peak-pick the mass histogram into candidate masses.
+
+    With ``min_state_top1`` above 0 a voted charge counts as one of the candidate's states only
+    with at least that share of its own vote weight from first-choice votes
+    (:meth:`ChargeSupport.charges_in`).
 
     ``single_charge_ok`` keeps peaks voted for by a single charge state (z >= 2) as well; the
     gate (:func:`refine_candidate_masses`) then accepts them only when resolved isotope spacing
@@ -176,7 +214,7 @@ def pick_candidates(
         # peak is counted, plus the bins of the original fixed window
         hw = max(smooth_bins * 3, int(round(0.75 * smooth_da / (np.exp(lm_axis[p]) * step))))
         lo, hi = max(0, p - hw), min(len(hist), p + hw + 1)
-        support = charge_support.charges_in(lo, hi)
+        support = charge_support.charges_in(lo, hi, min_state_top1)
         single = len(support) < min_charge_support and (support != {1} or not singly_charged_ok)
         if single and not (single_charge_ok and len(support) == 1):
             continue

@@ -164,6 +164,13 @@ class DeconvSettings:
     #: of vendor-thresholded data this, not the noise threshold, is what tells a species from a
     #: charge ladder assembled from other ions; see docs/benchmarks.md
     coelution_r: float = 0.5
+    #: restrain a charge network's votes (never the comb estimator's): no second-choice vote on
+    #: a bin whose first choice is z = 1; a charge counts as one of a candidate's states only if
+    #: a first-choice vote names it; and where charges are read from resolved isotopes
+    #: (``isotope_charges``) no vote for a charge other than the isotope reader's. A network's
+    #: second choices and its votes against the isotope reading are where most of its reports
+    #: that look like species and are not come from; see docs/benchmarks.md
+    restrain_network_votes: bool = False
     refine_iterations: int = 2
     nn_probability_min: int | float = 0.05
     min_charge_support: int = 2
@@ -295,6 +302,14 @@ class LinkSettings:
     split_isobaric_forms: bool = False
     #: a split below this share (%) of the run's listed species (base forms) stays a candidate
     isobaric_min_percent: float = 0.5
+    #: with ``split_isobaric_forms``: where the ions of an excess stand above the form on fewer
+    #: than three charge states, the decoder's own finding confirms it instead - a species it
+    #: found on three charge states or more that was counted into that form, or a candidate with
+    #: as many voted charge states that the fit took as that form - and the co-eluting species
+    #: the excess could come from then take no more of it than their forms can hold. Without it
+    #: a species lying at the mass of a stronger neighbour's adduct form can stay counted into
+    #: that neighbour
+    isobaric_decoder_evidence: bool = False
 
 
 @dataclass
@@ -914,8 +929,13 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
         if not isinstance(v, bool):
             raise ValueError(f"deconvolution.harmonic_comb_test must be true or false, not {v!r}")
         return v
+    if cls is DeconvSettings and name == "restrain_network_votes":
+        if not isinstance(v, bool):
+            raise ValueError(f"deconvolution.restrain_network_votes must be true or false, "
+                             f"not {v!r}")
+        return v
     if cls is LinkSettings and name in ("identify_read_off", "mark_evidenced_only",
-                                        "split_isobaric_forms"):
+                                        "split_isobaric_forms", "isobaric_decoder_evidence"):
         if not isinstance(v, bool):
             raise ValueError(f"linking.{name} must be true or false, not {v!r}")
         return v

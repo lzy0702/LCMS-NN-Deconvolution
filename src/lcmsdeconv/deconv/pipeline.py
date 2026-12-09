@@ -11,6 +11,7 @@ from ..chem.instrument import InstrumentModel
 from ..core.model import Component, FrameResult, Spectrum
 from ..nn.grid import spectrum_to_grid
 from ..nn.infer import ChargePredictor
+from .classical import CombPredictor
 from .coelution import FrameStack
 from .decode import (
     accumulate_mass_histogram,
@@ -74,6 +75,14 @@ class DeconvParams:
     # the monoisotopic reading reads a charge state whose isotope spacing is at least this many
     # peak widths (FWHM) of the instrument model (deconvolution.mono_min_spacing_fwhm)
     mono_min_spacing_fwhm: float = 2.0
+    # restraints on a charge network's votes (decode.accumulate_mass_histogram, pick_candidates;
+    # off by default and never set for the comb estimator, see deconvolution.network_votes): no
+    # second-choice vote behind a z = 1 first choice of at least this probability; a voted charge
+    # counts as a candidate's state only with this share of its own vote weight from first-choice
+    # votes; in isotope mode no vote for a charge other than the isotope reader's
+    vote_top2_after_z1: float | None = None
+    state_min_top1: float = 0.0
+    vote_iso_veto: bool = False
 
 
 #: the strongest candidates of a region's first pass whose adduct forms decide which adduct
@@ -159,10 +168,20 @@ def deconvolve_spectrum(
         if keep is not None:  # the residual a later pass reads is changed in place by the fit
             keep.setdefault("predictions", []).append(
                 (it, prediction, signal if it == 0 else signal.astype(np.float32)))
+        iso_z = None
+        if params.vote_iso_veto and params.isotope_charges:
+            # the comb estimator's isotope reader on the same signal: the charge it reads from
+            # resolved isotope spacing, 0 where it reads none
+            ns = max(noise_sigma, 1e-9)
+            s_log = np.clip(np.log10(1.0 + np.clip(signal, 0, None) / ns), 0.0, 5.0)
+            reader = CombPredictor(z_max=min(int(params.charge_range[1]), 60),
+                                   instrument=instrument)
+            iso_z, _conf = reader.isotope_charges(grid, s_log, signal > reader.min_snr * ns)
         lm_axis, hist, charge_support = accumulate_mass_histogram(
             grid, signal, prediction, noise_sigma, snr=params.snr, prob_min=params.prob_min,
             mass_min=params.mass_range[0], mass_max=params.mass_range[1],
             z_min=params.charge_range[0], z_max=params.charge_range[1],
+            top2_after_z1=params.vote_top2_after_z1, iso_z=iso_z,
         )
         if trace is not None:
             nz = np.flatnonzero(hist)
@@ -172,7 +191,8 @@ def deconvolve_spectrum(
                                 min_charge_support=params.min_charge_support,
                                 rel_height=params.min_relative_abundance,
                                 single_charge_ok=params.single_charge_isotopes,
-                                singly_charged_ok=params.singly_charged_species)
+                                singly_charged_ok=params.singly_charged_species,
+                                min_state_top1=params.state_min_top1)
         snap("picked", cands, it)
         if not cands:
             return []
@@ -239,6 +259,8 @@ def deconvolve_spectrum(
     # masses the adduct walk moved candidates from: adduct forms of the species they joined
     walked: list[float] = []
     parts: dict | None = keep.setdefault("parts", {}) if keep is not None else None
+    # the candidates the fit took as adduct forms of lighter species (refine_frame's ``walks``)
+    walks: list[dict] = []
     for iteration in range(max(1, params.refine_iterations)):
         if iteration > 0:
             found_masses = [e.mass for e in components]
@@ -268,7 +290,7 @@ def deconvolve_spectrum(
             trace=trace, trace_pass=iteration, frames=frames, coelution_r=params.coelution_r,
             known_masses=[c.mass for c in components], walked=walked,
             known_shifts=[c.mass * float(np.expm1(c.template_shift)) for c in components],
-            singly_charged_ok=params.singly_charged_species, parts=parts,
+            singly_charged_ok=params.singly_charged_species, parts=parts, walks=walks,
         )
         if keep is not None:
             keep.setdefault("passes", []).append(list(new))
@@ -314,7 +336,7 @@ def deconvolve_spectrum(
             c.flags.append(f"compound class {cls} chosen automatically")
     return FrameResult(spectrum.rt, polarity, components, noise_sigma, residual_fraction,
                        meta={"resolution": instrument.resolution, "grid": grid,
-                             "adducts": library.names()})
+                             "adducts": library.names(), "walks": walks})
 
 
 def _dedupe_by_mass(candidates, tol_ppm: float = 100.0, tol_da: float = 0.3):

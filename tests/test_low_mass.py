@@ -195,3 +195,129 @@ def test_the_fit_needs_more_than_z1_unless_singly_charged_species_count():
                                      singly_charged_ok=ok, trace=trace)
         assert [r["outcome"] for r in trace if r.get("stage") == "fit"] == [outcome]
         assert [sorted(c.charges) for c in comps] == ([[1]] if ok else [])
+
+
+def _votes(top1, top2, iso_z=None, top2_after_z1=None, mz=(1500.0, 1500.5)):
+    """The vote accumulation on a grid with signal on two bins, the estimator's first and second
+    choices given per bin as (z, p): {bin index: charges voted for}."""
+    from lcmsdeconv.deconv.decode import accumulate_mass_histogram
+    from lcmsdeconv.nn.grid import LogMzGrid
+    from lcmsdeconv.nn.infer import ChargePrediction
+
+    grid = LogMzGrid(mz_min=400.0, mz_max=2500.0, step=2e-5, polarity=-1)
+    y = np.zeros(grid.size)
+    at = [int(round((float(grid.mz_to_u(m)) - grid.u_min) / grid.step)) for m in mz]
+    y[at] = 1e4
+    z1, p1, z2, p2 = (np.zeros(grid.size, dtype=t) for t in (np.int16, np.float32) * 2)
+    for i, (a, b) in zip(at, zip(top1, top2)):
+        z1[i], p1[i] = a
+        z2[i], p2[i] = b
+    pred = ChargePrediction(z1, p1, z2, p2, np.zeros(grid.size, dtype=np.float32), 1.0)
+    reader = None
+    if iso_z is not None:
+        reader = np.zeros(grid.size, dtype=np.int16)
+        reader[at] = iso_z
+    lm, hist, support = accumulate_mass_histogram(
+        grid, y, pred, 1.0, mass_min=800.0, mass_max=20000.0, top2_after_z1=top2_after_z1,
+        iso_z=reader)
+    return lm, hist, support
+
+
+def test_no_second_choice_vote_behind_a_first_choice_of_z1():
+    """A network's restraint: a bin whose first choice is z = 1 casts no second-choice vote (the
+    z = 4 a singly charged background ion would otherwise add to some heavier mass); a bin whose
+    first choice is another charge keeps its second choice. Off by default."""
+    top1, top2 = [(1, 0.6), (3, 0.6)], [(4, 0.3), (6, 0.3)]
+    _lm, _h, free = _votes(top1, top2)
+    assert sorted(free.charges.tolist()) == [1, 3, 4, 6]
+    _lm, _h, held = _votes(top1, top2, top2_after_z1=0.0)
+    assert sorted(held.charges.tolist()) == [1, 3, 6]
+    # only behind a z = 1 first choice of at least the given probability
+    _lm, _h, held = _votes(top1, top2, top2_after_z1=0.7)
+    assert sorted(held.charges.tolist()) == [1, 3, 4, 6]
+
+
+def test_no_vote_against_the_isotope_reader_s_charge():
+    """Where the isotope reader reads a charge from resolved spacing, only votes for that charge
+    count; a bin it does not read (0) keeps both choices."""
+    top1, top2 = [(5, 0.6), (3, 0.6)], [(4, 0.3), (6, 0.3)]
+    _lm, _h, s = _votes(top1, top2, iso_z=[4, 0])
+    assert sorted(s.charges.tolist()) == [3, 4, 6]
+    _lm, _h, s = _votes(top1, top2, iso_z=[2, 3])
+    assert sorted(s.charges.tolist()) == [3]
+
+
+def test_a_state_counts_only_where_a_first_choice_vote_names_it():
+    """With ``min_top1`` a charge that only second-choice votes name is none of a candidate's
+    states: two charges voted first make a candidate, one voted first and one voted second do
+    not."""
+    from lcmsdeconv.deconv.decode import ChargeSupport, pick_candidates
+
+    lm = np.log(800.0) + np.arange(40000) * 5e-6
+    hist = np.zeros(lm.size)
+    p = 20000
+    hist[p - 3:p + 4] = [1.0, 3.0, 6.0, 10.0, 6.0, 3.0, 1.0]
+
+    def picked(first, min_top1):
+        zs = np.array([2, 3, 3], dtype=np.int32)
+        support = ChargeSupport(np.full(3, p), zs, lm.size, np.array([5.0, 1.0, 4.0]),
+                                np.array(first))
+        assert support.charges_in(p - 2, p + 3) == {2, 3}
+        return [sorted(c.charges) for c in pick_candidates(lm, hist, support,
+                                                           min_state_top1=min_top1)]
+
+    assert picked([True, False, False], 0.0) == [[2, 3]]
+    assert picked([True, False, False], 1e-9) == []
+    assert picked([True, True, False], 1e-9) == [[2, 3]]
+    # a share of the charge's own vote weight: z = 3 has 1 of 5 from first-choice votes
+    assert picked([True, True, False], 0.5) == []
+    # votes without weights (a support built by hand) are counted as before
+    plain = ChargeSupport(np.full(2, p), np.array([2, 3], dtype=np.int32), lm.size)
+    assert plain.charges_in(p - 2, p + 3, 1e-9) == {2, 3}
+
+
+def test_the_vote_restraints_are_a_method_setting_for_networks_only(monkeypatch):
+    """``deconvolution.restrain_network_votes`` sets the three restraints on the decoder of a run
+    whose charge estimator is a network, never on the comb estimator's; results.json records the
+    setting; anything but true or false is refused."""
+    import pytest
+
+    from lcmsdeconv import process
+    from lcmsdeconv.core.method import Method
+    from lcmsdeconv.core.model import FrameResult, Run
+    from lcmsdeconv.deconv.classical import CombPredictor
+    from lcmsdeconv.nn.infer import ChargePredictor
+
+    x = np.linspace(500.0, 2000.0, 4000)
+    rng = np.random.default_rng(0)
+    scans = [Spectrum(x, 50.0 + 5.0 * rng.random(x.size), rt=1.0 + 0.01 * k, polarity=-1,
+                      is_profile=True) for k in range(30)]
+    seen = []
+
+    def fake(spec, predictor, params, *a, **k):
+        seen.append(params)
+        return FrameResult(spec.rt, spec.polarity, [], meta={})
+
+    monkeypatch.setattr(process, "deconvolve_spectrum", fake)
+    network = object.__new__(ChargePredictor)  # no model is run: the decoder is replaced
+
+    def params_of(setting, predictor):
+        del seen[:]
+        method = Method.load("orbitrap_iprp_neg_oligo")
+        method.deconvolution.restrain_network_votes = setting
+        method.regions.rt_window = None
+        result = process.process_run(Run(scans, name="votes"), method, predictor=predictor)
+        assert result.summary()["software"]["settings"]["restrain_network_votes"] is setting
+        return seen[0] if seen else None
+
+    for setting, predictor, restrained in ((True, network, True), (False, network, False),
+                                           (True, CombPredictor(z_max=20), False)):
+        p = params_of(setting, predictor)
+        if p is None:
+            pytest.skip("the flat test run made no region")
+        assert (p.vote_top2_after_z1 == 0.0) is restrained
+        assert (p.state_min_top1 > 0) is restrained and p.vote_iso_veto is restrained
+    with pytest.raises(ValueError, match="restrain_network_votes"):
+        Method.from_dict({"deconvolution": {"restrain_network_votes": "yes"}})
+    with pytest.raises(ValueError, match="isobaric_decoder_evidence"):
+        Method.from_dict({"linking": {"isobaric_decoder_evidence": 1}})

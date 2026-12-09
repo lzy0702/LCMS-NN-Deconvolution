@@ -357,6 +357,62 @@ def test_an_excess_with_ions_on_one_charge_state_is_a_candidate():
     assert len([s for s in out if s.isobaric_with is not None]) == 1
 
 
+def test_the_decoder_s_own_finding_confirms_an_excess_the_reader_counts_short():
+    """An excess shaped as a species whose ions the reader finds above the form on one charge
+    state stays a candidate - unless the decoder itself found an envelope at that mass on three
+    charge states or more: a candidate of its own that the fit took as this form of the parent
+    (in a region holding the excess apex, the same adduct state and polarity), or a species it
+    found that was folded into the form. Asked for with ``decoder_walks`` (a list, empty or not);
+    None keeps the reader's count alone."""
+    def run(walks, folded=None):
+        rng = np.random.default_rng(3)
+        p = _parent(rng, extra=_late(0.4))
+        if folded is not None:
+            col = float(trapezoid(p.adduct_intensity["+Na"], T))
+            p.folded_forms = [AdductFormRecord(parent=p.id, adduct="+Na", how="folded", id=55,
+                                               mass=p.mass + NA + 0.3, rt_apex=10.8, amount=col,
+                                               amount_base=col, labels={"+Na": col},
+                                               charges=folded)]
+
+        def reader(parent, mass, band, listed=(), share=None):
+            return {"mass": mass + 0.3, "lighter": None,
+                    "confirm": {"charges": [9], "n": 1, "expected": [],
+                                "level": {z: 3.0 if z == 9 else 0.4 for z in range(6, 12)}}}
+
+        log = []
+        out = iso.split_isobaric_forms(_quiet(rng) + [p], reader=reader, log=log,
+                                       decoder_walks=walks)
+        return p, [s for s in out if s.isobaric_with is not None], log
+
+    walk = {"region": 1, "start": 10.0, "end": 11.0, "polarity": -1, "from": 8100.0 + NA + 0.3,
+            "to": 8100.1, "state": {"Na": 1}, "voted": [8, 9, 10], "score": 1.0, "pass": 0}
+    for walks in (None, []):
+        p, new, log = run(walks)
+        assert not new and "on 1 charge state" in next(
+            r for r in log if r.get("outcome") == "candidate")["candidate_reason"]
+    p, new, log = run([walk])
+    assert len(new) == 1 and new[0].mass == pytest.approx(p.mass + NA + 0.3)
+    ev = new[0].isobaric_record["decoder"]
+    assert ev["source"] == "fitted candidate" and ev["n_charges"] == 3 and ev["region"] == 1
+    assert "charge states from the decoder" in new[0].flags[0]
+    row = next(c for c in iso.checks(log) if c["outcome"] == "split")
+    assert row["decoder_evidence"]["mass"] == pytest.approx(walk["from"])
+    assert row["confirmation"]["n"] == 1  # the reader's count stays as read
+    # not a walk on two voted states, of another adduct state, onto another mass, of the other
+    # polarity, or in a region that does not hold the excess apex
+    for change in ({"voted": [9, 10]}, {"state": {"K": 1}}, {"state": {"Na": 2}},
+                   {"to": 8101.5}, {"polarity": 1}, {"start": 10.0, "end": 10.5}):
+        p, new, log = run([dict(walk, **change)])
+        assert not new, change
+    # a species the decoder found on three charge states, folded into the form
+    p, new, log = run([], folded={8: 1.0, 9: 2.0, 10: 1.0})
+    assert len(new) == 1
+    assert new[0].isobaric_record["decoder"]["source"] == "folded species"
+    assert new[0].isobaric_record["decoder"]["form_id"] == 55
+    p, new, log = run([], folded={9: 2.0, 10: 1.0})
+    assert not new
+
+
 def test_a_split_below_the_run_or_form_floor_is_a_candidate():
     """The candidate floors: a confirmed split below ``min_percent`` % of the run's listed base
     forms, or below 10 % of its form, is a candidate (no species, a flag on the parent, outcome

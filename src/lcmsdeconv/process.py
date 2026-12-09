@@ -497,6 +497,9 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "split_isobaric_forms": bool(split),
                 "isobaric_min_percent": float(getattr(method.linking, "isobaric_min_percent",
                                                       0.5)),
+                "isobaric_decoder_evidence": bool(getattr(
+                    method.linking, "isobaric_decoder_evidence", False)),
+                "restrain_network_votes": bool(getattr(d, "restrain_network_votes", False)),
                 "uv_purity_scope": uv_purity_scope_setting(method),
             }}
 
@@ -507,6 +510,11 @@ def uv_purity_scope_setting(method: Method) -> str:
     from .core.method import UV_PURITY_SCOPES, choice_read
 
     return choice_read(getattr(method.quant, "uv_purity_scope", "all"), UV_PURITY_SCOPES)
+
+
+#: the restraints on a charge network's votes that ``deconvolution.restrain_network_votes`` sets
+#: (:class:`~lcmsdeconv.deconv.pipeline.DeconvParams`)
+NETWORK_VOTE_RULE = {"vote_top2_after_z1": 0.0, "state_min_top1": 1e-9, "vote_iso_veto": True}
 
 
 def _deconv_params(method: Method) -> DeconvParams:
@@ -683,6 +691,11 @@ def process_run(
         # reads isotope charges: its kind decides whether they are read (as in training), its
         # resolving power what they read
         predictor.instrument = instrument
+    if (getattr(method.deconvolution, "restrain_network_votes", False)
+            and isinstance(predictor, ChargePredictor)):
+        # a charge network's votes, restrained (never the comb estimator's: its second choices
+        # and its isotope reading are one estimate)
+        params = dataclasses.replace(params, **NETWORK_VOTE_RULE)
     recorder = None
     if provenance:
         from .provenance import Recorder
@@ -710,6 +723,9 @@ def process_run(
     evidenced: dict[int, set[str]] = {}
     # the boundaries two regions share (polarity, time) and the scan spacing, by polarity
     boundaries: list[tuple[int, float]] = []
+    # the decoder candidates the fit took as adduct forms of lighter species, by region: the
+    # decoder's evidence for the profile split (linking.isobaric_decoder_evidence)
+    walks: list[dict] = []
     steps: dict[int, float] = {}
     sid = 0
     for pol in polarities:
@@ -746,6 +762,9 @@ def process_run(
             keep: dict | None = {} if recorder is not None else None
             fr = deconvolve_spectrum(summed, predictor, params, instrument, trace=region_trace,
                                      keep=keep)
+            walks.extend({"region": region.id, "start": float(region.start),
+                          "end": float(region.end), "polarity": pol, **w}
+                         for w in fr.meta.get("walks", ()))
             if trace is not None:
                 trace.append({"region": region.id, "start": region.start, "end": region.end,
                               "polarity": pol, "stages": region_trace, "species": []})
@@ -865,7 +884,10 @@ def process_run(
         # species marked as a form): told apart by elution profile, then the forms marked again
         all_species = _split_isobaric(all_species, result, method, view, instrument, polarities,
                                       fold_libraries, read_apart, region_names, mass_type,
-                                      run_width)
+                                      run_width,
+                                      decoder_walks=(walks if getattr(
+                                          method.linking, "isobaric_decoder_evidence", False)
+                                          else None))
         if any(s.isobaric_with is not None for s in all_species):
             all_species.sort(key=lambda s: -s.base_intensity)
             result.species = all_species
@@ -1300,7 +1322,7 @@ def reintegrate(result: ProcessResult, name: str, method: Method | None = None
 
 
 def _split_isobaric(all_species, result, method, view, instrument, polarities, fold_libraries,
-                    read_apart, region_names, mass_type, run_width):
+                    read_apart, region_names, mass_type, run_width, decoder_walks=None):
     """:func:`lcmsdeconv.features.isobaric.split_isobaric_forms` on the run's species, with the
     run's adduct states (the fold's libraries: cations and the adducts some region evidenced,
     and the identify-only states the run uses) and a band reader on its scans; the split species'
@@ -1324,7 +1346,8 @@ def _split_isobaric(all_species, result, method, view, instrument, polarities, f
     out = split_isobaric_forms(
         all_species, reader=_band_reader(view, instrument, steps), log=log,
         names=region_names, library_states=states,
-        min_percent=float(getattr(method.linking, "isobaric_min_percent", 0.5)))
+        min_percent=float(getattr(method.linking, "isobaric_min_percent", 0.5)),
+        decoder_walks=decoder_walks)
     new = out[n_before:]
     if new:
         apply_mass_type(new, mass_type, None, run_width=run_width, context=out)

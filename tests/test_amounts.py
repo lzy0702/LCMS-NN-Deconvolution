@@ -812,6 +812,41 @@ def test_the_fit_weights_reach_every_tooth_choice(monkeypatch):
     assert all(w is not None and np.array_equal(w, weights) for w in teeth)
 
 
+def test_the_fit_records_a_candidate_it_took_as_an_adduct_form():
+    """A decoder candidate on a species' sodium form, walked down onto the species and accepted
+    there, is recorded where ``walks`` is given: where it came from and went, the adduct state
+    between them, and the charge states the decoder had voted for it (the fit adds states of its
+    own afterwards). The record is the decoder's evidence of an envelope at the form's mass
+    (features.isobaric)."""
+    from lcmsdeconv.deconv import refine
+
+    base, na = 2549.80, ADDUCTS["Na"].avg_mass
+    grid = LogMzGrid(400.0, 2500.0, 2e-5, -1)
+    x = np.arange(400.0, 2500.0, 0.002)
+    y = np.zeros_like(x)
+    for m, h in ((base, 1e6), (base + na, 6e5)):
+        y += _comb_profile(m, (2, 3), 0.0, height=h, lo=400.0, hi=2500.0)[1]
+    observed = grid.resample_profile(x, y)
+    lib = AdductLibrary.from_mode("iprp", -1, exclude=("TEA", "DIPEA", "HFIP", "K"),
+                                  max_per_type=2, max_total=2)
+    start, walks = base + na - 0.36, []
+    cand = Candidate(start, 10.0, {2, 3}, gate_charges={2, 3}, gate_failed=set())
+    comps, _frac, _res = refine.refine_frame([cand], grid, observed, 100.0, ORBI, "ps_rna", lib,
+                                             raw_mz=x, raw_int=y, walks=walks, trace_pass=1)
+    assert len(walks) == 1 and len(comps) == 1
+    w = walks[0]
+    assert w["from"] == start and abs(w["to"] - base) < 0.6 and w["to"] == comps[0].mass
+    assert w["state"] == {"Na": 1} and w["voted"] == [2, 3] and w["pass"] == 1
+    assert w["score"] == 10.0
+    # a candidate on the species itself walks nowhere and leaves no record; nor is one kept
+    # where no list is given
+    walks = []
+    refine.refine_frame([Candidate(base, 10.0, {2, 3}, gate_charges={2, 3}, gate_failed=set())],
+                        grid, observed, 100.0, ORBI, "ps_rna", lib, raw_mz=x, raw_int=y,
+                        walks=walks)
+    assert walks == []
+
+
 def test_the_adduct_walk_reads_only_the_candidates_own_envelopes():
     """n-2 of the NC product voted on z = 3, 4 and 9, with no envelope of its own at z = 9: the
     gate passes 3 and 4 and cannot measure 9, which stays in the candidate's set. An unrelated

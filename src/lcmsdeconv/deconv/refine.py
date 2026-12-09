@@ -586,6 +586,7 @@ def refine_frame(
     known_shifts: list[float] | None = None,
     singly_charged_ok: bool = True,
     parts: dict | None = None,
+    walks: list | None = None,
 ) -> tuple[list[Component], float, np.ndarray]:
     """Greedy weighted-NNLS fit of candidates, strongest first.
 
@@ -599,6 +600,11 @@ def refine_frame(
     masses walked from in this pass are appended to it. Without ``singly_charged_ok`` a fit
     to z = 1 alone is unsupported like any other single charge state, and z = 1 is added for
     the fit only where its envelope is singly charged (:func:`observed_charges`).
+
+    ``walks``, when a list is passed, receives one record per candidate the adduct walk moved
+    onto a lighter species and the fit accepted there: the mass it came ``from`` and went ``to``,
+    the adduct ``state`` between them ({adduct name: count}), the charge states the decoder
+    ``voted`` for it, its ``score`` and the ``pass``.
 
     ``parts``, when a dict is passed, receives where the fit placed each accepted component's
     templates: ``parts[id(component)] = (component, [(template mass, [(z, adduct label, key,
@@ -650,6 +656,7 @@ def refine_frame(
     sodium = "Na" in library.names()
     for cand in remaining:
         cand_mass0 = cand.mass
+        voted = set(cand.charges)  # the charge states the decoder gave the candidate
         if raw_mz is not None and raw_mz.size and cand.charges and cand.charges != {1}:
             # fit the species' whole observed envelope, not only the charges that voted for it:
             # charge states the charge map got wrong are otherwise left in the residual, where
@@ -728,6 +735,18 @@ def refine_frame(
                 if raw_mz is not None:
                     _refine_mass(comp, raw_mz, raw_int, grid.polarity, resolution=resolution)
                 comp.comb_placed = cand.comb_placed
+                if walks is not None:
+                    # the decoder's candidate, taken by the fit as an adduct form of the species
+                    # it walked onto: the decoder's evidence of an envelope at that form's mass
+                    # (features.isobaric.split_isobaric_forms)
+                    deltas = library.avg_deltas()
+                    state: dict[str, int] = {}
+                    for d in moved.walk_steps:
+                        name = min(deltas, key=lambda n: abs(deltas[n] - d))
+                        state[name] = state.get(name, 0) + 1
+                    walks.append({"from": float(cand_mass0), "to": float(comp.mass),
+                                  "state": state, "voted": sorted(voted),
+                                  "score": float(cand.score), "pass": trace_pass})
         if full is not None:
             coeffs_full, used_full, explained_full = full
             if explained_full >= 0.8 * explained:
@@ -832,6 +851,7 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
     mass = cand.mass
     current = start_height
     moved = False
+    steps: list[float] = []  # the adduct mass steps the walk takes
     for _ in range(max_steps):
         best_d, best_h = None, -1.0
         for d in deltas:
@@ -845,6 +865,7 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
         mass -= best_d
         current = best_h
         moved = True
+        steps.append(float(best_d))
     if not moved:
         return cand, full
     # the lighter form must be an envelope of its own, centred where the walk lands: a weak
@@ -859,6 +880,7 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
     trial = Candidate(mass=mass, score=cand.score, charges=set(cand.charges),
                       intensity=cand.intensity, gate_charges=cand.gate_charges,
                       gate_failed=cand.gate_failed, observed_extra=cand.observed_extra)
+    trial.walk_steps = tuple(steps)
     # the lighter form's isotopologues are its own: the heavier centre's alignment is not theirs.
     # It is placed by the rule that placed the candidate it is compared with, the adduct-form
     # guard included: a candidate placed by its comb against a trial pinned at the window's edge

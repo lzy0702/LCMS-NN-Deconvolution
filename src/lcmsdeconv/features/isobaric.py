@@ -752,12 +752,51 @@ def _take_from_folded(p: Species, lab: str, amount: float, new_id: int | None) -
         r.split_off.append({"species": new_id, "label": lab, "amount": float(part)})
 
 
+def _decoder_evidence(walks, p: Species, lab: str, apart: bool, t_apex: float,
+                      names=None) -> dict | None:
+    """The decoder's own evidence of an envelope at the mass of column ``lab`` of ``p``, on
+    :data:`CONFIRM_STATES` charge states or more. Either a species the decoder found and
+    :func:`lcmsdeconv.features.link.fold_adduct_forms` counted into that column (its record in
+    ``p.folded_forms``, ``how == "folded"``, the same adduct state), or a decoder candidate that
+    the template fit took as that form of ``p`` (``walks``, the records of
+    :func:`lcmsdeconv.deconv.refine.refine_frame` with their region's time range and polarity:
+    the same state, in a region that holds the excess apex ``t_apex``, landing within the fit's
+    same-mass tolerance of ``p``, 0.4 Da or 150 ppm). None without either, where ``walks`` is
+    None (the evidence is not asked for) and for a form listed apart (``apart``)."""
+    if walks is None or apart:
+        return None
+    want = AdductState.from_label(lab, names).as_dict()
+    for r in p.folded_forms:
+        if r.how != "folded" or AdductState.from_label(r.adduct, names).as_dict() != want:
+            continue
+        n = sum(1 for v in (r.charges or {}).values() if v > 0)
+        if n >= CONFIRM_STATES:
+            return {"source": "folded species", "mass": float(r.mass),
+                    "rt_apex": float(r.rt_apex), "n_charges": int(n), "form_id": r.id,
+                    "text": f"charge states from the decoder: the {r.mass:.2f} Da species "
+                            f"folded into this form ({n} charge states)"}
+    for w in walks:
+        if w["polarity"] != p.polarity or not w["start"] <= t_apex <= w["end"]:
+            continue
+        if abs(w["to"] - p.mass) > max(0.4, 150e-6 * p.mass) or w["state"] != want:
+            continue
+        if len(w["voted"]) >= CONFIRM_STATES:
+            return {"source": "fitted candidate", "mass": float(w["from"]),
+                    "to": float(w["to"]), "region": int(w["region"]),
+                    "n_charges": len(w["voted"]),
+                    "text": f"charge states from the decoder: its candidate at "
+                            f"{w['from']:.2f} Da, taken by the fit as this form "
+                            f"({len(w['voted'])} charge states)"}
+    return None
+
+
 def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN_EXCESS_Z,
                          min_scans: int = MIN_BAND_SCANS, log: list | None = None,
                          names=None, library_states=(), min_ratio: float = MIN_EXCESS_RATIO,
                          min_percent: float = MIN_RUN_PERCENT,
                          min_form_share: float = MIN_FORM_SHARE, rho_from: str = "differences",
-                         join_forms: bool = True, bound_sources: bool = False) -> list[Species]:
+                         join_forms: bool = True, bound_sources: bool = False,
+                         decoder_walks: list | None = None) -> list[Species]:
     """Split the excess of adduct-form traces over their parents' profiles into species.
 
     For every species (strongest base form first) and each of its adduct forms with per-scan
@@ -961,8 +1000,15 @@ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN
         keep_q = [i for i, y in enumerate(shares) if float(y[lo:hi + 1].max()) > 0]
         others = [others[i] for i in keep_q]
         shares = [shares[i] for i in keep_q]
+        # with the decoder's evidence of a species at this column's mass, a co-eluting source
+        # takes no more of the excess than its form can put into the column
+        decoder_caps = (decoder_walks is not None and bool(others)
+                        and _decoder_evidence(decoder_walks, p, lab, apart, float(t[k]), names)
+                        is not None)
+        if decoder_caps:
+            rec["decoder_caps"] = True
         caps = ([source_cap(t, q, col_mass, names, library_states) for q in others]
-                if bound_sources else None)
+                if bound_sources or decoder_caps else None)
         resid = np.where(use, first["resid"], 0.0)
         dec = decompose_excess(resid, first["sigma"], use, first["kept"], shares,
                                [N.intensity if not N.adduct_intensity
@@ -1052,11 +1098,18 @@ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN
         rec["share_of_form"], rec["percent_of_run"] = share, pct
         rec["confirm"] = confirm
         why = []
+        dec_ev = None
         if confirm is not None:
             n_c = int(confirm.get("n", 0))
             expected = {int(z) for z in confirm.get("expected", ())}
             n_e = sum(1 for z in confirm.get("charges", ()) if int(z) in expected)
             if n_c < CONFIRM_STATES:
+                # the reader's count falls short: the decoder's own evidence of an envelope at
+                # this column's mass confirms in its place
+                dec_ev = _decoder_evidence(decoder_walks, p, lab, apart, float(t[k]), names)
+                if dec_ev is not None:
+                    rec["decoder"] = dec_ev
+            if n_c < CONFIRM_STATES and dec_ev is None:
                 why.append(f"its ions stand above the form on {n_c} charge state"
                            + ("" if n_c == 1 else "s"))
             elif n_e < ceil(CONFIRM_EXPECTED * len(expected) - 1e-9):
@@ -1082,7 +1135,8 @@ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN
             flags=[ISOBARIC_FLAG + f"the {lab} form of {p.mass:.2f} Da: split from it by its "
                    f"elution profile (z {dec['z']:.1f}, apex {t[k]:.2f} min, parent "
                    f"{p.rt_apex:.2f} min, {100 * share:.0f} % of the form, {ratio:.1f} x what "
-                   f"its share of the parent predicts; template mass {form_mass:.2f} Da)"],
+                   f"its share of the parent predicts; template mass {form_mass:.2f} Da)"
+                   + ("" if dec_ev is None else "; " + dec_ev["text"])],
             adduct_sigma={"base": np.where(e > 0, first["sigma"], 0.0)},
             isobaric_with=(p.id, lab),
         )
@@ -1110,6 +1164,8 @@ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN
                                "share_of_form": float(share), "percent_of_run": float(pct),
                                "read_apart": bool(apart),
                                "confirm": confirm}
+        if dec_ev is not None:
+            new.isobaric_record["decoder"] = dec_ev
         out.append(new)
         rec["outcome"] = "split"
         rec["species"] = new
@@ -1329,6 +1385,10 @@ def checks(log: list, run_total: float | None = None) -> list[dict]:
             row["share_of_form"] = _f(r.get("share_of_form"))
         if r.get("candidate_reason"):
             row["candidate_reason"] = r["candidate_reason"]
+        if r.get("decoder"):
+            row["decoder_evidence"] = r["decoder"]
+        if r.get("decoder_caps"):
+            row["decoder_caps"] = True
         if "confirm" in r:
             c = r.get("confirm")
             row["confirmation"] = (None if c is None
