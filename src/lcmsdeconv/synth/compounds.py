@@ -52,7 +52,30 @@ def _pattern_for_mass(mass: float, cls: str, threshold: float = 1e-4):
     return class_isotope_pattern(mass, cls, threshold)
 
 
-def sample_peptide(rng: np.random.Generator, mass_range: tuple[float, float]) -> Compound:
+#: residue compositions (the amino acid less water)
+AA_FORMULA = {"G": "C2H3NO", "A": "C3H5NO", "S": "C3H5NO2", "P": "C5H7NO", "V": "C5H9NO",
+              "T": "C4H7NO2", "C": "C3H5NOS", "L": "C6H11NO", "I": "C6H11NO", "N": "C4H6N2O2",
+              "D": "C4H5NO3", "Q": "C5H8N2O2", "K": "C6H12N2O", "E": "C5H7NO3", "M": "C5H9NOS",
+              "H": "C6H7N3O", "F": "C9H9NO", "R": "C6H12N4O", "Y": "C9H9NO2", "W": "C11H10N2O"}
+
+
+def peptide_formula(seq, amide: bool = False) -> Formula:
+    """The composition of a linear peptide: a free acid, or a C-terminal amide."""
+    formula = Formula("H3N" if amide else "H2O")
+    for r in seq:
+        formula = formula + Formula(AA_FORMULA[r])
+    return formula
+
+
+def sample_peptide(rng: np.random.Generator, mass_range: tuple[float, float],
+                   synthesis: str | None = None) -> Compound:
+    """A peptide (an explicit sequence under 6 kDa) or a protein (averagine).
+
+    ``synthesis="spps"`` makes it the product of a solid-phase synthesis on an amide resin: a
+    C-terminal amide whose sequence is kept (``meta["sequence"]``, ``meta["synthesis"]``), so
+    that its impurities are those of the synthesis
+    (:func:`lcmsdeconv.synth.impurities.sample_spps_impurities`). The draws are the same either
+    way."""
     mass = float(np.exp(rng.uniform(np.log(mass_range[0]), np.log(mass_range[1]))))
     # for small peptides build an explicit sequence; for large proteins use averagine
     if mass < 6000:
@@ -66,16 +89,11 @@ def sample_peptide(rng: np.random.Generator, mass_range: tuple[float, float]) ->
             r = rng.choice(residues, p=probs)
             seq.append(r)
             acc += _AA_MONO[r]
-        formula = Formula("H2O")
-        # build composition from residues
-        comp = {"G": "C2H3NO", "A": "C3H5NO", "S": "C3H5NO2", "P": "C5H7NO", "V": "C5H9NO",
-                "T": "C4H7NO2", "C": "C3H5NOS", "L": "C6H11NO", "I": "C6H11NO", "N": "C4H6N2O2",
-                "D": "C4H5NO3", "Q": "C5H8N2O2", "K": "C6H12N2O", "E": "C5H7NO3", "M": "C5H9NOS",
-                "H": "C6H7N3O", "F": "C9H9NO", "R": "C6H12N4O", "Y": "C9H9NO2", "W": "C11H10N2O"}
-        for r in seq:
-            formula = formula + Formula(comp[r])
-        pat = isotope_pattern(formula, 1e-4)
-        return Compound(pat.average_mass, "peptide", pat, name=f"peptide {len(seq)}aa", kind="main")
+        spps = synthesis == "spps"
+        pat = isotope_pattern(peptide_formula(seq, amide=spps), 1e-4)
+        meta = {"sequence": "".join(str(r) for r in seq), "synthesis": "spps"} if spps else {}
+        return Compound(pat.average_mass, "peptide", pat, name=f"peptide {len(seq)}aa", kind="main",
+                        meta=meta)
     pat = _pattern_for_mass(mass, "peptide")
     return Compound(pat.average_mass, "peptide", pat, name=f"protein {mass/1000:.0f}kDa", kind="main")
 
@@ -126,7 +144,7 @@ def sample_compound(rng: np.random.Generator, cls_config: ClassConfig) -> Compou
         # antibodies only when the configured range actually reaches antibody masses
         if mr[0] <= 144000.0 and mr[1] >= 150000.0 and rng.random() < 0.1:
             return sample_mab(rng)
-        return sample_peptide(rng, mr)
+        return sample_peptide(rng, mr, synthesis=cls_config.extra.get("synthesis"))
     if cls in ("dna", "rna", "ps_dna", "ps_rna"):
         return sample_oligo(rng, cls, mr)
     if cls in ("peg", "ppg", "plga"):

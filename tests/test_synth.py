@@ -65,3 +65,50 @@ def test_run_polarity_switching():
     run, _ = generate_run(cfg, np.random.default_rng(2), n_peaks=1, rt_range=(1.0, 2.0),
                           scan_rate_hz=2.0, polarity_switching=True)
     assert set(run.polarities) == {1, -1}
+
+
+def test_a_resin_made_peptide_is_an_amide_with_the_impurities_of_its_synthesis():
+    """ClassConfig(extra={"synthesis": "spps"}): the same draws as a plain peptide, as a
+    C-terminal amide, and impurities that are chains of its own sequence."""
+    from lcmsdeconv.chem.formula import Formula
+    from lcmsdeconv.synth.compounds import ClassConfig, peptide_formula, sample_compound
+    from lcmsdeconv.synth.impurities import sample_impurities
+
+    plain = sample_compound(np.random.default_rng(3), ClassConfig("peptide", (1500.0, 4000.0)))
+    rng = np.random.default_rng(3)
+    made = sample_compound(rng, ClassConfig("peptide", (1500.0, 4000.0), extra={"synthesis": "spps"}))
+    seq = made.meta["sequence"]
+    assert plain.meta == {} and made.name == plain.name  # the same sequence drawn
+    acid_to_amide = Formula("H2O").avg_mass - Formula("H3N").avg_mass
+    assert abs((plain.mass - made.mass) - acid_to_amide) < 1e-3  # patterns cut at 1e-4
+    assert abs(made.pattern.mono_mass - peptide_formula(seq, amide=True).mono_mass) < 1e-6
+    # the lab book's own example: EGQLVRIGCRSVYCFS amide, monoisotopic 1814.892
+    assert abs(peptide_formula("EGQLVRIGCRSVYCFS", amide=True).mono_mass - 1814.892) < 1e-3
+
+    kinds = set()
+    for seed in range(40):
+        for comp, share in sample_impurities(np.random.default_rng(seed), made, 0):
+            kinds.add(comp.meta["spps"])
+            assert 1e-4 <= share <= 1e-1 and comp.kind == "impurity"
+            delta = comp.pattern.mono_mass - made.pattern.mono_mass
+            label = comp.name.split("[", 1)[1].rstrip("]")
+            if comp.meta["spps"] == "deletion":
+                residue = label[4]
+                assert residue in seq
+                assert abs(delta + Formula(_residue(residue)).mono_mass) < 1e-6
+            elif comp.meta["spps"] == "truncation":
+                first = int(label.removeprefix("Ac-").split("-")[0])
+                piece = peptide_formula(seq[first - 1:], amide=True)
+                cap = Formula("C2H2O").mono_mass if label.startswith("Ac-") else 0.0
+                assert abs(comp.pattern.mono_mass - piece.mono_mass - cap) < 1e-6
+            elif comp.meta["spps"] == "double incorporation":
+                assert abs(delta - Formula(_residue(label[1])).mono_mass) < 1e-6
+    assert kinds == {"deletion", "truncation", "double incorporation", "modification"}
+    # a plain peptide keeps the class's mass deltas
+    assert all("spps" not in c.meta for c, _ in sample_impurities(np.random.default_rng(0), plain, 0))
+
+
+def _residue(letter):
+    from lcmsdeconv.synth.compounds import AA_FORMULA
+
+    return AA_FORMULA[letter]
