@@ -154,6 +154,32 @@ So on these six runs the reports beyond the papers' lists are, almost all, ions 
 reported; outright misreads are 4 of 302. What the list overstates is the number of components:
 about a third of the confirmed reports elute with a stronger species and may be forms of it.
 
+Two of the recurring differences were then assigned from exact masses, measured as the distance
+between the parent's and the form's isotope peaks inside one apex spectrum:
+
+- **+107 Da is silver in place of a proton.** Beside the 1234.21 Da shortmer of the IP-RPLC NC run
+  (z = 2) the form's first peak lies 105.8979 Da above the parent's monoisotopic peak (107Ag - H:
+  105.8973) with a second peak of nearly the same height 2 Da higher (107.8977; 109Ag - H:
+  107.8969). The five peak heights the parent's isotope pattern and 107Ag:109Ag = 51.8:48.2
+  predict are 1.5 / 0.77 / 1.83 / 0.83 / 0.40; measured 1.5 / 0.7 / 1.8 / 0.9 / 0.3. The same
+  doublet stands beside the 2228.30 Da shortmer of that run, 2651.27 Da of the IP-RPLC GalNAc run
+  and 2996.34 Da of the ASO run (105.896 to 105.898 Da), at 1.5 to 5 % of the parent. Average
+  difference 106.86 Da.
+- **+56 Da is nickel in place of two protons.** Beside the siRNA product (z = 4, 5) and NC
+  (z = 3, 4) the form's first isotope peak lies 55.900 to 55.923 Da above the parent's (58Ni - 2H:
+  55.9197), which rules out K + H2O (55.967), C4H8 (56.063) and C3H4O (56.026). The envelope
+  starts there (iron would start at +53.9, cobalt at +56.9) and is wider towards high mass than
+  the parent's, as 58Ni:60Ni = 68:26 makes it: fitted with nickel's isotopes the relative residual
+  is 5 to 7 % on the siRNA product and 12 to 13 % on NC, against 14 to 20 % and 21 to 23 % for an
+  element of one isotope. Average difference 56.68 Da. On shortmers of 1.2 to 3 kDa the form is at
+  most 0.3 % of the parent and was not confirmed there.
+
+Both are seen only in the four IP-RPLC runs (the first dimension of the 2D-LC runs included), not
+in the two IP-HILIC runs; where the metal ions come from was not looked into. They account for 17
+of the 79 unassigned co-eluting reports (12 silver, 5 nickel, among them the 8.7 % and 2.3 % ones)
+and probably an eighteenth (7776.4 Da beside the siRNA product, two nickel). The method does not
+know either state, so the package lists these forms as species.
+
 ### The product reported 19 Da low in the second dimension: cause and fix
 
 In 0.1.3 the siRNA run's second-dimension product (36.8 min) was reported at 7644.67 Da; the
