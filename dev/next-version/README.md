@@ -264,3 +264,38 @@ Limits known in advance:
 
 Open: whether the RDa still needs its own limit of 1.5 peak widths once the resolving power is
 measured on the run. Quadrupole data: the user will look for it later.
+
+## Planned: finding more of what is there (agreed 2026-12-10)
+
+Where the misses are, from the 11 runs of Confidential sample 1 with v6 window (92 reviewed rows,
+26 not found; rows looked at one by one, causes mostly not yet established):
+
+| kind | rows | examples | state |
+| --- | --- | --- | --- |
+| no report anywhere near | 13 | n-1 (7784 Da) in five runs at 1.3-3.4 %; early eluters at 7893 Da (four rows) and 7034 Da (two rows) at 0.6-0.9 % | the step that loses them is not known |
+| beside a much stronger species (within 0.3 min; 16-42 Da or +177 Da away) | 8 | the phosphodiester form 16 Da below the main species (3.5 % and 2.7 %); a product of 4.0 % at the API's mass + 177 Da | the last one checked: it is listed as the API's +177.16 form beside its parent; the others not checked |
+| at the mass of a reported species, or within 2 Da of one | 5 | a second chromatographic peak of the same mass (two rows); 1.6-2.1 Da from a co-eluting species (three rows) | known, not built |
+
+On the synthetic presets v6 window finds 82 % of the detectable species of 10 % and more, 66 % of
+those of 1-10 % and 35 % of those of 0.1-1 %. The four public Orbitrap runs are at 49 of 49 and
+measure no further gain.
+
+Order of work agreed with the user (the first item after the test package is delivered):
+
+1. Trace the 13 rows without a report to the step that loses them (charge estimate, decoder,
+   evidence test, area limit); one suspect on record is the evidence test rejecting everything
+   in a region that holds only weak species.
+2. A targeted search from what the user states: from the sequence or composition, the masses of
+   the expected impurities (n-1, n+1, phosphodiester, depurination, adduct families), each tested
+   on its extracted-ion trace with a lower limit.
+3. A search led by UV: under every integrated UV peak without an MS species, the scans are
+   searched again with relaxed limits.
+4. Species beside a strong one: retention-time difference and charge distribution decide between
+   an adduct form and a species of its own; what stays undecided is marked for review and not
+   counted into the parent. The +177 unit gets a retention-time condition.
+5. A second chromatographic peak of one mass reported on its own; two components fitted where
+   the mass drifts across a peak.
+6. A separate table for candidates with weak evidence, for the review by a model that reads
+   figures and then by a person.
+
+Retraining the networks again is not first: v6 found one or two rows more than v5.
