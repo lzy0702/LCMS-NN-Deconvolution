@@ -128,7 +128,7 @@ the method sets none.
   the scans are centroided or the test is off), and the HTML report lists those in a second
   table under the main one. They stay in `species.csv` and `results.json` and in every
   percentage. Species under `deconvolution.second_charge_state_min_mass` (2000 Da) and of the
-  class `small_molecule` are not flagged. `results.json` gains `no_second_charge_state` (the
+  class `small_molecule` are not flagged; the bundled peptide method sets the limit to 0. `results.json` gains `no_second_charge_state` (the
   number, the share of the base-form signal, the mass limit). On the six public runs 127 of
   366 reports are listed apart (0.8 to 6.9 % of a run's signal): 39 of the 57 reports an
   earlier check had not found real, 88 of the 309 it had, and the 7 literature species named

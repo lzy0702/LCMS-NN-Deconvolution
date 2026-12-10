@@ -252,3 +252,5 @@ species without a second confirmed charge state; all three for listing and marki
   listed apart and the main table keeps 65 with 93.9 % of the signal. On the six Orbitrap runs
   127 of 366 are listed apart, among them the 7 literature species of section 4.
   Counting confirmed states instead of listed ones was agreed by the user on 2026-12-10.
+- Ruling of the user (2026-12-10): no mass limit for peptides. The bundled peptide method sets
+  `second_charge_state_min_mass` to 0; the default of the other methods stays 2000 Da.

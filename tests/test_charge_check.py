@@ -448,3 +448,14 @@ def test_the_report_marks_a_flagged_species(tmp_path):
     assert "<td>3-4</td>" in apart
     assert "1 species (100.00 % of the base-form signal)" in apart
     assert apart.count("<table>") == 1
+
+
+def test_the_peptide_method_marks_species_of_any_mass():
+    """The bundled peptide method has no mass limit for the mark; the other methods keep 2000 Da."""
+    from lcmsdeconv.core.method import bundled_method_path
+
+    def limit(name):
+        return Method.load(bundled_method_path(name)).deconvolution.second_charge_state_min_mass
+
+    assert limit("qtof_rplc_pos_peptide") == 0.0
+    assert limit("orbitrap_iprp_neg_oligo") == 2000.0

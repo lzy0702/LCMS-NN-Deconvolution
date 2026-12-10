@@ -733,7 +733,8 @@ counts as confirmed:
 | could not be tested for the scans (centroided), or the test is off | the states the decoder listed |
 
 Species lighter than `deconvolution.second_charge_state_min_mass` (2000 Da) and those of the
-class `small_molecule` are not marked. Nothing is dropped: the species stay in `species.csv` and
+class `small_molecule` are not marked. The bundled peptide method (`qtof_rplc_pos_peptide`) sets
+the limit to 0: a peptide of any mass is marked. Nothing is dropped: the species stay in `species.csv` and
 `results.json` and are counted in every percentage, because a real species can be left with one
 state (its other states under a larger co-eluting compound within a dalton or two; seven of the
 species the papers list in six public runs). `results.json` gives their number and share

@@ -81,6 +81,10 @@ deconvolution:
   # the m/z) and take the noise level from the spread about that floor
   subtract_baseline: true
   suppress_multimers: true
+  # a species without a second confirmed charge state is marked and listed apart
+  # (second_charge_state_flag, on by default). Other methods leave species under 2000 Da out of
+  # this; for peptides there is no mass limit
+  second_charge_state_min_mass: 0.0
   grid_step: 2.0e-05
   max_components: 200
   quantify_frames: true
