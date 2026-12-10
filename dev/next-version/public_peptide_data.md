@@ -74,3 +74,8 @@ exist yet.
 fetched that day (the share's download quota). The small `MAA-01-NNN_<date>` files of the same
 injections hold the profile with the baseline left out and were not scored.
 
+One of the small files was tried on 2026-12-10 (`MAA-01-053_<date>`, same method): 289 species
+and the target is not among them, against 59 species with the target first from the
+full-profile file of the same injection. The small files are no stand-in for the full-profile
+ones with the method as it is; the cause was not looked into.
+
