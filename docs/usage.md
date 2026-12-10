@@ -675,6 +675,9 @@ list do not change, with the setting on or off.
 | the reference envelope has two tops or more, or peaks off its comb | the flag `atypical_envelope`: more than one compound within a dalton or two may be reported as this species (a chlorine or bromine pattern has two tops as well) |
 | the test is not made | `charge_check` says why: "not tested: isotope peaks not resolved" (spacing under four peak widths by the method's `instrument`), "centroided scans", "one charge state", "no reference state with three isotope peaks on one comb"; states are listed as the decoder left them |
 
+In the HTML report a species with the flag `atypical_envelope` has " *" after its charge states
+and a footnote under the table.
+
 Each species' record is in `results.json` (`species[].charge_check`: the reference charge, the
 number of reference peaks, the envelope's tops, and per state its status, reason and the four
 measures) and in the provenance record. A state that fails is not thereby another compound: a

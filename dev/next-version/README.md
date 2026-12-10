@@ -71,6 +71,10 @@ longer applies to this branch.
   tests, measured with the comb on the two 2D-LC runs, the four public runs, the 11 runs of
   Confidential sample 1 and four synthetic presets; not measured with the networks. Cause and
   numbers: `public_oligonucleotide_data.md` and `docs/changes.md`.
+- **Charge states, two prototypes** (2026-12-10; neither is in the package): for spectra without
+  resolved isotope peaks, comparing the envelopes of the charge states in the neutral-mass
+  domain; and a theoretical isotope pattern as the reference of the test. Method, numbers and
+  limits: `charge_state_checks.md`.
 - **Paper and deposit correspond** (checked 2026-12-09: UV peak areas, acquisition settings,
   retention times, masses; the differences are listed in `public_oligonucleotide_data.md`). The
   2D-LC runs can serve as reference data with Tables S2 and S4 as the expected species.
