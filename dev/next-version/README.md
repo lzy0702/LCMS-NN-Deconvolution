@@ -127,3 +127,45 @@ A profile kit for Windows (drag a file onto a `.bat`; machine data, fixed small 
 process times, a sampled breakdown by function) was given to the user on 2026-12-10 to measure
 several machines; its results decide the order of the items above. The kit is not in the
 repository.
+
+### Results of the profile kit on four Windows machines (2026-12-10)
+
+0.1.3 at e914257, Python 3.14, comb network v6 on the CPU, one run per machine and file. The
+species lists were identical on all four machines for each file (same result digest).
+
+Public peptide run (Agilent Q-TOF, profile, 708 scans, 289 million points; 75 species), seconds:
+
+| CPU | cores | read | process | of which network | rest |
+|---|---|---|---|---|---|
+| Core Ultra 7 270K Plus (desktop) | 24 | 14.7 | 167.6 | 27.2 | 140.4 |
+| Xeon w5-3535X (virtual machine) | 32 | 19.8 | 231.9 | 18.7 | 213.2 |
+| Core Ultra 7 258V (laptop, balanced power plan) | 8 | 24.6 | 262.2 | 25.8 | 236.4 |
+| Core Ultra 9 185H (laptop, 5 GB of memory free at the start) | 16 | 23.7 | 274.2 | 23.3 | 250.9 |
+
+Public oligonucleotide run of Zenodo 21958692 (timsTOF, centroided, 2002 scans, 10.5 million
+points, method `iprp_neg_oligo`; 399 species in 58 regions, results not evaluated), seconds:
+
+| CPU | process | of which network (111 calls) |
+|---|---|---|
+| Core Ultra 7 270K Plus | 161.7 | 62.4 |
+| Xeon w5-3535X | 179.6 | 45.7 |
+| Core Ultra 7 258V | 217.2 | 75.0 |
+| Core Ultra 9 185H | 225.9 | 64.9 |
+
+What this says for the plan:
+
+- The time follows the speed of one core, not the number of cores: 32 cores are slower than 24,
+  8 cores about equal 16. Outside the network calls one core works and the others idle.
+- Profile data (peptide run), share of the processing on the fastest machine: summing and
+  resampling 35 % (`core/profile.py` 43.8 s, `nn/grid.py` 15.6 s), refining candidate masses
+  28 % (`deconv/decode.py` 27.6 s, `deconv/refine.py` 19.8 s; `_refine_mass` alone 17 to 45 s
+  across the machines), network 16 %. The same order on all four machines.
+- Centroided oligonucleotide run: network 26 to 39 %, then `_mean_shift` (16 to 24 s),
+  `ChargePredictor._predict_whole` (11 to 22 s, mostly one `argsort`),
+  `isotopes_contradict_charge` (11 to 17 s), `smooth_mass_histogram` (7 to 10 s).
+- Reading is 15 to 25 s for the 1.5 GB file, nearly all of it decompression; a second read with
+  the file in the system cache saves only 2 to 6 s.
+- To add to the items above: processing regions in parallel (9 regions in the peptide run, 58 in
+  the oligonucleotide run; the machines have 8 to 32 cores). To be measured: whether threads
+  suffice (the numpy sorts and searches release the interpreter lock) or processes are needed,
+  the memory this costs, and that results stay identical.
