@@ -78,11 +78,14 @@ longer applies to this branch.
   limits: `charge_state_checks.md`.
 - **Single charge state** (user's note, 2026-12-10): in manual interpretation a species with one
   charge state is usually not taken into the final result (multiply charged analytes; small
-  molecules excepted). Not applied in the package. Measured: `charge_state_checks.md`, section 4
+  molecules excepted). Nothing is dropped on this ground. Measured: `charge_state_checks.md`, section 4
   (dropping such species would lose 7 species the papers list, so they can be marked, not
   dropped). Agreed by the user on 2026-12-10: such species are marked and listed in a table of
   their own, the envelope comparison and the check against theory go into the package, all for
   listing and marking only.
+  Also agreed that day: the mark counts confirmed charge states, not listed ones; a
+  theoretical pattern as the fallback reference is recorded and not implemented for now
+  (`charge_state_checks.md`, section 5).
 - **Paper and deposit correspond** (checked 2026-12-09: UV peak areas, acquisition settings,
   retention times, masses; the differences are listed in `public_oligonucleotide_data.md`). The
   2D-LC runs can serve as reference data with Tables S2 and S4 as the expected species.

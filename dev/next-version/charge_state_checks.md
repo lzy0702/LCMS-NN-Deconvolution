@@ -242,8 +242,13 @@ species without a second confirmed charge state; all three for listing and marki
   and unlike theory (42 species, 3.1 % of the signal), testing the strong states against the
   theoretical envelope instead changes 3 of 48 verdicts (2 more pass, 1 fewer); where it agrees
   with theory, 21 more and 4 fewer of 418.
+  Ruling of the user (2026-12-10): recorded, not to be implemented for now. If it is taken up
+  later, the place is `_check_envelopes` and `check_species`, where the reference is chosen;
+  the case it would serve is a reference state that is strong and fails the check against
+  theory, and the measurement to repeat is the one above.
 - The first version of the mark counted the states a species is listed with. On these runs
   that marked 20 of 979 reports, because a state too weak to test stays listed as the decoder
   left it. The mark now counts confirmed states (`confirmed_states`): 914 of 979 reports are
   listed apart and the main table keeps 65 with 93.9 % of the signal. On the six Orbitrap runs
   127 of 366 are listed apart, among them the 7 literature species of section 4.
+  Counting confirmed states instead of listed ones was agreed by the user on 2026-12-10.

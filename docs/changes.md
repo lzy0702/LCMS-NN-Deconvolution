@@ -116,7 +116,7 @@ the method sets none.
   class pattern (even the main components reach 0.96 to 0.97 against theory, 0.97 to 1.00
   among their own states), and where a strong reference disagreed with theory, testing the
   states against theory instead changed 3 of 48 verdicts. A fallback to a theoretical
-  reference was therefore not built.
+  reference is therefore recorded and not built.
 - **A species without a second confirmed charge state is marked and listed apart**
   (`deconvolution.second_charge_state_flag`, on by default; flag `no_second_charge_state`). In
   a manual reading of multiply charged analytes a species seen at one charge state is usually
