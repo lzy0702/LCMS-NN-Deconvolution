@@ -204,6 +204,28 @@ as the species' own, for itself and for the forms folded into it, 799 states of 
 named apart with their share of the fitted amount (median 0.9 % per species; above 20 % for
 22 of 305 confirmed species with a record, above 50 % for 6).
 
+Where the fitted-only states that do peak sit (the 119 of the comparison, in 93 species): 11
+fill a gap inside the listed range, 52 are next to a listed state, 5 are further out but joined
+to the listed states by an unbroken run of peaking states, and 51 are isolated (two or more
+charges away with a state that does not peak in between; 30 of them four or more away). A decoy
+test puts a number on chance: the same peak test at the same charge and time for masses shifted
+by ±9, ±29 and ±47 Da (4777 decoy traces) finds a peak 6.8 % of the time.
+
+| fitted-only states of confirmed species | n | peak at the species' time | of these, trace correlation with the strongest listed state ≥ 0.5 | peaks expected by chance |
+|---|---|---|---|---|
+| inside the listed range | 23 | 11 (48 %) | 10 | 1.7 |
+| next to a listed state | 245 | 52 (21 %) | 39 | 15.7 |
+| further out, joined by peaking states | 33 | 5 (15 %) | 3 | 2.3 |
+| isolated | 497 | 50 (10 %) | 15 | 34.8 |
+
+(Counts differ by one from the 119 because the apex is compared with the strongest listed state
+here.) The isolated ones peak barely more often than a decoy and their traces follow the species
+no better (median correlation 0.27, decoys 0.17): most are another compound's signal in the
+window, and at most about 15 could be the species' own. The states that are real are, with few
+exceptions, contiguous with the listed ones. Isolated fitted-only states still take part of the
+fitted amount: above 5 % for 45 of the 309 confirmed species, above 20 % for 11, above 50 % for
+4, all low-level species; the contiguous ones take above 5 % for 19 and above 20 % for 3.
+
 ### The product reported 19 Da low in the second dimension: cause and fix
 
 In 0.1.3 the siRNA run's second-dimension product (36.8 min) was reported at 7644.67 Da; the
