@@ -112,7 +112,8 @@ def test_with_merging_off_every_0_1_2_key_keeps_its_value_and_place():
                                   "charges", "mass_spread_ppm", "flags"]
     assert list(rows[0])[13:] == ["mass_type", "mass_average", "mass_mono", "mass_mono_reason",
                                   "delta_type", "area_merged", "percent_base", "percent_merged",
-                                  "n_adduct_forms", "n_forms_kept_out"]
+                                  "n_adduct_forms", "n_forms_kept_out", "charges_unconfirmed",
+                                  "unconfirmed_charge_share"]
     merged = impurity_table(species, floor_pct=0.0, merged=True)
     for a, b in zip(rows, merged):
         assert {k: v for k, v in a.items() if k != "percent"} == {
@@ -266,8 +267,9 @@ def test_species_csv_adduct_forms_csv_and_the_report_show_both_readings(monkeypa
     assert tmp_path / "adduct_forms.csv" in written
     with open(tmp_path / "species.csv", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    assert list(rows[0])[-6:] == ["area_merged", "percent_base", "percent_merged",
-                                  "n_adduct_forms", "n_forms_kept_out", "amount_basis"]
+    assert list(rows[0])[-8:] == ["area_merged", "percent_base", "percent_merged",
+                                  "n_adduct_forms", "n_forms_kept_out", "amount_basis",
+                                  "charges_unconfirmed", "unconfirmed_charge_share"]
     assert {r["amount_basis"] for r in rows} == {"base form"}
     with open(tmp_path / "adduct_forms.csv", newline="", encoding="utf-8") as f:
         forms = list(csv.DictReader(f))

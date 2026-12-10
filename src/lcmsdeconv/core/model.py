@@ -185,6 +185,28 @@ class Run:
 
 
 # ---------------------------------------------------------------- deconvolution results
+def join_confirmed(a: set[int] | None, a_charges, b: set[int] | None, b_charges) -> set[int] | None:
+    """The confirmed charge states (``confirmed_charges``) of two pieces of one species joined:
+    the union, a piece without a record counting every state it has (``a_charges``,
+    ``b_charges``); None where neither has a record."""
+    if a is None and b is None:
+        return None
+    return ({int(z) for z in a_charges} if a is None else set(a)) | (
+        {int(z) for z in b_charges} if b is None else set(b))
+
+
+def charge_text(charges) -> str:
+    """Charge states as tables show them: runs as ranges ("3-6"), gaps kept ("2-3, 5")."""
+    zs = sorted({int(z) for z in charges})
+    runs: list[list[int]] = []
+    for z in zs:
+        if runs and z == runs[-1][1] + 1:
+            runs[-1][1] = z
+        else:
+            runs.append([z, z])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
 @dataclass
 class Component:
     """One deconvolved species in one spectrum (base + adduct states aggregated)."""
@@ -215,6 +237,13 @@ class Component:
     #: :meth:`lcmsdeconv.features.quantify.TemplateBank.quantify`), every column of the component,
     #: read or not; empty where not measured
     adduct_sigma: dict[str, float] = field(default_factory=dict, repr=False)
+    #: the charge states measured as this species' own envelopes (the decoder's gate passed them
+    #: or :func:`lcmsdeconv.deconv.refine.observed_charges` added them;
+    #: :func:`lcmsdeconv.deconv.refine.own_charges`), as opposed to every state in ``charges``:
+    #: a voted state the gate rejected stays in the fit, so that its signal is not left over for
+    #: a false species, and may hold another species' ions. None where there is no gate record
+    #: (every fitted state then counts)
+    confirmed_charges: set[int] | None = field(default=None, repr=False)
 
     @property
     def charge_range(self) -> tuple[int, int]:
@@ -349,6 +378,10 @@ class Species:
     region_id: int = -1
     annotations: list[str] = field(default_factory=list)
     name: str = ""
+    #: the charge states confirmed as the species' own (:attr:`Component.confirmed_charges`,
+    #: joined over its scans, pieces and folded adduct forms by :func:`join_confirmed`); None
+    #: where there is no record
+    confirmed_charges: set[int] | None = field(default=None, repr=False)
     #: the id of the stronger co-eluting species this one is an adduct form of, and the adduct
     #: state that separates them ("+2TPAO")
     #: (:func:`lcmsdeconv.features.annotate.mark_adduct_forms`)
@@ -437,6 +470,30 @@ class Species:
         s = sum(tot.values())
         return {k: v / s for k, v in tot.items()} if s > 0 else {}
 
+    def listed_charges(self) -> list[int]:
+        """The charge states tables list for the species: those with a fitted amount that were
+        confirmed as its own envelopes; every state with a fitted amount where there is no
+        record, or where none of the confirmed ones kept an amount."""
+        fitted = sorted(int(z) for z, v in self.charges.items() if v > 0)
+        if self.confirmed_charges is None:
+            return fitted
+        return [z for z in fitted if z in self.confirmed_charges] or fitted
+
+    def unconfirmed_charges(self) -> list[int]:
+        """The charge states the fit gave an amount that are not listed
+        (:meth:`listed_charges`): fitted so that their signal is not left over, not measured as
+        the species' own."""
+        listed = set(self.listed_charges())
+        return sorted(int(z) for z, v in self.charges.items() if v > 0 and int(z) not in listed)
+
+    def unconfirmed_charge_share(self) -> float:
+        """The share of the fitted amount (over charge states) on :meth:`unconfirmed_charges`."""
+        tot = sum(v for v in self.charges.values() if v > 0)
+        if tot <= 0:
+            return 0.0
+        rest = set(self.unconfirmed_charges())
+        return float(sum(v for z, v in self.charges.items() if v > 0 and int(z) in rest) / tot)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -461,6 +518,11 @@ class Species:
             "mass_average": self.mass_average,
             "mass_mono": self.mass_mono,
             "mass_mono_reason": self.mass_mono_reason,
+            # of ``charges`` (every state the fit gave an amount): those confirmed as the
+            # species' own envelopes, the rest, and the rest's share of the fitted amount
+            "charges_confirmed": self.listed_charges(),
+            "charges_unconfirmed": self.unconfirmed_charges(),
+            "unconfirmed_charge_share": self.unconfirmed_charge_share(),
             # only where it applies: outputs without a split are as before
             **({"isobaric_with": self.isobaric_with_dict()} if self.isobaric_with is not None
                else {}),

@@ -110,6 +110,12 @@ SPECIES_CSV_ADDED = ("mass_type", "mass_average", "mass_mono", "mass_mono_reason
                      "n_forms_kept_out")
 
 
+#: species.csv's columns after ``amount_basis``: the charge states the fit gave an amount that
+#: are not the species' own envelopes (``charges`` lists the confirmed ones) and their share of
+#: the fitted amount
+SPECIES_CSV_CHARGES = ("charges_unconfirmed", "unconfirmed_charge_share")
+
+
 def isobaric_with_text(v) -> str:
     """A row's ``isobaric_with`` as species.csv writes it: "+TPAO form of species 3" (empty
     where the species was not split from a form)."""
@@ -155,11 +161,13 @@ def write_csvs(result, outdir: str | Path) -> list[Path]:
         for r in result.impurities:
             # the 0.1.2 columns in their places (id ... flags), then the ones 0.1.3 added
             rows.append({k: v for k, v in r.items() if k not in ("adducts", "flags")
-                         and k not in SPECIES_CSV_ADDED and k not in SPECIES_CSV_ISOBARIC}
+                         and k not in SPECIES_CSV_ADDED and k not in SPECIES_CSV_ISOBARIC
+                         and k not in SPECIES_CSV_CHARGES}
                         | {"adducts": "; ".join(f"{k} {v*100:.2f}%" for k, v in r["adducts"].items()),
                            "flags": "; ".join(r["flags"])}
                         | {k: r[k] for k in SPECIES_CSV_ADDED if k in r}
                         | ({"amount_basis": basis} if "percent_base" in r else {})
+                        | {k: r[k] for k in SPECIES_CSV_CHARGES if k in r}
                         | (({"isobaric_with": isobaric_with_text(r["isobaric_with"])}
                             | isobaric_amounts(r["isobaric_with"]))
                            if "isobaric_with" in r else {}))

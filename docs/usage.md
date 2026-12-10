@@ -1078,7 +1078,11 @@ species, retention time, area of its base form (`area`) and of every adduct form
 (`area_all_forms`), its merged amount (`area_merged`, "Area (merged)": the area the "% (all forms)"
 is computed from, its forms counted in but those the guards leave out), percentage of the
 deconvolved base-form signal ("% (base form)") and of the merged amounts ("% (all forms)", the
-primary one marked, "Adduct forms: identified, merged on request" above), charge range,
+primary one marked, "Adduct forms: identified, merged on request" above), charge states
+(`charges`: those measured as the species' own envelopes, gaps kept, "2-3, 5"; the states the
+fit gave an amount without that evidence are in `charges_unconfirmed`, with their share of the
+fitted amount in `unconfirmed_charge_share`: another ion's signal may lie there, and the amount
+counts it),
 mass spread across charge states (a quality measure — a real species agrees to a few parts per
 million), adduct fractions, and the modification that matches the mass difference. `species.csv`
 and the report list the impurity table's species (those at or above `quant.impurity_floor_pct`,
@@ -1121,7 +1125,7 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | `n_species`, `n_regions` | the counts of species and of regions deconvolved |
 | `rt_window`, `lock_mass` | the analysis window (null: the whole run) and the lock-mass correction's record (null: none) |
 | [`polarity`] | where scans carry no polarity tag: the scans by tag (`tagged`, `untagged`), the polarity they were read as (`untagged_read_as`), what stated it (`stated`: "option" or "method") and how they lie among the tagged scans (`structure`) ("Polarity" above) |
-| `species` | every species: its masses (`mass`, `mass_type`, `mass_average`, `mass_mono`, `mass_mono_reason`), retention time, amounts, adduct fractions, charges, score, mass spread, flags and annotations, `adduct_form_of` and `adduct_form` for a species identified as another's adduct form, and `isobaric_with` for one split from an adduct form |
+| `species` | every species: its masses (`mass`, `mass_type`, `mass_average`, `mass_mono`, `mass_mono_reason`), retention time, amounts, adduct fractions, charges (`charges`: the fitted amount per state; `charges_confirmed`: the states measured as its own envelopes; `charges_unconfirmed`: the other fitted states; `unconfirmed_charge_share`: their share of the fitted amount), score, mass spread, flags and annotations, `adduct_form_of` and `adduct_form` for a species identified as another's adduct form, and `isobaric_with` for one split from an adduct form |
 | `impurities` | the impurity table's rows, as `species.csv` (below) |
 | `adduct_forms` | the merge choice and what set it (`merged`, `set_by`), the primary amounts' `basis`, the identify-only states the run used and every adduct form identified (`forms`; "Adduct forms: identified, merged on request" above) |
 | [`adduct_profile_checks`], [`noise`], [`isobaric_split`] | where the method splits species isobaric with an adduct form: the profile tests whose outcome is not "below" and the ladder steps, the run's noise the tests read, and the split's record (`isobaric_split` also where an option turned it off; "Species isobaric with an adduct form" above) |
@@ -1137,7 +1141,8 @@ height, width at half height, area percentage, tailing factor and the baseline c
 `mass_type`, `mass_average`, `mass_mono`, `mass_mono_reason`, `delta_type`; then both amounts and
 the forms counted in each, `area_merged`, `percent_base`, `percent_merged`, `n_adduct_forms`,
 `n_forms_kept_out`, and `amount_basis` (which of the two `percent` is: "base form" or "all
-forms"); and last, where the run split a species from an adduct form, `isobaric_with` ("+TPAO form
+forms"); then `charges_unconfirmed` and `unconfirmed_charge_share` (the fitted charge states
+that `charges` does not list, and their share of the fitted amount); and last, where the run split a species from an adduct form, `isobaric_with` ("+TPAO form
 of species 3"), `isobaric_form_amount_before` and `isobaric_form_amount_after`.
 
 `adduct_forms.csv` (where the run identified any adduct form) writes one row per form: `parent_id`,
@@ -1202,7 +1207,8 @@ being counted. `provenance.json` follows that chain backwards:
   left, the grid, and what was dropped after the fit: each component or adduct column with its
   step, its fitted columns and the stronger components it was attributed to);
 - per species: id, mass, mass type, its average and monoisotopic masses (or the reason there is
-  no monoisotopic mass), polarity, apex and charges (as `results.json` gives them), its
+  no monoisotopic mass), polarity, apex and charges (as `results.json` gives them, each marked
+  `confirmed` or not), its
   monoisotopic reading (`mono`: the reading combined from its pieces', each piece's with its weight
   and polarity, and the teeth its strongest piece's reading was decided on), its retention range, the region(s) it came from (each with the species' pieces from it and
   whether any of them is counted), its *pieces* (each as linked in its region: region, the id it

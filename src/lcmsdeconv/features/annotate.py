@@ -6,7 +6,7 @@ import numpy as np
 
 from ..chem.adducts import AdductState
 from ..chem.modifications import annotate_delta
-from ..core.model import Species
+from ..core.model import Species, charge_text
 
 #: Tolerance (Da, ppm of the mass, whichever is larger) of a mass difference between two
 #: species of one run, by mass type. The difference cancels most of the run's calibration error,
@@ -721,7 +721,8 @@ def impurity_table(species: list[Species], main: Species | None = None,
             "percent": pct_merged if merged else pct,
             "annotation": "; ".join(s.annotations),
             "adducts": acc.fractions,
-            "charges": f"{min(s.charges)}-{max(s.charges)}" if s.charges else "",
+            # the states confirmed as the species' own envelopes (Species.listed_charges)
+            "charges": charge_text(s.listed_charges()),
             "mass_spread_ppm": s.mass_spread_ppm,
             "flags": list(s.flags),
             # added in 0.1.3, after the 0.1.2 keys so that species.csv's columns keep their places
@@ -735,6 +736,10 @@ def impurity_table(species: list[Species], main: Species | None = None,
             "percent_merged": pct_merged,
             "n_adduct_forms": acc.n_forms,
             "n_forms_kept_out": len(acc.kept_out),
+            # the states the fit gave an amount that are not the species' own envelopes, and
+            # their share of the fitted amount
+            "charges_unconfirmed": charge_text(s.unconfirmed_charges()),
+            "unconfirmed_charge_share": s.unconfirmed_charge_share(),
         })
         if split:  # only where the run split a species from an adduct form
             rows[-1]["isobaric_with"] = s.isobaric_with_dict()

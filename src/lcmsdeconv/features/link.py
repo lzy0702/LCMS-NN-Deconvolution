@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..core.model import FrameResult, Species
+from ..core.model import FrameResult, Species, join_confirmed
 
 
 def link_species(
@@ -116,7 +116,10 @@ def link_species(
         adducts: dict[str, np.ndarray] = {}
         sigmas: dict[str, np.ndarray] = {}
         charges: dict[int, float] = {}
+        confirmed: set[int] | None = None
         for fi, comp in tr["frames"].items():
+            confirmed = (comp.confirmed_charges if not charges
+                         else join_confirmed(confirmed, charges, comp.confirmed_charges, comp.charges))
             inten[fi] = comp.intensity
             for a, v in comp.adducts.items():
                 adducts.setdefault(a, np.zeros(times.size))[fi] = v
@@ -135,6 +138,7 @@ def link_species(
             id=sid, mass=tr["mass"], mass_type="average", polarity=tr["polarity"],
             compound_class=tr["cls"], time=times.copy(), intensity=inten,
             adduct_intensity=adducts, charges=charges, score=tr["score"],
+            confirmed_charges=None if confirmed is None else set(confirmed),
             mass_spread_ppm=float(spread), region_id=region_id, flags=flags,
             # each read form's per-scan error (0 where the track has no reading of the scan)
             adduct_sigma={a: v for a, v in sigmas.items() if a in adducts},
@@ -379,6 +383,8 @@ def fold_adduct_forms(species: list[Species], libraries, tolerance_da: float = 0
         parent.intensity = _on(times, parent.time, parent.intensity) + _on(times, s.time, s.intensity)
         parent.adduct_intensity = forms
         parent.time = times
+        parent.confirmed_charges = join_confirmed(parent.confirmed_charges, parent.charges,
+                                                  s.confirmed_charges, s.charges)
         for z, v in s.charges.items():
             parent.charges[z] = parent.charges.get(z, 0.0) + v
         label = state.label
@@ -576,6 +582,8 @@ def _absorb(hit: Species, s: Species) -> None:
     hit.adduct_intensity = merged_adducts
     hit.adduct_sigma = merged_sigma
     hit.time = times
+    hit.confirmed_charges = join_confirmed(hit.confirmed_charges, hit.charges,
+                                           s.confirmed_charges, s.charges)
     for z, v in s.charges.items():
         hit.charges[z] = hit.charges.get(z, 0.0) + v
     # the piece is the same molecule: its monoisotopic readings count with the species'

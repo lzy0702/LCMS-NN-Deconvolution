@@ -6,7 +6,7 @@ import numpy as np
 
 from ..chem.adducts import AdductLibrary, AdductState, carrier_mass
 from ..chem.instrument import InstrumentModel
-from ..core.model import Component
+from ..core.model import Component, join_confirmed
 from .decode import Candidate
 from .nnls_solve import fit_weights, weighted_nnls
 from .templates import build_template
@@ -758,6 +758,10 @@ def refine_frame(
                     adduct_int[lab or "base"] = adduct_int.get(lab or "base", 0.0) + v
                 comp.charges, comp.adducts, comp.intensity = charge_int, adduct_int, explained
         comp.columns = {k: float(v) for k, v in coeffs.items()}
+        # which of the fitted states are the species' own envelopes (the rest are fitted so that
+        # their signal is not left over; tables do not list them)
+        own = own_charges(cand)
+        comp.confirmed_charges = None if own is None else {int(z) for z in comp.charges if z in own}
         components.append(comp)
         decide(cand_mass0, "accepted", comp.mass)
         cid += 1
@@ -1049,6 +1053,8 @@ def _merge_same_mass(components: list[Component], tol_ppm: float = 150.0, tol_da
         w0, w1 = hit.intensity, c.intensity
         _set_mass(hit, (hit.mass * w0 + c.mass * w1) / max(w0 + w1, 1e-12))
         hit.intensity += c.intensity
+        hit.confirmed_charges = join_confirmed(hit.confirmed_charges, hit.charges,
+                                               c.confirmed_charges, c.charges)
         for z, v in c.charges.items():
             hit.charges[z] = hit.charges.get(z, 0.0) + v
         for a, v in c.adducts.items():
@@ -1077,6 +1083,8 @@ def _merge_adduct_components(components: list[Component], library: AdductLibrary
                         lab = f"+{n if n > 1 else ''}{name}"
                         base.adducts[lab] = base.adducts.get(lab, 0.0) + c.intensity
                         base.intensity += c.intensity
+                        base.confirmed_charges = join_confirmed(
+                            base.confirmed_charges, base.charges, c.confirmed_charges, c.charges)
                         for z, v in c.charges.items():
                             base.charges[z] = base.charges.get(z, 0.0) + v
                         # its columns too, under the combined labels: the coincident-adduct

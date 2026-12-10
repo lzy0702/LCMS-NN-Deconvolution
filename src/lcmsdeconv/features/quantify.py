@@ -180,6 +180,7 @@ class TemplateBank:
                                    adducts=adducts, score=base.score,
                                    compound_class=base.compound_class, id=base.id,
                                    mass_spread_ppm=base.mass_spread_ppm, mono=base.mono,
+                                   confirmed_charges=base.confirmed_charges,
                                    # every column of the component, read or not: a form the fit
                                    # gave nothing in this scan reads 0 within its error
                                    adduct_sigma={lab: float(sigma[j])

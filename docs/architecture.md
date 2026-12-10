@@ -351,6 +351,19 @@ proportion where the isotopes are resolved, and co-eluting with the starting ban
 misreads part of a species' envelope otherwise leaves those charge states in the residual, where
 they are later explained as separate, false species.
 
+Fitted is not the same as seen. A component records which of its fitted states are its own
+envelopes (`Component.confirmed_charges`: `refine.own_charges` of its candidate, None without a
+gate record); merged duplicates, the per-scan copies, linked species, joined pieces and folded
+adduct forms join their records (`core.model.join_confirmed`: a piece without a record counts
+every state it has). Tables list the confirmed states that kept an amount
+(`Species.listed_charges`) and name the rest apart with their share of the fitted amount. On six
+public oligonucleotide runs, of the 767 charge states listed without an extracted-ion peak at the
+species' time, 187 were voted states the gate had rejected and 471 were not carried by the
+species' own candidate at all (they came with the components merged into it); the extension added
+7 states in 578 fits. The amounts still count every fitted state: 29 % of the rejected states do
+have a peak (a real state under another ion's signal), and the fit already shares a state's signal
+among the species modelled there.
+
 Detection uses only the base state — an adducted envelope still shows its base envelope — and the
 full adduct combination set is fitted only for components that pass the gates. Only adduct types
 the spectrum evidences are in that set: a type is kept when an envelope at M + delta of one of the

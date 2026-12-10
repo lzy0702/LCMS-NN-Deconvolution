@@ -25,6 +25,29 @@ the method sets none.
   which the reviewed table lists in that run at 8246.49 Da and in the neighbouring run at
   8247.85 Da, so it scores as outside the table. Reports: comb 81 to 83, networks 97 to 99 and
   100 to 102. The synthetic `oligo_rda` preset (8 runs) scores the same with and without it.
+- **A species is listed with the charge states measured as its own.** The fit covers every
+  charge state the decoder voted for a species, also those its gate measured and rejected (an
+  envelope that moved off, contradicted the charge by its isotopes, or did not co-elute):
+  left out, their signal stays in the residual and is explained as a false species. Until now
+  every state the fit gave an amount was also listed as a charge state of the species, and an
+  adduct form folded into a species brought its whole list along. On six public
+  oligonucleotide runs (four Orbitrap runs and two 2D-LC runs, comb estimator) the 309 species
+  a check against the raw scans confirmed were listed with 1586 charge states, of which 819
+  (52 %) have an extracted-ion peak at the reported time. The `charges` column of
+  `species.csv`, the report and the desktop application now gives the states confirmed as the
+  species' own (those the gate passed or the outward extension added, for the species and for
+  each form folded into it; `refine.own_charges`), written with their gaps ("2-3, 5"): 799
+  states, 700 of them (88 %) with a peak. The other fitted states are named in
+  `charges_unconfirmed` with their share of the fitted amount (`unconfirmed_charge_share`;
+  above one half for 7 of the 366 reports); 119 states that do have a peak are among them (the
+  gate rejects a real state that another ion overlaps). Species, masses and amounts are
+  unchanged: `results.json` keeps `charges` as the fitted amount per state and adds
+  `charges_confirmed`, `charges_unconfirmed` and `unconfirmed_charge_share` per species; the
+  provenance record marks each state `confirmed` or not. A species without a gate record is
+  listed with every fitted state, as before. The outward extension itself was left as it is:
+  it added 7 charge states in 578 fits on these runs with the comb and 8 in 704 with the v5
+  window-view network, so a stricter co-elution limit or a continuity rule there would change
+  nothing that can be measured.
 - **A charge network's votes can be restrained** (`deconvolution.restrain_network_votes`, off by
   default, never the comb's): no second-choice vote on a bin whose first choice is z = 1; a
   charge counts as one of a candidate's states only if a first-choice vote names it; where

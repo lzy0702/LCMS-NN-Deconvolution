@@ -1131,6 +1131,7 @@ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN
             compound_class=p.compound_class, time=t.copy(), intensity=e.copy(),
             adduct_intensity={"base": e.copy()},
             charges={z: v * amount / max(p.total_intensity, 1e-12) for z, v in p.charges.items()},
+            confirmed_charges=None if p.confirmed_charges is None else set(p.confirmed_charges),
             score=p.score, mass_spread_ppm=0.0, region_id=p.region_id,
             flags=[ISOBARIC_FLAG + f"the {lab} form of {p.mass:.2f} Da: split from it by its "
                    f"elution profile (z {dec['z']:.1f}, apex {t[k]:.2f} min, parent "

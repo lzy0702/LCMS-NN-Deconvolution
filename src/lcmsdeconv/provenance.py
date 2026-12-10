@@ -46,6 +46,7 @@ import numpy as np
 
 from .chem.adducts import AdductState, carrier_mass
 from .chem.classes import class_isotope_pattern
+from .core.model import charge_text
 from .deconv.mono import summary as mono_summary
 from .deconv.templates import build_template
 from .features.quantify import _keep_top
@@ -898,6 +899,7 @@ class Recorder:
         y = np.asarray(s.intensity, dtype=float)
         nz = np.flatnonzero(y > 0)
         tot = sum(v for v in s.charges.values() if v > 0)
+        listed = set(s.listed_charges())
         ids = self._scan_ids(s.polarity)
         pieces = tr.pieces if tr is not None else []
         regions: dict[tuple[int, int], dict] = {}
@@ -932,7 +934,10 @@ class Recorder:
             "amount": {"base": float(s.base_intensity), "all_forms": float(s.total_intensity),
                        "max": float(s.max_intensity)},
             "adduct_fractions": {k: float(v) for k, v in s.adduct_fractions().items()},
-            "charges": [{"z": int(z), "share": float(v) / tot, "value": float(v)}
+            # ``confirmed``: measured as the species' own envelope (Species.listed_charges);
+            # the others were fitted so that their signal is not left over
+            "charges": [{"z": int(z), "share": float(v) / tot, "value": float(v),
+                         "confirmed": int(z) in listed}
                         for z, v in sorted(s.charges.items()) if v > 0 and tot > 0],
             "adduct_form_of": s.adduct_form_of, "adduct_form": s.adduct_form,
             # how the marking identified it as a form (tolerance, read apart, read off), and the
@@ -1236,10 +1241,14 @@ def _remove_stale_figures(folder: Path, images: list[Path]) -> None:
 
 
 def _charges_text(charges: list[dict]) -> str:
-    zs = sorted(c["z"] for c in charges)
-    if not zs:
+    """The index's charge column: the states confirmed as the species' own, then those that were
+    only fitted."""
+    zs = sorted(c["z"] for c in charges if c.get("confirmed", True))
+    rest = sorted(c["z"] for c in charges if not c.get("confirmed", True))
+    if not zs and not rest:
         return "-"
-    return f"{zs[0]}" if len(zs) == 1 else f"{zs[0]}-{zs[-1]} ({len(zs)} states)"
+    text = "-" if not zs else charge_text(zs) + (f" ({len(zs)} states)" if len(zs) > 1 else "")
+    return text + (f"; fitted only: {charge_text(rest)}" if rest else "")
 
 
 #: what the index and the figures say of a region whose pieces are not counted
@@ -1491,13 +1500,13 @@ def _draw(result, rec: dict, data: dict, path: Path) -> None:
     axe.legend(fontsize=6 if many else 6.5, labelspacing=0.25 if many else 0.5, loc="upper right",
                frameon=False)
 
-    zs = [c["z"] for c in rec["charges"]]
+    zs = [c["z"] for c in rec["charges"] if c.get("confirmed", True)]
     name = f" ({rec['name']})" if rec["name"] else ""
     n = len(rec["pieces"])
     title = (f"{result.run_name}: species {rec['id']}{name}, {rec['mass']:,.2f} Da\n"
              f"{rec['mass_type']} mass, {'positive' if rec['polarity'] > 0 else 'negative'} "
              "mode, apex " + ("-" if apex is None else f"{apex:.3f} min") + ", charges "
-             + (f"{min(zs)}-{max(zs)}" if zs else "-") + f", {n} piece{'s' if n != 1 else ''}")
+             + (charge_text(zs) if zs else "-") + f", {n} piece{'s' if n != 1 else ''}")
     fig.suptitle(title, fontsize=10, parse_math=False)
     # the title, the only text drawn that holds names (the run's, the species'), is kept as
     # text in the file too: the leak check of a later run with name aliases reads it

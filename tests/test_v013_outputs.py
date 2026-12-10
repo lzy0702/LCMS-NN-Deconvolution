@@ -64,6 +64,7 @@ SPECIES_COLUMNS = ["id", "name", "mass", "delta_vs_main", "rt", "area", "area_al
                    "mass_type", "mass_average", "mass_mono", "mass_mono_reason", "delta_type",
                    "area_merged", "percent_base", "percent_merged", "n_adduct_forms",
                    "n_forms_kept_out", "amount_basis",
+                   "charges_unconfirmed", "unconfirmed_charge_share",
                    "isobaric_with", "isobaric_form_amount_before", "isobaric_form_amount_after"]
 
 

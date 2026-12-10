@@ -180,6 +180,30 @@ of the 79 unassigned co-eluting reports (12 silver, 5 nickel, among them the 8.7
 and probably an eighteenth (7776.4 Da beside the siRNA product, two nickel). The method does not
 know either state, so the package lists these forms as species.
 
+#### The charge states listed with a species (2026-12-10)
+
+For the 309 confirmed species (61 the papers list, 248 they do not) the package listed 1586
+charge states; by the check above (an extracted-ion peak of that state within 0.12 min of the
+reported time) 819 have one. Where the others came from, by the fit records of the same runs:
+
+| Charge state, as the species' candidate carried it | With a peak | Without |
+| --- | ---: | ---: |
+| passed the decoder's gate (the species' own envelope) | 661 | 65 |
+| voted, measured by the gate and rejected (kept in the fit) | 77 | 187 |
+| voted, not measurable (kept in the fit) | 5 | 30 |
+| not the candidate's: came with a component merged into the species | 63 | 471 |
+| no fit record matched | 13 | 14 |
+
+The outward extension of the fit (`refine.observed_charges`), first suspected, added 7 states
+in 578 fits (8 in 704 with the v5 window-view network): its conditions are not what fills the
+lists. Every report with a gate record (362 of the 366), confirmed or not, already has two or
+more gate-passed states, so a stricter count of supporting states would remove none of the 32
+reports the check did not confirm. What changed is the listing (`docs/changes.md`): `charges` names the states confirmed
+as the species' own, for itself and for the forms folded into it, 799 states of which 700
+(88 %) have a peak; the fit and the amounts are as before, and the other fitted states are
+named apart with their share of the fitted amount (median 0.9 % per species; above 20 % for
+22 of 305 confirmed species with a record, above 50 % for 6).
+
 ### The product reported 19 Da low in the second dimension: cause and fix
 
 In 0.1.3 the siRNA run's second-dimension product (36.8 min) was reported at 7644.67 Da; the
