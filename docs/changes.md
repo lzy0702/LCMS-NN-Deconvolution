@@ -195,9 +195,13 @@ the method sets none.
     restraint alone loses, is found again (49 of 49; restraint alone 48 of 49), but the reports
     go from 271 to 308 and those not confirmed from 79 to 106, so the pair does not reach what
     the restraint was meant for.
-  None of the three is a default: the peptide runs are not measured, the two rows of
-  `coelution_subset` have to be kept first, and the reports the targeted search adds have to be
-  classified.
+  On the synthetic presets (84 runs) `shared_evidence_own_columns` finds six more of the 144
+  detectable species of 0.1-1 % and adds 30 reports of which 7 are species of the truth
+  (precision 0.581 to 0.565); `coelution_subset` changes one report; the targeted search
+  changes two to five. None of the three is a default: the peptide runs are not measured, the
+  two rows of `coelution_subset` have to be kept first, the unmatched synthetic reports of
+  `shared_evidence_own_columns` have to be told from the species it keeps, and the reports the
+  targeted search adds have to be classified.
 - **How a charge network is judged.** "Reports not confirmed <= 64" on the four public runs is
   dropped: 53-54 of a network's are real envelopes too weak to confirm (the comb has 43), so no
   network can meet it and it counts weak real signal as error. In its place:

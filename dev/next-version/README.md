@@ -442,6 +442,30 @@ Four public Orbitrap runs (analysis windows; 20 species of the paper and 29 of i
   beside A's list and 6 go; 29 of the 43 are not confirmed: 308 reports and 106 not confirmed
   against 271 and 79 with A alone. The pair as built does not give A's cleaner list with nothing lost.
 
+Synthetic presets (seven presets, twelve seeds each, 84 runs; a report counts as matched when it
+is a species of the truth; the last four columns are the detectable species found, by amount):
+
+| estimator, settings | reports | matched | precision | 10 % and more (228) | 1-10 % (145) | 0.1-1 % (144) | 0.01-0.1 % (59) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| v6 window, none | 620 | 360 | 0.581 | 188 | 95 | 51 | 22 |
+| v6 window, S | 650 | 367 | 0.565 | 188 | 95 | 57 | 22 |
+| v6 window, C | 621 | 360 | 0.580 | 188 | 95 | 51 | 22 |
+| v6 window, S C T | 660 | 368 | 0.558 | 188 | 95 | 57 | 22 |
+| v6 window, A | 533 | 363 | 0.681 | 188 | 96 | 52 | 23 |
+| v6 window, A T | 538 | 364 | 0.677 | 188 | 96 | 52 | 23 |
+| comb, none | 586 | 350 | 0.597 | 189 | 94 | 44 | 19 |
+| comb, S C T | 611 | 355 | 0.581 | 189 | 95 | 48 | 19 |
+
+- S finds six more of the species of 0.1-1 % and adds 30 reports, of which 7 are species of
+  the truth: 14 of the 30 on the `oligo_rda` preset (2 matched), 5 each on the centroided
+  oligonucleotide and the protein presets (1 matched each). On synthetic data a charge
+  misreading can have base envelopes of its own at two measured states more often than the
+  real runs showed (two reports more on each real set).
+- C changes one report in 84 runs.
+- T changes little here (two to five reports, one matched): the synthetic runs do not hold the
+  many weak ions the real Orbitrap runs do.
+- A keeps what it showed before: 87 reports fewer and three species more.
+
 Open before any of the three can be a default:
 
 1. C: keep the two rows (the +177.16 fold should ask for a closer mass or a retention-time
@@ -450,4 +474,6 @@ Open before any of the three can be a default:
 2. T at the gate: classify the added reports; if most are fragments or forms of the main
    species, let the gate pass a one-state candidate only where A has taken its votes, or list
    them in the table of weak evidence (item 6).
-3. The peptide runs (36) with all three.
+3. S: find what tells its 23 unmatched synthetic reports from the n-1 rows it keeps (how much
+   of the base envelopes is its own, not only at how many states).
+4. The peptide runs (36) with all three.
