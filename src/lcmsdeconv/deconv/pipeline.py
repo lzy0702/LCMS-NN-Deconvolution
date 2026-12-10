@@ -76,6 +76,15 @@ class DeconvParams:
     # a summed spectrum's charge states must co-elute over its scans (Pearson r of their
     # scan-by-scan traces at least this; 0 turns the test off); see deconv.coelution
     coelution_r: float = 0.5
+    # when the co-elution test against a candidate's strongest charge state leaves too few
+    # states, a group of states that co-elute with another of them decides
+    # (decode.refine_candidate_masses; deconvolution.coelution_subset)
+    coelution_subset: bool = False
+    # a fitted component whose intensity lies mostly on a stronger component's columns stays
+    # when its own base columns span this many measured charge states; its shared adduct
+    # columns are taken from it (refine.drop_shared_evidence; 0 = the component is dropped;
+    # deconvolution.shared_evidence_own_columns sets 2)
+    shared_evidence_own_states: int = 0
     # the monoisotopic reading reads a charge state whose isotope spacing is at least this many
     # peak widths (FWHM) of the instrument model (deconvolution.mono_min_spacing_fwhm)
     mono_min_spacing_fwhm: float = 2.0
@@ -220,7 +229,8 @@ def deconvolve_spectrum(
                                         single_charge_ok=params.single_charge_isotopes,
                                         envelope_move=params.isotope_charges,
                                         frames=frames, coelution_r=params.coelution_r,
-                                        singly_charged_ok=params.singly_charged_species)
+                                        singly_charged_ok=params.singly_charged_species,
+                                        coelution_subset=params.coelution_subset)
         snap("gated", cands, it)
         cands = _dedupe_by_mass(cands)
         cands = suppress_harmonics(cands, suppress_multimers=params.suppress_multimers)
@@ -331,7 +341,8 @@ def deconvolve_spectrum(
                                             raw_profile=raw_profile)
     components = drop_shared_evidence(components, library, polarity,
                                       resolution=float(instrument.resolving_power(1000.0)),
-                                      trace=trace, dropped=dropped)
+                                      trace=trace, dropped=dropped,
+                                      own_states=params.shared_evidence_own_states)
     components = drop_coincident_adducts(components, mode_library, trace=trace, dropped=dropped)
     # a species whose templates its own isotope comb placed is reported where they sit
     report_comb_masses(components)

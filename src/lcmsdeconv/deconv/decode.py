@@ -721,6 +721,7 @@ def refine_candidate_masses(
     coelution_r: float = 0.5,
     own_comb: bool = True,
     singly_charged_ok: bool = True,
+    coelution_subset: bool = False,
 ) -> list[Candidate]:
     """Measure candidate masses on the raw spectrum and drop unsupported candidates.
 
@@ -756,6 +757,16 @@ def refine_candidate_masses(
     does not co-elute is judged again on the species' own isotopologues (narrow windows on the
     comb the strongest state's envelope sets, where the isotopes are resolved) and kept if they
     co-elute at :data:`~lcmsdeconv.deconv.coelution.COMB_RESCUE_R` or better.
+
+    The strongest state's window is the reference, and it can be the one that holds another
+    species' ions: beside a much stronger neighbour the window of a weak species' main charge
+    state carries the neighbour's tail, follows the neighbour's elution, and every other state
+    then fails against it. With ``coelution_subset``, when the test against the strongest state
+    leaves fewer than ``min_charges`` states, each other state that shows a profile is tried as
+    the reference in turn, and the group that holds most intensity among those with at least
+    ``min_charges`` members that co-elute with their reference decides. The states left out are
+    then other species' ions, and their intensity no longer counts against the group in the
+    ``min_cluster_weight`` test.
 
     Without ``singly_charged_ok`` a candidate seen at z = 1 alone is unsupported like any other
     single charge state, and a z = 1 state counts only where its envelope has no peaks between
@@ -903,6 +914,7 @@ def refine_candidate_masses(
         breaks = np.nonzero(np.diff(ms) > link)[0] + 1
         groups = np.split(np.arange(ms.size), breaks)
         best = max(groups, key=lambda g: ws[g].sum())
+        left_out = 0.0  # intensity of states a co-eluting subset left out (coelution_subset)
         if frames is not None and coelution_r > 0 and best.size >= 2:
             members = srt[best]
             ref = int(np.argmax(ws[best]))
@@ -915,8 +927,27 @@ def refine_candidate_masses(
                 own = own_traces(members, ref, masses, matched_z, where, env_sigma)
                 if own is not None:
                     keep |= coeluting(own, ref, max(coelution_r, COMB_RESCUE_R))
+            if coelution_subset and int(keep.sum()) < min_charges:
+                # the strongest state's window may be the one that holds another species' ions
+                group_w = ws[best]
+                found = None
+                for k in np.argsort(-group_w)[1:]:
+                    k = int(k)
+                    if not shows_profile(traces[k]):
+                        continue
+                    alt = coeluting(traces, k, coelution_r)
+                    if own_comb and not alt.all():
+                        own = own_traces(members, k, masses, matched_z, where, env_sigma)
+                        if own is not None:
+                            alt |= coeluting(own, k, max(coelution_r, COMB_RESCUE_R))
+                    if int(alt.sum()) >= min_charges and (
+                            found is None or group_w[alt].sum() > group_w[found].sum()):
+                        found = alt
+                if found is not None:
+                    left_out += float(group_w[~found].sum())
+                    keep = found
             best = best[keep]
-        if best.size < min_charges or ws[best].sum() < min_cluster_weight * ws.sum():
+        if best.size < min_charges or ws[best].sum() < min_cluster_weight * (ws.sum() - left_out):
             if (best.size == 1 and ws[best].sum() >= min_cluster_weight * ws.sum()
                     and accept_single(c, masses, matched_z, where, int(srt[best[0]]))):
                 continue

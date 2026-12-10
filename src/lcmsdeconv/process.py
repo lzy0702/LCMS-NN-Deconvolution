@@ -514,6 +514,9 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "isobaric_decoder_evidence": bool(getattr(
                     method.linking, "isobaric_decoder_evidence", False)),
                 "restrain_network_votes": bool(getattr(d, "restrain_network_votes", False)),
+                "shared_evidence_own_columns": bool(getattr(
+                    d, "shared_evidence_own_columns", False)),
+                "coelution_subset": bool(getattr(d, "coelution_subset", False)),
                 "charge_isotope_check": bool(getattr(d, "charge_isotope_check", True)),
                 "charge_isotope_ppm": float(getattr(d, "charge_isotope_ppm", 10.0)),
                 "second_charge_state_flag": bool(getattr(d, "second_charge_state_flag", True)),
@@ -566,6 +569,8 @@ def _deconv_params(method: Method) -> DeconvParams:
         isotope_neighbour_share=bool(getattr(d, "isotope_neighbour_share", False)),
         subtract_baseline=bool(getattr(d, "subtract_baseline", False)),
         coelution_r=float(getattr(d, "coelution_r", 0.5)),
+        coelution_subset=bool(getattr(d, "coelution_subset", False)),
+        shared_evidence_own_states=2 if getattr(d, "shared_evidence_own_columns", False) else 0,
         mono_min_spacing_fwhm=float(getattr(d, "mono_min_spacing_fwhm", 2.0)),
     )
 

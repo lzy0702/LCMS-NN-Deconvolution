@@ -1219,10 +1219,15 @@ def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
     return kept
 
 
+#: flag of a component kept on its own base columns whose shared adduct columns were taken
+#: from it (:func:`drop_shared_evidence` with ``own_states``)
+SHARED_ADDUCTS_FLAG = "adduct columns on a stronger species' envelopes left out"
+
+
 def drop_shared_evidence(components: list[Component], library: AdductLibrary, polarity: int,
                          resolution: float = 30000.0, shared_fraction: float = 0.8,
-                         trace: list | None = None, dropped: list | None = None
-                         ) -> list[Component]:
+                         trace: list | None = None, dropped: list | None = None,
+                         own_states: int = 0) -> list[Component]:
     """Remove components whose envelopes a stronger component already explains.
 
     A charge misassignment reads a strong envelope as some other mass: charge 40 read as 39,
@@ -1234,6 +1239,17 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     dropped as an artefact. A real dimer survives, since its odd charge states are its own.
     ``dropped``, when a list is passed, receives each component dropped (:func:`_dropped`),
     attributed to the stronger components whose columns hold its fit, the largest share first.
+
+    The share counts adduct columns, and an adduct ladder can fall on a neighbour: the n-1
+    impurity of an oligonucleotide plus two ion-pairing adducts lies 0.15-0.19 m/z from the base
+    envelopes of a co-eluting species 320 Da heavier, the fit puts part of that species' signal
+    on those columns, and a species measured at two charge states of its own then counts as
+    nine tenths shared. With ``own_states`` above 0 such a component stays: when its base
+    columns that no stronger column holds span at least that many charge states (those the
+    decoder's gate measured, where there is a gate record), only its shared adduct columns are
+    taken from it (recorded in ``dropped`` as columns, not as the component) and it is flagged
+    :data:`SHARED_ADDUCTS_FLAG`. A charge misassignment has no base column of its own at two
+    measured states and is dropped as before.
     """
     from .decode import envelope_geometry
 
@@ -1253,22 +1269,45 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
             total = sum(v for _z, _lab, v in cols)
             shared = 0.0
             by: dict[int, float] = {}
+            held: set[tuple[int, str]] = set()
             for z, lab, v in cols:
                 mz = (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
                 for j, (kmz, khw, kcoef) in enumerate(kept_cols):
                     hit = (np.abs(kmz - mz) <= khw) & (kcoef >= v)
                     if hit.any():
                         shared += v
+                        held.add((z, lab))
                         if dropped is not None:
                             by[j] = by.get(j, 0.0) + v
                         break
             if total > 0 and shared >= shared_fraction * total:
-                if trace is not None:
-                    trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
-                                  "outcome": "shared_evidence", "mass": float(c.mass)})
-                _dropped(dropped, "shared_evidence", c, c.columns,
-                         [owners[j] for j in sorted(by, key=lambda j: -by[j])])
-                continue
+                partners = [owners[j] for j in sorted(by, key=lambda j: -by[j])]
+                measured = c.confirmed_charges
+                own = {z for z, lab, _v in cols if (not lab or lab == "base")
+                       and (z, lab) not in held and (measured is None or z in measured)}
+                if own_states > 0 and len(own) >= own_states:
+                    removed = {(z, lab): v for z, lab, v in cols
+                               if (z, lab) in held and lab and lab != "base"}
+                    left = {k: v for k, v in c.columns.items() if k not in removed}
+                    charges: dict[int, float] = {}
+                    adducts: dict[str, float] = {}
+                    for (z, lab), v in left.items():
+                        charges[z] = charges.get(z, 0.0) + v
+                        adducts[lab or "base"] = adducts.get(lab or "base", 0.0) + v
+                    _dropped(dropped, "shared_evidence", c, removed, partners, whole=False)
+                    c.columns, c.charges, c.adducts = left, charges, adducts
+                    c.intensity = float(sum(v for v in left.values() if v > 0))
+                    if c.confirmed_charges is not None:
+                        c.confirmed_charges = {z for z in c.confirmed_charges if z in charges}
+                    if SHARED_ADDUCTS_FLAG not in c.flags:
+                        c.flags.append(SHARED_ADDUCTS_FLAG)
+                    cols = [(z, lab, v) for (z, lab), v in left.items() if v > 0]
+                else:
+                    if trace is not None:
+                        trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                                      "outcome": "shared_evidence", "mass": float(c.mass)})
+                    _dropped(dropped, "shared_evidence", c, c.columns, partners)
+                    continue
         kept.append(c)
         if cols:
             env_sigma, _off = envelope_geometry(c.mass, c.compound_class)

@@ -310,3 +310,38 @@ def test_templates_align_with_resolved_isotopologues():
     assert abs(align_template(cand, spectrum, grid, INST, "dna") - true_shift) <= 0.25 * grid.step
     low = InstrumentModel("tof", 5000.0)  # isotopes of z = 3-4 not resolved: no shift
     assert align_template(cand, spectrum, grid, low, "dna") == 0.0
+
+
+def _beside_a_neighbour(z5_profile):
+    """z = 3, 4 and 5 of a species; the window of z = 4, its strongest state, also holds an ion
+    of an earlier elution, strong enough that the window follows that ion."""
+    early = np.exp(-0.5 * ((t - 1.0) / 2.0) ** 2)
+    mz4, _h = _envelope_peaks(MASS, 4, 1.0)
+    k = int(np.argmin(np.abs(mz4 - (MASS - 4 * MP) / 4)))
+    foreign = mz4[k] + 0.5 * 1.0033548 / 4
+    sig = foreign / float(INST.resolving_power(foreign)) / 2.3548
+    scans = _scans([(MASS, 3, 800.0, ELUTES), (MASS, 4, 1000.0, ELUTES),
+                    (MASS, 5, 600.0, z5_profile)])
+    for i, s in enumerate(scans):
+        s.intensity = s.intensity + 2000.0 * early[i] * np.exp(-0.5 * ((s.mz - foreign) / sig) ** 2)
+    x, y = _summed(scans)
+
+    def gate(subset):
+        return refine_candidate_masses([Candidate(MASS, 1.0, {3, 4, 5})], x, y, -1,
+                                       noise_sigma=1.0, compound_class="dna", resolution=50000.0,
+                                       instrument=INST, profile=True, frames=FrameStack(scans),
+                                       own_comb=False, coelution_subset=subset)
+    return gate
+
+
+def test_states_that_coelute_with_each_other_carry_a_candidate():
+    gate = _beside_a_neighbour(ELUTES)
+    # z = 4 is the reference, and z = 3 and z = 5 fail against the ion in its window
+    assert gate(subset=False) == []
+    (c,) = gate(subset=True)
+    assert c.gate_charges == {3, 5} and 4 in c.gate_failed and abs(c.mass - MASS) < 0.5
+
+
+def test_a_subset_needs_states_that_coelute():
+    # z = 5 elutes as neither z = 3 nor the ion beside z = 4: no two states agree
+    assert _beside_a_neighbour(OTHER)(subset=True) == []

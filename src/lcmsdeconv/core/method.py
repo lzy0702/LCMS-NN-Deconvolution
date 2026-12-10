@@ -181,6 +181,17 @@ class DeconvSettings:
     #: second choices and its votes against the isotope reading are where most of its reports
     #: that look like species and are not come from; see docs/benchmarks.md
     restrain_network_votes: bool = False
+    #: a fitted species most of whose intensity lies on a stronger species' envelopes is
+    #: normally dropped as a charge misreading. With this on it stays when its own base
+    #: envelopes, which no stronger envelope holds, span two measured charge states; the adduct
+    #: envelopes it shares are left out of it. Meant for a weak species whose adduct ladder
+    #: falls on a co-eluting neighbour's envelopes (refine.drop_shared_evidence)
+    shared_evidence_own_columns: bool = False
+    #: the charge states of a candidate must co-elute with its strongest one (``coelution_r``).
+    #: With this on, when that leaves too few states, a group of states that co-elute with
+    #: another of them is enough: beside a much stronger neighbour the strongest state's window
+    #: can be the one that holds the neighbour's ions (decode.refine_candidate_masses)
+    coelution_subset: bool = False
     #: test the charge states of each species at the level of its isotope peaks
     #: (:mod:`lcmsdeconv.features.charge_check`): the peaks of its strongest listed state must
     #: show at every other state, within ``charge_isotope_ppm``, with like heights and on a
@@ -977,10 +988,10 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             raise ValueError(f"deconvolution.charge_isotope_ppm must be a tolerance in ppm "
                              f"above 0, e.g. 10, not {v!r}")
         return float(v)
-    if cls is DeconvSettings and name == "restrain_network_votes":
+    if cls is DeconvSettings and name in ("restrain_network_votes",
+                                          "shared_evidence_own_columns", "coelution_subset"):
         if not isinstance(v, bool):
-            raise ValueError(f"deconvolution.restrain_network_votes must be true or false, "
-                             f"not {v!r}")
+            raise ValueError(f"deconvolution.{name} must be true or false, not {v!r}")
         return v
     if cls is LinkSettings and name in ("identify_read_off", "mark_evidenced_only",
                                         "split_isobaric_forms", "isobaric_decoder_evidence"):
