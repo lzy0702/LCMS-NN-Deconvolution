@@ -89,3 +89,41 @@ longer applies to this branch.
 - **Paper and deposit correspond** (checked 2026-12-09: UV peak areas, acquisition settings,
   retention times, masses; the differences are listed in `public_oligonucleotide_data.md`). The
   2D-LC runs can serve as reference data with Tables S2 and S4 as the expected species.
+
+## Planned: processing speed (agreed 2026-12-10)
+
+Agreed with the user on 2026-12-10: speeding up the processing goes into the next version. The
+results must stay bit-identical (same species, masses and amounts), checked by the full tests
+and by comparing results before and after on the public runs.
+
+What was measured (0.1.3 at e914257, one core, comb network v6, CPU):
+
+- One public peptide run (Agilent Q-TOF, mzMLb of 1.5 GB, 708 scans, 289 million points,
+  about 408 000 points per scan): reading 25 to 30 s, processing 265 s. Of the processing,
+  the network is about 36 s (18 calls). The rest is numpy work on whole arrays, single-threaded:
+  refining candidate masses about 98 s (`deconv/decode.py` `refine_candidate_masses` and
+  `_mean_shift`, 17 881 calls; `deconv/refine.py` `_refine_mass`, 167 calls of 0.28 s, most of
+  it sorting, converting and clipping the whole frame again), summing and resampling frames
+  about 85 s (`core/profile.py` `_sweep`, `local_spacing`, `sample_widths`; `nn/grid.py`), noise
+  estimate 7 s, NNLS 6 s, features 6 s.
+- A GPU (T4) makes the network 5 to 7 times faster and the whole run only 1.08 to 1.14 times
+  faster on these files, so the GPU is not the lever here.
+- One public oligonucleotide run (Orbitrap, 589 scans, 2.9 million points): processing 91 s, of
+  which the network 41 s (40 calls) and a whole-grid `argsort` in
+  `nn/infer.py` `ChargePredictor._predict_whole` 12 s; `isotopes_contradict_charge` 6 s.
+
+Where the time can be saved without changing results:
+
+- keep the sort order and the union axis of a frame once per frame instead of rebuilding them
+  for every candidate;
+- do the per-candidate work (`_refine_mass`, `_mean_shift`, `isotopes_contradict_charge`) on the
+  local m/z window of the candidate, not on the whole frame;
+- in `_predict_whole`, replace the whole-grid `argsort` by a partial selection where only the
+  top bins are used;
+- reading is about a tenth of the total and is bounded by gzip decompression in HDF5; it is not
+  a target.
+
+A profile kit for Windows (drag a file onto a `.bat`; machine data, fixed small tests, read and
+process times, a sampled breakdown by function) was given to the user on 2026-12-10 to measure
+several machines; its results decide the order of the items above. The kit is not in the
+repository.
