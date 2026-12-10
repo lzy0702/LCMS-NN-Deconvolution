@@ -98,6 +98,62 @@ So none of the four is beyond what the data hold: two are lost before deconvolut
 finding), one in the evidence gate of a region that holds only weak ions, and one is a same-mass
 shoulder that the package does not report apart.
 
+#### Reports the papers do not list, checked against the raw scans (2026-12-10)
+
+The other direction: the species the package reports that neither paper lists. The two runs of
+this deposit and the four public Thermo runs (Anal. Chem. 2025, 97, 15717) were processed with the
+bundled method and the default estimator (366 species; 64 match a listed species, 302 do not), and
+every species was checked without the package's deconvolution, from the scans alone:
+
+1. the extracted-ion trace of each charge state the package gives (mass window of 2 to 2.5 Da
+   either side) must peak within 0.12 min of the reported time: a local maximum, standing out by
+   at least 30 % of its height, above the trace's own background, at least two scans wide;
+2. the isotope spacing in the summed spectrum at the apex must give the same charge;
+3. the species is compared with stronger species eluting within 0.05 min: mass difference against
+   the adduct states (Na, K and the ion-pairing amines, 0.8 Da) and the correlation of the two
+   chromatographic profiles.
+
+The 64 listed species are the control: 61 pass (the other three are two shoulders not separated
+from a stronger peak of the same mass and one species with a single charge state), so the check
+errs on the side of not confirming. For the 302 others:
+
+| Run | not listed | confirmed | adduct form of a co-eluting species | no peak of its own | cannot be confirmed | mass misread |
+|---|---:|---:|---:|---:|---:|---:|
+| IP-RPLC, NC mix | 76 | 65 | 3 | 3 | 5 | 0 |
+| IP-RPLC, GalNAc mix | 40 | 31 | 8 | 0 | 0 | 1 |
+| IP-HILIC, NC mix | 45 | 35 | 6 | 0 | 3 | 1 |
+| IP-HILIC, GalNAc mix | 7 | 6 | 1 | 0 | 0 | 0 |
+| ASO (2D-LC) | 44 | 38 | 2 | 1 | 3 | 0 |
+| siRNA antisense (2D-LC) | 90 | 73 | 5 | 5 | 5 | 2 |
+| all | 302 | 248 | 25 | 9 | 16 | 4 |
+
+- **Confirmed (248)** means the ions are there with the charge and mass reported and peak at the
+  reported time; in 235 of them the isotope spacing gives the charge. It does not name the species
+  and does not show it to be a compound of its own: 159 have a peak of their own, 9 are another
+  chromatographic peak of a mass also reported nearby, 1 is twice the mass of a co-eluting species
+  with its charge confirmed, and 79 elute with a species at least five times stronger at a mass
+  difference no adduct state explains (54 of these follow its profile with r of 0.9 or more).
+  Differences that recur among the 79: +106 to +108 Da (about a dozen, on the shortmers of the
+  three IP-RPLC runs), +56 to +57 Da (five, among them 7719.6 Da at 8.7 % beside the siRNA product
+  and 5219.1 Da at 2.3 % beside NC), -16 Da (six; one sulfur exchanged for oxygen). Whether such a
+  species is an unrecognised adduct, a product formed in the source or a co-eluting impurity the
+  mass spectrum alone does not tell.
+- **Adduct forms (25)**: real ions at an adduct state above a stronger co-eluting species, listed
+  apart by the package.
+- **No peak of their own (9)**: the ions are real but lie on the slope or tail of a stronger peak
+  of the same mass (7), or follow a stronger species at a constant ratio (2; 7611.3 Da stays at
+  0.2 to 0.4 % of the siRNA product through its whole peak).
+- **Cannot be confirmed (16)**: one charge state peaks and the isotopes cannot be read (8), or
+  weak ions on a plateau (8); together under 0.1 % in any run.
+- **Mass misread (4)**: the isotope spacing gives another charge. 3171.8 Da at 6.35 min in the
+  IP-HILIC NC run (0.13 %) is twice the sodium form of the 1564.3 Da shortmer; 9631.8 and 9099.7 Da
+  in the siRNA run are 4/3 and 6/5 of species eluting at the same times; 6245.6 Da in the IP-RPLC
+  GalNAc run reads charge 11 where 13 was given. Their amounts are 0.13 % and three under 0.005 %.
+
+So on these six runs the reports beyond the papers' lists are, almost all, ions that exist as
+reported; outright misreads are 4 of 302. What the list overstates is the number of components:
+about a third of the confirmed reports elute with a stronger species and may be forms of it.
+
 ### The product reported 19 Da low in the second dimension: cause and fix
 
 In 0.1.3 the siRNA run's second-dimension product (36.8 min) was reported at 7644.67 Da; the
