@@ -7,6 +7,7 @@ import numpy as np
 from ..chem.adducts import AdductState
 from ..chem.modifications import annotate_delta
 from ..core.model import Species, charge_text
+from .charge_check import check_text
 
 #: Tolerance (Da, ppm of the mass, whichever is larger) of a mass difference between two
 #: species of one run, by mass type. The difference cancels most of the run's calibration error,
@@ -740,6 +741,8 @@ def impurity_table(species: list[Species], main: Species | None = None,
             # their share of the fitted amount
             "charges_unconfirmed": charge_text(s.unconfirmed_charges()),
             "unconfirmed_charge_share": s.unconfirmed_charge_share(),
+            # how the listed states were decided (the isotope-peak test, where it was run)
+            "charge_check": check_text(s.charge_check),
         })
         if split:  # only where the run split a species from an adduct form
             rows[-1]["isobaric_with"] = s.isobaric_with_dict()

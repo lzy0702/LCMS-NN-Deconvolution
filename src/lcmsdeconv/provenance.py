@@ -939,6 +939,8 @@ class Recorder:
             "charges": [{"z": int(z), "share": float(v) / tot, "value": float(v),
                          "confirmed": int(z) in listed}
                         for z, v in sorted(s.charges.items()) if v > 0 and tot > 0],
+            # the isotope-peak test that decided ``confirmed``, where it was run
+            "charge_check": s.charge_check_dict(),
             "adduct_form_of": s.adduct_form_of, "adduct_form": s.adduct_form,
             # how the marking identified it as a form (tolerance, read apart, read off), and the
             # forms its merged amount leaves out with the test that did (contested, ambiguous)

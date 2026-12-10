@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..features.charge_check import ATYPICAL_FLAG
+
 _TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>{title}</title>
@@ -185,8 +187,8 @@ def build_report(result, path: str | Path, title: str | None = None, plots: bool
                            _fmt(r.get("area_all_forms"), 1),
                            _fmt(r.get("area_merged", r.get("area_all_forms")), 1)]
                         + (pcts[::-1] if merged else pcts)
-                        + [r["charges"], _fmt(r["mass_spread_ppm"], 1), adducts or "-",
-                           r["annotation"]])
+                        + [r["charges"] + (" *" if ATYPICAL_FLAG in r.get("flags", ()) else ""),
+                           _fmt(r["mass_spread_ppm"], 1), adducts or "-", r["annotation"]])
             classes.append("main" if "main component" in r["annotation"] else "")
         pct_heads = ["% (base form, primary)", "% (all forms)"]
         if merged:
@@ -198,6 +200,11 @@ def build_report(result, path: str | Path, title: str | None = None, plots: bool
                             + ["Charges", "Spread (ppm)", "Adducts", "Annotation"],
                             rows, classes))
         parts.append(f'<p class="sub">{_e(basis_sentence(merged))}</p>')
+        if any(ATYPICAL_FLAG in r.get("flags", ()) for r in result.impurities):
+            parts.append('<p class="sub">* The isotope peaks of the strongest charge state do not '
+                         'look like one species (two tops or more, or peaks off the comb): more '
+                         'than one compound within a dalton or two may be reported here '
+                         f'(flag {_e(ATYPICAL_FLAG)}).</p>')
         if reasons:
             parts.append('<p class="sub">No monoisotopic mass: '
                          + "; ".join(f"[{i + 1}] {_e(t)}" for i, t in enumerate(reasons))

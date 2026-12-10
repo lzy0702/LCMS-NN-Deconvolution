@@ -137,6 +137,10 @@ deconvolution:
                             # "Full-profile spectra" below)
   restrain_network_votes: false  # a charge network's votes, restrained (see "Charge networks:
                                  # restrained votes" below; never the comb estimator's)
+  charge_isotope_check: true  # test each species' charge states by its isotope peaks; decides
+                              # what is listed and marked, never an amount (see "Charge
+                              # states: the isotope-peak test" below)
+  charge_isotope_ppm: 10.0    # how near the predicted m/z an isotope peak must lie
   adducts:
     mode: rplc             # rplc | rplc_tfa | iprp | hilic | ip-hilic | sec | native | polymer
     include: []            # extra adducts, e.g. ["TEA"], ["TPAO", "TPA"] or a formula "C7H17N"
@@ -644,6 +648,40 @@ isotope mode: 8 to 9 % of the intensity of real multiply charged envelopes gets 
 the IP-RPLC GalNAc run), which a weak species seen on few charge states may not survive. The
 setting is off by default; it has no effect with the comb estimator.
 
+### Charge states: the isotope-peak test
+
+The fit gives an amount to every charge state at which signal lies in a species' window, and the
+decoder confirms a state by its envelope as a whole; either can take in another compound's ions.
+With `deconvolution.charge_isotope_check: true` (the default) each species with two fitted
+charge states or more is tested peak by peak. Its strongest listed state is the reference: the
+isotope peaks there that lie on one comb of spacing 1/z give the species' own isotope masses and
+their heights. Another state is the species' own where
+
+- signal lies within `deconvolution.charge_isotope_ppm` (10 ppm) of the predicted m/z of at
+  least 60 % of the strong reference peaks,
+- the heights at the predicted m/z correlate with the reference's (r >= 0.7; with three peaks,
+  cosine >= 0.9), and
+- the trace summed over the predicted m/z alone peaks within 0.12 min of the species' apex and
+  follows the reference's trace (r >= 0.7 over 0.3 min either side).
+
+The test decides what is listed and marked and nothing else: amounts, masses and the species
+list do not change, with the setting on or off.
+
+| Outcome | Where it shows |
+|---|---|
+| a state passes | listed in `charges`, also one the decoder had not confirmed |
+| a state fails | named in `charges_unconfirmed`, its amount in `unconfirmed_charge_share`; the reason is in `results.json` |
+| a state cannot be tested (outside the scan range, isotopes not resolved at that charge) | listed as the decoder left it |
+| the reference envelope has two tops or more, or peaks off its comb | the flag `atypical_envelope`: more than one compound within a dalton or two may be reported as this species (a chlorine or bromine pattern has two tops as well) |
+| the test is not made | `charge_check` says why: "not tested: isotope peaks not resolved" (spacing under four peak widths by the method's `instrument`), "centroided scans", "one charge state", "no reference state with three isotope peaks on one comb"; states are listed as the decoder left them |
+
+Each species' record is in `results.json` (`species[].charge_check`: the reference charge, the
+number of reference peaks, the envelope's tops, and per state its status, reason and the four
+measures) and in the provenance record. A state that fails is not thereby another compound: a
+weak real state can miss the limits, which were set on six public oligonucleotide runs against a
+reading of six cases by eye. The output is meant to be reviewed ("Review after processing"
+below).
+
 ### Compound class
 
 Set `compound_class` to the class you are running: it selects the average composition used to
@@ -1079,10 +1117,11 @@ species, retention time, area of its base form (`area`) and of every adduct form
 is computed from, its forms counted in but those the guards leave out), percentage of the
 deconvolved base-form signal ("% (base form)") and of the merged amounts ("% (all forms)", the
 primary one marked, "Adduct forms: identified, merged on request" above), charge states
-(`charges`: those measured as the species' own envelopes, gaps kept, "2-3, 5"; the states the
-fit gave an amount without that evidence are in `charges_unconfirmed`, with their share of the
-fitted amount in `unconfirmed_charge_share`: another ion's signal may lie there, and the amount
-counts it),
+(`charges`: those measured as the species' own, by its isotope peaks where that test was made
+and else by the decoder's envelope test, gaps kept, "2-3, 5"; the states the fit gave an amount
+without that evidence are in `charges_unconfirmed`, with their share of the fitted amount in
+`unconfirmed_charge_share`: another ion's signal may lie there, and the amount counts it;
+`charge_check` says how the listing was decided, "Charge states: the isotope-peak test" above),
 mass spread across charge states (a quality measure — a real species agrees to a few parts per
 million), adduct fractions, and the modification that matches the mass difference. `species.csv`
 and the report list the impurity table's species (those at or above `quant.impurity_floor_pct`,
@@ -1130,6 +1169,8 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | `adduct_forms` | the merge choice and what set it (`merged`, `set_by`), the primary amounts' `basis`, the identify-only states the run used and every adduct form identified (`forms`; "Adduct forms: identified, merged on request" above) |
 | [`adduct_profile_checks`], [`noise`], [`isobaric_split`] | where the method splits species isobaric with an adduct form: the profile tests whose outcome is not "below" and the ladder steps, the run's noise the tests read, and the split's record (`isobaric_split` also where an option turned it off; "Species isobaric with an adduct form" above) |
 | [`uv_blank`] | where a blank was given: whether its UV trace was subtracted and why not ("UV blank" above) |
+| [`charge_check`] | where the isotope-peak test of charge states ran: the species tested and not tested, the states confirmed, not confirmed and not testable, the species flagged `atypical_envelope` and the tolerance ("Charge states: the isotope-peak test" above); each species carries its own record in `species[].charge_check` |
+| `review` | the stages after processing: `status` "not reviewed" and each stage (`software` "done", `model`, `human`); "Review after processing" below |
 | `purity` | the purity signal, its main peak, its rows (with a UV purity scope: `counted`, `counted_in`, `excluded`, `area_pct_all`, `ms_relative_response`, `ion_excess_z`, `same_species_as`), the `scope` (the readings and the delay) and the MS purity (`ms`: both percents and the primary `basis`) |
 | `potency`, `saturation` | the potency and the saturation checks |
 | `peak_tables` | every integrated signal's peaks |
@@ -1141,8 +1182,10 @@ height, width at half height, area percentage, tailing factor and the baseline c
 `mass_type`, `mass_average`, `mass_mono`, `mass_mono_reason`, `delta_type`; then both amounts and
 the forms counted in each, `area_merged`, `percent_base`, `percent_merged`, `n_adduct_forms`,
 `n_forms_kept_out`, and `amount_basis` (which of the two `percent` is: "base form" or "all
-forms"); then `charges_unconfirmed` and `unconfirmed_charge_share` (the fitted charge states
-that `charges` does not list, and their share of the fitted amount); and last, where the run split a species from an adduct form, `isobaric_with` ("+TPAO form
+forms"); then `charges_unconfirmed`, `unconfirmed_charge_share` (the fitted charge states
+that `charges` does not list, and their share of the fitted amount) and `charge_check` (how the
+listing was decided: "isotope peaks, reference z = 5", with a note where the reference envelope
+is not typical, or "not tested: ..." with the reason); and last, where the run split a species from an adduct form, `isobaric_with` ("+TPAO form
 of species 3"), `isobaric_form_amount_before` and `isobaric_form_amount_after`.
 
 `adduct_forms.csv` (where the run identified any adduct form) writes one row per form: `parent_id`,
@@ -1381,6 +1424,29 @@ given. `process`'s check of its outputs covers `provenance.json` and `provenance
 text and the figures by their names and the title each holds as text (what they draw comes from
 the aliased names). A figure an earlier run drew shows that run's names: the check finds the
 OLD in its title, among what else `--out` holds.
+
+## Review after processing
+
+The software's output is meant as the first of three stages: it lists and marks (the charge
+states it could not confirm, `atypical_envelope`, the other flags); a model that can read figures
+then goes over each species' evidence figure and record; an analyst re-checks, and what is
+confirmed makes the confirmation report. Only the first stage exists. `lcmsdeconv.review` fixes
+the interface of the others so that they can be built without changing what processing writes:
+
+```python
+from lcmsdeconv.review import review_items
+
+for item in review_items(result, "results/"):   # strongest species first
+    print(item.species_id, item.charges_listed, item.charges_unconfirmed, item.flags, item.figure)
+```
+
+`review_items` gives per species its masses and time, the listed and unlisted charge states, the
+isotope-peak test's record, its flags and, where the run was processed with `--provenance`, its
+evidence figure. A reviewer is anything with a `stage` ("model" or "human") and a
+`review(items, outdir)` method returning `ReviewDecision`s (a verdict per species and per charge
+state: "confirmed", "rejected" or "uncertain", with a comment). `ModelReviewer`,
+`apply_decisions` and `confirmation_report` are placeholders that raise NotImplementedError, and
+`results.json` records `review.status` as "not reviewed".
 
 ## Saturation warnings
 

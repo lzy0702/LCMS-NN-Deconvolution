@@ -48,6 +48,46 @@ the method sets none.
   it added 7 charge states in 578 fits on these runs with the comb and 8 in 704 with the v5
   window-view network, so a stricter co-elution limit or a continuity rule there would change
   nothing that can be measured.
+- **The listed charge states are tested isotope peak by isotope peak**
+  (`deconvolution.charge_isotope_check`, on by default; `features.charge_check`). The gate
+  judges a charge state by its envelope as a whole, and a reading of six cases by eye showed
+  that this lists states whose window holds another compound's ions. The test takes the
+  isotope peaks of a species' strongest listed state (the reference: the peaks of its summed
+  apex spectrum on one comb of spacing 1/z) as the species' neutral isotope masses and
+  heights, and counts another fitted state as the species' own where signal lies within
+  `deconvolution.charge_isotope_ppm` (10 ppm) of at least 60 % of the strong peaks, the heights
+  there correlate with the reference's (r >= 0.7), and the trace of those positions peaks with
+  the species and follows the reference's trace (r >= 0.7). **It decides only what is listed
+  and marked**: no amount, mass or species changes, and the fit still covers every state. A
+  state that fails moves from `charges` to `charges_unconfirmed`; a fitted-only state that
+  passes is listed; a state that cannot be tested (outside the scan range, isotopes not
+  resolved) keeps the gate's reading. A species whose reference envelope has two tops or more,
+  or peaks off its comb, is flagged `atypical_envelope` (several compounds a dalton or two
+  apart reported as one; a chlorine or bromine pattern has two tops too). `species.csv` gains a
+  last charge column, `charge_check` ("isotope peaks, reference z = 5", or why the test was not
+  made), `results.json` a `charge_check` record per species (each state's status, reason and
+  measures) and the run's counts, and the provenance record the same per species. On the six
+  public oligonucleotide runs (366 reports, comb estimator) 361 were tested; the states listed
+  fall from 924 to 703 (234 fail, 13 fitted-only states pass), the listing of 181 reports
+  changes, 130 of them keep one state, and 52 are flagged. Among the species a check against
+  the raw scans had confirmed, 301 of 487 listed states other than the reference pass (62 %)
+  and 12 of 823 fitted-only ones; at decoy masses none of 4738 passed in the measurement the
+  thresholds were set on. Fitted amount on states not listed is above one half for 13 reports
+  (7 before) and above one fifth for 84 (21). The test is not made where isotope peaks are not
+  baseline-resolved (spacing under four peak widths by the method's instrument model: all 127
+  species of a time-of-flight run of Confidential sample 1 stay as the gate listed them), on
+  centroided scans, for a species with one charge state, or where no reference shows three
+  peaks on a comb. It takes under a second per run. The thresholds were set by hand on these
+  runs against six readings; the states that fail were not read one by one, and weak real
+  states may fail by strictness. Whether amounts should count only what passes is not decided.
+- **An interface for review after processing** (`lcmsdeconv.review`), not an implementation.
+  The intended workflow is: the software lists and marks, a model that reads figures goes over
+  each species' evidence figure and record, and an analyst re-checks before a confirmation
+  report is formed. `review_items(result, outdir)` hands each species on with its listed and
+  unlisted charge states, the test's record, its flags and its evidence figure;
+  `ReviewDecision` and the `Reviewer` protocol fix the shape of what a reviewer returns.
+  `ModelReviewer`, `apply_decisions` and `confirmation_report` raise NotImplementedError.
+  `results.json` carries `review` with status "not reviewed".
 - **A charge network's votes can be restrained** (`deconvolution.restrain_network_votes`, off by
   default, never the comb's): no second-choice vote on a bin whose first choice is z = 1; a
   charge counts as one of a candidate's states only if a first-choice vote names it; where

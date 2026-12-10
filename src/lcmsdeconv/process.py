@@ -50,6 +50,7 @@ from .quant.purity import (
     uv_scope,
 )
 from .quant.saturation import SaturationReport, analyze_saturation
+from .review import review_status
 
 
 @dataclass
@@ -94,6 +95,10 @@ class ProcessResult:
     #: where each species was read from (:class:`lcmsdeconv.provenance.Provenance`): only with
     #: ``process_run(..., provenance=True)``, else None
     provenance: Any = None
+    #: the run's counts of the isotope-peak test of charge states
+    #: (:func:`lcmsdeconv.features.charge_check.check_charge_states`); None where it was not run,
+    #: and then left out of the summary
+    charge_check: dict | None = None
     #: the run's scans without a polarity tag, how they lie among the tagged ones and the polarity
     #: stated for them, where (:func:`lcmsdeconv.core.polarity.select_polarities`); None where
     #: every scan is tagged, and then left out of the summary
@@ -154,7 +159,10 @@ class ProcessResult:
              if self.adduct_profile_checks is not None else {}) | (
             {"noise": self.noise} if self.adduct_profile_checks is not None else {}) | (
             {"isobaric_split": self.isobaric_split} if self.isobaric_split is not None
-            else {}) | ({"uv_blank": self.uv_blank} if self.uv_blank is not None else {}) | {
+            else {}) | ({"uv_blank": self.uv_blank} if self.uv_blank is not None else {}) | (
+            {"charge_check": self.charge_check} if self.charge_check is not None else {}) | {
+            # the stages after processing (a figure-reading model, then an analyst): not yet made
+            "review": review_status(),
             "purity": self.purity,
             "potency": self.potency,
             "saturation": self.saturation.to_dict() if self.saturation else None,
@@ -500,6 +508,8 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "isobaric_decoder_evidence": bool(getattr(
                     method.linking, "isobaric_decoder_evidence", False)),
                 "restrain_network_votes": bool(getattr(d, "restrain_network_votes", False)),
+                "charge_isotope_check": bool(getattr(d, "charge_isotope_check", True)),
+                "charge_isotope_ppm": float(getattr(d, "charge_isotope_ppm", 10.0)),
                 "isotope_neighbour_share": bool(getattr(d, "isotope_neighbour_share", False)),
                 "subtract_baseline": bool(getattr(d, "subtract_baseline", False)),
                 "uv_purity_scope": uv_purity_scope_setting(method),
@@ -942,6 +952,16 @@ def process_run(
 
     # area-% purity and potency from the purity signal's peak table
     _purity_and_potency(result, method)
+
+    # which charge states are each species' own, by its isotope peaks: decides what the tables
+    # list and mark, never an amount
+    if all_species and getattr(method.deconvolution, "charge_isotope_check", True):
+        from .features.charge_check import check_charge_states
+
+        result.charge_check = check_charge_states(
+            all_species, view, instrument,
+            float(getattr(method.deconvolution, "charge_isotope_ppm", 10.0)))
+        result.timings["charge_check_s"] = result.charge_check.pop("seconds")
 
     if all_species:
         annotate_species(all_species)

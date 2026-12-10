@@ -181,6 +181,15 @@ class DeconvSettings:
     #: second choices and its votes against the isotope reading are where most of its reports
     #: that look like species and are not come from; see docs/benchmarks.md
     restrain_network_votes: bool = False
+    #: test the charge states of each species at the level of its isotope peaks
+    #: (:mod:`lcmsdeconv.features.charge_check`): the peaks of its strongest listed state must
+    #: show at every other state, within ``charge_isotope_ppm``, with like heights and on a
+    #: trace that follows. A state that fails is listed apart (``charges_unconfirmed``), and a
+    #: species whose reference envelope has several tops is flagged. Decides only what tables
+    #: list and mark: no amount, mass or species changes. Not made where isotopes are not
+    #: resolved or scans are centroided
+    charge_isotope_check: bool = True
+    charge_isotope_ppm: int | float = 10.0
     refine_iterations: int = 2
     nn_probability_min: int | float = 0.05
     min_charge_support: int = 2
@@ -939,6 +948,17 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
         if not isinstance(v, bool):
             raise ValueError(f"deconvolution.harmonic_comb_test must be true or false, not {v!r}")
         return v
+    if cls is DeconvSettings and name == "charge_isotope_check":
+        if not isinstance(v, bool):
+            raise ValueError(f"deconvolution.charge_isotope_check must be true or false, "
+                             f"not {v!r}")
+        return v
+    if cls is DeconvSettings and name == "charge_isotope_ppm":
+        if (isinstance(v, bool) or not isinstance(v, numbers.Real) or not v > 0
+                or v == float("inf")):
+            raise ValueError(f"deconvolution.charge_isotope_ppm must be a tolerance in ppm "
+                             f"above 0, e.g. 10, not {v!r}")
+        return float(v)
     if cls is DeconvSettings and name == "restrain_network_votes":
         if not isinstance(v, bool):
             raise ValueError(f"deconvolution.restrain_network_votes must be true or false, "

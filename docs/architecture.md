@@ -364,6 +364,28 @@ species' own candidate at all (they came with the components merged into it); th
 have a peak (a real state under another ion's signal), and the fit already shares a state's signal
 among the species modelled there.
 
+The gate judges an envelope as a whole. After the species are final, `features.charge_check`
+tests their charge states isotope peak by isotope peak (`deconvolution.charge_isotope_check`): the
+peaks of the strongest listed state that lie on one comb of spacing 1/z, read on the scans within
+0.05 min of the species' apex summed, give the species' neutral isotope masses and heights; every
+other fitted state is read only at the m/z those masses predict (within
+`deconvolution.charge_isotope_ppm`) and is the species' own where at least 60 % of the strong
+peaks show, the heights correlate with the reference's and the trace of those positions peaks
+with the species and follows the reference's trace. The record (`Species.charge_check`) decides
+`Species.listed_charges` where the test was made: its reference and the states that passed; a
+state it could not test, and every state where it was not made (isotopes not baseline-resolved by
+the instrument model, centroided scans, one charge state, no reference with three peaks on a
+comb), by the gate's record. A reference envelope with several tops or with peaks off its comb
+sets the flag `atypical_envelope`. Nothing else reads the record: amounts, masses and the species
+list are as the fit left them. Only the m/z windows it reads are summed, so that a full-profile
+run costs about a second.
+
+`lcmsdeconv.review` is the interface of the stages meant to follow processing: review of each
+species' evidence figure by a model that reads figures, then an analyst's re-check and a
+confirmation report. It holds what processing hands on (`review_items`, the `review` block of
+`results.json` with status "not reviewed") and the shapes of a reviewer and its decisions
+(`Reviewer`, `ReviewDecision`); the stages themselves raise NotImplementedError.
+
 Detection uses only the base state — an adducted envelope still shows its base envelope — and the
 full adduct combination set is fitted only for components that pass the gates. Only adduct types
 the spectrum evidences are in that set: a type is kept when an envelope at M + delta of one of the

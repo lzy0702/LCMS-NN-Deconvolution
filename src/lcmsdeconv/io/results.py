@@ -111,9 +111,10 @@ SPECIES_CSV_ADDED = ("mass_type", "mass_average", "mass_mono", "mass_mono_reason
 
 
 #: species.csv's columns after ``amount_basis``: the charge states the fit gave an amount that
-#: are not the species' own envelopes (``charges`` lists the confirmed ones) and their share of
-#: the fitted amount
-SPECIES_CSV_CHARGES = ("charges_unconfirmed", "unconfirmed_charge_share")
+#: are not the species' own (``charges`` lists the confirmed ones), their share of the fitted
+#: amount, and how the listing was decided (the isotope-peak test with its reference state, or
+#: why it was not made)
+SPECIES_CSV_CHARGES = ("charges_unconfirmed", "unconfirmed_charge_share", "charge_check")
 
 
 def isobaric_with_text(v) -> str:

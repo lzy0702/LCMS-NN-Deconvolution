@@ -55,7 +55,7 @@ N_SCANS = TIMES.size
 #: results.json's keys in their order where every item writes its own (no UV blank, no aliases)
 RESULTS_KEYS = ["run", "method", "software", "n_species", "n_regions", "rt_window", "lock_mass",
                 "polarity", "species", "impurities", "adduct_forms", "adduct_profile_checks",
-                "noise", "isobaric_split", "purity", "potency", "saturation", "peak_tables",
+                "noise", "isobaric_split", "charge_check", "review", "purity", "potency", "saturation", "peak_tables",
                 "warnings", "timings"]
 #: species.csv's columns: those of 0.1.2 in their places, then both masses, both amounts and the
 #: forms counted in each with the primary percent's basis, then the split from an adduct form
@@ -64,7 +64,7 @@ SPECIES_COLUMNS = ["id", "name", "mass", "delta_vs_main", "rt", "area", "area_al
                    "mass_type", "mass_average", "mass_mono", "mass_mono_reason", "delta_type",
                    "area_merged", "percent_base", "percent_merged", "n_adduct_forms",
                    "n_forms_kept_out", "amount_basis",
-                   "charges_unconfirmed", "unconfirmed_charge_share",
+                   "charges_unconfirmed", "unconfirmed_charge_share", "charge_check",
                    "isobaric_with", "isobaric_form_amount_before", "isobaric_form_amount_after"]
 
 

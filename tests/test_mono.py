@@ -383,7 +383,7 @@ def test_species_csv_keeps_the_0_1_2_columns_in_their_places(tmp_path):
     assert header[13:] == ["mass_type", "mass_average", "mass_mono", "mass_mono_reason",
                            "delta_type", "area_merged", "percent_base", "percent_merged",
                            "n_adduct_forms", "n_forms_kept_out", "amount_basis",
-                           "charges_unconfirmed", "unconfirmed_charge_share"]
+                           "charges_unconfirmed", "unconfirmed_charge_share", "charge_check"]
 
 
 def test_a_run_whose_peaks_are_wider_than_the_model_reports_no_monoisotopic_mass():

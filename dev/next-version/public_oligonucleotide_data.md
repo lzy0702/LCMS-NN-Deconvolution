@@ -253,6 +253,33 @@ species the reference envelope itself is not that of one species (two or more to
 the comb): several species a dalton or two apart reported as one. The thresholds were set by
 hand on these runs and the failures of listed states have not been read one by one.
 
+The test is in the package since (`features.charge_check`, `deconvolution.charge_isotope_check`),
+for listing and marking only: amounts, masses and species are untouched, and the later stages of
+the intended workflow (review of the figures by a model that reads them, then an analyst's
+re-check and a confirmation report) have an interface without an implementation
+(`lcmsdeconv.review`). The package takes the reference among the three strongest states the gate
+listed, reads its spectrum at the species' apex, and leaves a state untested where its isotope
+peaks fall outside the scan range. On the same six runs (366 reports):
+
+| | n |
+|---|---|
+| reports tested / not (no reference with three peaks on a comb) | 361 / 5 |
+| charge states listed by the gate / by the test | 924 / 703 |
+| listed states that fail / fitted-only states that pass | 234 / 13 |
+| reports whose listing changes / left with one state | 181 / 130 |
+| reports flagged `atypical_envelope` (two tops or more 49, peaks off the comb 4) | 52 |
+| fitted amount on states not listed above one half / one fifth (gate: 7 / 21) | 13 / 84 |
+| confirmed species: listed states other than the reference that pass | 301 of 487 (62 %) |
+| confirmed species: fitted-only states that pass | 12 of 823 |
+
+Outside these runs: on a time-of-flight run of Confidential sample 1 (resolving power 15 000) a
+guard of two peak widths between isotope peaks let one 7 kDa species be tested, and its four
+other states failed on a reference of 61 % comb purity; at four peak widths (baseline-resolved)
+all 127 species are left as the gate listed them. On a one-minute cut of a public peptide run
+(time-of-flight, full profile) all 38 species were tested: 46 states pass (z = 1 to 3, height
+correlation above 0.9) and 177 fail, nearly all at z >= 4 of 1.2 to 1.8 kDa peptides. Summing
+only the m/z windows read took that cut from 18 s to 1.1 s.
+
 ### The product reported 19 Da low in the second dimension: cause and fix
 
 In 0.1.3 the siRNA run's second-dimension product (36.8 min) was reported at 7644.67 Da; the

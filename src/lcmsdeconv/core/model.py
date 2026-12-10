@@ -382,6 +382,9 @@ class Species:
     #: joined over its scans, pieces and folded adduct forms by :func:`join_confirmed`); None
     #: where there is no record
     confirmed_charges: set[int] | None = field(default=None, repr=False)
+    #: the record of the isotope-peak test of its charge states
+    #: (:func:`lcmsdeconv.features.charge_check.check_species`); None where it was not run
+    charge_check: dict | None = field(default=None, repr=False)
     #: the id of the stronger co-eluting species this one is an adduct form of, and the adduct
     #: state that separates them ("+2TPAO")
     #: (:func:`lcmsdeconv.features.annotate.mark_adduct_forms`)
@@ -472,12 +475,32 @@ class Species:
 
     def listed_charges(self) -> list[int]:
         """The charge states tables list for the species: those with a fitted amount that were
-        confirmed as its own envelopes; every state with a fitted amount where there is no
-        record, or where none of the confirmed ones kept an amount."""
+        confirmed as its own. Where the isotope-peak test was made (``charge_check``), its
+        reference state and the states that passed it; a state it could not test, and every
+        state where it was not made, by the decoder's record (``confirmed_charges``: its own
+        envelope; every state where there is no record). Every state with a fitted amount where
+        none of them is left."""
         fitted = sorted(int(z) for z, v in self.charges.items() if v > 0)
-        if self.confirmed_charges is None:
-            return fitted
-        return [z for z in fitted if z in self.confirmed_charges] or fitted
+        gate = self.confirmed_charges
+        states = None
+        if self.charge_check and self.charge_check.get("status") == "tested":
+            states = {int(z): st.get("status") for z, st in self.charge_check["states"].items()}
+        own = []
+        for z in fitted:
+            status = states.get(z) if states is not None else None
+            if status in ("reference", "confirmed"):
+                own.append(z)
+            elif status != "not confirmed" and (gate is None or z in gate):
+                own.append(z)
+        return own or fitted
+
+    def charge_check_dict(self) -> dict | None:
+        """``charge_check`` as results.json writes it (charge states as text keys)."""
+        if self.charge_check is None:
+            return None
+        d = dict(self.charge_check)
+        d["states"] = {str(int(z)): dict(st) for z, st in sorted(d.get("states", {}).items())}
+        return d
 
     def unconfirmed_charges(self) -> list[int]:
         """The charge states the fit gave an amount that are not listed
@@ -523,6 +546,9 @@ class Species:
             "charges_confirmed": self.listed_charges(),
             "charges_unconfirmed": self.unconfirmed_charges(),
             "unconfirmed_charge_share": self.unconfirmed_charge_share(),
+            # the isotope-peak test of the charge states, where it was run
+            **({"charge_check": self.charge_check_dict()} if self.charge_check is not None
+               else {}),
             # only where it applies: outputs without a split are as before
             **({"isobaric_with": self.isobaric_with_dict()} if self.isobaric_with is not None
                else {}),
