@@ -373,12 +373,33 @@ other fitted state is read only at the m/z those masses predict (within
 peaks show, the heights correlate with the reference's and the trace of those positions peaks
 with the species and follows the reference's trace. The record (`Species.charge_check`) decides
 `Species.listed_charges` where the test was made: its reference and the states that passed; a
-state it could not test, and every state where it was not made (isotopes not baseline-resolved by
-the instrument model, centroided scans, one charge state, no reference with three peaks on a
-comb), by the gate's record. A reference envelope with several tops or with peaks off its comb
+state it could not test, and every state where it was not made (centroided scans, one charge
+state, no reference with three peaks on a comb), by the gate's record. A reference envelope with several tops or with peaks off its comb
 sets the flag `atypical_envelope`. Nothing else reads the record: amounts, masses and the species
 list are as the fit left them. Only the m/z windows it reads are summed, so that a full-profile
 run costs about a second.
+
+Where no state of a species has baseline-resolved isotope peaks the same module compares the
+states' envelopes (`_check_envelopes`): each state's summed apex spectrum in the neutral-mass
+domain, x = (m/z - carrier) z - M, where the envelopes of one species coincide; blurred to the
+widest peak width any of the states has by the instrument model (nothing to do on a
+time-of-flight instrument, whose peak is M/R wide at every charge) and smoothed with a 0.6 Da
+Gaussian. A state passes on the correlation of its smoothed profile with the reference state's
+over the envelope's core, the difference of the centroids, the ratio of the widths, and the
+trace of a window around the mass. The core, the centroid limit and the trace window scale with
+the sd of the smoothed envelope (isotope distribution of the class pattern, instrument peak and
+smoothing), anchored at the 8 kDa oligonucleotides they were set on. A top too noisy to compare
+is not tested: under 500 counts on a counting detector (recognized by whole-number
+intensities), under 22.4 sd of a point of the summed scans where the scans have a noise floor;
+thresholded scans that are no counts give no measure of their noise and nothing is too weak
+there. Both readings set the reference against the class's theoretical pattern at the species'
+mass (peak heights, or the envelope) and flag a reference that disagrees; theory never serves
+as the reference. `flag_no_second_charge_state` then marks every species of which fewer than
+two charge states are confirmed (`confirmed_states`: the reference and the states that passed
+where the test was made, none where the strongest state was too weak to test, the decoder's
+listing where the scans do not allow the test; `deconvolution.second_charge_state_flag`; not
+below `deconvolution.second_charge_state_min_mass`, not the class `small_molecule`): the report
+lists those in a table of their own and every output keeps them.
 
 `lcmsdeconv.review` is the interface of the stages meant to follow processing: review of each
 species' evidence figure by a model that reads figures, then an analyst's re-check and a

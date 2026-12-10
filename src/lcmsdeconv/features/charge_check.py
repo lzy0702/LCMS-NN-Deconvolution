@@ -8,13 +8,28 @@ summed apex spectrum that lie on one comb of spacing 1/z) and asks of every othe
 whether the same neutral isotope masses show there: signal at the m/z they predict, with heights
 like the reference's, on a trace that peaks with the species and follows the reference's trace.
 
-It changes which states tables list as the species' own (:meth:`Species.listed_charges`) and
-marks a reference envelope that does not look like one species. It changes no amount, mass or
-species. Where it cannot be made (isotopes not resolved, centroided scans, no reference with
-three peaks on a comb) the states stay as the decoder's gate left them.
+Where no state of a species has resolved isotope peaks there are no single peaks to read. The
+states' envelopes are compared instead (:func:`_check_envelopes`): each state's summed apex
+spectrum is moved to the neutral-mass domain, where the envelopes of one species lie on each
+other, brought to one peak width and smoothed to the envelope level; a state is the species' own
+where its envelope has the reference state's profile, place and width and its trace peaks with
+the species and follows the reference's. A state too weak for that is not tested. This reading
+is coarser than the isotope peaks: on runs blurred to unresolved peaks, 13 % of the states it
+passed were ones the isotope peaks reject.
 
-The thresholds were set by hand on six public oligonucleotide runs against a reading of six
-cases by eye; at decoy masses none of 4738 states passed (dev/next-version notes).
+Both readings set the reference state against the class's theoretical isotope pattern at the
+species' mass and mark a reference that does not look like it; theory does not replace the
+measured reference (a clean measured state fits the other states better than the class pattern).
+
+The test changes which states tables list as the species' own (:meth:`Species.listed_charges`)
+and marks a reference envelope that does not look like one species. It changes no amount, mass
+or species. Where it cannot be made (centroided scans, no reference with three peaks on a comb,
+a reference too weak) the states stay as the decoder's gate left them.
+
+The thresholds were set by hand: the isotope peaks' on six public oligonucleotide runs against a
+reading of six cases by eye (at decoy masses none of 4738 states passed), the envelopes' on 11
+time-of-flight runs of oligonucleotides near 8 kDa (dev/next-version/charge_state_checks.md).
+Their scaling with mass beyond that is by the width of the envelope and is not measured.
 """
 from __future__ import annotations
 
@@ -61,10 +76,55 @@ PURITY_MIN = 0.7
 RESOLVED_FWHM = 4.0
 #: how many of the listed states are tried as the reference, strongest first
 REFERENCE_TRIES = 3
-#: the flag of a species whose reference envelope has several tops or peaks off the comb
+#: below this correlation of the reference peaks' heights with the class's theoretical pattern
+#: (the isotope index of the tallest peak fitted within ``THEORY_LAGS``) the envelope is marked
+THEORY_MIN = 0.8
+THEORY_LAGS = 2
+
+# --- the envelopes, where isotope peaks are not resolved
+#: smoothing of a state's profile in the neutral-mass domain (Gaussian sd, Da): isotope peaks a
+#: dalton apart and half resolved leave a ripple whose tops jump by whole daltons
+ENV_SMOOTH_SD = 0.6
+#: the envelopes are compared within this many sd of the smoothed envelope either side of the
+#: mass (isotope distribution, instrument peak and smoothing together; 8 Da at 8 kDa), not less
+#: than ``ENV_CORE_MIN`` Da
+ENV_CORE_SD = 2.75
+ENV_CORE_MIN = 4.0
+#: a state's smoothed profile must correlate with the reference state's
+ENV_PROFILE_MIN = 0.9
+#: its centroid (the part above ``ENV_BODY`` of the top) must lie within ``ENV_CENTROID_SD`` sd
+#: of the envelope, not less than ``ENV_CENTROID_MIN`` Da, of the reference's (1 Da at 8 kDa)
+ENV_BODY = 0.2
+ENV_CENTROID_SD = 1.0 / 3.0
+ENV_CENTROID_MIN = 1.0
+#: and its width within this factor of the reference's (an ion of another charge z' read at z
+#: has its width scaled by z/z')
+ENV_WIDTH_MAX = 1.5
+#: the traces are those of a window this many sd either side of the mass, not less than
+#: ``ENV_TRACE_MIN`` Da (2.5 Da at 8 kDa)
+ENV_TRACE_SD = 0.85
+ENV_TRACE_MIN = 2.5
+#: a state is too weak to compare where the noise of a point at its top is more than 1 / this
+#: of the top: under 500 counts of the summed scans on a counting detector, under this many
+#: sd of a point of the summed scans where the scans have a noise floor
+ENV_TOP_SNR = 22.4
+#: sd of the isotope distribution (Da) as a share of the square root of the mass, where the
+#: class has no pattern
+ENV_ISO_SD = 0.03
+#: the flag of a species whose reference envelope has several tops or peaks off the comb, or
+#: does not look like the theoretical one
 ATYPICAL_FLAG = "atypical_envelope"
+#: the flag of a species of which no second charge state is confirmed
+#: (:func:`flag_no_second_charge_state`)
+NO_SECOND_FLAG = "no_second_charge_state"
+#: where the test could not be made for these reasons the decoder's listing counts instead
+GATE_COUNTS = ("centroided scans", "no scans of its polarity", "outside the scan range")
+#: the class whose species are not flagged for it
+NO_SECOND_EXEMPT = ("small_molecule",)
 
 REFERENCE, CONFIRMED, NOT_CONFIRMED, UNTESTED = "reference", "confirmed", "not confirmed", "untested"
+#: the two readings (a record's ``method``)
+ISOTOPE_PEAKS, ENVELOPES = "isotope peaks", "envelopes"
 
 
 def _half_window(mass: float) -> float:
@@ -120,6 +180,11 @@ class _Scans:
             mid = self.frames[len(self.frames) // 2].intensity
             if np.mean(mid > 0) > 0.9:
                 self.sigma = estimate_noise_sigma(mid)
+        # a counting detector writes whole counts, down to single ions
+        self.counts = False
+        if self.frames:
+            pos = mid[mid > 0]
+            self.counts = bool(pos.size and pos.min() <= 3.0 and np.all(pos == np.round(pos)))
 
     def around(self, rt: float) -> np.ndarray:
         """The scans within ``SPECTRUM_HALF_MIN`` of ``rt`` (the nearest one where none is)."""
@@ -151,6 +216,29 @@ class _Scans:
                 if v > u:
                     y[k] += float(f.intensity[u:v].max())
         return self.t[idx], y
+
+
+    def window_trace(self, lo: float, hi: float, rt: float) -> tuple[np.ndarray, np.ndarray]:
+        """Per scan within reach of ``rt``, the summed intensity between the m/z ``lo`` and
+        ``hi``."""
+        idx = np.flatnonzero(np.abs(self.t - rt) <= TRACE_HALF_MIN + APEX_LOCAL_MIN)
+        y = np.zeros(idx.size)
+        for k, i in enumerate(idx):
+            f = self.frames[i]
+            a, b = np.searchsorted(f.mz, [lo, hi])
+            if b > a:
+                y[k] = float(f.intensity[a:b].sum(dtype=np.float64))
+        return self.t[idx], y
+
+    def too_weak(self, height: float, n_scans: int) -> bool:
+        """Whether a top of ``height`` in ``n_scans`` summed scans is too noisy to compare
+        envelopes (``ENV_TOP_SNR``). Thresholded scans that are no counts have no measure of
+        their noise: nothing is too weak there."""
+        if self.counts:
+            return height < ENV_TOP_SNR ** 2
+        if self.sigma > 0:
+            return height < ENV_TOP_SNR * self.sigma * float(np.sqrt(n_scans))
+        return False
 
 
 def _heights(x: np.ndarray, y: np.ndarray, p: np.ndarray, tol: float) -> np.ndarray:
@@ -185,6 +273,61 @@ def _template(x, y, mass: float, z: int, carrier: float):
     return (px - carrier) * z, h, purity, envelope_tops(h)
 
 
+def _trace_verdict(t, tr, y_ref, rt: float) -> tuple[float, bool]:
+    """A state's trace against the reference state's: their correlation within
+    ``TRACE_HALF_MIN`` of the apex, and whether the trace peaks with the species."""
+    m = np.abs(t - rt) <= TRACE_HALF_MIN
+    r = 0.0
+    if m.sum() >= 3 and tr[m].std() > 0 and y_ref[m].std() > 0:
+        r = float(np.corrcoef(tr[m], y_ref[m])[0, 1])
+    near_apex = np.abs(t - rt) <= APEX_WITHIN_MIN
+    apex = False
+    if near_apex.any():
+        ia = int(np.argmax(np.where(near_apex, tr, -1.0)))
+        apex = bool(tr[ia] > 0 and tr[ia] >= 0.999 * tr[np.abs(t - t[ia]) <= APEX_LOCAL_MIN].max())
+    return r, apex
+
+
+def _class_pattern(species, mass: float):
+    """The theoretical isotope pattern of the species' class at ``mass``; None where the class
+    has none."""
+    cls = getattr(species, "compound_class", None)
+    if not cls:
+        return None
+    try:
+        from ..chem.classes import class_isotope_pattern
+
+        return class_isotope_pattern(mass, cls)
+    except (KeyError, ValueError):
+        return None
+
+
+def _theory_heights(pattern, masses: np.ndarray, heights: np.ndarray) -> float | None:
+    """Correlation of the reference peaks' heights with the theoretical pattern's, over the
+    theoretical peaks of ``TEMPLATE_MIN_REL`` or more (a reference peak that is missing counts
+    as zero). The reported mass does not fix which isotope the tallest peak is: the index is
+    fitted within ``THEORY_LAGS``."""
+    if pattern is None:
+        return None
+    a = np.asarray(pattern.abundances, dtype=float)
+    a = a / a.max()
+    keep = a >= TEMPLATE_MIN_REL
+    if keep.sum() < 3:
+        return None
+    top = int(np.argmax(a))
+    n = np.round((masses - masses[int(np.argmax(heights))]) / ISO).astype(int)
+    best = None
+    for lag in range(-THEORY_LAGS, THEORY_LAGS + 1):
+        meas = np.zeros(a.size)
+        j = top + lag + n
+        ok = (j >= 0) & (j < a.size)
+        meas[j[ok]] = heights[ok]
+        if meas[keep].std() > 0:
+            v = float(np.corrcoef(meas[keep], a[keep])[0, 1])
+            best = v if best is None else max(best, v)
+    return best
+
+
 def _test_state(scans: _Scans, x, y, floor, masses, heights, z: int, carrier: float, rt: float,
                 t_ref, y_ref, tol: float) -> dict[str, Any]:
     p = masses / z + carrier
@@ -204,15 +347,7 @@ def _test_state(scans: _Scans, x, y, floor, masses, heights, z: int, carrier: fl
         d = np.min(np.abs(px[:, None] - p[None, :]) / p[None, :], axis=1)
         purity = float(py[d <= tol].sum() / py.sum())
     t, tr = scans.comb_trace(p, rt, tol)
-    m = np.abs(t - rt) <= TRACE_HALF_MIN
-    r = 0.0
-    if m.sum() >= 3 and tr[m].std() > 0 and y_ref[m].std() > 0:
-        r = float(np.corrcoef(tr[m], y_ref[m])[0, 1])
-    near_apex = np.abs(t - rt) <= APEX_WITHIN_MIN
-    apex = False
-    if near_apex.any():
-        ia = int(np.argmax(np.where(near_apex, tr, -1.0)))
-        apex = bool(tr[ia] > 0 and tr[ia] >= 0.999 * tr[np.abs(t - t[ia]) <= APEX_LOCAL_MIN].max())
+    r, apex = _trace_verdict(t, tr, y_ref, rt)
     shape_ok = (pearson >= SHAPE_MIN) if pearson is not None else (
         cosine is not None and cosine >= COSINE_MIN)
     if not o.any():
@@ -287,7 +422,7 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
         z for z in fitted if in_range(z)]
     cands = [z for z in cands if resolved(z)]
     if not cands:
-        return _untested(species, "isotope peaks not resolved")
+        return _check_envelopes(species, scans, instrument, mass, rt, carrier, idx, fitted)
 
     def height(z: int) -> float:
         c, w = centre(z)
@@ -304,6 +439,7 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
     if ref is None:
         return _untested(species, "no reference state with three isotope peaks on one comb")
     masses, heights, purity, tops = tpl
+    theory = _theory_heights(_class_pattern(species, mass), masses, heights)
     t_ref, y_ref = scans.comb_trace(masses / ref + carrier, rt, tol)
     states: dict[int, dict] = {ref: {"status": REFERENCE, "reason": ""}}
     for z in fitted:
@@ -317,23 +453,194 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
         else:
             states[z] = _test_state(scans, *spectrum(z), floor, masses, heights, z, carrier, rt,
                                     t_ref, y_ref, tol)
-    return {"status": "tested", "reason": "", "reference_charge": int(ref),
+    return {"status": "tested", "method": ISOTOPE_PEAKS, "reason": "",
+            "reference_charge": int(ref),
             "template_peaks": int(masses.size), "envelope_tops": int(tops),
             "template_purity": round(purity, 3),
-            "atypical_envelope": bool(tops >= 2 or purity < PURITY_MIN),
+            "reference_theory": None if theory is None else round(theory, 3),
+            "atypical_envelope": bool(tops >= 2 or purity < PURITY_MIN
+                                      or (theory is not None and theory < THEORY_MIN)),
             "tolerance_ppm": float(tolerance_ppm), "states": states}
+
+
+def _gauss(sd: float, step: float) -> np.ndarray:
+    n = int(4.0 * sd / step) + 1
+    k = np.exp(-0.5 * (np.arange(-n, n + 1) * step / sd) ** 2)
+    return k / k.sum()
+
+
+def _body(grid: np.ndarray, gs: np.ndarray, core: np.ndarray):
+    """Centroid (Da from the mass) and width (2.355 sd) of a smoothed profile's body: the run
+    around its top within the core that stays above ``ENV_BODY`` of the top."""
+    y = np.where(core, gs, 0.0)
+    h = float(y.max())
+    if h <= 0:
+        return None, None
+    a = b = int(np.argmax(y))
+    while a > 0 and y[a - 1] > ENV_BODY * h:
+        a -= 1
+    while b < y.size - 1 and y[b + 1] > ENV_BODY * h:
+        b += 1
+    x, w = grid[a:b + 1], y[a:b + 1]
+    c = float((x * w).sum() / w.sum())
+    return c, float(2.355 * np.sqrt(max((w * (x - c) ** 2).sum() / w.sum(), 0.0)))
+
+
+def _like(gs, cen, wid, ref_gs, ref_cen, ref_wid, core, centroid_max: float):
+    """A smoothed profile against a reference one: correlation over the core, centroid
+    difference (Da), width ratio, and whether the three are within the limits."""
+    a, b = gs[core], ref_gs[core]
+    r = float(np.corrcoef(a, b)[0, 1]) if a.std() > 0 and b.std() > 0 else 0.0
+    d = cen - ref_cen
+    w = wid / ref_wid if ref_wid else 0.0
+    ok = (r >= ENV_PROFILE_MIN and abs(d) <= centroid_max
+          and 1.0 / ENV_WIDTH_MAX <= w <= ENV_WIDTH_MAX)
+    return r, d, w, ok
+
+
+def _check_envelopes(species, scans: _Scans, instrument, mass: float, rt: float, carrier: float,
+                     idx: np.ndarray, fitted: list[int]) -> dict:
+    """The record of a species none of whose states has resolved isotope peaks: its states'
+    envelopes compared in the neutral-mass domain (see the module text). As
+    :func:`check_species` returns it, with ``method`` "envelopes" and per tested state
+    ``profile``, ``centroid`` (Da), ``width`` (ratio), ``trace_r``, ``apex`` and ``height``;
+    ``reference_theory`` holds the reference state's three measures against the theoretical
+    envelope and ``agrees``."""
+    def peak_width(z: int) -> float:
+        """Width (FWHM, Da neutral) of the instrument's peak at charge ``z``."""
+        return 0.0 if instrument is None else float(instrument.fwhm(mass / z + carrier)) * z
+
+    pattern = _class_pattern(species, mass)
+    width = max(peak_width(z) for z in fitted)
+    if pattern is not None:
+        ab = np.asarray(pattern.abundances, dtype=float)
+        off = np.asarray(pattern.masses, dtype=float) - pattern.average_mass
+        sd_iso = float(np.sqrt((ab * off ** 2).sum() / ab.sum()))
+    else:
+        sd_iso = ENV_ISO_SD * float(np.sqrt(mass))
+    sd = float(np.sqrt(sd_iso ** 2 + (width / 2.355) ** 2 + ENV_SMOOTH_SD ** 2))
+    half = max(ENV_CORE_MIN, ENV_CORE_SD * sd)
+    reach = half + 4.0 * ENV_SMOOTH_SD + 1.0
+    step = max(0.05, sd / 50.0)
+    grid = np.arange(-reach, reach + step / 2, step)
+    core = np.abs(grid) <= half
+    smooth = _gauss(ENV_SMOOTH_SD, step)
+    centroid_max = max(ENV_CENTROID_MIN, ENV_CENTROID_SD * sd)
+    trace_half = max(ENV_TRACE_MIN, ENV_TRACE_SD * sd)
+
+    def in_range(z: int) -> bool:
+        c = mass / z + carrier
+        return scans.mz_min + reach / z <= c <= scans.mz_max - reach / z
+
+    profiles: dict[int, np.ndarray] = {}
+
+    def profile(z: int) -> np.ndarray:
+        """The summed scans around the species at charge ``z``, on the mass grid, at the
+        widest peak width any of its states has."""
+        if z in profiles:
+            return profiles[z]
+        c = mass / z + carrier
+        x, y = scans.window(idx, c - (reach + 1.0) / z, c + (reach + 1.0) / z)
+        g = np.zeros(grid.size)
+        if x.size >= 2:
+            xm = (x - carrier) * z - mass
+            g = np.interp(grid, xm, y, left=0.0, right=0.0)
+            # a zero-suppressed profile has no points where it has no signal
+            near = np.clip(np.searchsorted(xm, grid), 1, xm.size - 1)
+            gap = np.minimum(np.abs(grid - xm[near - 1]), np.abs(grid - xm[near]))
+            g[gap > 3.0 * max(float(np.median(np.diff(xm))), step)] = 0.0
+            blur = np.sqrt(max(width ** 2 - peak_width(z) ** 2, 0.0)) / 2.355
+            if blur > step / 2:
+                g = np.convolve(g, _gauss(blur, step), mode="same")
+        profiles[z] = g
+        return g
+
+    def top(z: int) -> float:
+        return float(profile(z)[core].max())
+
+    def trace(z: int):
+        c = mass / z + carrier
+        return scans.window_trace(c - trace_half / z, c + trace_half / z, rt)
+
+    gate = species.confirmed_charges
+    reach_z = [z for z in fitted if in_range(z)]
+    cands = [z for z in reach_z if gate is None or z in gate] or reach_z
+    if not cands:
+        return _untested(species, "outside the scan range")
+    ref = max(cands, key=top)
+    h_ref = top(ref)
+    gs_ref = np.convolve(profile(ref), smooth, mode="same")
+    cen_ref, wid_ref = _body(grid, gs_ref, core)
+    if cen_ref is None or scans.too_weak(h_ref, idx.size):
+        return _untested(species, "the strongest state is too weak to compare envelopes")
+    t_ref, y_ref = trace(ref)
+
+    theory = None
+    if pattern is not None:
+        g = np.zeros(grid.size)
+        peak_sd = max(width / 2.355, step)
+        for d, a in zip(off, ab):
+            g += a * np.exp(-0.5 * ((grid - d) / peak_sd) ** 2)
+        gs = np.convolve(g, smooth, mode="same")
+        cen, wid = _body(grid, gs, core)
+        r, d, w, ok = _like(gs_ref, cen_ref, wid_ref, gs, cen, wid, core, centroid_max)
+        theory = {"profile": round(r, 3), "centroid": round(d, 3), "width": round(w, 3),
+                  "agrees": bool(ok)}
+
+    states: dict[int, dict] = {ref: {"status": REFERENCE, "reason": "",
+                                     "height": round(h_ref, 1)}}
+    for z in fitted:
+        if z == ref:
+            continue
+        if not in_range(z):
+            states[z] = {"status": UNTESTED, "reason": "outside the scan range"}
+            continue
+        h = top(z)
+        gs = np.convolve(profile(z), smooth, mode="same")
+        cen, wid = _body(grid, gs, core)
+        if h <= 0 or cen is None:
+            states[z] = {"status": NOT_CONFIRMED, "reason": "no signal in its window",
+                         "height": 0.0}
+            continue
+        if scans.too_weak(h, idx.size):
+            states[z] = {"status": UNTESTED, "reason": "signal too weak to compare envelopes",
+                         "height": round(h, 1)}
+            continue
+        r, d, w, ok = _like(gs, cen, wid, gs_ref, cen_ref, wid_ref, core, centroid_max)
+        t, tr = trace(z)
+        tr_r, apex = _trace_verdict(t, tr, y_ref, rt)
+        if r < ENV_PROFILE_MIN:
+            reason = "envelope unlike the reference state's"
+        elif abs(d) > centroid_max:
+            reason = "envelope not where the reference state's is"
+        elif not ok:
+            reason = "envelope narrower or wider than the reference state's"
+        elif not apex:
+            reason = "its trace does not peak with the species"
+        elif tr_r < TRACE_R_MIN:
+            reason = "its trace does not follow the reference state's"
+        else:
+            reason = ""
+        states[z] = {"status": NOT_CONFIRMED if reason else CONFIRMED, "reason": reason,
+                     "profile": round(r, 3), "centroid": round(d, 3), "width": round(w, 3),
+                     "trace_r": round(tr_r, 3), "apex": apex, "height": round(h, 1)}
+    return {"status": "tested", "method": ENVELOPES, "reason": "", "reference_charge": int(ref),
+            "reference_theory": theory,
+            "atypical_envelope": bool(theory is not None and not theory["agrees"]),
+            "states": states}
 
 
 def check_charge_states(species_list, run, instrument, tolerance_ppm: float = 10.0) -> dict:
     """Run the test on every species of ``species_list`` against the scans of ``run`` (the
     analysis window's), set each one's ``charge_check`` record and the ``ATYPICAL_FLAG`` flag,
-    and return the run's counts: ``{"tested", "untested", "states_confirmed",
-    "states_not_confirmed", "states_untested", "atypical_envelopes", "tolerance_ppm",
-    "seconds"}``. Amounts, masses and species are not touched."""
+    and return the run's counts: ``{"tested", "tested_by_envelopes", "untested",
+    "states_confirmed", "states_not_confirmed", "states_untested", "atypical_envelopes",
+    "tolerance_ppm", "seconds"}`` (``tested`` counts both readings). Amounts, masses and species are not touched."""
     t0 = time.perf_counter()
     scans: dict[int, _Scans] = {}
-    out = {"tested": 0, "untested": 0, "states_confirmed": 0, "states_not_confirmed": 0,
-           "states_untested": 0, "atypical_envelopes": 0, "tolerance_ppm": float(tolerance_ppm)}
+    out = {"tested": 0, "tested_by_envelopes": 0, "untested": 0, "states_confirmed": 0,
+           "states_not_confirmed": 0, "states_untested": 0, "atypical_envelopes": 0,
+           "tolerance_ppm": float(tolerance_ppm)}
     for s in species_list:
         pol = int(s.polarity)
         if pol not in scans:
@@ -346,6 +653,8 @@ def check_charge_states(species_list, run, instrument, tolerance_ppm: float = 10
             out["untested"] += 1
             continue
         out["tested"] += 1
+        if rec.get("method") == ENVELOPES:
+            out["tested_by_envelopes"] += 1
         for st in rec["states"].values():
             if st["status"] == CONFIRMED:
                 out["states_confirmed"] += 1
@@ -360,15 +669,64 @@ def check_charge_states(species_list, run, instrument, tolerance_ppm: float = 10
     return out
 
 
+def confirmed_states(species) -> int:
+    """How many charge states of a species are confirmed as its own. Where the test was made:
+    its reference and the states that passed (a state it could not test does not count). Where
+    its strongest state was too weak to compare, or showed no isotope peaks on a comb: none.
+    Where the scans do not allow the test (``GATE_COUNTS``) or it was not run: the states the
+    decoder listed."""
+    rec = species.charge_check
+    if rec and rec.get("status") == "tested":
+        return 1 + sum(st.get("status") == CONFIRMED for st in rec["states"].values())
+    if rec and rec.get("reason") == "one charge state":
+        return 1
+    if rec and rec.get("reason") not in GATE_COUNTS:
+        return 0
+    return len(species.listed_charges())
+
+
+def flag_no_second_charge_state(species_list, min_mass: float = 2000.0) -> dict:
+    """Flag (``NO_SECOND_FLAG``) every species of which fewer than two charge states are
+    confirmed (:func:`confirmed_states`): in a manual reading of multiply charged analytes a
+    species seen at one charge state is usually not taken into the result. Species lighter than
+    ``min_mass`` and those of the classes ``NO_SECOND_EXEMPT`` are not flagged. Nothing is
+    dropped. Returns ``{"species", "share_percent", "min_mass"}``: how many are flagged and
+    their share of the base-form signal of ``species_list``."""
+    total = flagged = 0.0
+    n = 0
+    for s in species_list:
+        if NO_SECOND_FLAG in s.flags:
+            s.flags.remove(NO_SECOND_FLAG)
+        amount = float(getattr(s, "base_intensity", 0.0) or 0.0)
+        total += amount
+        if (float(s.mass) >= min_mass and confirmed_states(s) < 2
+                and getattr(s, "compound_class", None) not in NO_SECOND_EXEMPT):
+            s.flags.append(NO_SECOND_FLAG)
+            n += 1
+            flagged += amount
+    return {"species": n, "share_percent": round(100.0 * flagged / total, 4) if total > 0 else 0.0,
+            "min_mass": float(min_mass)}
+
+
 def check_text(record: dict | None) -> str:
     """One line for tables: how the listed charge states of a species were decided."""
     if not record:
         return ""
     if record.get("status") != "tested":
         return f"not tested: {record.get('reason')}" if record.get("reason") else "not tested"
+    if record.get("method") == ENVELOPES:
+        text = f"envelopes, reference z = {record['reference_charge']}"
+        if record.get("atypical_envelope"):
+            text += "; reference envelope unlike the theoretical one"
+        return text
     text = f"isotope peaks, reference z = {record['reference_charge']}"
     if record.get("atypical_envelope"):
         tops = record.get("envelope_tops", 1)
-        text += (f"; reference envelope has {tops} tops" if tops >= 2
-                 else "; reference envelope has peaks off its comb")
+        theory = record.get("reference_theory")
+        if tops >= 2:
+            text += f"; reference envelope has {tops} tops"
+        elif record.get("template_purity", 1.0) < PURITY_MIN:
+            text += "; reference envelope has peaks off its comb"
+        elif theory is not None and theory < THEORY_MIN:
+            text += "; reference heights unlike the theoretical pattern"
     return text

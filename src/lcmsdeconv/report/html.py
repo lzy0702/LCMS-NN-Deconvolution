@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..features.charge_check import ATYPICAL_FLAG
+from ..features.charge_check import ATYPICAL_FLAG, NO_SECOND_FLAG
 
 _TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -193,17 +193,34 @@ def build_report(result, path: str | Path, title: str | None = None, plots: bool
         pct_heads = ["% (base form, primary)", "% (all forms)"]
         if merged:
             pct_heads = ["% (all forms, primary)", "% (base form)"]
-        parts.append(_table(["Species", "Mass (Da)" if any_mono else "Average mass (Da)",
-                             "Monoisotopic (Da)"] + (["Average (Da)"] if any_mono else [])
-                            + ["Δ vs main", "RT (min)", "Area (base form)",
-                               "Area (all forms)", "Area (merged)"] + pct_heads
-                            + ["Charges", "Spread (ppm)", "Adducts", "Annotation"],
-                            rows, classes))
+        heads = (["Species", "Mass (Da)" if any_mono else "Average mass (Da)",
+                  "Monoisotopic (Da)"] + (["Average (Da)"] if any_mono else [])
+                 + ["Δ vs main", "RT (min)", "Area (base form)",
+                    "Area (all forms)", "Area (merged)"] + pct_heads
+                 + ["Charges", "Spread (ppm)", "Adducts", "Annotation"])
+        # a species without a second confirmed charge state goes to a table of its own
+        one = [NO_SECOND_FLAG in r.get("flags", ()) for r in result.impurities]
+        keep = [i for i, o in enumerate(one) if not o]
+        if keep:
+            parts.append(_table(heads, [rows[i] for i in keep], [classes[i] for i in keep]))
         parts.append(f'<p class="sub">{_e(basis_sentence(merged))}</p>')
+        if any(one):
+            apart = [i for i, o in enumerate(one) if o]
+            pct = sum(result.impurities[i].get("percent_base", result.impurities[i]["percent"])
+                      or 0.0 for i in apart)
+            parts.append("<h3>Species without a second confirmed charge state</h3>")
+            parts.append(f'<p class="sub">{len(apart)} species ({_fmt(pct, 2)} % of the '
+                         'base-form signal) have fewer than two charge states confirmed as '
+                         f'their own (flag {_e(NO_SECOND_FLAG)}): one state only, or states too '
+                         'weak to test. A species of a multiply charged class is usually not '
+                         'taken into a result on one charge state alone. They are kept here '
+                         'for review and are counted in every percentage of this report.</p>')
+            parts.append(_table(heads, [rows[i] for i in apart], [classes[i] for i in apart]))
         if any(ATYPICAL_FLAG in r.get("flags", ()) for r in result.impurities):
-            parts.append('<p class="sub">* The isotope peaks of the strongest charge state do not '
-                         'look like one species (two tops or more, or peaks off the comb): more '
-                         'than one compound within a dalton or two may be reported here '
+            parts.append('<p class="sub">* The strongest charge state does not look like one '
+                         'species (isotope peaks with two tops or more or off the comb, or an '
+                         'envelope unlike the theoretical one): more than one compound within '
+                         'a dalton or two may be reported here '
                          f'(flag {_e(ATYPICAL_FLAG)}).</p>')
         if reasons:
             parts.append('<p class="sub">No monoisotopic mass: '

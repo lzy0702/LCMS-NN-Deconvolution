@@ -99,6 +99,10 @@ class ProcessResult:
     #: (:func:`lcmsdeconv.features.charge_check.check_charge_states`); None where it was not run,
     #: and then left out of the summary
     charge_check: dict | None = None
+    #: the species flagged because no second charge state of theirs is confirmed
+    #: (:func:`lcmsdeconv.features.charge_check.flag_no_second_charge_state`): their number, their
+    #: share of the signal and the mass below which none is flagged; None where the flag is off
+    no_second_charge_state: dict | None = None
     #: the run's scans without a polarity tag, how they lie among the tagged ones and the polarity
     #: stated for them, where (:func:`lcmsdeconv.core.polarity.select_polarities`); None where
     #: every scan is tagged, and then left out of the summary
@@ -160,7 +164,9 @@ class ProcessResult:
             {"noise": self.noise} if self.adduct_profile_checks is not None else {}) | (
             {"isobaric_split": self.isobaric_split} if self.isobaric_split is not None
             else {}) | ({"uv_blank": self.uv_blank} if self.uv_blank is not None else {}) | (
-            {"charge_check": self.charge_check} if self.charge_check is not None else {}) | {
+            {"charge_check": self.charge_check} if self.charge_check is not None else {}) | (
+            {"no_second_charge_state": self.no_second_charge_state}
+            if self.no_second_charge_state is not None else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
             "purity": self.purity,
@@ -510,6 +516,9 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "restrain_network_votes": bool(getattr(d, "restrain_network_votes", False)),
                 "charge_isotope_check": bool(getattr(d, "charge_isotope_check", True)),
                 "charge_isotope_ppm": float(getattr(d, "charge_isotope_ppm", 10.0)),
+                "second_charge_state_flag": bool(getattr(d, "second_charge_state_flag", True)),
+                "second_charge_state_min_mass": float(getattr(d, "second_charge_state_min_mass",
+                                                           2000.0)),
                 "isotope_neighbour_share": bool(getattr(d, "isotope_neighbour_share", False)),
                 "subtract_baseline": bool(getattr(d, "subtract_baseline", False)),
                 "uv_purity_scope": uv_purity_scope_setting(method),
@@ -962,6 +971,12 @@ def process_run(
             all_species, view, instrument,
             float(getattr(method.deconvolution, "charge_isotope_ppm", 10.0)))
         result.timings["charge_check_s"] = result.charge_check.pop("seconds")
+    # a species without a second confirmed charge state is marked and listed apart, never dropped
+    if all_species and getattr(method.deconvolution, "second_charge_state_flag", True):
+        from .features.charge_check import flag_no_second_charge_state
+
+        result.no_second_charge_state = flag_no_second_charge_state(
+            all_species, float(getattr(method.deconvolution, "second_charge_state_min_mass", 2000.0)))
 
     if all_species:
         annotate_species(all_species)

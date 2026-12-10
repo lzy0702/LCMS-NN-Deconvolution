@@ -73,13 +73,68 @@ the method sets none.
   the raw scans had confirmed, 301 of 487 listed states other than the reference pass (62 %)
   and 12 of 823 fitted-only ones; at decoy masses none of 4738 passed in the measurement the
   thresholds were set on. Fitted amount on states not listed is above one half for 13 reports
-  (7 before) and above one fifth for 84 (21). The test is not made where isotope peaks are not
-  baseline-resolved (spacing under four peak widths by the method's instrument model: all 127
-  species of a time-of-flight run of Confidential sample 1 stay as the gate listed them), on
-  centroided scans, for a species with one charge state, or where no reference shows three
-  peaks on a comb. It takes under a second per run. The thresholds were set by hand on these
+  (7 before) and above one fifth for 84 (21). Where isotope peaks are not baseline-resolved
+  (spacing under four peak widths by the method's instrument model) the envelopes are compared
+  instead (next item). The test is not made on centroided scans, for a species with one charge
+  state, or where no reference shows three peaks on a comb. It takes under a second per run. The thresholds were set by hand on these
   runs against six readings; the states that fail were not read one by one, and weak real
   states may fail by strictness. Whether amounts should count only what passes is not decided.
+- **Where isotope peaks are not resolved, the charge states are tested by their envelopes**
+  (same setting and module). There are no single peaks to read on a time-of-flight run of an
+  8 kDa oligonucleotide, and until now such species were not tested. Each state's summed apex
+  spectrum is moved to the neutral-mass domain, where the envelopes of one species lie on each
+  other, brought to one peak width and smoothed with a 0.6 Da Gaussian; a state is the species'
+  own where its profile correlates with the strongest listed state's (r >= 0.9), its centroid
+  lies within 1 Da and its width within a factor of 1.5 of that state's, and the trace of a
+  window around the mass peaks with the species and follows the reference's trace (r >= 0.7).
+  A state too weak to compare (under 500 counts of the summed scans on a counting detector) is
+  not tested and keeps the gate's reading; a species whose strongest state is that weak is not
+  tested. As with the isotope peaks, only the listing and the marks change. On the 11 runs of
+  Confidential sample 1 (979 reports, comb estimator): 129 species are tested by their
+  envelopes and 3 by isotope peaks, together 97.8 % of the signal; 846 are too weak to test
+  (2.2 %). Of the states, 296 are confirmed, 169 fail (141 on the profile, 3 on place or width,
+  25 on the trace), 138 have no signal in their window and 506 are too weak. It takes 0.2 s per
+  run. Two measurements stand behind the limits (`dev/next-version/charge_state_checks.md`): on
+  these runs 74 % of the strong gate-listed states pass, 6 of 100 strong fitted-only states
+  and, of 487 strong decoy windows, only five that lie on a run's main component; on the six public Orbitrap runs
+  blurred to unresolved peaks, where the isotope-peak test gives a truth the comparison does
+  not see, it passes 263 of 334 confirmed states (79 %) and 40 of 1041 rejected ones, so 13 %
+  of what it passes the isotope peaks reject. That is the floor of this reading: two compounds
+  within a few daltons (under about 6 Da at 8 kDa) share one envelope. The limits scale with
+  the width of the envelope for other masses; that scaling, and the rule for scans with a noise
+  floor (a top under 22 sd of a point is too weak), are not measured: no run of a protein
+  without resolved isotope peaks was at hand.
+- **The reference state is checked against theory.** Both readings set the reference against
+  the theoretical isotope pattern of the method's compound class at the species' mass: the
+  heights of the reference peaks (the isotope index of the tallest peak fitted within two; a
+  correlation under 0.8 marks the species), or the reference envelope's profile, centroid and
+  width. A reference that disagrees sets `atypical_envelope`, `charge_check` names the reason,
+  and the record holds the measure (`reference_theory`). On the six public runs the flagged
+  species rise from 52 to 55; on the 11 time-of-flight runs 41 of 129 references (1.7 % of the
+  signal) are unlike theory; on a peptide run 14 become 16. Theory is a check and not the
+  reference: with resolved peaks a clean measured state fits the other states better than the
+  class pattern (even the main components reach 0.96 to 0.97 against theory, 0.97 to 1.00
+  among their own states), and where a strong reference disagreed with theory, testing the
+  states against theory instead changed 3 of 48 verdicts. A fallback to a theoretical
+  reference was therefore not built.
+- **A species without a second confirmed charge state is marked and listed apart**
+  (`deconvolution.second_charge_state_flag`, on by default; flag `no_second_charge_state`). In
+  a manual reading of multiply charged analytes a species seen at one charge state is usually
+  not taken into the result. The package does not drop such a species: seven of the species
+  the papers list in the six public runs are left with one confirmed state (most of them
+  within a dalton or two of a larger co-eluting compound). It flags every species of which
+  fewer than two states are confirmed (the reference and the states that passed where the test
+  was made; none where the strongest state was too weak to test; the decoder's listing where
+  the scans are centroided or the test is off), and the HTML report lists those in a second
+  table under the main one. They stay in `species.csv` and `results.json` and in every
+  percentage. Species under `deconvolution.second_charge_state_min_mass` (2000 Da) and of the
+  class `small_molecule` are not flagged. `results.json` gains `no_second_charge_state` (the
+  number, the share of the base-form signal, the mass limit). On the six public runs 127 of
+  366 reports are listed apart (0.8 to 6.9 % of a run's signal): 39 of the 57 reports an
+  earlier check had not found real, 88 of the 309 it had, and the 7 literature species named
+  above. On the 11 time-of-flight runs 914 of 979 reports are listed apart (1.2 to 12.8 % of a
+  run's signal, 6.1 % on average), and the main table keeps 65 reports with 93.9 % of the
+  signal, six per run.
 - **An interface for review after processing** (`lcmsdeconv.review`), not an implementation.
   The intended workflow is: the software lists and marks, a model that reads figures goes over
   each species' evidence figure and record, and an analyst re-checks before a confirmation

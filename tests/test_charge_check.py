@@ -1,10 +1,12 @@
-"""The isotope-peak test of charge states: a state is listed as a species' own where the isotope
-peaks of its strongest state show there too; it decides what is listed and marked, never an
-amount. And the review interface that is left for later stages."""
+"""The test of charge states: a state is listed as a species' own where the isotope peaks of its
+strongest state show there too (where they are not resolved: where its envelope lies on that
+state's); it decides what is listed and marked, never an amount. A species left with one state
+is marked. And the review interface that is left for later stages."""
 import numpy as np
 import pytest
 
 from lcmsdeconv.chem.adducts import PROTON_MASS
+from lcmsdeconv.chem.classes import class_isotope_pattern
 from lcmsdeconv.chem.instrument import InstrumentModel
 from lcmsdeconv.core.method import Method
 from lcmsdeconv.core.model import Run, Species, Spectrum
@@ -12,9 +14,12 @@ from lcmsdeconv.features.annotate import impurity_table
 from lcmsdeconv.features.charge_check import (
     ATYPICAL_FLAG,
     ISO,
+    NO_SECOND_FLAG,
     check_charge_states,
     check_text,
+    confirmed_states,
     envelope_tops,
+    flag_no_second_charge_state,
 )
 from lcmsdeconv.review import (
     ModelReviewer,
@@ -148,7 +153,6 @@ def test_a_reference_envelope_with_two_tops_is_flagged():
 
 @pytest.mark.parametrize("case, reason", [
     ("centroid", "centroided scans"),
-    ("unresolved", "isotope peaks not resolved"),
     ("one state", "one charge state"),
     ("no peaks", "no reference state with three isotope peaks on one comb"),
 ])
@@ -156,9 +160,7 @@ def test_where_the_test_cannot_be_made_the_gates_listing_stays(case, reason):
     run = _run({3: 0.5, 4: 1.0}, profile=case != "centroid")
     charges, confirmed = {3: 5.0, 4: 10.0, 7: 3.0}, {3, 4}
     instrument = ORBI
-    if case == "unresolved":  # a time-of-flight at 2000: a peak is 0.6 m/z wide at 1250
-        instrument = InstrumentModel("tof", 2000.0)
-    elif case == "one state":
+    if case == "one state":
         charges, confirmed = {4: 10.0}, {4}
     elif case == "no peaks":
         run = _run({})
@@ -183,6 +185,170 @@ def test_a_state_that_cannot_be_tested_keeps_the_gates_reading():
     assert s.listed_charges() == [2, 3, 4] and s.unconfirmed_charges() == [9]
 
 
+def test_reference_heights_unlike_the_theoretical_pattern_are_marked():
+    """One top, every peak on the comb, but the heights fall from the first peak as a small
+    molecule's do: not what 5 kDa of the class looks like."""
+    falling = np.array([1.0, 0.55, 0.3, 0.15, 0.1, 0.0, 0.0])
+    run = _run({3: 0.6, 4: 1.0}, heights=falling)
+    s = _species({3: 6.0, 4: 10.0}, {3, 4})
+    check_charge_states([s], run, ORBI)
+    rec = s.charge_check
+    assert rec["method"] == "isotope peaks" and rec["envelope_tops"] == 1
+    assert rec["reference_theory"] < 0.8 and rec["atypical_envelope"]
+    assert check_text(rec).endswith("reference heights unlike the theoretical pattern")
+    assert s.flags == [ATYPICAL_FLAG] and s.listed_charges() == [3, 4]
+    # the bell of the class at this mass is like theory
+    s = _species({3: 6.0, 4: 10.0}, {3, 4})
+    check_charge_states([s], _run({3: 0.6, 4: 1.0}), ORBI)
+    assert s.charge_check["reference_theory"] > 0.9 and s.flags == []
+
+
+# --- where isotope peaks are not resolved: the envelopes
+
+TOF = InstrumentModel("tof", 15000.0)
+BIG = 8000.0
+
+
+def _tof_run(content, counts=False, level=1e4):
+    """A negative-mode time-of-flight run of an 8 kDa species: ``content`` lists (charge,
+    strength, mass offset) of the class's isotope envelope, each isotope peak M / 15 000 wide.
+    ``counts``: whole counts as a counting detector writes them."""
+    pat = class_isotope_pattern(BIG, "ps_rna")
+    off = pat.masses - pat.average_mass
+    ab = pat.abundances / pat.abundances.max()
+    spectra = []
+    for i, t in enumerate(TIMES):
+        y = np.zeros(AXIS.size)
+        for z, k, shift in content:
+            _peaks(y, (BIG + shift + off) / z - PROTON_MASS,
+                   level * k * ab * np.exp(-0.5 * ((t - RT) / 0.05) ** 2),
+                   sigma=BIG / 15000.0 / 2.355 / z)
+        _peaks(y, [610.0, 1990.0], [50.0, 50.0])
+        if counts:
+            y = np.round(y)
+        keep = y >= 1.0
+        spectra.append(Spectrum(AXIS[keep], y[keep].astype(np.float32), float(t), -1, 1,
+                                f"scan={i}", i, True))
+    return Run(spectra, {}, "synthetic", "")
+
+
+def _big(charges, confirmed=None):
+    y = np.exp(-0.5 * ((TIMES - RT) / 0.05) ** 2)
+    return Species(id=2, mass=BIG, mass_type="average", polarity=-1, compound_class="ps_rna",
+                   time=TIMES.copy(), intensity=y, charges=dict(charges),
+                   confirmed_charges=confirmed, mass_average=BIG)
+
+
+def test_unresolved_states_are_compared_by_their_envelopes():
+    """z = 8-10 are the species. Its z = 12 window holds the envelope of a compound 4 Da
+    heavier, its z = 11 window nothing: neither is listed, both keep their amounts."""
+    run = _tof_run([(8, 1.0, 0.0), (9, 0.6, 0.0), (10, 0.8, 0.0), (12, 0.5, 4.0)])
+    charges = {8: 10.0, 9: 6.0, 10: 8.0, 11: 1.0, 12: 5.0}
+    s = _big(charges, {8, 9, 10, 11, 12})
+    counts = check_charge_states([s], run, TOF)
+    rec = s.charge_check
+    assert rec["status"] == "tested" and rec["method"] == "envelopes"
+    assert rec["reference_charge"] == 8 and rec["reference_theory"]["agrees"]
+    assert not rec["atypical_envelope"] and s.flags == []
+    states = rec["states"]
+    for z in (9, 10):
+        assert states[z]["status"] == "confirmed" and states[z]["profile"] > 0.98
+        assert abs(states[z]["centroid"]) < 0.2 and 0.9 < states[z]["width"] < 1.1
+    assert states[12]["status"] == "not confirmed" and states[12]["reason"].startswith("envelope")
+    assert states[12]["centroid"] > 2.0
+    assert states[11] == {"status": "not confirmed", "reason": "no signal in its window",
+                          "height": 0.0}
+    assert s.listed_charges() == [8, 9, 10] and s.unconfirmed_charges() == [11, 12]
+    assert s.charges == charges
+    assert counts["tested"] == 1 and counts["tested_by_envelopes"] == 1
+    assert counts["states_confirmed"] == 2 and counts["states_not_confirmed"] == 2
+    assert check_text(rec) == "envelopes, reference z = 8"
+
+
+def test_a_state_too_weak_to_compare_is_not_tested():
+    """On a counting detector a top under 500 counts of the summed scans is not read: the state
+    keeps the gate's reading, whichever it was."""
+    run = _tof_run([(8, 1.0, 0.0), (9, 0.004, 0.0), (10, 0.004, 0.0)], counts=True)
+    s = _big({8: 10.0, 9: 1.0, 10: 1.0}, {8, 9})
+    check_charge_states([s], run, TOF)
+    states = s.charge_check["states"]
+    for z in (9, 10):
+        assert states[z]["status"] == "untested" and 0 < states[z]["height"] < 500
+        assert states[z]["reason"] == "signal too weak to compare envelopes"
+    assert s.listed_charges() == [8, 9]
+    # listed by the gate, not confirmed by the test: the species has one confirmed state
+    assert confirmed_states(s) == 1
+    assert flag_no_second_charge_state([s])["species"] == 1 and s.flags == [NO_SECOND_FLAG]
+    # and a species whose strongest state is that weak is not tested at all
+    run = _tof_run([(8, 0.006, 0.0), (9, 0.004, 0.0)], counts=True)
+    s = _big({8: 2.0, 9: 1.0}, {8, 9})
+    counts = check_charge_states([s], run, TOF)
+    assert s.charge_check["status"] == "untested" and counts["untested"] == 1
+    assert check_text(s.charge_check) == ("not tested: the strongest state is too weak to "
+                                          "compare envelopes")
+    assert s.listed_charges() == [8, 9] and confirmed_states(s) == 0
+    assert flag_no_second_charge_state([s])["species"] == 1
+
+
+def test_a_reference_envelope_unlike_the_theoretical_one_is_marked():
+    """Two compounds 9 Da apart at every charge are reported as one species: its states agree
+    with each other, and the reference is not the envelope of one species of this mass. (Two
+    compounds 5 Da apart are not told from one: their envelope is a third wider.)"""
+    run = _tof_run([(z, k, d) for z, k in ((8, 1.0), (9, 0.7)) for d in (-4.5, 4.5)])
+    s = _big({8: 10.0, 9: 7.0}, {8, 9})
+    counts = check_charge_states([s], run, TOF)
+    rec = s.charge_check
+    assert rec["states"][9]["status"] == "confirmed"
+    assert not rec["reference_theory"]["agrees"]
+    close = _big({8: 10.0, 9: 7.0}, {8, 9})
+    check_charge_states([close], _tof_run([(z, k, d) for z, k in ((8, 1.0), (9, 0.7))
+                                           for d in (-2.5, 2.5)]), TOF)
+    assert close.charge_check["reference_theory"]["agrees"]
+    assert 1.2 < close.charge_check["reference_theory"]["width"] < 1.5
+    assert rec["atypical_envelope"] and s.flags == [ATYPICAL_FLAG]
+    assert counts["atypical_envelopes"] == 1
+    assert check_text(rec) == ("envelopes, reference z = 8; reference envelope unlike the "
+                               "theoretical one")
+
+
+# --- a species without a second confirmed charge state
+
+def test_a_species_without_a_second_confirmed_charge_state_is_flagged_not_dropped():
+    run = _run({3: 0.5, 4: 1.0})
+    one = _species({4: 10.0, 7: 3.0}, {4, 7})           # z = 7 fails the isotope peaks
+    two = _species({3: 5.0, 4: 10.0}, {3, 4})
+    light = _species({4: 10.0}, {4})
+    light.mass = 1500.0
+    small = _species({4: 10.0}, {4})
+    small.compound_class = "small_molecule"
+    species = [one, two, light, small]
+    for s, amount in zip(species, (1.0, 6.0, 2.0, 1.0)):
+        s.intensity = s.intensity * amount
+    check_charge_states([one, two], run, ORBI)
+    out = flag_no_second_charge_state(species)
+    assert one.listed_charges() == [4] and one.flags == [NO_SECOND_FLAG]
+    assert confirmed_states(one) == 1 and confirmed_states(two) == 2
+    assert two.flags == [] and light.flags == [] and small.flags == []
+    assert out == {"species": 1, "share_percent": 10.0, "min_mass": 2000.0}
+    assert len(species) == 4 and one.charges == {4: 10.0, 7: 3.0}
+    # the mass limit is a setting; flagging again replaces the flag
+    out = flag_no_second_charge_state(species, min_mass=1000.0)
+    assert out["species"] == 2 and light.flags == [NO_SECOND_FLAG]
+    assert one.flags == [NO_SECOND_FLAG]
+    # where the scans do not allow the test, or it was not run, the decoder's listing counts
+    plain = _species({3: 5.0, 4: 10.0}, {3, 4})
+    assert confirmed_states(plain) == 2
+    centroided = _species({3: 5.0, 4: 10.0, 7: 3.0}, {3, 4})
+    check_charge_states([centroided], _run({3: 0.5, 4: 1.0}, profile=False), ORBI)
+    assert centroided.charge_check["reason"] == "centroided scans"
+    assert confirmed_states(centroided) == 2
+    # no isotope peaks on a comb at its strongest state: nothing is confirmed
+    empty = _species({3: 5.0, 4: 10.0}, {3, 4})
+    check_charge_states([empty], _run({}), ORBI)
+    assert confirmed_states(empty) == 0
+    assert flag_no_second_charge_state([plain, centroided, empty])["species"] == 1
+
+
 def test_no_record_lists_as_before():
     s = _species({3: 5.0, 7: 2.0}, {3})
     assert s.charge_check is None and s.listed_charges() == [3]
@@ -200,6 +366,17 @@ def test_the_method_settings_are_checked():
     assert m.deconvolution.charge_isotope_ppm == 5.0
     with pytest.raises(ValueError, match="charge_isotope_check"):
         Method.from_dict({"deconvolution": {"charge_isotope_check": "yes"}})
+    assert m.deconvolution.second_charge_state_flag is True
+    assert m.deconvolution.second_charge_state_min_mass == 2000.0
+    m = Method.from_dict({"deconvolution": {"second_charge_state_flag": False,
+                                            "second_charge_state_min_mass": 1500}})
+    assert m.deconvolution.second_charge_state_flag is False
+    assert m.deconvolution.second_charge_state_min_mass == 1500.0
+    with pytest.raises(ValueError, match="second_charge_state_flag"):
+        Method.from_dict({"deconvolution": {"second_charge_state_flag": 1}})
+    for bad in (-1, True, "2000"):
+        with pytest.raises(ValueError, match="second_charge_state_min_mass"):
+            Method.from_dict({"deconvolution": {"second_charge_state_min_mass": bad}})
     for bad in (0, -1, True, "ten"):
         with pytest.raises(ValueError, match="charge_isotope_ppm"):
             Method.from_dict({"deconvolution": {"charge_isotope_ppm": bad}})
@@ -260,6 +437,14 @@ def test_the_report_marks_a_flagged_species(tmp_path):
         return build_report(result, tmp_path / "r.html", plots=False).read_text()
 
     marked = page([ATYPICAL_FLAG])
-    assert "<td>3-4 *</td>" in marked and "do not look like one species" in marked
+    assert "<td>3-4 *</td>" in marked and "does not look like one species" in marked
     plain = page([])
-    assert "<td>3-4</td>" in plain and "do not look like one species" not in plain
+    assert "<td>3-4</td>" in plain and "does not look like one species" not in plain
+    assert "without a second confirmed charge state" not in plain
+    assert plain.count("<table>") == 1
+    # a species without a second confirmed charge state stands in a table of its own
+    apart = page([NO_SECOND_FLAG])
+    assert "<h3>Species without a second confirmed charge state</h3>" in apart
+    assert "<td>3-4</td>" in apart
+    assert "1 species (100.00 % of the base-form signal)" in apart
+    assert apart.count("<table>") == 1

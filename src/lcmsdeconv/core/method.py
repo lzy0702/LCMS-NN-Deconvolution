@@ -186,10 +186,17 @@ class DeconvSettings:
     #: show at every other state, within ``charge_isotope_ppm``, with like heights and on a
     #: trace that follows. A state that fails is listed apart (``charges_unconfirmed``), and a
     #: species whose reference envelope has several tops is flagged. Decides only what tables
-    #: list and mark: no amount, mass or species changes. Not made where isotopes are not
-    #: resolved or scans are centroided
+    #: list and mark: no amount, mass or species changes. Where no state has resolved isotope
+    #: peaks the states' envelopes are compared instead; not made where scans are centroided
     charge_isotope_check: bool = True
     charge_isotope_ppm: int | float = 10.0
+    #: flag a species of which no second charge state is confirmed
+    #: (``no_second_charge_state``) and list it in a table of its own in the report: a reader
+    #: of multiply charged analytes would usually not take it into a result. Species lighter
+    #: than ``second_charge_state_min_mass`` (Da) and those of the class ``small_molecule`` are
+    #: not flagged. No species is dropped and no amount changes
+    second_charge_state_flag: bool = True
+    second_charge_state_min_mass: int | float = 2000.0
     refine_iterations: int = 2
     nn_probability_min: int | float = 0.05
     min_charge_support: int = 2
@@ -953,6 +960,17 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             raise ValueError(f"deconvolution.charge_isotope_check must be true or false, "
                              f"not {v!r}")
         return v
+    if cls is DeconvSettings and name == "second_charge_state_flag":
+        if not isinstance(v, bool):
+            raise ValueError(f"deconvolution.second_charge_state_flag must be true or false, "
+                             f"not {v!r}")
+        return v
+    if cls is DeconvSettings and name == "second_charge_state_min_mass":
+        if (isinstance(v, bool) or not isinstance(v, numbers.Real) or v < 0
+                or v == float("inf")):
+            raise ValueError(f"deconvolution.second_charge_state_min_mass must be a mass in Da, "
+                             f"0 or more, e.g. 2000, not {v!r}")
+        return float(v)
     if cls is DeconvSettings and name == "charge_isotope_ppm":
         if (isinstance(v, bool) or not isinstance(v, numbers.Real) or not v > 0
                 or v == float("inf")):

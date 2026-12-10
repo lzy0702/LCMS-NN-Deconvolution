@@ -221,3 +221,29 @@ that no true species may be lost they can be marked, not dropped.
 Eight reports per run on average carry 94 % of the signal with two or more consistent states;
 the 815 reports whose strongest state is below 500 counts are the ones a reader would not take
 up.
+
+## 5. What went into the package (2026-12-10)
+
+Agreed by the user after sections 3 and 4: the envelope comparison for spectra without resolved
+isotope peaks, theory as a check of the reference, and a mark and a table of their own for
+species without a second confirmed charge state; all three for listing and marking only.
+
+- The envelope comparison is `features.charge_check._check_envelopes`, with the draft criteria.
+  Two things differ from the prototype. The core, the centroid limit and the trace window scale
+  with the sd of the smoothed envelope (2.75 sd, a third of an sd, 0.85 sd; 8, 1 and 2.5 Da at
+  8 kDa), so that the 16 kDa species of these runs are no longer read in a window made for
+  8 kDa. And "too weak" has a definition a run can be asked for: the scans of these runs are
+  whole counts with zeros suppressed (61 to 65 % of a scan's points are positive, the smallest
+  is 1), so there is no noise floor to measure; a top under 500 counts of the summed scans has a
+  counting noise above 4.5 % of itself, and the same ratio (22.4) is asked of scans with a
+  noise floor. How much of the envelope holds signal was tried as the measure and separates
+  worse than the height.
+- A fallback to a theoretical reference was not built. Where the measured reference is strong
+  and unlike theory (42 species, 3.1 % of the signal), testing the strong states against the
+  theoretical envelope instead changes 3 of 48 verdicts (2 more pass, 1 fewer); where it agrees
+  with theory, 21 more and 4 fewer of 418.
+- The first version of the mark counted the states a species is listed with. On these runs
+  that marked 20 of 979 reports, because a state too weak to test stays listed as the decoder
+  left it. The mark now counts confirmed states (`confirmed_states`): 914 of 979 reports are
+  listed apart and the main table keeps 65 with 93.9 % of the signal. On the six Orbitrap runs
+  127 of 366 are listed apart, among them the 7 literature species of section 4.

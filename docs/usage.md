@@ -137,10 +137,15 @@ deconvolution:
                             # "Full-profile spectra" below)
   restrain_network_votes: false  # a charge network's votes, restrained (see "Charge networks:
                                  # restrained votes" below; never the comb estimator's)
-  charge_isotope_check: true  # test each species' charge states by its isotope peaks; decides
-                              # what is listed and marked, never an amount (see "Charge
-                              # states: the isotope-peak test" below)
+  charge_isotope_check: true  # test each species' charge states by its isotope peaks (by its
+                              # envelopes where they are not resolved); decides what is listed
+                              # and marked, never an amount (see "Charge states: the
+                              # isotope-peak test" below)
   charge_isotope_ppm: 10.0    # how near the predicted m/z an isotope peak must lie
+  second_charge_state_flag: true        # mark a species of which no second charge state is
+                                        # confirmed and list it in a table of its own;
+                                        # nothing is dropped
+  second_charge_state_min_mass: 2000.0  # Da: lighter species are not marked
   adducts:
     mode: rplc             # rplc | rplc_tfa | iprp | hilic | ip-hilic | sec | native | polymer
     include: []            # extra adducts, e.g. ["TEA"], ["TPAO", "TPA"] or a formula "C7H17N"
@@ -671,16 +676,73 @@ list do not change, with the setting on or off.
 |---|---|
 | a state passes | listed in `charges`, also one the decoder had not confirmed |
 | a state fails | named in `charges_unconfirmed`, its amount in `unconfirmed_charge_share`; the reason is in `results.json` |
-| a state cannot be tested (outside the scan range, isotopes not resolved at that charge) | listed as the decoder left it |
-| the reference envelope has two tops or more, or peaks off its comb | the flag `atypical_envelope`: more than one compound within a dalton or two may be reported as this species (a chlorine or bromine pattern has two tops as well) |
-| the test is not made | `charge_check` says why: "not tested: isotope peaks not resolved" (spacing under four peak widths by the method's `instrument`), "centroided scans", "one charge state", "no reference state with three isotope peaks on one comb"; states are listed as the decoder left them |
+| a state cannot be tested (outside the scan range, isotopes not resolved at that charge, too weak to compare envelopes) | listed as the decoder left it |
+| the reference envelope has two tops or more, or peaks off its comb, or is unlike the theoretical one | the flag `atypical_envelope`: more than one compound within a dalton or two may be reported as this species (a chlorine or bromine pattern has two tops as well) |
+| the test is not made | `charge_check` says why: "centroided scans", "one charge state", "no reference state with three isotope peaks on one comb", "the strongest state is too weak to compare envelopes"; states are listed as the decoder left them |
 
 In the HTML report a species with the flag `atypical_envelope` has " *" after its charge states
 and a footnote under the table.
 
-Each species' record is in `results.json` (`species[].charge_check`: the reference charge, the
-number of reference peaks, the envelope's tops, and per state its status, reason and the four
-measures) and in the provenance record. A state that fails is not thereby another compound: a
+**Where isotope peaks are not resolved** (at no charge state of the species is their spacing
+four peak widths or more by the method's `instrument`: an oligonucleotide or a protein on a
+time-of-flight instrument) there are no single peaks to read, and the states' envelopes are
+compared instead. Each state's summed apex spectrum is moved to the neutral-mass domain, where
+the envelopes of one species lie on each other, brought to the widest peak width any of its
+states has, and smoothed (0.6 Da) so that half-resolved isotope peaks leave no ripple. Against
+the strongest listed state (the reference), a state is the species' own where
+
+- its profile correlates with the reference's over the envelope (r >= 0.9),
+- its centroid lies within 1 Da of the reference's and its width within a factor of 1.5 (an ion
+  of another charge has another width), and
+- the trace of a 2.5 Da window either side of the mass peaks with the species and follows the
+  reference's trace (r >= 0.7).
+
+The window and the centroid limit are those of an 8 kDa species and grow with the width of the
+envelope for heavier ones. A state whose top is too noisy to compare (under 500 counts of the
+summed scans on a counting detector; under 22 times the noise of a point where the scans have a
+noise floor) is not tested and stays as the decoder left it; a species whose strongest state is
+that weak is not tested at all. `charge_check` then reads "envelopes, reference z = 9".
+
+This reading is coarser than the isotope peaks. Two compounds within a few daltons of each other
+(under about 6 Da at 8 kDa) have one envelope between them. On six runs with resolved isotope
+peaks, blurred to unresolved ones, it passed 79 % of the states the isotope peaks confirm, and
+13 % of the states it passed were ones the isotope peaks reject. Its limits were set on 11
+time-of-flight runs of oligonucleotides near 8 kDa and are not measured on proteins.
+
+**The reference against theory.** Both readings set the reference state against the
+theoretical isotope pattern of the method's `compound_class` at the species' mass: the heights
+of the reference peaks (correlation under 0.8, the isotope index of the tallest peak fitted
+within two), or the reference envelope's profile, centroid and width (the limits above). A
+reference that does not agree sets the flag `atypical_envelope` too, and `charge_check` says so
+("reference heights unlike the theoretical pattern", "reference envelope unlike the theoretical
+one"). Theory is a check of the reference, not the reference: on runs with resolved peaks a
+clean measured state fits the other states better than the class pattern does.
+
+**Species without a second confirmed charge state.** In a manual reading of multiply charged
+analytes a species seen at one charge state is usually not taken into the result. With
+`deconvolution.second_charge_state_flag: true` (the default) a species of which fewer than two
+charge states are confirmed gets the flag `no_second_charge_state`, and the HTML report lists it
+in a second table, "Species without a second confirmed charge state", under the main one. What
+counts as confirmed:
+
+| The species | Confirmed states |
+|---|---|
+| was tested | the reference state and those that passed; a state that could not be tested (too weak, outside the scan range) does not count, though `charges` still lists it as the decoder left it |
+| was not tested because its strongest state is too weak to compare envelopes, or shows no isotope peaks on a comb | none |
+| has one fitted charge state | one |
+| could not be tested for the scans (centroided), or the test is off | the states the decoder listed |
+
+Species lighter than `deconvolution.second_charge_state_min_mass` (2000 Da) and those of the
+class `small_molecule` are not marked. Nothing is dropped: the species stay in `species.csv` and
+`results.json` and are counted in every percentage, because a real species can be left with one
+state (its other states under a larger co-eluting compound within a dalton or two; seven of the
+species the papers list in six public runs). `results.json` gives their number and share
+(`no_second_charge_state`).
+
+Each species' record is in `results.json` (`species[].charge_check`: the reading made
+(`method`: "isotope peaks" or "envelopes"), the reference charge, the reference against theory
+(`reference_theory`), for the isotope peaks the number of reference peaks and the envelope's
+tops, and per state its status, reason and measures) and in the provenance record. A state that fails is not thereby another compound: a
 weak real state can miss the limits, which were set on six public oligonucleotide runs against a
 reading of six cases by eye. The output is meant to be reviewed ("Review after processing"
 below).
@@ -1172,7 +1234,8 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | `adduct_forms` | the merge choice and what set it (`merged`, `set_by`), the primary amounts' `basis`, the identify-only states the run used and every adduct form identified (`forms`; "Adduct forms: identified, merged on request" above) |
 | [`adduct_profile_checks`], [`noise`], [`isobaric_split`] | where the method splits species isobaric with an adduct form: the profile tests whose outcome is not "below" and the ladder steps, the run's noise the tests read, and the split's record (`isobaric_split` also where an option turned it off; "Species isobaric with an adduct form" above) |
 | [`uv_blank`] | where a blank was given: whether its UV trace was subtracted and why not ("UV blank" above) |
-| [`charge_check`] | where the isotope-peak test of charge states ran: the species tested and not tested, the states confirmed, not confirmed and not testable, the species flagged `atypical_envelope` and the tolerance ("Charge states: the isotope-peak test" above); each species carries its own record in `species[].charge_check` |
+| [`charge_check`] | where the test of charge states ran: the species tested (`tested`; `tested_by_envelopes` of them by their envelopes) and not tested, the states confirmed, not confirmed and not testable, the species flagged `atypical_envelope` and the tolerance ("Charge states: the isotope-peak test" above); each species carries its own record in `species[].charge_check` |
+| [`no_second_charge_state`] | where `deconvolution.second_charge_state_flag` is on: how many species have fewer than two confirmed charge states (flag `no_second_charge_state`), their share of the base-form signal (`share_percent`) and the mass below which none is flagged |
 | `review` | the stages after processing: `status` "not reviewed" and each stage (`software` "done", `model`, `human`); "Review after processing" below |
 | `purity` | the purity signal, its main peak, its rows (with a UV purity scope: `counted`, `counted_in`, `excluded`, `area_pct_all`, `ms_relative_response`, `ion_excess_z`, `same_species_as`), the `scope` (the readings and the delay) and the MS purity (`ms`: both percents and the primary `basis`) |
 | `potency`, `saturation` | the potency and the saturation checks |
