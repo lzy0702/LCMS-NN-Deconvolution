@@ -195,4 +195,8 @@ networks' (window 14, comb 11); real species that cannot be confirmed are listed
   today; with A it meets the cap and gives up 3206.4 Da, which no network setting before v6
   found and the comb finds. Measured against what GW5 reports today, v6 window with A loses
   nothing and halves the look-alikes; measured against v6 window without A, it loses one
-  species. Which of the two the default is has not been decided.
+  species.
+
+**Decided by the user on 2026-12-10: the network is v6 window, with A off**
+(`deconvolution.restrain_network_votes` stays false in every bundled method; it remains a
+setting). v6 comb is not taken further.

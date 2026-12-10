@@ -255,6 +255,12 @@ Limits known in advance:
   clipped at a quarter of its apex reads 1.7 times as wide).
 - Results change with the measured value, which is why it is recorded with them.
 
+5. **Instrument and experiment as two blocks** (agreed 2026-12-10). A method file is put
+   together from an instrument block (kind, resolving power, lock mass, saturation, the limit
+   for a monoisotopic mass) and an experiment block (compound class, adducts, chromatography,
+   integration, UV), so that one experiment can be run on another instrument without copying
+   the method. The bundled methods are split accordingly; a method file written as today must
+   still load.
+
 Open: whether the RDa still needs its own limit of 1.5 peak widths once the resolving power is
-measured on the run; whether the method files should keep instrument and experiment in separate
-blocks that can be combined.
+measured on the run. Quadrupole data: the user will look for it later.
