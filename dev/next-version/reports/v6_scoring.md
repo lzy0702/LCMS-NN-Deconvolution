@@ -155,3 +155,44 @@ same number of species in each.
   by chance.
 - Time and memory on the rented machine were measured with three runs at a time and are not
   comparable with the figures of `docs/benchmarks.md`.
+
+## 5. Which part of A loses 3206.4 Da
+
+A sets three restraints on a network's votes (`process.NETWORK_VOTE_RULE`): no second-choice
+vote on a bin whose first choice is z = 1; a charge state counts only if a first-choice vote
+names it; a vote whose charge differs from the isotope reader's is dropped. The IP-HILIC run of
+the NC mix was processed with v6 window and each subset of the three (development machine,
+species of the whole run):
+
+| restraints | species | 3206.4 Da |
+| --- | --- | --- |
+| none (base) | 87 | reported, charge states 2 to 5 |
+| no second choice after z = 1 | 79 | lost |
+| first-choice vote for a state | 79 | lost |
+| isotope veto | 80 | lost |
+| first-choice vote and isotope veto | 75 | lost |
+| no second choice and isotope veto | 75 | lost |
+| no second choice and first-choice vote | 78 | lost |
+| all three (A) | 75 | lost |
+
+Each restraint alone loses the species, so no part of A can be left out to keep it. In this run
+the species stands on second-choice votes and on votes the isotope reader contradicts.
+
+## 6. Against the acceptance of 2026-12-07
+
+The acceptance: no true species lost (a hard gate); look-alike reports at most half of the v5
+networks' (window 14, comb 11); real species that cannot be confirmed are listed apart.
+
+| network | setting | true species | look-alike reports |
+| --- | --- | --- | --- |
+| v6 window | base | none lost: every row and species GW5 finds, one more row of Confidential sample 1 and 3206.4 Da | 26, over the cap of 14 |
+| v6 window | A | no row of Confidential sample 1 lost (two more than GW5); 3206.4 Da is lost against v6 window base, as GW5 loses it in both settings | 13, within the cap |
+| v6 comb | base | loses a row of 2.5 % of Confidential sample 1 that every other estimator finds | 18, over the cap of 11 |
+| v6 comb | A | loses that row, a row of 2.0 % and 3206.4 Da | 13, over the cap |
+
+- v6 comb fails the hard gate in both settings.
+- v6 window meets the hard gate without A and then reports as many look-alikes as GW5 does
+  today; with A it meets the cap and gives up 3206.4 Da, which no network setting before v6
+  found and the comb finds. Measured against what GW5 reports today, v6 window with A loses
+  nothing and halves the look-alikes; measured against v6 window without A, it loses one
+  species. Which of the two the default is has not been decided.
