@@ -75,6 +75,12 @@ longer applies to this branch.
   resolved isotope peaks, comparing the envelopes of the charge states in the neutral-mass
   domain; and a theoretical isotope pattern as the reference of the test. Method, numbers and
   limits: `charge_state_checks.md`.
+- **Single charge state** (user's note, 2026-12-10): in manual interpretation a species with one
+  charge state is usually not taken into the final result (multiply charged analytes; small
+  molecules excepted). Not applied in the package. Measured: `charge_state_checks.md`, section 4
+  (dropping such species would lose 7 species the papers list, so they can be marked, not
+  dropped). Whether either prototype goes into the package waits for the user's decision after
+  the tests on more samples (section 3).
 - **Paper and deposit correspond** (checked 2026-12-09: UV peak areas, acquisition settings,
   retention times, masses; the differences are listed in `public_oligonucleotide_data.md`). The
   2D-LC runs can serve as reference data with Tables S2 and S4 as the expected species.

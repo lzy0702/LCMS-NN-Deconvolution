@@ -119,3 +119,105 @@ more states pass and 7 fewer: a looser test, not better evidence.
   bears on the mass more than on whether a charge state is there; the main component's states
   are also the ones least in doubt. For impurities no formula is known; the class pattern, or
   the main component's formula with the mass difference applied, is what there is.
+
+## 3. The same two prototypes on more samples (2026-12-10)
+
+Asked for before deciding whether either goes into the package. Nothing was tuned: the criteria
+are the draft ones of section 1.
+
+### All 11 runs of Confidential sample 1
+
+The 11 runs hold six different main components (8086.7, 8104.8, 8235.9, 8249.9, 8264.0 and
+8278.0 Da), all of one family and on one instrument. Counts of states that pass (profile,
+centroid, width, trace and apex), runs 1, 4, 8 and the other eight apart:
+
+| | runs 1, 4, 8 | the other eight | all 11 |
+|---|---|---|---|
+| gate-listed, ≥ 500 counts | 66 of 86 | 221 of 301 | 287 of 387 (74 %) |
+| gate-listed, < 500 counts | 15 of 211 | 27 of 553 | 42 of 764 |
+| fitted only, ≥ 500 counts | 0 of 26 | 6 of 74 | 6 of 100 |
+| fitted only, < 500 counts | 1 of 200 | 6 of 672 | 7 of 872 |
+| decoy, ≥ 500 counts | 0 of 96 | 5 of 391 | 5 of 487 |
+| decoy, < 500 counts | 1 of 1365 | 6 of 4685 | 7 of 6050 |
+
+- The eight new runs behave as the first three did (73 % against 77 % of the strong listed
+  states).
+- The five strong decoys that pass are one case: the window 131.37 Da above a 7972.2 Da species
+  of run 3 lies 1.2 Da from that run's main component (8104.8 Da, same retention time), at five
+  charges. A decoy that falls on a real compound is not a false pass.
+- The six strong fitted-only states that pass are states the decoder's gate had left out and
+  that look real: three of an 8423.4 Da species of run 9 (2400 to 3500 counts, profile 0.94 to
+  0.99, trace 0.92 to 0.96), and one each of four other species.
+
+With the theoretical envelope as the reference, all 11 runs: strong listed states 301 of 387
+(78 %, against 74 %), weak listed 37 of 764, strong fitted-only 11 of 100, weak fitted-only 8 of
+872; strong decoys 5 of 437 on shape alone. The reference states themselves against theory: 45
+of 47 with ≥ 2000 counts, 40 of 80 between 500 and 2000, 7 of 828 below 500.
+
+### Four other compounds, with a truth the comparison does not see
+
+The six public Orbitrap runs (two 5.2 and 6.8 kDa oligonucleotides in two chromatographic modes,
+an antisense strand, an siRNA strand) were read as if their isotope peaks were not resolved:
+each state's apex spectrum, in the mass domain, was blurred to a peak width of M/15 000. The
+reference is the strongest state the decoder's gate listed; the truth is the isotope-peak test
+on the resolved scans.
+
+| truth by the isotope-peak test | states with signal | pass |
+|---|---|---|
+| confirmed | 334 | 263 (79 %) |
+| not confirmed | 1041 (162 more have an empty window) | 40 (3.8 %) |
+| decoy windows | 6855 | 5 |
+
+- Of the states the comparison passes, 13 % (40 of 303) are ones the isotope peaks reject:
+  envelopes of the right place and width whose isotope peaks do not fit. That is what cannot be
+  seen without resolved isotope peaks, and it is the floor of this method's errors on these
+  samples.
+- The real states that fail do so on the profile (53 of 71); the height relative to the
+  reference matters little here (78 %, 82 % and 76 % pass above 10 %, between 2 and 10 % and
+  below 2 % of the reference), because these scans are thresholded and carry no noise floor. A
+  time-of-flight run does carry one, which is why the weak states of the RDa runs cannot be
+  read.
+- The profile threshold trades the two errors: at 0.85, 270 of the confirmed and 58 of the
+  rejected states pass; at 0.95, 226 and 14.
+- The reference the comparison picked is the isotope test's own reference in 342 of 361 species,
+  a confirmed state in 14 and a rejected one in 5.
+
+### What was not tested
+
+No real run without resolved isotope peaks of another compound class (a protein, a larger
+oligonucleotide) or from another instrument is at hand. A synthetic protein run was not used:
+the renderer shares the assumptions of the comparison.
+
+## 4. Species left with one charge state
+
+Note from the user (2026-12-10): in manual interpretation a species with a single charge state
+is usually not taken into the final result (for multiply charged analytes; small molecules
+excepted). Measured against that rule, nothing changed in the package:
+
+**Six public Orbitrap runs (isotope-peak test, 361 tested species).**
+
+| | one confirmed state | two or more |
+|---|---|---|
+| found real by the earlier check of every report | 90 (2.9 % of the signal) | 216 (96.3 %) |
+| not found real | 40 (0.6 %) | 15 (0.1 %) |
+| listed in the papers | 7 | 57 |
+
+Dropping the single-state species would remove 40 of the 55 reports not found real, and with
+them 7 species the papers list: a PO form at 6777.2 Da (0.03 %), 4512.8 and 3207.5 Da of the
+HILIC run, the deamination products at 6794.9 Da (1.9 %) and 6795.1 Da (0.46 %), a GalNAc-loss
+product at 6590.7 Da (0.74 %) and an n−1 at 6448.0 Da (0.14 %). Several of them sit within a
+dalton of a larger co-eluting species whose peaks disturb their other states. Under the rule
+that no true species may be lost they can be marked, not dropped.
+
+**The 11 runs of Confidential sample 1 (envelope comparison, 979 reports).**
+
+| | reports | share of the signal |
+|---|---|---|
+| two or more mutually consistent states | 84 | 94.4 % |
+| one state, the reference ≥ 500 counts | 56 | 3.6 % |
+| one state, the reference < 500 counts | 815 | 1.9 % |
+| one fitted state, or out of range | 24 | 0.1 % |
+
+Eight reports per run on average carry 94 % of the signal with two or more consistent states;
+the 815 reports whose strongest state is below 500 counts are the ones a reader would not take
+up.
