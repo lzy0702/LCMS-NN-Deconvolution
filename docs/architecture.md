@@ -731,8 +731,8 @@ of the mass asked or read are the test's own), and a charge state whose window a
 envelope overlaps is not counted (its ions are that species'): the statistic is a maximum: its
 99.9th percentile lies 1.2-7 noise standard deviations up with the
 window's points and the noise's correlation and sparseness, but stays 1.1-1.35 times its 99th
-percentile for light-tailed noise. Confirmed, at least 10 % of its form and
-`linking.isobaric_min_percent` of the run, the remainder is a species (`isobaric_with`); else a
+percentile for light-tailed noise. Confirmed, at least `linking.isobaric_min_form_percent`
+(10 %) of its form's column and `linking.isobaric_min_percent` of the run, the remainder is a species (`isobaric_with`); else a
 candidate, left in the form. A split species takes its own forms from the parent's other columns
 where a joint fit of the parent's share and its profile gives it 2 standard errors
 (`join_split_forms`). Then the masses of the split species are set (`process.apply_mass_type`: the

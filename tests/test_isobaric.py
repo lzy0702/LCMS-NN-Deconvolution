@@ -435,6 +435,9 @@ def test_a_split_below_the_run_or_form_floor_is_a_candidate():
     assert rec["outcome"] == "split"
     _p, out, rec = run(min_percent=0.0, min_form_share=share * 1.5)
     assert rec["outcome"] == "candidate" and "of the form" in rec["candidate_reason"]
+    # the form's floor is a setting: at 0 the run's share alone decides
+    _p, out, rec = run(min_percent=0.0, min_form_share=0.0)
+    assert rec["outcome"] == "split"
 
 
 def test_a_split_from_a_folded_form_s_column_takes_its_share_of_the_record():
@@ -498,8 +501,13 @@ def test_the_split_is_a_linking_setting_on_for_the_rda_method_only():
     m.linking.isobaric_min_percent = 0.2
     again = Method.from_dict(m.to_dict())
     assert again.linking.split_isobaric_forms is True and again.linking.isobaric_min_percent == 0.2
+    assert Method().linking.isobaric_min_form_percent == 10.0
+    assert rda.linking.isobaric_min_form_percent == 10.0
+    m.linking.isobaric_min_form_percent = 0.0
+    assert Method.from_dict(m.to_dict()).linking.isobaric_min_form_percent == 0.0
     for bad in ({"split_isobaric_forms": "yes"}, {"isobaric_min_percent": -1},
-                {"isobaric_min_percent": float("nan")}):
+                {"isobaric_min_percent": float("nan")}, {"isobaric_min_form_percent": -1},
+                {"isobaric_min_form_percent": 101}, {"isobaric_min_form_percent": True}):
         d = m.to_dict()
         d["linking"].update(bad)
         with pytest.raises(ValueError):
@@ -708,7 +716,7 @@ def test_no_isobaric_split_overrides_the_method_and_is_recorded(monkeypatch):
     assert not [s for s in res.species if s.isobaric_with is not None]
     d = res.summary()
     assert d["isobaric_split"] == {"on": False, "set_by": "option", "min_percent": 0.5,
-                                   "view": "split"}
+                                   "min_form_percent": 10.0, "view": "split"}
     assert "adduct_profile_checks" not in d and "noise" not in d
     assert d["software"]["settings"]["split_isobaric_forms"] is False
     # a method that does not split writes none of the three keys
@@ -939,6 +947,22 @@ def test_the_method_s_run_floor_makes_a_small_split_a_candidate(monkeypatch):
     row = next(c for c in res.adduct_profile_checks if c["outcome"] == "candidate")
     assert "below 5 % of the run" in row["candidate_reason"] and 0.5 < row["percent_of_run"] < 5
     assert res.summary()["isobaric_split"]["min_percent"] == 5.0
+
+
+def test_the_method_s_form_floor_makes_a_small_split_a_candidate(monkeypatch):
+    """linking.isobaric_min_form_percent: the rendered impurity is split at the default and at 0,
+    and stays a candidate ("below 99 % of the form") where the floor is set above its share."""
+    for floor, split in ((10.0, True), (0.0, True), (99.0, False)):
+        run, species = _rendered()
+        method = Method.load("rda_iprp_neg_oligo")
+        method.linking.isobaric_min_form_percent = floor
+        res = _process(monkeypatch, species, run, method=method)
+        assert bool([s for s in res.species if s.isobaric_with is not None]) is split
+        assert res.summary()["isobaric_split"]["min_form_percent"] == floor
+        assert res.summary()["software"]["settings"]["isobaric_min_form_percent"] == floor
+        if not split:
+            row = next(c for c in res.adduct_profile_checks if c["outcome"] == "candidate")
+            assert "below 99 % of the form" in row["candidate_reason"]
 
 
 def test_the_split_needs_the_frames_quantified(monkeypatch):

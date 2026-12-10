@@ -155,10 +155,12 @@ linking:
   # what the parent's share predicts, with its ions on three or more charge states, is split into a
   # species of its own, flagged with the form it was isobaric with
   # (features.isobaric.split_isobaric_forms); one below isobaric_min_percent (%) of the run or
-  # 10 % of its form stays in the form as a candidate, named in the parent's flags.
-  # --no-isobaric-split turns it off for a run
+  # isobaric_min_form_percent (%) of what its form's column holds stays in the form as a
+  # candidate, named in the parent's flags (0 leaves the run's share as the only floor: the
+  # column's amount moves with what else the fit holds). --no-isobaric-split turns it off for a run
   split_isobaric_forms: true
   isobaric_min_percent: 0.5
+  isobaric_min_form_percent: 10
   # where the ions of such an excess stand above the form on fewer than three charge states, the
   # decoder's own finding confirms it in their place: a species it found on three charge states
   # or more that was counted into that form, or a candidate with as many voted charge states

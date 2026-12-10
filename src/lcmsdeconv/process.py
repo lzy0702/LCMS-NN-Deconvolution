@@ -511,6 +511,8 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "split_isobaric_forms": bool(split),
                 "isobaric_min_percent": float(getattr(method.linking, "isobaric_min_percent",
                                                       0.5)),
+                "isobaric_min_form_percent": float(getattr(
+                    method.linking, "isobaric_min_form_percent", 10.0)),
                 "isobaric_decoder_evidence": bool(getattr(
                     method.linking, "isobaric_decoder_evidence", False)),
                 "restrain_network_votes": bool(getattr(d, "restrain_network_votes", False)),
@@ -679,6 +681,8 @@ def process_run(
         result.isobaric_split = {
             "on": split_on, "set_by": "option" if split_isobaric_forms is not None else "method",
             "min_percent": float(getattr(method.linking, "isobaric_min_percent", 0.5)),
+            "min_form_percent": float(getattr(method.linking, "isobaric_min_form_percent",
+                                              10.0)),
             "view": "split"}
     # the untagged scans given their stated polarity, and the polarities processed: refused
     # (PolarityError) before anything is processed
@@ -1399,6 +1403,7 @@ def _split_isobaric(all_species, result, method, view, instrument, polarities, f
         all_species, reader=_band_reader(view, instrument, steps), log=log,
         names=region_names, library_states=states,
         min_percent=float(getattr(method.linking, "isobaric_min_percent", 0.5)),
+        min_form_share=float(getattr(method.linking, "isobaric_min_form_percent", 10.0)) / 100.0,
         decoder_walks=decoder_walks)
     new = out[n_before:]
     if new:

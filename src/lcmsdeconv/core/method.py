@@ -345,6 +345,11 @@ class LinkSettings:
     split_isobaric_forms: bool = False
     #: a split below this share (%) of the run's listed species (base forms) stays a candidate
     isobaric_min_percent: float = 0.5
+    #: ... and so does a split below this share (%) of the amount its form's column holds. That
+    #: amount counts the split itself and whatever co-eluting species put into the column, so the
+    #: share of one and the same species moves with what else the fit holds; 0 leaves the run's
+    #: share (``isobaric_min_percent``) as the only floor
+    isobaric_min_form_percent: float = 10.0
     #: with ``split_isobaric_forms``: where the ions of an excess stand above the form on fewer
     #: than three charge states, the decoder's own finding confirms it instead - a species it
     #: found on three charge states or more that was counted into that form, or a candidate with
@@ -452,6 +457,15 @@ def isobaric_min_percent_setting(value: Any) -> float:
             or not math.isfinite(float(value)) or float(value) < 0):
         raise ValueError(f"linking.isobaric_min_percent must be a share of the run in % (0 or "
                          f"more, e.g. 0.5), not {value!r}")
+    return float(value)
+
+
+def isobaric_min_form_percent_setting(value: Any) -> float:
+    """``linking.isobaric_min_form_percent`` checked: a share of the form (%), 0 to 100."""
+    if (isinstance(value, bool) or not isinstance(value, numbers.Real)
+            or not math.isfinite(float(value)) or not 0 <= float(value) <= 100):
+        raise ValueError(f"linking.isobaric_min_form_percent must be a share of the form in % "
+                         f"(0 to 100, e.g. 10), not {value!r}")
     return float(value)
 
 
@@ -1007,6 +1021,8 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
         return v
     if cls is LinkSettings and name == "isobaric_min_percent":
         return isobaric_min_percent_setting(v)
+    if cls is LinkSettings and name == "isobaric_min_form_percent":
+        return isobaric_min_form_percent_setting(v)
     if cls is IntegrationSettings and name == "timed_events":
         out = []
         for ev in v or []:

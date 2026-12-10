@@ -113,6 +113,11 @@ CONFIRM_REL = 0.5
 #: its ions too, while a strong form with another envelope on one or two of its states does not
 CONFIRM_EXPECTED = 2.0 / 3.0
 #: a split smaller than this share of its form's amount stays a candidate
+#: (``linking.isobaric_min_form_percent``). The form's amount is what its column holds: the
+#: parent's form, the split and what co-eluting species put there, so the share of one species
+#: moves with what else the fit holds (a reviewed impurity read at 14 % of its form in one fit
+#: and at 9 % in a fit holding more species). Over the runs measured the floor alone stopped
+#: that species and nothing else: every other excess below it was below the run's share too
 MIN_FORM_SHARE = 0.10
 #: a split smaller than this share (%) of the run's listed species (base forms) stays a candidate
 #: (``linking.isobaric_min_percent``: the report level of an impurity table)
@@ -1116,7 +1121,7 @@ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN
                 why.append(f"its ions stand above the form on {n_e} of the {len(expected)} "
                            "charge states the form itself stands out on")
         if share < min_form_share:
-            why.append(f"below {100 * min_form_share:.0f} % of the form")
+            why.append(f"below {100 * min_form_share:g} % of the form")
         if pct < min_percent:
             why.append(f"below {min_percent:g} % of the run")
         if why:

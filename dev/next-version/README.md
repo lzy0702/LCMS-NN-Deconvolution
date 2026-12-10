@@ -435,9 +435,7 @@ Four public Orbitrap runs (analysis windows; 20 species of the paper and 29 of i
 - T at the gate: 26 reports added and 6 gone with v6 window (8 added with the comb). Of the 26,
   21 are not confirmed by their extracted-ion traces; four are 0.1 % of the base or more
   (7173.3 Da at 16.51 min, 0.59 %, IP-HILIC GalNAc; 6851.1 Da and 6762.0 Da at 19.2 min, 0.64 %
-  and 0.38 %, IP-RPLC GalNAc; a +3Na form). Each stands on a resolved isotope comb at one
-  charge and a counted second state, so they are ions of that mass; whether they are in-source
-  fragments, impurities or forms of the main species is not looked at yet.
+  and 0.38 %, IP-RPLC GalNAc; a +3Na form). They are classified in the next section.
 - A with T: the 3206.4 Da species is found again, as planned. But T adds 43 reports
   beside A's list and 6 go; 29 of the 43 are not confirmed: 308 reports and 106 not confirmed
   against 271 and 79 with A alone. The pair as built does not give A's cleaner list with nothing lost.
@@ -466,14 +464,109 @@ is a species of the truth; the last four columns are the detectable species foun
   many weak ions the real Orbitrap runs do.
 - A keeps what it showed before: 87 reports fewer and three species more.
 
-Open before any of the three can be a default:
+Open before any of the three can be a default: the four points below, of which the first
+three were worked through the same day (next section); the peptide runs (36) remain.
 
-1. C: keep the two rows (the +177.16 fold should ask for a closer mass or a retention-time
-   condition, item 4 of the list above; the split's 10 % limit should not depend on how many
-   species the fit holds).
-2. T at the gate: classify the added reports; if most are fragments or forms of the main
-   species, let the gate pass a one-state candidate only where A has taken its votes, or list
-   them in the table of weak evidence (item 6).
-3. S: find what tells its 23 unmatched synthetic reports from the n-1 rows it keeps (how much
-   of the base envelopes is its own, not only at how many states).
+1. C: keep the two rows.
+2. T at the gate: classify the added reports.
+3. S: find what tells its unmatched synthetic reports from the n-1 rows it keeps.
 4. The peptide runs (36) with all three.
+
+### The open points of the three settings, worked through (2026-12-10)
+
+**C, row of run 5 (8296.5 Da, 2.5 %): no change to the package.** The species is still
+reported, at 8296.33 Da and 13.35 min, and listed as the +177.16 form of the 8119.98 Da species
+that C finds 0.03 min away (176.35 Da apart, 0.49 of that species' amount). A closer mass
+condition is not supported: the eleven +177.16 forms read apart average +177.24 Da with a
+standard deviation of 0.49 Da, so 0.9 Da off is under two standard deviations; the other
+marked forms in these runs lie 176.8-177.3 Da from their parents, folded ones 176.3-178.4 Da.
+A retention-time condition gives nothing: marked forms elute 0.03-0.13 min from their
+parents. The masses do not decide either: product + H2O is 8296.03 Da and (API + 2 O) +
+177.3 is 8296.2 Da, and without C a second 8296.12 Da feature at 13.58 min is already folded
+into the 8118.92 Da species at 13.60 min. What changes is how the row is counted: the scorer
+does not match a species listed apart as an adduct form to a reviewed row. Counting a species
+that is listed under an identify-only form as found, this is the only row of the 92 that
+differs: C 68 becomes 69, S and C 71 becomes 72.
+
+**C, row of run 6 (phosphodiester form, 8247.85 Da, 2.0 %): the form floor is a setting.** The
+split's candidate failed one condition, 10 % of its form (`MIN_FORM_SHARE`): 8.9 % with C
+against 14.4 % without, at 0.52 % and 0.72 % of the run, z 27.9 and 25.2. The form's amount is
+what the column holds, the parent's +TPAO form, the excess itself and 2750-2950 counts that
+follow a co-eluting 8070.8 Da species, so the share moves with the fit. What the floor stops,
+over the 44 results of Confidential sample 1 (none, S, C, S and C) and the 12 synthetic
+`oligo_rda` runs (none, S, C, S C T): this row, and in two synthetic runs excesses of
+0.01-0.04 % of the run that the run floor (0.5 %) stops as well. Every other split or
+candidate holds 23 % of its form or more on the real runs, 15 % on the synthetic ones. `linking.isobaric_min_form_percent` (10 as before) now sets it. Run 6 processed again
+with the floor at 0 (the other ten runs hold no candidate under 10 %, so they are as before):
+
+| settings | rows found, floor 10 | rows found, floor 0 |
+| --- | --- | --- |
+| none | 66 | 66 (run 6 identical) |
+| C | 68 | 69 |
+| S and C | 71 | 72 |
+
+The row comes back at 8248.54 Da, 13.88 min; the scorer reads 0.26 % for it (0.49 % without
+C, 2.0 % in the table). One other split of run 6 (8582.5 Da, itself listed as the +2TPAO form of the
+product, no report) returns to a candidate: part of its excess now goes to the split species,
+and the rest is 0.34 % of the run. Reports 101 and 103 as before.
+
+**T at the gate: the 26 added reports (v6 window, public runs).**
+
+| what | reports | not confirmed by trace |
+| --- | --- | --- |
+| a further charge state confirmed by the search in the isotope-peak test | 16 | 15 |
+| two states by the ordinary isotope-peak test | 2 | 1 |
+| one charge state, listed apart with the one-state species | 7 | 5 |
+| a report of the list without T, moved 0.07 min | 1 | 0 |
+
+- The 16: 5 to 21 recorded points where 0.2-0.7 are expected (one at 21 where 8.5 are
+  expected, p 9e-5, the weakest), amounts 0.003-0.64 % of the base. The two largest are in
+  the IP-RPLC GalNAc run at the main species' retention time: main + 57.0 Da (0.64 %) and
+  main - 32.1 Da (0.38 %), the latter beside main - 16 Da at 3.7 %, a second
+  sulfur-to-oxygen exchange. "Not confirmed" is the harness's extracted-ion check, which
+  such weak species seldom pass; under the charge-state rule these are two-state species.
+- The 7 at one state include the largest addition without a second state (7173.3 Da at
+  16.51 min, 0.59 %, main + 379.3 Da, IP-HILIC GalNAc) and one report of the list without T
+  that moved 0.22 min (4701.8 Da). They are marked and listed apart as
+  any one-state species is, so the table of weak evidence asked for in point 2 exists.
+- The 6 reports that go: two are the moved reports' old places; one-state 3554.0 Da (0.001 %);
+  a +3Na form (4907.0 Da, 0.26 %) whose amount the moved 4899.7 Da report now holds; and two
+  that were confirmed by their traces, 6672.9 Da (0.03 %, two confirmed states) and 5976.3 Da
+  (0.005 %, one). In place of 6672.9 Da the list holds 6414.9 Da at the same retention time
+  (0.009 %, its charge-3 state confirmed by the search with 10 points where 0.26 are
+  expected), with adduct columns (+2K, +DIPEA+K, +2DIPEA+K) that take 72 % of its forms:
+  6414.9 + 2 DIPEA is 6673.4 Da. A species admitted on a weak state has taken a stronger,
+  confirmed report as its adduct form.
+- With A, T adds 43 reports: 29 with a state the search confirmed, 14 without.
+
+Decision: no gate rule tied to A and no new table. What is to mend before T can be a default
+is the last case: a species the targeted search admits should not take as its adduct form a
+species that was reported without it (the shared-evidence rule S judges the opposite
+direction: S, C and T together lose the same two reports).
+
+**S: what its added synthetic reports are.** With S the 84 synthetic runs hold 44 species the
+runs without S do not (within 0.05 Da and 0.06 min): 10 are species of the truth, 34 are not.
+
+| | species of the truth (10) | others (34) |
+| --- | --- | --- |
+| one charge state, listed apart | 3 | 20 |
+| two or more confirmed charge states | 7 | 14 |
+| base form under 0.4 of the species' own forms | 0 | 12 |
+| base form 0.4 or more | 10 | 22 |
+
+- The one-state mark takes 20 of the 34 out of the main list, and 3 of the 10 true ones with
+  them (as it does everywhere: 163 one-state species without S, 44 of them true).
+- The base form's share of the species' own forms: 0.49-1.0 for the true ones, under 0.4 for
+  12 of the others (0.04-0.38). On Confidential sample 1 the three n-1 rows S gains have 0.45,
+  0.88 and 0.88, and of its other additions one non-report has 0.29. A limit of 0.4 would
+  drop 12 of 34 and keep every true species measured, with a margin of 0.05 to the weakest
+  reviewed row: too thin to build on these numbers.
+- The amount relative to the strongest co-eluting species (0.0004-0.08), the number of charge
+  states and the mass difference to that species do not separate them. Ten of the 14 others with two confirmed states lie 40-2400 Da above
+  the strongest species at their retention time, most on the oligonucleotide presets. A
+  likely separator, which the results do not record, is how much of such a species' base
+  envelopes the neighbour's adduct ladder explains.
+
+Decision: S stays a setting; no limit added. The next step for S, if taken up, is to record
+per kept component how much of its base envelopes' signal the stronger species' adduct
+columns can explain, and measure that on the same runs.

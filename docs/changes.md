@@ -178,7 +178,8 @@ the method sets none.
     holds more species. 68 of 92, reports 101 as before. Public runs: 49 of 49, reports 298 to
     300, neither new one confirmed (both seen at one charge state). Both settings together:
     71 of 92 on Confidential sample 1 (seven rows more, the same two no longer scoring), 103
-    reports.
+    reports. With the split's form floor at 0 (`linking.isobaric_min_form_percent`, below) the
+    second of the two rows is split again: 69 of 92, and 72 with both settings.
   - `deconvolution.targeted_charge_search`: from one charge state fixed by resolved isotope
     spacing, the next states are looked for at the predicted isotope positions, scan by scan,
     against control positions (thresholded scans with resolved isotopes only; nothing changes
@@ -189,19 +190,38 @@ the method sets none.
     one isotope-fixed state pass with a state found so: reports 298 to 318 (comb 232 to 240),
     49 of 49 as before; in the analysis windows 26 reports are added and 6 go, and of the 26
     one is confirmed by its extracted-ion trace and 21 are not, seven of them still at one
-    charge state. What these
-    are (in-source fragments, trace impurities, forms of the main species) is not classified
-    yet. With `restrain_network_votes` the 3206.4 Da species of the IP-HILIC NC run, which the
+    charge state. Classified: 16 of the 26 have a further state the search itself confirmed in
+    the isotope-peak test (two or more isotope-resolved charge states; among them main - 32.1
+    Da, 0.38 %, beside the main - 16 Da species of 3.7 %: a second sulfur-to-oxygen exchange),
+    two more have two states by the ordinary test, seven end at one charge state and are
+    listed apart with the other one-state species, and one is a report that moved by 0.07 min.
+    Of the 6 that go, two are such moved reports, and two were confirmed by their traces: one
+    (0.03 %) became the adduct columns of a newly admitted, weaker species 258 Da below it. No
+    further gate rule or table follows from this; a species admitted on a weak state taking a
+    stronger report as its adduct form is the defect to mend. With `restrain_network_votes` the 3206.4 Da species of the IP-HILIC NC run, which the
     restraint alone loses, is found again (49 of 49; restraint alone 48 of 49), but the reports
     go from 271 to 308 and those not confirmed from 79 to 106, so the pair does not reach what
     the restraint was meant for.
   On the synthetic presets (84 runs) `shared_evidence_own_columns` finds six more of the 144
   detectable species of 0.1-1 % and adds 30 reports of which 7 are species of the truth
   (precision 0.581 to 0.565); `coelution_subset` changes one report; the targeted search
-  changes two to five. None of the three is a default: the peptide runs are not measured, the
-  two rows of `coelution_subset` have to be kept first, the unmatched synthetic reports of
-  `shared_evidence_own_columns` have to be told from the species it keeps, and the reports the
-  targeted search adds have to be classified.
+  changes two to five. The species `shared_evidence_own_columns` adds there (44; 10 are species
+  of the truth) are not told apart by anything the results record: 23 of the 44 end at one
+  charge state and are listed apart (3 of the 10 true ones among them); the base form's share
+  of the species' own forms is 0.49 or more for the 10 true ones and under 0.4 for 12 of the
+  34 others, but 0.45 for one of the three rows the setting gains on Confidential sample 1, so
+  a limit there would have no margin. None of the three is a default: the peptide runs are not
+  measured.
+- **The isobaric split's form floor is a setting** (`linking.isobaric_min_form_percent`, 10 as
+  before). A split stays a candidate below this share of what its form's column holds; that
+  amount counts the split itself and what co-eluting species put into the column, so one
+  species' share moves with what else the fit holds (the phosphodiester row above: 14 % and
+  9 %). Over Confidential sample 1 (four settings each) and the synthetic `oligo_rda` runs the
+  floor alone stopped that row and nothing else: every other excess under 10 % of its form was
+  under 0.5 % of the run as well. At 0 the run's share (`isobaric_min_percent`) is the only
+  floor: the row is split again, the other ten runs are unchanged, and nothing changes without
+  `coelution_subset`. `results.json` names the setting (`software.settings`,
+  `isobaric_split.min_form_percent`).
 - **How a charge network is judged.** "Reports not confirmed <= 64" on the four public runs is
   dropped: 53-54 of a network's are real envelopes too weak to confirm (the comb has 43), so no
   network can meet it and it counts weak real signal as error. In its place:

@@ -187,6 +187,8 @@ linking:
                                # co-eluting species is split from that form by its elution
                                # profile (rda_iprp_neg_oligo; --no-isobaric-split, see below)
   isobaric_min_percent: 0.5    # ... a split below this % of the run stays a candidate
+  isobaric_min_form_percent: 10  # ... and so does one below this % of what its form's column
+                               # holds; 0 leaves the run's share as the only floor (see below)
   isobaric_decoder_evidence: false  # true: with split_isobaric_forms, a species the decoder
                                     # found on charge states of its own is split out of the
                                     # form it was folded into (rda_iprp_neg_oligo; see "Species
@@ -682,7 +684,11 @@ envelope of its own at two measured states and is dropped as before.
 that carries the neighbour's tail, and every other state then fails against it. With the setting
 on, when the test leaves fewer states than the method asks for, each other state that shows a
 peak is tried as the reference, and the group that holds most intensity among those that
-co-elute with their reference decides; the states left out no longer count against it.
+co-elute with their reference decides; the states left out no longer count against it. A fit
+that holds more species moves the amounts in the adduct columns: with `split_isobaric_forms`
+on, a species split from an adduct form can fall under the split's share of the form
+(`linking.isobaric_min_form_percent`, 10) and stay a candidate; setting that floor to 0 leaves
+the run's share as the only one (measured: one reviewed species kept, nothing else changed).
 
 **`targeted_charge_search`.** For thresholded scans with resolved isotope peaks (an Orbitrap
 run). A species whose weaker charge states lie just under what the instrument records leaves
@@ -1042,9 +1048,12 @@ adduct column, or a species marked as its form - is tested against its parent's 
   parent's form predicts on three charge states or more - on each, by the charge state's chance
   level and by half the prediction - and on two thirds or more of the charge states on which the
   form's prediction itself stands above that level (a species shows its ions on all its charge
-  states, another envelope overlapping one or two states does not), it holds 10 % of its form's
-  amount or more and `linking.isobaric_min_percent` (0.5) % or more of the run's listed species
-  (base forms). A charge state's reading is the tallest point of the envelope's window above the
+  states, another envelope overlapping one or two states does not), it holds
+  `linking.isobaric_min_form_percent` (10) % of its form's amount or more and
+  `linking.isobaric_min_percent` (0.5) % or more of the run's listed species (base forms). The
+  form's amount is what its column holds - the parent's form, the excess itself and what
+  co-eluting species put there - so one species' share of it moves with what else the fit holds;
+  setting `isobaric_min_form_percent` to 0 leaves the run's share as the only floor. A charge state's reading is the tallest point of the envelope's window above the
   median of its surroundings; its chance level is 1.3 times the 99th percentile of the same reading
   at positions of the scans' sum away from the envelopes the species list holds there (the
   parent's and its forms', and each co-eluting species' and its forms' at their own charge states),
@@ -1092,9 +1101,10 @@ Outputs, where the method turns the split on:
   counted), `species`,
   `as_form`, `lighter`, `sources`); `noise` (the run's `gain` and `scan_correlation` the tests
   read, over `n_forms` forms and `n_scans` scans); `isobaric_split` (`on`, `set_by`, `min_percent`,
-  `view`, `n_tests`, `n_split`, `n_candidates`); a split species' `isobaric_with`, and, where the
+  `min_form_percent`, `view`, `n_tests`, `n_split`, `n_candidates`); a split species' `isobaric_with`, and, where the
   run split a species, on every impurity row `isobaric_with` (null for the others);
-  `software.settings` names `split_isobaric_forms` and `isobaric_min_percent`.
+  `software.settings` names `split_isobaric_forms`, `isobaric_min_percent` and
+  `isobaric_min_form_percent`.
 - `species.csv`, where the run split a species: `isobaric_with` ("+TPAO form of species 3"),
   `isobaric_form_amount_before` and `isobaric_form_amount_after` (the form's amount before and after
   the split; empty for the other rows), after the columns above.
