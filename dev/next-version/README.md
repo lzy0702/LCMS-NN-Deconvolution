@@ -92,9 +92,14 @@ longer applies to this branch.
 
 ## Planned: processing speed (agreed 2026-12-10)
 
-Agreed with the user on 2026-12-10: speeding up the processing goes into the next version. The
-results must stay bit-identical (same species, masses and amounts), checked by the full tests
-and by comparing results before and after on the public runs.
+Agreed with the user on 2026-12-10: speeding up the processing goes into the next version.
+
+Acceptance (user's ruling of 2026-12-10): the results must not change in substance. The species
+list, the charge states and the assignments stay the same; masses, amounts and scores may differ
+in the last digits of the floating-point value (a different order of additions, another
+implementation of `exp`), and nothing more. The first step (plain numpy changes) is still
+expected to be bit-identical; the tolerance is for the compiled kernels of the second step.
+Checked by the full tests and by comparing results before and after on the public runs.
 
 What was measured (0.1.3 at e914257, one core, comb network v6, CPU):
 
@@ -169,3 +174,28 @@ What this says for the plan:
   the oligonucleotide run; the machines have 8 to 32 cores). To be measured: whether threads
   suffice (the numpy sorts and searches release the interpreter lock) or processes are needed,
   the memory this costs, and that results stay identical.
+
+### Compiled kernels (numba), measured 2026-12-10
+
+`deconv/decode.py` `_mean_shift` as it is against the same loop compiled with numba 0.68.1
+(synthetic frame of 408 000 sorted points, 4000 starts): 242 against 44 microseconds a call with
+a window of about 170 points (5.5 times), 205 against 104 with about 840 points (2.0 times). The
+positions differ by at most 1e-9 and are bit-identical in 12 or 13 of 4000 calls: numpy sums
+pairwise and has its own `exp`, the compiled loop adds in order.
+
+Order of work:
+
+1. Plain numpy, bit-identical: sort a frame once and keep the order (`_refine_mass` sorts and
+   clips the whole frame again for every component), per-candidate work on the local window, a
+   partial selection instead of the whole-grid `argsort` in `_predict_whole`; regions in
+   parallel.
+2. numba for the loops of many small array operations (`_mean_shift`,
+   `isotopes_contradict_charge` and the like), optional as in the synthesis code: without numba
+   the numpy path runs. Results within the tolerance above.
+3. The summing and resampling code (`core/profile.py`) is vectorised already; compiling it as it
+   is gains nothing. It needs another algorithm (merging the scans, which are sorted, instead of
+   sorting all pieces; fused loops without temporaries). Not measured.
+
+Not suitable: PyPy (numpy, h5py and onnxruntime are missing or slower there). Cython, C or Rust
+extensions would be as fast as numba but need a build for every platform and Python version,
+where the package is pure Python today.
