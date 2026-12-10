@@ -81,6 +81,23 @@ siRNA run has 7:
 
 The comparison is by one script; the tolerances were not tuned.
 
+#### The four rows not reported, read by hand (2026-12-10)
+
+Each row was looked up in the raw file: the extracted-ion chromatogram of every charge state
+(window 2.5 Da on the mass scale) and the spectrum summed over three scans at the apex. All four
+are visible.
+
+| row | what the raw data show | why the package does not report it |
+| --- | --- | --- |
+| ASO, PO form, first dimension (theory 6777.92 Da) | z = 4 (m/z 1693.47) peaks at 14.23 min at about 1 % of the product's z = 4 trace (0.4-2.2 % from scan to scan across the main peak); isotope peaks 1.0 Da apart on the mass scale, the tallest at 6776.35 Da (the authors read 6776.36); z = 3 is weak, z = 5 and above absent | co-elutes with the product 16 Da above it and stands on the low-mass side of the product's envelope; not looked into further |
+| ASO, 6590.3 Da, second dimension | every charge state (z = 3-6) peaks at 30.23 min, z = 4 at 9.0e5 counts; isotopes resolved, z = 4 centroid 6590.28 Da (the authors: 6590.27); 7.5 % of the height of the 30.94 min peak | region finding: the TIC peak at 30.23 min is integrated, but holds 0.032 % of the area of all TIC peaks, under the region floor of 0.05 % (`min_rel_area`, not a method setting). Processed with `--rt-window 29.7 30.6` the package reports 6590.79 Da at 30.23 min |
+| siRNA, peak XI (product mass, 19.4 min) | the product's trace has a step on the tail of the main peak (apex 18.75 min, 6.4e8): 2.7-2.9e7 from 19.25 to 19.52 min with a local maximum at 19.41 min, 4.5 % of the apex; the spectrum there is the product's envelope (z = 4 centroid 7662.84 Da) | the same mass in the next region is counted with the main species; at 19.37 min only the 7643.61 Da companion is reported, which follows the product at about 4 % through the whole peak |
+| siRNA, peak XII (7852.28 Da, second dimension) | z = 4 (m/z 1962.06) peaks at 34.75 min at 1.3e5 counts, z = 5 at 4.0e4, z = 6 at 1.9e4; isotopes resolved, the tallest at 7852.27 Da | two steps: the TIC has no peak there (the species is 0.8 % of the TIC background), so no region is made; with a fixed region from 34.5 to 35.0 min the candidate is picked (7853.28 Da, z = 4-7) and then rejected by the evidence gate, as is every other candidate of that region. Which test rejects it was not determined |
+
+So none of the four is beyond what the data hold: two are lost before deconvolution (region
+finding), one in the evidence gate of a region that holds only weak ions, and one is a same-mass
+shoulder that the package does not report apart.
+
 ### The product reported 19 Da low in the second dimension: cause and fix
 
 In 0.1.3 the siRNA run's second-dimension product (36.8 min) was reported at 7644.67 Da; the
