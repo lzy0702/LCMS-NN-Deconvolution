@@ -199,3 +199,62 @@ Order of work:
 Not suitable: PyPy (numpy, h5py and onnxruntime are missing or slower there). Cython, C or Rust
 extensions would be as fast as numba but need a build for every platform and Python version,
 where the package is pure Python today.
+
+## Planned: instrument kind and resolving power (agreed 2026-12-10)
+
+Agreed with the user: the resolving power is measured on the run and can be used in place of the
+method's number, and the user can state the instrument kind (quadrupole, ToF, Orbitrap, FT-ICR)
+and the resolving power by hand. Not started.
+
+What there is today (commit e914257):
+
+- `instrument.kind` is `tof`, `orbitrap` or `fticr`. The kind decides how the resolving power
+  changes with m/z (constant, m/z^-0.5, m/z^-1) and whether charges are read from the isotope
+  spacing by default (Orbitrap and FT-ICR). There is no kind for a quadrupole and no code that is
+  particular to one instrument model: the Waters RDa is `kind: tof` with its own numbers
+  (resolving power 15 000 at m/z 800, a monoisotopic mass from 1.5 peak widths of isotope
+  spacing instead of 2.0, the lock mass). The other settings in which `rda_iprp_neg_oligo`
+  differs from `iprp_neg_oligo` belong to the experiment (tripropylamine adducts, the +177 unit,
+  the split of isobaric forms, UV, integration), not to the instrument.
+- `instrument.resolution` comes from the method file and is used for the template peak shapes,
+  the mass refinement windows, the decision on a monoisotopic mass, the tolerance between
+  neighbouring masses and the networks' isotope channels. It can be changed only in the method
+  file; the command line has `--mono-min-spacing-fwhm` and nothing for kind or resolving power.
+- The width of the isotope peaks is already measured on every species that has a monoisotopic
+  reading, as a ratio to the method's model (`process.run_peak_width`, the median over the
+  run's species). It serves one purpose: above 1.4 the run gets a warning and no monoisotopic
+  mass. The ratio is not written to `results.json` and is not fed back.
+
+To do:
+
+1. **Measure and record.** For every profile run, measure the peak width on peaks that are
+   isolated, not saturated and resolved to single isotope peaks (the lock-mass ion and singly
+   charged background ions are the best), fit the kind's law, and write the result to
+   `results.json` and the report: the resolving power and the m/z it holds at, the number of
+   peaks behind it, and its ratio to the method's number. A run warning where the two differ by
+   more than a limit to be set from data.
+2. **`instrument.resolution: auto`** uses the measured value. A number in the method stays a
+   number (a validated method keeps fixed settings); the bundled methods keep theirs until the
+   measurement is shown to be at least as good on the reference runs.
+3. **By hand.** Kind and resolving power as command-line options of `process` (and of the
+   desktop application's method form), over the method file's values, recorded in the results
+   like every other override.
+4. **A quadrupole kind.** A quadrupole at unit resolution has a peak width that is constant in
+   m/z (about 0.6-0.7 Da), so its resolving power rises with m/z (exponent +1) and isotope
+   peaks stand apart only for singly charged ions. What this means for the grid step, the
+   templates, the monoisotopic rule and the charge estimators is to be worked out; the networks
+   were not trained on such spectra, so the comb is the estimator until a network is measured.
+   No quadrupole run is at hand: public data are needed before anything can be claimed.
+
+Limits known in advance:
+
+- Centroided data cannot be measured; kind and resolving power then come from the method or
+  from the user.
+- An envelope whose isotope peaks are not resolved has the width of the envelope, not of the
+  instrument, and must not enter the measurement; a saturated peak reads wide (a Gaussian
+  clipped at a quarter of its apex reads 1.7 times as wide).
+- Results change with the measured value, which is why it is recorded with them.
+
+Open: whether the RDa still needs its own limit of 1.5 peak widths once the resolving power is
+measured on the run; whether the method files should keep instrument and experiment in separate
+blocks that can be combined.
