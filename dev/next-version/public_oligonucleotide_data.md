@@ -226,6 +226,33 @@ exceptions, contiguous with the listed ones. Isolated fitted-only states still t
 fitted amount: above 5 % for 45 of the 309 confirmed species, above 20 % for 11, above 50 % for
 4, all low-level species; the contiguous ones take above 5 % for 19 and above 20 % for 3.
 
+A reading of six of these states by eye (figures of the traces and of the spectrum around both
+m/z) set a stricter standard than a peak in a ±2 to 2.5 Da window: the isotope peaks have to be
+the species' own, peak by peak, with the envelope and the trace of the listed state; peaks in the
+window that do not fit the spacing are another compound's. Only one of the six held (a state
+inside the listed range). The same standard as a test: the isotope peaks of the strongest listed
+state that lie on one comb of spacing 1/z give the species' neutral isotope masses and heights;
+another charge state counts as the species' own when at least 60 % of the strong template peaks
+are found within 10 ppm of the predicted m/z, the heights correlate with the template (r ≥ 0.7),
+and the trace summed over the predicted positions alone has its apex with the reference and
+follows it (r ≥ 0.7). It agrees with the six readings, and no decoy mass passes (0 of 4738).
+
+| charge states of 302 confirmed species with a template | n | the species' own by the peak-level test |
+|---|---|---|
+| listed, other than the reference state | 470 | 293 (62 %) |
+| fitted only, inside the listed range | 21 | 3 |
+| fitted only, next to a listed state | 242 | 9 |
+| fitted only, further out, joined by peaking states | 32 | 0 |
+| fitted only, isolated | 496 | 0 |
+
+So of the 114 fitted-only states that peak in the wide window, 10 pass; every one that passes is
+inside or next to the listed states, and no isolated state does. The listed states that fail:
+97 have the peaks but heights unlike the reference, 47 show fewer than 60 % of the strong peaks,
+21 have a trace that does not follow, 12 have no peak at the predicted m/z. For 36 of the 302
+species the reference envelope itself is not that of one species (two or more tops, or peaks off
+the comb): several species a dalton or two apart reported as one. The thresholds were set by
+hand on these runs and the failures of listed states have not been read one by one.
+
 ### The product reported 19 Da low in the second dimension: cause and fix
 
 In 0.1.3 the siRNA run's second-dimension product (36.8 min) was reported at 7644.67 Da; the
