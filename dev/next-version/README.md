@@ -299,3 +299,77 @@ Order of work agreed with the user (the first item after the test package is del
    figures and then by a person.
 
 Retraining the networks again is not first: v6 found one or two rows more than v5.
+
+### Item 1: where the 13 rows are lost (traced 2026-12-10)
+
+Each of the 11 runs was processed again (v6 window, fold/split fix on) with the stages of
+`deconvolve_spectrum` recorded for every region around a missed row; where a candidate was
+dropped, the test that dropped it was asked again with one condition relaxed at a time. Species
+counts of the traced runs equal those of the scored runs.
+
+| step that loses the row | rows | which |
+| --- | --- | --- |
+| `drop_shared_evidence` after an accepted fit | 3 | n-1 (7784 Da) in runs 3, 9 and 10 (1.3 %, 3.4 %, 1.9 %): two charge states pass the gate and the fit is accepted at 7784.7 Da, then 86-96 % of the fitted intensity counts as shared, because the component's "+2 TPAO" columns lie 0.15-0.19 m/z from the base columns of the co-eluting hydrolysed API (8104.8 Da), whose coefficients are 5-6 times larger |
+| the co-elution test of the candidate gate | 2 | n-1 in run 4 (1.9 %) and 7035 Da in run 7 (0.9 %): three or four charge states pass once the test is off |
+| the gate, one charge state only | 3 | 7893.5 Da in runs 1 and 11 (0.6 %), 7034 Da in run 8 (0.6 %) |
+| the gate, no single condition rescues it | 3 | n-1 in run 2 (1.5 %), 7892-7894 Da in runs 7 and 8 (0.8-0.9 %) |
+| no votes for the mass in any region | 2 | 7382 Da in run 8 (0.9 %), the depurination product in run 10 (0.7 %) |
+
+The same two rules lose rows of the other kinds as well: the co-elution test rejects the
+phosphodiester forms of 3.5 % and 2.7 % (runs 2 and 8), the API + H2S form of 1.5 % (run 5) and
+two "+32" products; shared evidence drops three more accepted fits whose adduct columns fall on
+the base or adduct columns of a stronger neighbour.
+
+What follows for the work:
+
+- `drop_shared_evidence` judges a component on all its columns, adduct columns included. A
+  component whose own (base) columns still span two charge states after the shared adduct
+  columns are set aside should stay. This is the cheapest change and concerns the largest row
+  (3.4 %).
+- The co-elution test compares every state with the strongest one. A subset of states that
+  co-elute with each other should be enough.
+- One-state candidates need the targeted search below; relaxing the gate alone would let
+  everything through.
+- The two rows without votes are for the search from stated masses (item 2).
+
+Each change is to be built as a method setting and measured on all sets before a default moves.
+
+### Looking for further charge states from one confirmed state (proposed by the user 2026-12-10)
+
+Case: the 3206.4 Da species of the public IP-HILIC NC run (apex 10.52 min, 0.1 % of the base).
+Its charge 3 is beyond doubt: seven isotope peaks 0.334 m/z apart, 12-20 thousand counts per scan
+at the tallest peak. The species is reported today only because second-choice votes of the network happen
+to fall on charges 2 and 4; with the vote restraint on, one state is left and the method's
+two-state rule removes it.
+
+Looked for at the positions the charge-3 isotope peaks predict (± 8 ppm), scan by scan:
+
+| | charge 2 | charge 4 |
+| --- | --- | --- |
+| recorded points at 5 predicted positions in the 10 scans of the peak | 5, all in the 5 apex scans | 2 |
+| expected from 400 control positions nearby (0.25-0.35 % hold a point) | 0.06-0.18 | 0.05-0.18 |
+| the same positions in 12 scans after the peak | 0 | 2 |
+| heights of the points | 2.8-3.6 thousand | 1.8-2.0 thousand |
+| lowest peak heights the instrument recorded near these m/z | 2.3-2.9 thousand | 1.6-2.0 thousand |
+
+The neighbouring species at 9.54 min (monoisotopic mass 1.00 Da higher, ten times stronger) shows
+charge 2 at 11 % and charge 4 at 7 % of charge 3 in every scan. At that proportion charge 2 of
+the 3206.4 Da species is about 2 thousand counts at its tallest isotope peak: just under what
+the instrument records, so only single points of single scans come through. In the region's
+summed spectrum these points stand 1.0 m/z apart (positions M, M+2 and M+4 hold points, M+1 and
+M+3 none), which a blind reading takes for charge 1. Charge 2 is therefore present and can be
+shown, but only by a search that knows where to look; charge 4 cannot be told from chance.
+
+Plan (a method setting, off until measured):
+
+1. Start from a state confirmed by resolved isotope spacing, including candidates that have
+   only this state.
+2. Template: the measured isotope peaks of that state and its elution profile.
+3. For the neighbouring charges, count the recorded points at the predicted positions within the
+   species' own peak, scan by scan, against the occupancy of control positions nearby (this
+   holds for data the instrument cuts below a limit); for profiles without such a cut, a
+   template-weighted sum against the noise. Points must lie in the scans of the peak.
+4. A state found this way is marked as found by the targeted search and counts towards the
+   two-state rule; a candidate left with one state stays listed apart.
+5. Measure together with the vote restraint on all sets: the restraint removes accidental
+   votes, the search puts back the states that are really there.
