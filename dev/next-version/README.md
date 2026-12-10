@@ -373,3 +373,81 @@ Plan (a method setting, off until measured):
    two-state rule; a candidate left with one state stays listed apart.
 5. Measure together with the vote restraint on all sets: the restraint removes accidental
    votes, the search puts back the states that are really there.
+
+### The three settings, built and measured (2026-12-10)
+
+Built as `deconvolution.shared_evidence_own_columns` (S), `deconvolution.coelution_subset` (C)
+and `deconvolution.targeted_charge_search` (T), all off by default. Confidential sample 1 was
+processed on the local machine only, the public runs on a rented CPU machine. Window-view v6
+network, bundled methods, fold/split fix on.
+
+Confidential sample 1 (11 runs, 92 reviewed rows; scorer of the reviewed table):
+
+| settings | rows found | reports | matched | adduct forms | duplicates | outside the table |
+| --- | --- | --- | --- | --- | --- | --- |
+| none | 66 | 101 | 61 | 17 | 1 | 22 |
+| S | 69 | 103 | 63 | 15 | 1 | 24 |
+| C | 68 | 101 | 62 | 17 | 2 | 20 |
+| S and C | 71 | 103 | 63 | 16 | 2 | 22 |
+
+- S finds the n-1 impurity in runs 3, 9 and 10 (7784.6-7784.7 Da; 0.35 %, 1.50 % and 1.03 %
+  against 1.3 %, 3.4 % and 1.9 % in the table: its two-adduct forms, which lie on the
+  neighbour's envelopes, are no longer counted). No row is lost. Two reports come (7787.4 Da
+  at 12.80 min in run 3, 0.56 %, 2.6 Da from the n-1 species beside it; 8086.9 Da at 13.10 min
+  in run 11, 1.08 %) and two go (8620.6 Da in run 3, 8587.0 Da in run 11).
+- C finds the phosphodiester form in runs 2 and 8, the API + H2S form in run 5 and the 7034 Da
+  early eluter in run 7. Two rows found before no longer score, both through what follows the
+  gate, not through the gate:
+  - run 5, 8296.5 Da (2.5 %): still reported (8296.33 Da at 13.35 min), but the newly found
+    8119.98 Da species at 13.32 min now takes it as its +177.16 form (0.81 Da off the form's
+    mass, half the parent's amount), and the scorer does not match adduct forms to rows;
+  - run 6, the phosphodiester form at 8247.85 Da (2.0 %): it was reported by the split from the
+    main species' +TPAO form. With more species in the fit the candidate holds 9 % of the form
+    in place of 14 %, under the split's 10 % limit, and is only named in a note on the parent.
+  Amounts move where a species found anew shares envelopes with one found before: in run 1 the
+  8236.3 Da row goes from 6.26 % to 2.97 % (table 8.0 %) beside a new report of 6.23 % at the
+  same mass 0.1 Da away, which the scorer counts as a duplicate; in run 8 the phosphodiester
+  form's all-forms amount is 10.1 % (table 2.7 %; base form 3.0 %), its sodium forms holding
+  ions that follow the main species' profile.
+- T is for resolved isotope peaks and does not act here: two runs processed with it give the
+  same species, amounts, charge states and flags.
+
+Four public Orbitrap runs (analysis windows; 20 species of the paper and 29 of its SI; A is
+`restrain_network_votes`; "one state" counts whole runs):
+
+| estimator, settings | reports | paper + SI | confirmed by trace | not confirmed | marked one state |
+| --- | --- | --- | --- | --- | --- |
+| v6 window, none | 298 | 49 of 49 | 136 | 97 | 102 |
+| v6 window, S | 300 | 49 | 138 | 97 | |
+| v6 window, C | 300 | 49 | 136 | 99 | |
+| v6 window, T | 318 | 49 | 135 | 116 | 57 |
+| v6 window, S C T | 322 | 49 | 137 | 118 | 59 |
+| v6 window, A | 271 | 48 | 132 | 79 | 91 |
+| v6 window, A T | 308 | 49 | 136 | 106 | 51 |
+| comb, none | 232 | 49 | 116 | 59 | 68 |
+| comb, T | 240 | 49 | 116 | 67 | 31 |
+| comb, S C T | 243 | 49 | 118 | 68 | 32 |
+
+- T in the isotope-peak test: 103 states of 99 species confirmed by the count (v6 window;
+  comb 82 states of 79 species). Recorded points per state: 4 to 50, median 12, on 5 to 48 %
+  of the slots; expected by chance 0.3 (median); p from 1e-4 down to 1e-98, median 1e-13.
+  Among them the charge-2 state of the 3206.4 Da species (5 points of 60 slots, 0.4 expected).
+- T at the gate: 26 reports added and 6 gone with v6 window (8 added with the comb). Of the 26,
+  21 are not confirmed by their extracted-ion traces; four are 0.1 % of the base or more
+  (7173.3 Da at 16.51 min, 0.59 %, IP-HILIC GalNAc; 6851.1 Da and 6762.0 Da at 19.2 min, 0.64 %
+  and 0.38 %, IP-RPLC GalNAc; a +3Na form). Each stands on a resolved isotope comb at one
+  charge and a counted second state, so they are ions of that mass; whether they are in-source
+  fragments, impurities or forms of the main species is not looked at yet.
+- A with T: the 3206.4 Da species is found again, as planned. But T adds 43 reports
+  beside A's list and 6 go; 29 of the 43 are not confirmed: 308 reports and 106 not confirmed
+  against 271 and 79 with A alone. The pair as built does not give A's cleaner list with nothing lost.
+
+Open before any of the three can be a default:
+
+1. C: keep the two rows (the +177.16 fold should ask for a closer mass or a retention-time
+   condition, item 4 of the list above; the split's 10 % limit should not depend on how many
+   species the fit holds).
+2. T at the gate: classify the added reports; if most are fragments or forms of the main
+   species, let the gate pass a one-state candidate only where A has taken its votes, or list
+   them in the table of weak evidence (item 6).
+3. The peptide runs (36) with all three.

@@ -155,6 +155,49 @@ the method sets none.
   vote (27 % on the IP-RPLC GalNAc run). Whether it becomes the default is decided with the
   retrained networks: of the reports that look like species and are not, the window-view v5
   network keeps 12 (limit 14) and the comb-view network 13 (limit 11).
+- **Three settings for species that are in the data and were not reported**, each off by
+  default and in every bundled method (see "Finding more of what is there" in
+  [usage.md](usage.md)); measured with the window-view v6 network unless said otherwise.
+  - `deconvolution.shared_evidence_own_columns`: a fitted species whose adduct envelopes fall on
+    a stronger species' envelopes stays when its own base envelopes span two measured charge
+    states; the shared adduct envelopes are left out of it and it is flagged. Confidential
+    sample 1 (11 runs, 92 reviewed rows): 66 to 69 rows found, none lost; the three are the n-1
+    impurity in three runs (reported at 0.35 %, 1.5 % and 1.0 % against 1.3 %, 3.4 % and 1.9 %
+    in the table, its shared adduct forms being left out); reports 101 to 103, those outside
+    the table 22 to 24. Four public Orbitrap runs: 49 of 49 literature species as before,
+    reports 298 to 300, both new ones confirmed by their extracted-ion traces.
+  - `deconvolution.coelution_subset`: where the charge states of a candidate do not co-elute
+    with the strongest one, a group that co-elutes with another of them is enough. Confidential
+    sample 1: four rows more (the phosphodiester form in two runs, 2.2 % against 3.5 % in the
+    table and 10.1 % against 2.7 %, where its sodium forms hold ions that follow the main
+    species' profile, which a flag says, and its base form alone is 3.0 %; the API + H2S form,
+    1.5 %; an early eluter of 0.9 %, reported at 0.3 %), and two rows found before
+    no longer score: one is still reported but now listed as the +177.16 form of the newly
+    found species beside it, the other was split from an adduct form of the main species and
+    its share of that form falls from 14 % to 9 %, under the split's 10 % limit, once the fit
+    holds more species. 68 of 92, reports 101 as before. Public runs: 49 of 49, reports 298 to
+    300, neither new one confirmed (both seen at one charge state). Both settings together:
+    71 of 92 on Confidential sample 1 (seven rows more, the same two no longer scoring), 103
+    reports.
+  - `deconvolution.targeted_charge_search`: from one charge state fixed by resolved isotope
+    spacing, the next states are looked for at the predicted isotope positions, scan by scan,
+    against control positions (thresholded scans with resolved isotopes only; nothing changes
+    on a time-of-flight oligonucleotide run). In the isotope-peak test it confirms sparse
+    states: on the four public runs 103 states of 99 species (median 12 recorded points where
+    0.3 are expected by chance), and the species marked as having no second charge state fall
+    from 102 to 57 (comb estimator: 68 to 31). At the candidate gate it lets a candidate with
+    one isotope-fixed state pass with a state found so: reports 298 to 318 (comb 232 to 240),
+    49 of 49 as before; in the analysis windows 26 reports are added and 6 go, and of the 26
+    one is confirmed by its extracted-ion trace and 21 are not, seven of them still at one
+    charge state. What these
+    are (in-source fragments, trace impurities, forms of the main species) is not classified
+    yet. With `restrain_network_votes` the 3206.4 Da species of the IP-HILIC NC run, which the
+    restraint alone loses, is found again (49 of 49; restraint alone 48 of 49), but the reports
+    go from 271 to 308 and those not confirmed from 79 to 106, so the pair does not reach what
+    the restraint was meant for.
+  None of the three is a default: the peptide runs are not measured, the two rows of
+  `coelution_subset` have to be kept first, and the reports the targeted search adds have to be
+  classified.
 - **How a charge network is judged.** "Reports not confirmed <= 64" on the four public runs is
   dropped: 53-54 of a network's are real envelopes too weak to confirm (the comb has 43), so no
   network can meet it and it counts weak real signal as error. In its place:

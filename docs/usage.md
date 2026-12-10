@@ -137,6 +137,13 @@ deconvolution:
                             # "Full-profile spectra" below)
   restrain_network_votes: false  # a charge network's votes, restrained (see "Charge networks:
                                  # restrained votes" below; never the comb estimator's)
+  shared_evidence_own_columns: false  # keep a species whose adduct envelopes fall on a stronger
+                                      # species' when its own base envelopes span two measured
+                                      # charge states (see "Finding more of what is there")
+  coelution_subset: false        # a group of charge states that co-elute with one another is
+                                 # enough when the strongest state's window follows a neighbour
+  targeted_charge_search: false  # from one charge state fixed by resolved isotope spacing, look
+                                 # for the states next to it at the predicted isotope positions
   charge_isotope_check: true  # test each species' charge states by its isotope peaks (by its
                               # envelopes where they are not resolved); decides what is listed
                               # and marked, never an amount (see "Charge states: the
@@ -652,6 +659,54 @@ row is lost and the reports fall by two (window view) and three (comb view). The
 isotope mode: 8 to 9 % of the intensity of real multiply charged envelopes gets no vote (27 % on
 the IP-RPLC GalNAc run), which a weak species seen on few charge states may not survive. The
 setting is off by default; it has no effect with the comb estimator.
+
+### Finding more of what is there
+
+Three settings under `deconvolution`, each off by default and off in every bundled method. Each
+answers one way in which a species that is in the data was lost on the reviewed runs; none is a
+default until it has been measured on every data set (the numbers so far are in
+[changes.md](changes.md)).
+
+**`shared_evidence_own_columns`.** After the fit, a component of which 80 % or more of the fitted
+intensity lies on envelopes a stronger component already holds is dropped as a charge
+misreading. The share counts adduct envelopes, and an adduct ladder can fall on a neighbour:
+the n-1 impurity of an oligonucleotide with two ion-pairing adducts lies 0.15 to 0.19 m/z from
+the base envelopes of a co-eluting species 320 Da heavier. With the setting on, a component whose
+own base envelopes, which no stronger envelope holds, span two measured charge states is kept;
+the adduct envelopes it shares are taken out of it, and the species carries the flag
+`adduct columns on a stronger species' envelopes left out`. A charge misreading has no base
+envelope of its own at two measured states and is dropped as before.
+
+**`coelution_subset`.** The charge states of a candidate must co-elute with its strongest one
+(`coelution_r`). Beside a much stronger neighbour the strongest state's window can be the one
+that carries the neighbour's tail, and every other state then fails against it. With the setting
+on, when the test leaves fewer states than the method asks for, each other state that shows a
+peak is tried as the reference, and the group that holds most intensity among those that
+co-elute with their reference decides; the states left out no longer count against it.
+
+**`targeted_charge_search`.** For thresholded scans with resolved isotope peaks (an Orbitrap
+run). A species whose weaker charge states lie just under what the instrument records leaves
+single points in single scans, which no blind reading takes for an envelope. From one charge
+state that isotope spacing fixes, the positions of the next state's isotope peaks are known,
+and so are the scans in which they would appear. The recorded points there (within half a peak
+width) are counted in the scans where the known state stands at 20 % of its height or more, and
+set against two chance rates: control positions half an isotope spacing off, and the same
+positions in scans where the species is absent. A state is found with three points or more on
+two isotope positions or more, a chance probability of 1e-4 or less, and its trace peaking with
+the known state. The search then goes on to the next charge, outward, until one is not found.
+It makes no statement where control positions are occupied in more than a fifth of the cases
+(scans recorded without a cut) or where isotope peaks are less than three peak widths apart at
+that charge. Two places use it:
+
+- the candidate gate: a candidate left with one charge state passes with the states found, where
+  it would otherwise be removed by the two-state rule (a state the gate measured and rejected is
+  never taken);
+- the isotope-peak test: a state that fails the peak-by-peak comparison because it is sparse
+  (fewer than half of its positions hold a point) is confirmed when the count finds it;
+  `results.json` then names it with `"by": "targeted search"` and the counts.
+
+On runs without resolved isotope peaks (an oligonucleotide on a time-of-flight instrument) the
+setting changes nothing.
 
 ### Charge states: the isotope-peak test
 

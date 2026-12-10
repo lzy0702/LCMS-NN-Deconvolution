@@ -192,6 +192,12 @@ class DeconvSettings:
     #: another of them is enough: beside a much stronger neighbour the strongest state's window
     #: can be the one that holds the neighbour's ions (decode.refine_candidate_masses)
     coelution_subset: bool = False
+    #: from one charge state that resolved isotope spacing fixes, search the states next to it
+    #: where its isotope peaks would be recorded, scan by scan, against control positions
+    #: (:mod:`lcmsdeconv.deconv.targeted`): a candidate seen at that one state passes the gate
+    #: with a state found so, and the isotope-peak test confirms a sparse state it finds.
+    #: Thresholded scans with resolved isotope peaks only
+    targeted_charge_search: bool = False
     #: test the charge states of each species at the level of its isotope peaks
     #: (:mod:`lcmsdeconv.features.charge_check`): the peaks of its strongest listed state must
     #: show at every other state, within ``charge_isotope_ppm``, with like heights and on a
@@ -989,7 +995,8 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
                              f"above 0, e.g. 10, not {v!r}")
         return float(v)
     if cls is DeconvSettings and name in ("restrain_network_votes",
-                                          "shared_evidence_own_columns", "coelution_subset"):
+                                          "shared_evidence_own_columns", "coelution_subset",
+                                          "targeted_charge_search"):
         if not isinstance(v, bool):
             raise ValueError(f"deconvolution.{name} must be true or false, not {v!r}")
         return v

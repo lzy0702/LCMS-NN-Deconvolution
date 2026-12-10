@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..core.model import FrameResult, Species, join_confirmed
+from ..core.model import SHARED_ADDUCTS_FLAG, FrameResult, Species, join_confirmed
 
 
 def link_species(
@@ -134,6 +134,8 @@ def link_species(
         flags = []
         if len([z for z, v in charges.items() if v > 0]) == 1 and min(charges) > 1:
             flags.append("one charge state: charge read from isotope spacing")
+        if any(SHARED_ADDUCTS_FLAG in comp.flags for comp in tr["frames"].values()):
+            flags.append(SHARED_ADDUCTS_FLAG)
         species.append(Species(
             id=sid, mass=tr["mass"], mass_type="average", polarity=tr["polarity"],
             compound_class=tr["cls"], time=times.copy(), intensity=inten,

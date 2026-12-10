@@ -80,6 +80,9 @@ class DeconvParams:
     # states, a group of states that co-elute with another of them decides
     # (decode.refine_candidate_masses; deconvolution.coelution_subset)
     coelution_subset: bool = False
+    #: search the states next to a candidate's one isotope-fixed charge state
+    #: (:mod:`lcmsdeconv.deconv.targeted`; ``refine_candidate_masses``)
+    targeted_search: bool = False
     # a fitted component whose intensity lies mostly on a stronger component's columns stays
     # when its own base columns span this many measured charge states; its shared adduct
     # columns are taken from it (refine.drop_shared_evidence; 0 = the component is dropped;
@@ -213,7 +216,8 @@ def deconvolve_spectrum(
         cands = pick_candidates(lm_axis, hist, charge_support,
                                 min_charge_support=params.min_charge_support,
                                 rel_height=params.min_relative_abundance,
-                                single_charge_ok=params.single_charge_isotopes,
+                                single_charge_ok=(params.single_charge_isotopes
+                                                  or params.targeted_search),
                                 singly_charged_ok=params.singly_charged_species,
                                 min_state_top1=params.state_min_top1)
         snap("picked", cands, it)
@@ -230,7 +234,8 @@ def deconvolve_spectrum(
                                         envelope_move=params.isotope_charges,
                                         frames=frames, coelution_r=params.coelution_r,
                                         singly_charged_ok=params.singly_charged_species,
-                                        coelution_subset=params.coelution_subset)
+                                        coelution_subset=params.coelution_subset,
+                                        targeted_search=params.targeted_search)
         snap("gated", cands, it)
         cands = _dedupe_by_mass(cands)
         cands = suppress_harmonics(cands, suppress_multimers=params.suppress_multimers)

@@ -6,7 +6,7 @@ import numpy as np
 
 from ..chem.adducts import AdductLibrary, AdductState, carrier_mass
 from ..chem.instrument import InstrumentModel
-from ..core.model import Component, join_confirmed
+from ..core.model import SHARED_ADDUCTS_FLAG, Component, join_confirmed
 from .decode import Candidate
 from .nnls_solve import fit_weights, weighted_nnls
 from .templates import build_template
@@ -1221,7 +1221,6 @@ def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
 
 #: flag of a component kept on its own base columns whose shared adduct columns were taken
 #: from it (:func:`drop_shared_evidence` with ``own_states``)
-SHARED_ADDUCTS_FLAG = "adduct columns on a stronger species' envelopes left out"
 
 
 def drop_shared_evidence(components: list[Component], library: AdductLibrary, polarity: int,

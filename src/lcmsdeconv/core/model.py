@@ -195,6 +195,12 @@ def join_confirmed(a: set[int] | None, a_charges, b: set[int] | None, b_charges)
         {int(z) for z in b_charges} if b is None else set(b))
 
 
+#: the flag of a component kept on its own base envelopes, its adduct columns on a stronger
+#: species' envelopes left out (:func:`lcmsdeconv.deconv.refine.drop_shared_evidence` with
+#: ``own_states``); carried from the region's fit to the species
+SHARED_ADDUCTS_FLAG = "adduct columns on a stronger species' envelopes left out"
+
+
 def charge_text(charges) -> str:
     """Charge states as tables show them: runs as ranges ("3-6"), gaps kept ("2-3, 5")."""
     zs = sorted({int(z) for z in charges})

@@ -74,6 +74,9 @@ class Candidate:
     # the adduct mass steps refine's adduct walk took down to this candidate's mass (set on the
     # lighter candidate the walk returns; empty on a candidate that did not walk)
     walk_steps: tuple = ()
+    # the charge states the gate found by a targeted search from one state that resolved isotope
+    # spacing fixes (lcmsdeconv.deconv.targeted): charge -> the count's record. None otherwise
+    targeted: dict | None = None
 
 
 def accumulate_mass_histogram(
@@ -722,6 +725,7 @@ def refine_candidate_masses(
     own_comb: bool = True,
     singly_charged_ok: bool = True,
     coelution_subset: bool = False,
+    targeted_search: bool = False,
 ) -> list[Candidate]:
     """Measure candidate masses on the raw spectrum and drop unsupported candidates.
 
@@ -767,6 +771,15 @@ def refine_candidate_masses(
     ``min_charges`` members that co-elute with their reference decides. The states left out are
     then other species' ions, and their intensity no longer counts against the group in the
     ``min_cluster_weight`` test.
+
+    With ``targeted_search`` a candidate left with one charge state that resolved isotope
+    spacing fixes (:func:`isotope_charge_unique`) is searched for the states next to it
+    (:mod:`lcmsdeconv.deconv.targeted`): the state's isotope comb and its scans say where and
+    when the next state's isotope peaks would be recorded, and the scans' recorded points there
+    are counted against control positions. A state found so is one of the candidate's
+    ``gate_charges`` and is named in ``Candidate.targeted``; the candidate passes with it. It
+    needs ``frames`` and thresholded scans, and never takes a state the gate measured and
+    rejected.
 
     Without ``singly_charged_ok`` a candidate seen at z = 1 alone is unsupported like any other
     single charge state, and a z = 1 state counts only where its envelope has no peaks between
@@ -828,6 +841,38 @@ def refine_candidate_masses(
                 anchored = total > 0 and float(per[inside].sum()) >= 0.25 * expected * total
         rows = np.vstack(rows)
         return rows if anchored and shows_profile(rows[ref]) else None
+
+    def accept_targeted(c: Candidate, masses, matched_z, where, i: int, env_sigma: float) -> bool:
+        """Keep ``c`` on its one charge state ``i``, fixed by resolved isotopes, and the states
+        a targeted search from it finds (:mod:`lcmsdeconv.deconv.targeted`)."""
+        if not (targeted_search and frames is not None and instrument is not None
+                and raw_mz.size):
+            return False
+        from .targeted import further_states
+
+        pos_i, fwhm_i, _half_i, core_i = where[i]
+        z_i = int(matched_z[i])
+        if not isotope_charge_unique(masses[i], z_i, pos_i, raw_mz, raw_int, thr,
+                                     polarity, compound_class, fwhm_i, height=core_i):
+            return False
+        phase = comb_phase(z_i, pos_i, 2.5 * env_sigma / z_i + 2.0 * fwhm_i, raw_mz, raw_int,
+                           carrier)
+        if phase is None:
+            return False
+        comb = comb_positions(float(masses[i]), z_i, phase, carrier, compound_class)
+        found = further_states(frames, comb * z_i - z_i * carrier, z_i, carrier, instrument.fwhm,
+                               (float(raw_mz[0]), float(raw_mz[-1])),
+                               skip=failed | set(matched_z),
+                               z_min=1 if singly_charged_ok else 2)
+        if not found:
+            return False
+        c.mass = float(masses[i])
+        c.charges = {z_i} | set(found)
+        c.gate_charges = set(c.charges)
+        c.gate_failed = (failed | set(matched_z)) - c.gate_charges
+        c.targeted = found
+        out.append(c)
+        return True
 
     def accept_single(c: Candidate, masses, matched_z, where, i: int) -> bool:
         """Keep ``c`` on its one charge state ``i`` if resolved isotopes fix that charge."""
@@ -899,7 +944,8 @@ def refine_candidate_masses(
             where.append((pos, fwhm, half, core))
 
         if len(masses) < min_charges:
-            if len(masses) == 1 and accept_single(c, masses, matched_z, where, 0):
+            if len(masses) == 1 and (accept_targeted(c, masses, matched_z, where, 0, env_sigma)
+                                     or accept_single(c, masses, matched_z, where, 0)):
                 continue
             if drop_unsupported and (c.charges != {1} or not singly_charged_ok):
                 continue
@@ -949,7 +995,8 @@ def refine_candidate_masses(
             best = best[keep]
         if best.size < min_charges or ws[best].sum() < min_cluster_weight * (ws.sum() - left_out):
             if (best.size == 1 and ws[best].sum() >= min_cluster_weight * ws.sum()
-                    and accept_single(c, masses, matched_z, where, int(srt[best[0]]))):
+                    and (accept_targeted(c, masses, matched_z, where, int(srt[best[0]]), env_sigma)
+                         or accept_single(c, masses, matched_z, where, int(srt[best[0]])))):
                 continue
             if drop_unsupported:
                 continue

@@ -21,6 +21,14 @@ Both readings set the reference state against the class's theoretical isotope pa
 species' mass and mark a reference that does not look like it; theory does not replace the
 measured reference (a clean measured state fits the other states better than the class pattern).
 
+A state near the level below which the instrument records nothing shows a few single-scan
+points and no envelope whose heights could be compared. With ``targeted`` such a state, where it
+fails the comparison, is counted instead (:mod:`lcmsdeconv.deconv.targeted`): the scans' recorded
+points at the m/z the reference's isotope peaks predict, against control positions between
+them. A state found so is confirmed, its record saying ``"by": "targeted search"`` with the
+count. Only a sparse state is counted (under ``TARGETED_MAX_FILL`` of its slots holding a
+point): one that is recorded throughout has heights to compare, and failed on them.
+
 The test changes which states tables list as the species' own (:meth:`Species.listed_charges`)
 and marks a reference envelope that does not look like one species. It changes no amount, mass
 or species. Where it cannot be made (centroided scans, no reference with three peaks on a comb,
@@ -123,6 +131,8 @@ GATE_COUNTS = ("centroided scans", "no scans of its polarity", "outside the scan
 NO_SECOND_EXEMPT = ("small_molecule",)
 
 REFERENCE, CONFIRMED, NOT_CONFIRMED, UNTESTED = "reference", "confirmed", "not confirmed", "untested"
+#: a state is counted by the targeted search only where fewer of its slots than this hold a point
+TARGETED_MAX_FILL = 0.5
 #: the two readings (a record's ``method``)
 ISOTOPE_PEAKS, ENVELOPES = "isotope peaks", "envelopes"
 
@@ -374,7 +384,30 @@ def _untested(species, reason: str) -> dict[str, Any]:
     return {"status": UNTESTED, "reason": reason, "reference_charge": None, "states": {}}
 
 
-def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.0) -> dict:
+def _targeted(scans: _Scans, instrument, masses, heights, ref: int, z: int, carrier: float,
+              rt: float) -> dict | None:
+    """The targeted search's count for state ``z`` (:func:`lcmsdeconv.deconv.targeted.
+    state_evidence`) over the scans around the apex, from the reference state's strong isotope
+    peaks; None where it cannot be made or the state is not a sparse one."""
+    if instrument is None:
+        return None
+    from ..deconv.coelution import FrameStack
+    from ..deconv.targeted import reference_trace, state_evidence
+
+    idx = np.flatnonzero(np.abs(scans.t - rt) <= TRACE_HALF_MIN + APEX_LOCAL_MIN)
+    if idx.size < 4:
+        return None
+    stack = FrameStack([scans.frames[i] for i in idx])
+    neutral = np.asarray(masses, dtype=float)[np.asarray(heights) >= STRONG_REL]
+    rec = state_evidence(stack, neutral, z, carrier, instrument.fwhm,
+                         reference_trace(stack, neutral, ref, carrier, instrument.fwhm))
+    if rec is None or rec["hits"] >= TARGETED_MAX_FILL * rec["slots"]:
+        return None
+    return rec
+
+
+def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.0,
+                  targeted: bool = False) -> dict:
     """The test's record for one species (see the module text):
 
     ``{"status": "tested" | "untested", "reason", "reference_charge", "template_peaks",
@@ -453,6 +486,11 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
         else:
             states[z] = _test_state(scans, *spectrum(z), floor, masses, heights, z, carrier, rt,
                                     t_ref, y_ref, tol)
+            if targeted and states[z]["status"] == NOT_CONFIRMED:
+                count = _targeted(scans, instrument, masses, heights, ref, z, carrier, rt)
+                if count is not None and count["found"]:
+                    states[z].update(status=CONFIRMED, reason="", by="targeted search",
+                                     targeted=count)
     return {"status": "tested", "method": ISOTOPE_PEAKS, "reason": "",
             "reference_charge": int(ref),
             "template_peaks": int(masses.size), "envelope_tops": int(tops),
@@ -630,22 +668,26 @@ def _check_envelopes(species, scans: _Scans, instrument, mass: float, rt: float,
             "states": states}
 
 
-def check_charge_states(species_list, run, instrument, tolerance_ppm: float = 10.0) -> dict:
+def check_charge_states(species_list, run, instrument, tolerance_ppm: float = 10.0,
+                        targeted: bool = False) -> dict:
     """Run the test on every species of ``species_list`` against the scans of ``run`` (the
     analysis window's), set each one's ``charge_check`` record and the ``ATYPICAL_FLAG`` flag,
     and return the run's counts: ``{"tested", "tested_by_envelopes", "untested",
     "states_confirmed", "states_not_confirmed", "states_untested", "atypical_envelopes",
-    "tolerance_ppm", "seconds"}`` (``tested`` counts both readings). Amounts, masses and species are not touched."""
+    "tolerance_ppm", "seconds"}`` (``tested`` counts both readings), with ``targeted`` also
+    ``"states_by_targeted_search"``. Amounts, masses and species are not touched."""
     t0 = time.perf_counter()
     scans: dict[int, _Scans] = {}
     out = {"tested": 0, "tested_by_envelopes": 0, "untested": 0, "states_confirmed": 0,
            "states_not_confirmed": 0, "states_untested": 0, "atypical_envelopes": 0,
            "tolerance_ppm": float(tolerance_ppm)}
+    if targeted:
+        out["states_by_targeted_search"] = 0
     for s in species_list:
         pol = int(s.polarity)
         if pol not in scans:
             scans[pol] = _Scans(run, pol)
-        rec = check_species(s, scans[pol], instrument, tolerance_ppm)
+        rec = check_species(s, scans[pol], instrument, tolerance_ppm, targeted=targeted)
         s.charge_check = rec
         if ATYPICAL_FLAG in s.flags:
             s.flags.remove(ATYPICAL_FLAG)
@@ -658,6 +700,8 @@ def check_charge_states(species_list, run, instrument, tolerance_ppm: float = 10
         for st in rec["states"].values():
             if st["status"] == CONFIRMED:
                 out["states_confirmed"] += 1
+                if st.get("by") == "targeted search":
+                    out["states_by_targeted_search"] += 1
             elif st["status"] == NOT_CONFIRMED:
                 out["states_not_confirmed"] += 1
             elif st["status"] == UNTESTED:

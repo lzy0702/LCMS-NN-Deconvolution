@@ -2,12 +2,14 @@
 own base envelopes (``deconvolution.shared_evidence_own_columns``), and the settings of both
 (the candidate gate's ``deconvolution.coelution_subset`` is tested in ``test_coelution.py``)."""
 
+import numpy as np
 import pytest
 
 from lcmsdeconv.chem.adducts import AdductLibrary
 from lcmsdeconv.core.method import Method
-from lcmsdeconv.core.model import Component
+from lcmsdeconv.core.model import Component, FrameResult
 from lcmsdeconv.deconv.refine import SHARED_ADDUCTS_FLAG, drop_shared_evidence
+from lcmsdeconv.features.link import link_species
 
 LIB = AdductLibrary.from_mode("iprp", -1, exclude=("TEA", "DIPEA", "HFIP"))
 STATE = next(s for s in LIB.states() if s.label)
@@ -43,6 +45,22 @@ def test_a_species_with_base_envelopes_of_its_own_at_two_charge_states_can_stay(
     assert record["step"] == "shared_evidence" and record["whole"] is False
     assert set(record["columns"]) == {(9, STATE.label), (10, STATE.label)}
     assert record["attributed_to"] == [strong]
+
+
+def test_the_flag_of_a_kept_component_reaches_the_linked_species():
+    frames = []
+    for t in np.linspace(1.0, 2.0, 9):
+        h = float(np.exp(-0.5 * ((t - 1.5) / 0.15) ** 2))
+        comps = [Component(mass=5000.0, intensity=10.0 * h, compound_class="ps_rna", id=0,
+                           charges={3: 6.0 * h, 4: 4.0 * h}, adducts={"base": 10.0 * h}),
+                 Component(mass=4000.0, intensity=5.0 * h, compound_class="ps_rna", id=1,
+                           charges={2: 3.0 * h, 3: 2.0 * h}, adducts={"base": 5.0 * h},
+                           flags=[SHARED_ADDUCTS_FLAG] if 1.3 < t < 1.7 else [])]
+        frames.append(FrameResult(rt=float(t), polarity=-1, components=comps,
+                                  residual_fraction=0.0))
+    by_mass = {round(s.mass): s for s in link_species(frames)}
+    assert SHARED_ADDUCTS_FLAG in by_mass[4000].flags
+    assert SHARED_ADDUCTS_FLAG not in by_mass[5000].flags
 
 
 def test_own_base_envelopes_count_only_at_measured_charge_states():

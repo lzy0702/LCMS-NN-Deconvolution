@@ -14,7 +14,7 @@ import numpy as np
 
 from ..chem.adducts import AdductLibrary, AdductState
 from ..chem.instrument import InstrumentModel, estimate_noise_sigma
-from ..core.model import Component, FrameResult, Spectrum
+from ..core.model import SHARED_ADDUCTS_FLAG, Component, FrameResult, Spectrum
 from ..deconv.nnls_solve import fit_weights, weighted_nnls
 from ..deconv.templates import build_template
 from ..nn.grid import LogMzGrid
@@ -181,6 +181,7 @@ class TemplateBank:
                                    compound_class=base.compound_class, id=base.id,
                                    mass_spread_ppm=base.mass_spread_ppm, mono=base.mono,
                                    confirmed_charges=base.confirmed_charges,
+                                   flags=[f for f in base.flags if f == SHARED_ADDUCTS_FLAG],
                                    # every column of the component, read or not: a form the fit
                                    # gave nothing in this scan reads 0 within its error
                                    adduct_sigma={lab: float(sigma[j])
