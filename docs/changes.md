@@ -196,8 +196,18 @@ the method sets none.
     reports (4541.64 Da at 11.39 min, 0.023 %, confirmed by its extracted-ion trace;
     1607.20 Da at 1.95 min, 0.005 %), nothing gone. Synthetic sets (84): 620 to 624 reports,
     360 to 361 matched, no tier lower; six of the seven presets are the same, the centroided
-    IP-RP set gains four reports, one of them a true species of 10 % or more. The peptide runs
-    are being measured.
+    IP-RP set gains four reports, one of them a true species of 10 % or more. Public peptide
+    runs (37): 286 to 346 regions and 2566 to 2985 species. 2564 of the 2566 stay where they
+    were; the other two (0.3 % and 0.07 % of their run's strongest species) are read from a
+    new region 0.1 to 0.2 min earlier and 0.2 Da away. The target peptide is found in every
+    run and is first in the same 33 of the 36 scored. Of the 421 new species, 51 are 1 % or
+    more of their run's strongest (the largest 15 %, with four confirmed charge states, in
+    one of two regions the setting adds to its run) and 162 have two or more confirmed
+    charge states. In the scored runs the species with a monoisotopic mass go from 483
+    explained of 554 to 536 of 631, those without from 643 of 1934 to 715 of 2257 (212 and
+    235 expected by chance): the setting finds more of both kinds there, the unexplained
+    faster than the explained, and is not a default for full-profile peptide data as it
+    stands.
   - `deconvolution.coelution_subset`: where the charge states of a candidate do not co-elute
     with the strongest one, a group that co-elutes with another of them is enough. Confidential
     sample 1: four rows more (the phosphodiester form in two runs, 2.2 % against 3.5 % in the

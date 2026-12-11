@@ -1162,8 +1162,31 @@ Orbitrap runs keep their 49 literature species and go from 298 to 300 reports (4
 1607.20 Da at 1.95 min, 0.005 %, in the IP-HILIC conjugate run), nothing gone and no amount
 moved by a tenth. The synthetic sets (84) go from 620 to 624 reports and from 360 to 361
 matched, no tier lower: six of the seven presets are the same, the centroided IP-RP set gains
-four reports, one of them a true species of 10 % or more (17 to 18 of 24). The peptide runs
-are running on Colab. Also to
+four reports, one of them a true species of 10 % or more (17 to 18 of 24).
+
+Public peptide runs (37, Q-TOF full profile; the baseline is the same network and method
+without the setting):
+
+| | default | `regions.mass_traces` |
+|---|---|---|
+| regions / species | 286 / 2566 | 346 / 2985 |
+| baseline species at the same mass and time | - | 2564 of 2566 |
+| target peptide found / first (36 scored runs) | 36 / 33 | 36 / 33 |
+| with a monoisotopic mass: explained | 483 of 554 | 536 of 631 |
+| without: explained (by chance) | 643 of 1934 (212) | 715 of 2257 (235) |
+| peak memory, mean of the runs | 7.7 GB (another arm, same machine) | 7.7 GB |
+
+The two baseline species not at their place (1691.93 Da at 8.68 min, 0.3 % of the run's
+strongest; 897.45 Da at 8.86 min, 0.07 %) are read from a new region 0.1 to 0.2 min earlier,
+0.16 and 0.23 Da away, both with an atypical envelope. Of the 421 new species 51 are 1 % or
+more of their run's strongest, 162 have two or more confirmed charge states and 79 a
+monoisotopic mass. The largest is 3141.44 Da at 7.05 min (15 % of its run's strongest, four
+confirmed charge states), in a run that goes from five regions to seven. Among the new, 53
+of 77 with a monoisotopic mass are explained and 72 of 323 without (23 more by chance): on
+these runs the 60 further regions (1.6 a run) give 400 species in the scored runs, of which
+about two thirds are not explained by the peptide's expected impurities (explained species
+rise by 11 %, unexplained by 20 %). So on full-profile peptide data the setting is not a
+default as it stands; the floor of the chromatogram (below) is what to look at first. Also to
 settle before any default: the chromatogram
 is built on a scans x channels table in double precision with three working copies (a
 3000-scan run over 3000 m/z takes about 0.3 GB for a moment; a run of 36 000 scans would
