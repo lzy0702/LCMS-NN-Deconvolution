@@ -691,3 +691,37 @@ reports the 2632.06 Da species under the mass of the form 17.0 Da below it. Opti
 as a form below the species (a "loss" state the fit knows), or keep the stronger member of
 such a pair as the species whenever the lighter one is much weaker (the `hold` rule, for all
 candidates and passes).
+
+#### Splitting the shared signal by each species' own peaks (run 023, 2026-12-11)
+
+Question put after the figure of the fault: the positions of the peptide's base form and of
+"candidate + 2 NH4" coincide peak by peak and the two elution profiles have one shape, but the
+absolute heights differ widely; can a split by those resolve it? Measured:
+
+- In the spectra, at the apex and charge 4 (monoisotopic peaks): peptide 100 %, its loss of
+  one NH3 8.9 % (profile correlation with the peptide 0.998), of two NH3 0.85 % (0.983); its
+  own ammonium forms +NH4 0.47 % and +2NH4 0.18 %. An ammonium form of the candidate at the
+  peptide's own ratio would hold about 0.002 % of the peptide's signal; the fit of the fault
+  gave it 93 %.
+- Neither m/z nor the elution profile can split two columns on the same peaks; the amounts of
+  each species' own base-form peaks can. `shared_evidence_own_columns` is that split: the
+  adduct columns a stronger species holds are taken from the weaker one, which stays on its
+  base columns. The saved region replayed with the mend, `coelution_subset` and
+  `shared_evidence_own_columns`: after the region's fit the peptide holds 1.086e8 in its base
+  form as before, the loss of one NH3 9.18e6 (8.5 %) and the candidate 6.7e5 (0.62 %), each on
+  its own base columns.
+- The per-scan fit then loses the candidate for another reason: `TemplateBank` builds columns
+  for the 20 strongest components of a region only (`max_components=20`, not a method
+  setting), and this region has 32. With the limit lifted the region reports the peptide at
+  1.783e6 (base form 1.747e6), the loss of one NH3 at 1.66e5 (base form 7.9 % of the
+  peptide's) and the loss of two at 2.07e4 (base form 0.71 %): the heights the spectra show.
+- Not resolved by this: the 2632.06 Da species is still listed under 2615.24 Da with 58 % of
+  its amount in +NH4 (the open question above). The same measure answers it: the peptide's own
+  +NH4 is 0.5 % of its base form in this region, this component's is 8.6 times its base
+  form. A bound on an adduct column from the component's base form and the adduct ratio of
+  the region's strongest species would turn that pair round (2632.06 Da the species,
+  2615.24 Da its loss of NH3, 12 % of it against the peptide's 8.9 %).
+
+To decide: the per-scan limit as a method value (it acts without any setting, in every
+crowded region), and the bound on adduct columns from the region's strongest species; both
+change results on every data set and would be measured on all of them first.
