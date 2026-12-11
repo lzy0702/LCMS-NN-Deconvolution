@@ -833,3 +833,75 @@ a verdict from the reading, as a method setting off by default, measured on all 
 Not covered: spectra without resolved isotope peaks (the envelope comparison has its own
 limits; the same idea would apply to them separately).
 
+
+### Digital spike-in on the public Orbitrap runs (test set passed on by the user 2026-12-11)
+
+A test set made outside this branch: a generator (spikegen 0.2.0) writes species of known
+composition into a real profile run (isotope pattern from the composition; peak shape, sampling
+grid, calibration offset and stored-point threshold measured on the file; ion counts drawn from
+a Poisson distribution; the instrument's threshold applied again to the points it adds), and
+the package (0.1.3 at e914257, comb and v6 window) processes the result. Three runs of Zenodo
+14927266 (IP-RPLC conjugate, IP-HILIC NC, IP-HILIC conjugate), three spikes each (eluting
+before, after and with the main species), seven levels from 2 % to 0.01 % of the main species'
+base form by area, 102 runs. Its findings, checked here against the code and by repeating two
+cases on this machine (the 0.2 % IP-RPLC file regenerated from the raw file with the set's
+scripts gives the set's truth table to the digit):
+
+- **Amounts hold.** Spikes found at 2 % to 0.2 % read 0.94 to 1.10 of the amount written in,
+  masses within 30 ppm. Repeated here at 0.2 %: 0.213 % and 0.193 % of the main species' base
+  form for 0.2016 % and 0.1969 % written in. (The table's % is a share of all species' base
+  forms, as designed; a recovery is read against the main species' amount.)
+- **A spike eluting on its own may lie in no region.** In the IP-HILIC conjugate run the 2 %
+  spikes 1.2 min before and 1.1 min after the main species are in no region; repeated here,
+  with the same regions. The floor is not what stops them: the spikes raise the ion current by
+  5.0 and 4.3 times the trace's noise where the floor is 3, but on a background of 2e7 that is
+  +16 % and +12 %, and the integrator opens no peak there. Two things make the case harder
+  than a real impurity of that amount: the spike is written as the base form alone, and the
+  main species' base form is 44 % of its fitted signal in this run, so an impurity with the
+  same adduct habit would raise the ion current 2.3 times as much. The base-peak trace cannot
+  help (the spike is never the base peak; the trace is unchanged). An analysis window brings
+  the 2 % spikes back, and in the NC run costs two other spikes at 0.2 % (the open question of
+  how a window changes what is found inside it).
+- **One loss ascribed to the regions is the shared-evidence rule.** The IP-RPLC spike eluting
+  before the main species (6488.62 Da, 18.0 min) is found at 2 % and 0.5 % and not at 0.2 %
+  and below. The provenance record of the repeat: its candidate (6488.40 Da) is dropped at
+  `shared_evidence` and given to the n-1 (A) species at 6448.70 Da (18.71 min, same region
+  17.34-18.89 min), whose +K form at 6486.79 Da lies 1.8 Da from the spike. Neither the
+  shared-evidence rule on a component's own columns with the co-elution subset, nor the profile
+  split with or without the decoder's evidence brings it back. At 2 % the ion current splits
+  the region at 18.47 min and the spike has a region of its own.
+- **With the main species the limit is the stored threshold.** A spike at 0.1 % that co-elutes
+  keeps 80 %, 11 % and 3 % of its area in the three runs after the threshold: its isotope
+  peaks lie below what the instrument stores in scans the main species fills. That is read off
+  the data and does not rest on the ion count.
+- **The ion count is known to within a factor of a few, not better.** The set derives the
+  intensity of one charge from the AGC target and the total ion current the file states; its
+  conversion script states the sum of the profile points, 3.95 times the sum of peak heights
+  on this grid, while the value is used per peak height. Stored threshold times injection time
+  at the apex is near one value in the three files (7460, 8220, 4750), as one instrument
+  would give; in charges by the set's values it is 24.9, 17.9 and 2.4. The spread touches the
+  scatter of weak isotope peaks, not the threshold losses above.
+- **v6 window finds one level more than the comb** on the NC run (0.05 % against 0.2 % and
+  0.1 % for the spikes eluting on their own), the same elsewhere.
+
+What the set shows about the isotope reading (above): the co-eluting 0.2 % spike, a species
+known to be there, reads at 5- "found 0.43, strength 12.9, expected 1.0, four peaks missing
+that should be certain, evidence -19.9". The reading takes its floor from the noise of the
+summed apex scans; the instrument drops points scan by scan, before any sum. A verdict from
+the reading as built would speak against true weak species beside a strong one. Spiked files
+are the labelled series step (3) needs.
+
+Taken into the plan, none built yet:
+
+1. Regions from mass traces beside the ion current's peaks (a method setting, off by default),
+   so that a species whose own trace rises a hundredfold is not lost for raising the ion
+   current by a tenth.
+2. Where isotope peaks are resolved, a candidate is given to a stronger species' adduct column
+   only if its isotope comb lies on that form's (1.8 Da apart they do not), with the elution
+   profile as the second test.
+3. Spiked files as the recall test of each new setting (a run of this kind takes about a
+   minute here), with several seeds per level at the edge of detection, and the count of
+   reports that are not spikes compared with the unspiked run.
+4. For the generator: adduct forms at the main species' measured ratios; the intensity of one
+   charge anchored to the stored threshold; ToF data need their own check before the
+   confidential runs are spiked (on this machine only).
