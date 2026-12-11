@@ -140,7 +140,7 @@ deconvolution:
   shared_evidence_own_columns: false  # keep a species whose adduct envelopes fall on a stronger
                                       # species' when its own base envelopes span two measured
                                       # charge states (see "Finding more of what is there")
-  shared_evidence_elution: false  # keep a species whose envelopes lie on a stronger species'
+  shared_evidence_elution: true   # keep a species whose envelopes lie on a stronger species'
                                   # when its ions elute apart from every stronger species
   coelution_subset: false        # a group of charge states that co-elute with one another is
                                  # enough when the strongest state's window follows a neighbour
@@ -171,7 +171,8 @@ regions:
   min_snr: 10.0            # a TIC peak this many times the trace's noise makes a region
   min_rel_height: 0.002    # ... and at least this share of the tallest TIC peak's height
   mass_traces: false       # also make regions where a species rises in its own mass channels
-                           # and the ion current shows no peak (see "Regions from mass traces")
+                           # and the ion current shows no peak (see "Regions from mass traces";
+                           # true in the bundled oligonucleotide methods)
   max_mass_trace_regions: 10  # at most this many such regions in a run, the tallest first
   rt_window: null          # analyse only [start, end] minutes, e.g. [2, 30]; null: the whole run
 integration:
@@ -675,10 +676,12 @@ setting is off by default; it has no effect with the comb estimator.
 ### Finding more of what is there
 
 Settings under `deconvolution`, each off by default (or at the value that leaves results as
-they were) and so in every bundled method. Each answers one way in which a species that is in
-the data was lost or listed under another on the reviewed runs; none is a
-default until it has been measured on every data set (the numbers so far are in
-[changes.md](changes.md)).
+they were) and so in every bundled method, but for `shared_evidence_elution`, which is on.
+Each answers one way in which a species that is in the data was lost or listed under another
+on the reviewed runs; none becomes a default until it has been measured on every data set
+(the numbers are in [changes.md](changes.md)). `shared_evidence_elution` has been: on the
+confidential, public Orbitrap, synthetic and peptide runs it changes nothing but the kind of
+species it was built for.
 
 **`shared_evidence_own_columns`.** After the fit, a component of which 80 % or more of the fitted
 intensity lies on envelopes a stronger component already holds is dropped as a charge
@@ -690,11 +693,11 @@ the adduct envelopes it shares are taken out of it, and the species carries the 
 `adduct columns on a stronger species' envelopes left out`. A charge misreading has no base
 envelope of its own at two measured states and is dropped as before.
 
-**`shared_evidence_elution`.** The same rule judges on the summed spectrum of a region, and two
+**`shared_evidence_elution`** (on by default; `false` restores the rule as it was). The same rule judges on the summed spectrum of a region, and two
 species that elute apart within one region can lie on one envelope there: a deletion impurity
 2 Da above the potassium form of another impurity has that form's isotope comb, two spacings
 on, and nothing in the summed spectrum tells it from a reading of the stronger species. The
-scans do. With the setting on, a component the rule would drop is first tested on the region's
+scans do. With the setting, a component the rule would drop is first tested on the region's
 scans: for each of its envelopes that a stronger envelope holds, the elution profiles of the
 stronger species of the region (each shown by the trace of its strongest base envelope, all
 scaled together to fit best) are taken out of the trace of the envelope's m/z window, and
@@ -721,7 +724,11 @@ does not list it among the dropped. The test can only keep what the rule would d
 a species that elutes alone: on data with a broad main peak and a heavy adduct load it finds
 little to keep (see dev/next-version for the measurements).
 
-**Regions from mass traces (`regions.mass_traces`).** A region is made where the ion current has
+**Regions from mass traces (`regions.mass_traces`).** On in the bundled oligonucleotide
+methods (`iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`), off elsewhere and
+in a method that does not name it: on oligonucleotide runs it adds next to nothing that is not
+there, on full-profile peptide runs two thirds of what it adds is unexplained (numbers in
+[changes.md](changes.md)). A region is made where the ion current has
 a peak. The ion current sums every ion, and on a high background a species can rise a
 hundredfold in its own mass channels while it raises the sum by a tenth, which opens no peak:
 then no region holds it and nothing downstream can find it. With the setting on, the scans are

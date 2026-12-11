@@ -661,10 +661,11 @@ def test_the_elution_setting_reaches_the_decoder_and_the_summary():
     from lcmsdeconv.process import _deconv_params
 
     m = Method()
-    assert m.deconvolution.shared_evidence_elution is False
-    assert _deconv_params(m).shared_evidence_own_elution == 0.0
-    m.deconvolution.shared_evidence_elution = True
+    assert m.deconvolution.shared_evidence_elution is True  # on by default
     assert _deconv_params(m).shared_evidence_own_elution == 0.5
-    assert Method.from_dict(m.to_dict()).deconvolution.shared_evidence_elution is True
+    assert Method.from_dict({}).deconvolution.shared_evidence_elution is True
+    m.deconvolution.shared_evidence_elution = False
+    assert _deconv_params(m).shared_evidence_own_elution == 0.0
+    assert Method.from_dict(m.to_dict()).deconvolution.shared_evidence_elution is False
     with pytest.raises(ValueError, match="shared_evidence_elution"):
         Method.from_dict({"deconvolution": {"shared_evidence_elution": 1}})

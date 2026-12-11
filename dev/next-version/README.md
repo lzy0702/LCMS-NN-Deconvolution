@@ -1132,7 +1132,14 @@ rule above are the same as without the setting (298 reports, the 49 literature s
 new or gone). The 84 synthetic sets are the same too (620 reports, 360 matched, every preset
 and tier as without it), and the 37 public peptide runs (2566 species, none new or gone, every
 amount and adduct share the same). So on every set measured the setting changes nothing but
-the spike it was built for; whether it becomes the default is the user's to decide.
+the spike it was built for.
+
+**Decided by the user (2026-12-11):** `shared_evidence_elution` is on by default;
+`regions.mass_traces` is on in the bundled oligonucleotide methods and stays off in the
+peptide method (and in a method that does not name it) until the floor of its chromatogram
+has been lowered and measured again on the peptide runs. Both were measured one at a time;
+the two together are being measured on Confidential sample 1 (window-view v6 network and
+comb), the four public Orbitrap runs and the synthetic oligonucleotide sets.
 
 **Regions from mass traces (item 1).** The scans are binned into channels 1 m/z wide; each
 channel's background (the median over one-minute blocks, the lowest of a block and its two

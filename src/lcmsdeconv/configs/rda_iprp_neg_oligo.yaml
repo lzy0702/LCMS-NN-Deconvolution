@@ -126,6 +126,9 @@ regions:
   min_frames: 2
   min_snr: 3.0
   min_rel_height: 0.001
+  # also make regions where a species rises in its own mass channels and the ion current
+  # shows no peak (a low-level species eluting on a high background)
+  mass_traces: true
   # The analysis window, [start, end] in minutes: regions, TIC and UV peaks, purity and content
   # only within it. Set it to leave out the injection front and the column wash, e.g. [2, 30]
   # (either end may be null); null analyses the whole run

@@ -155,6 +155,17 @@ the method sets none.
   vote (27 % on the IP-RPLC GalNAc run). Whether it becomes the default is decided with the
   retrained networks: of the reports that look like species and are not, the window-view v5
   network keeps 12 (limit 14) and the comb-view network 13 (limit 11).
+- **Defaults moved (2026-12-11)**, each after its measurement on every data set (the numbers
+  are in the entries below): `deconvolution.shared_evidence_elution` is on by default, and
+  `regions.mass_traces` is on in the three bundled oligonucleotide methods (`iprp_neg_oligo`,
+  `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`) and stays off elsewhere, the peptide
+  method included. What a user sees: a low-level species that elutes apart from a stronger
+  one whose envelope it lies on is kept, and one that rises in its own mass channels where
+  the ion current shows no peak gets a region; with the window-view v6 network the four
+  public Orbitrap runs go from 298 to 300 reports, and Confidential sample 1 and the
+  synthetic profile sets stay as they were. `shared_evidence_elution: false` and
+  `mass_traces: false` in a method restore the earlier behaviour. The two together are being
+  measured.
 - **Three settings for species that are in the data and were not reported**, each off by
   default and in every bundled method (see "Finding more of what is there" in
   [usage.md](usage.md)); measured with the window-view v6 network unless said otherwise.
@@ -166,7 +177,8 @@ the method sets none.
     in the table, its shared adduct forms being left out); reports 101 to 103, those outside
     the table 22 to 24. Four public Orbitrap runs: 49 of 49 literature species as before,
     reports 298 to 300, both new ones confirmed by their extracted-ion traces.
-  - `deconvolution.shared_evidence_elution` (added after the three, off by default): a species
+  - `deconvolution.shared_evidence_elution` (added after the three; on by default since
+    2026-12-11): a species
     the same rule would drop is tested on the region's scans first, and an envelope whose
     ions elute as a band of their own, apart from every stronger species of the region, is its
     own. From the digital spike-in set (see dev/next-version): the spike 1.2 min before the
@@ -183,7 +195,8 @@ the method sets none.
     synthetic sets (620 reports, 360 matched, every tier) and the 37 public peptide runs
     (2566 species, each at the same amount). On every set measured it changes nothing but
     the spike.
-  - `regions.mass_traces` (added after the three, off by default; at most
+  - `regions.mass_traces` (added after the three; on in the bundled oligonucleotide methods
+    since 2026-12-11, off elsewhere; at most
     `regions.max_mass_trace_regions`, 10): regions are also made from peaks of a chromatogram
     of what rises above each 1 m/z channel's own background, where the ion current shows no
     peak. From the same spike-in set: the 2 % spikes 1.2 min before and 1.1 min after the main

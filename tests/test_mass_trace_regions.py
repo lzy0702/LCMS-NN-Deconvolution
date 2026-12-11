@@ -86,15 +86,23 @@ def test_a_mass_trace_region_ends_where_the_region_beside_it_begins():
     assert extra.start >= main.end and extra.start <= 3.45 <= extra.end
 
 
-def test_the_setting_is_off_by_default_checked_and_reaches_find_regions(monkeypatch):
+def test_the_setting_is_on_in_the_oligonucleotide_methods_checked_and_reaches_find_regions(monkeypatch):
     from .test_region_pieces import _process
 
-    for name in ("orbitrap_iprp_neg_oligo", "rda_iprp_neg_oligo", "rplc_pos_protein"):
+    # on in the bundled oligonucleotide methods, off elsewhere and in a method that does not
+    # name it
+    for name in ("iprp_neg_oligo", "orbitrap_iprp_neg_oligo", "rda_iprp_neg_oligo"):
+        assert Method.load(name).regions.mass_traces is True
+    for name in ("qtof_rplc_pos_peptide", "rplc_pos_protein", "polymer_pos", "sec_native"):
         assert Method.load(name).regions.mass_traces is False
     m = Method()
     assert (m.regions.mass_traces, m.regions.max_mass_trace_regions) == (False, 10)
-    _result, calls = _process(monkeypatch, _run(), Method.load("orbitrap_iprp_neg_oligo"))
+    m = Method.load("orbitrap_iprp_neg_oligo")
+    m.regions.mass_traces = False
+    _result, calls = _process(monkeypatch, _run(), m)
     assert calls["find_regions"][0][1]["mass_traces"] == 0
+    _result, calls = _process(monkeypatch, _run(), Method.load("orbitrap_iprp_neg_oligo"))
+    assert calls["find_regions"][0][1]["mass_traces"] == 10
     m = Method.load("orbitrap_iprp_neg_oligo")
     m.regions.mass_traces, m.regions.max_mass_trace_regions = True, 4
     assert Method.from_dict(m.to_dict()).regions.mass_traces is True

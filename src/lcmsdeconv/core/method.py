@@ -193,8 +193,9 @@ class DeconvSettings:
     #: first: an envelope whose ions elute apart from the stronger species (half or more of
     #: its trace is left, with a profile of its own, once the stronger species' elution
     #: profile is taken out) is its own and not counted as shared
-    #: (refine.own_elution_share)
-    shared_evidence_elution: bool = False
+    #: (refine.own_elution_share). On by default: on every data set measured it changes
+    #: nothing but such a species
+    shared_evidence_elution: bool = True
     #: the charge states of a candidate must co-elute with its strongest one (``coelution_r``).
     #: With this on, when that leaves too few states, a group of states that co-elute with
     #: another of them is enough: beside a much stronger neighbour the strongest state's window
@@ -275,7 +276,9 @@ class RegionSettings:
     #: a species that rises a hundredfold in its own mass channels can raise the sum by a tenth
     #: and open no peak. With this on, peaks of the mass-trace chromatogram (what rises above
     #: each 1 m/z channel's own background, summed; features.regions.mass_trace_chromatogram)
-    #: whose apex lies in no region become regions too, under the same two floors
+    #: whose apex lies in no region become regions too, under the same two floors. Off here;
+    #: the bundled oligonucleotide methods turn it on (on full-profile peptide data most of
+    #: what it adds is unexplained)
     mass_traces: bool = False
     #: at most this many such regions in a run, the tallest peaks first
     max_mass_trace_regions: int = 10
