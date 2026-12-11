@@ -600,8 +600,12 @@ scans are recorded without a cut, so the search makes no statement).
 - **C loses the target's amount in one run (023).** The target (2689.10 Da, the main peak)
   keeps 7 % of its amount, loses charge states 6 and 7 and its monoisotopic reading, and
   falls to rank 4. The amount is held by a candidate C admits: 2654.76 Da at the same
-  retention time, with no amount in its base form (0 of 2.0e6), whose +2NH4 column lies
-  0.28 Da from the target's base form. It is folded as the +Na+NH4 form of an unknown species
+  retention time, with no amount in its base form (0 of 2.0e6), whose +2NH4 column is the
+  target's base form. In the spectra the candidate has peaks of its own: an isotope cluster
+  at 0.6 % of the target's height, 34.04-34.06 Da below the target on three isotope peaks
+  (2 NH3 are 34.05 Da), with the target's elution profile: the target less two NH3. Read the
+  other way round, "candidate + 2 NH4" lands on every isotope peak of the target, so the two
+  columns are the same signal and the fit is free to give it to either. It is folded as the +Na+NH4 form of an unknown species
   of 2615.24 Da (base form 0.6 % of its forms), which becomes the run's largest species (all forms). A
   second case of the kind is small (run 017, 2.2 % of the top). Without C the candidate fails
   the co-elution test and the target holds its amount.
@@ -612,4 +616,4 @@ form. Decision: none of the three becomes a default. S is harmless on the peptid
 stays a setting for the reasons above. C and T need the same mend first: a candidate admitted
 by the relaxed co-elution test or by the targeted search must not hold, in an adduct column,
 the base form of a species that passes the ordinary gate (and a candidate whose base form
-stays empty in the fit is no species). To build and measure that, run 023 is needed again.
+stays empty in the fit is no species). A 5.4-6.4 min cut of run 023 is kept to build and measure that.
