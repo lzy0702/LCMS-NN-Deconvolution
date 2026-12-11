@@ -164,8 +164,14 @@ the method sets none.
   the ion current shows no peak gets a region; with the window-view v6 network the four
   public Orbitrap runs go from 298 to 300 reports, and Confidential sample 1 and the
   synthetic profile sets stay as they were. `shared_evidence_elution: false` and
-  `mass_traces: false` in a method restore the earlier behaviour. The two together are being
-  measured.
+  `mass_traces: false` in a method restore the earlier behaviour. The two together, against
+  the package just before (whole runs, no analysis window): the four public Orbitrap runs
+  keep every species at its amount and gain one report with the comb (237 to 238: 4541.64 Da
+  at 11.39 min, 0.014 %, two charge states) and three with the window-view v6 network (306
+  to 309: the same one, 1607.20 Da at 1.95 min and 868.03 Da at 3.25 min, 0.002 % and
+  0.003 %, one charge state each), in five regions more; the synthetic oligonucleotide sets
+  (four presets, six seeds each) are the same, 212 reports and 132 matched. Confidential
+  sample 1 with the two together is being measured.
 - **Three settings for species that are in the data and were not reported**, each off by
   default and in every bundled method (see "Finding more of what is there" in
   [usage.md](usage.md)); measured with the window-view v6 network unless said otherwise.

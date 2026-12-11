@@ -1137,9 +1137,26 @@ the spike it was built for.
 **Decided by the user (2026-12-11):** `shared_evidence_elution` is on by default;
 `regions.mass_traces` is on in the bundled oligonucleotide methods and stays off in the
 peptide method (and in a method that does not name it) until the floor of its chromatogram
-has been lowered and measured again on the peptide runs. Both were measured one at a time;
-the two together are being measured on Confidential sample 1 (window-view v6 network and
-comb), the four public Orbitrap runs and the synthetic oligonucleotide sets.
+has been lowered and measured again on the peptide runs. Both were measured one at a time.
+
+The two together, the package with the new defaults against the one just before, on this
+machine (whole runs, no analysis window, so the report counts are not those of the windowed
+scores above):
+
+| four public Orbitrap runs | before | with the two defaults |
+|---|---|---|
+| comb: regions / reports | 82 / 237 | 87 / 238 |
+| window-view v6: regions / reports | 82 / 306 | 87 / 309 |
+| species gone / amounts moved by a tenth | - | 0 / 0 (both estimators) |
+
+New with the comb: 4541.64 Da at 11.39 min (0.014 % of the run's strongest, charge states 3
+and 4; the one confirmed by its extracted-ion trace above). New with the network: the same,
+1607.20 Da at 1.95 min (0.002 %, one charge state) and 868.03 Da at 3.25 min (0.003 %, one
+charge state). Run time: 91 to 97 s for the four with the comb, 662 to 675 s with the
+network. Synthetic oligonucleotide sets (IP-RP,
+IP-RP centroided, Orbitrap, RDa; seeds 1000-1005; network): 212 reports and 132 matched
+before and after, every run the same. Confidential sample 1 with the two together is being
+measured (network on the 11 runs; comb on four of them).
 
 **Regions from mass traces (item 1).** The scans are binned into channels 1 m/z wide; each
 channel's background (the median over one-minute blocks, the lowest of a block and its two
