@@ -170,6 +170,9 @@ deconvolution:
 regions:
   min_snr: 10.0            # a TIC peak this many times the trace's noise makes a region
   min_rel_height: 0.002    # ... and at least this share of the tallest TIC peak's height
+  mass_traces: false       # also make regions where a species rises in its own mass channels
+                           # and the ion current shows no peak (see "Regions from mass traces")
+  max_mass_trace_regions: 10  # at most this many such regions in a run, the tallest first
   rt_window: null          # analyse only [start, end] minutes, e.g. [2, 30]; null: the whole run
 integration:
   uv:                      # also tic and deic (slope_noise default there: trace); see
@@ -701,6 +704,22 @@ co-elutes with the one it lies on (the profile split of `linking.split_isobaric_
 test for that case), and one whose window the stronger species fills many times over. The
 component is kept whole, as fitted, and carries no flag; the provenance record of the region
 does not list it among the dropped.
+
+**Regions from mass traces (`regions.mass_traces`).** A region is made where the ion current has
+a peak. The ion current sums every ion, and on a high background a species can rise a
+hundredfold in its own mass channels while it raises the sum by a tenth, which opens no peak:
+then no region holds it and nothing downstream can find it. With the setting on, the scans are
+also read channel by channel (1 m/z wide): each channel's background (the median of its trace
+over one-minute blocks, the lowest of a block and its neighbours) and five times its noise are
+taken off, single scans are left out, and what remains is summed into one chromatogram, in
+which an ion that is there throughout the run counts for nothing however strong. Peaks of that
+chromatogram whose apex lies in no region become regions too, under the same floors
+(`min_snr` times its noise and `min_rel_height` of its tallest peak), the tallest first up to
+`max_mass_trace_regions`; each reaches two widths at half height either side of its apex and
+ends where the region beside it begins. `provenance.json` names what found each region
+(`found_by`: `trace`, `mass traces` or `fixed`). The regions the ion current finds are not
+changed. A region more is a summed spectrum more for the decoder to read: where it holds
+nothing the decoder can make a species of, it costs run time only.
 
 **`coelution_subset`.** The charge states of a candidate must co-elute with its strongest one
 (`coelution_r`). Beside a much stronger neighbour the strongest state's window can be the one
@@ -1557,7 +1576,7 @@ component (`pass` and `id` of its record, of `dropped[]` and of `attributed_to[]
 | `estimator` | `{"kind": "comb", "z_max", "isotope_charges"}` or `{"kind": "network", "backend", "file", "sha256", "view", "isotope_channels", "z_max"}` |
 | `instrument`, `rt_window`, `lock_mass` | the method's instrument model; the analysis window and the lock-mass correction as `results.json` gives them |
 | `polarity` | where the run has scans without a polarity tag: as `results.json` gives it ("Polarity" above) |
-| `regions[]` | `id`, `polarity`, `start`, `end`, `scans` {`n`, `ids`, `rt`: first and last}, `shared_boundaries` {`start`, `end`}, `species` (ids of the reported species with a counted piece from it), `deconvolution` {`engine`, `components`, `passes`, `compound_class`, `adducts`, `noise_sigma`, `residual_fraction`, `dropped[]`, `grid`} |
+| `regions[]` | `id`, `polarity`, `start`, `end`, `scans` {`n`, `ids`, `rt`: first and last}, `shared_boundaries` {`start`, `end`}, `found_by` (`trace`: a peak of the method's trace; `mass traces`: `regions.mass_traces`; `fixed`: fixed windows), `species` (ids of the reported species with a counted piece from it), `deconvolution` {`engine`, `components`, `passes`, `compound_class`, `adducts`, `noise_sigma`, `residual_fraction`, `dropped[]`, `grid`} |
 | `dropped[]` | `step` (`multimer`, `harmonic_reading`, `shared_evidence`, `coincident_adducts`), `id`, `pass`, `mass`, `template_mass`, `component_dropped` (false: adduct columns taken from a component the region reports), `attributed_to` [{`id`, `pass`, `mass`}] (the stronger components, the largest share first; empty for a harmonic reading judged without a stronger partner, by the isotope combs of lighter species), `columns` [{`z`, `adduct`, `fitted`}], `fitted_parts` (as a component's, for the columns dropped) |
 | `figures` | `directory`, `max`, `drawn`, `species`, `rule` |
 | `timings` | `collect_s` (while processing), `figures_s` (drawing the figures and making the records, before the two files are written) |

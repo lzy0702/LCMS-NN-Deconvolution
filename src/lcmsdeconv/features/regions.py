@@ -16,6 +16,10 @@ class Region:
     end: float
     polarity: int
     frames: list[Spectrum]
+    #: what found it: a peak of the method's trace ("trace": the ion current, base peak or UV),
+    #: fixed windows ("fixed"), or a peak of the mass-trace chromatogram where the trace has
+    #: none ("mass traces"; :func:`mass_trace_chromatogram`)
+    found_by: str = "trace"
 
     @property
     def rt(self) -> float:
@@ -38,6 +42,7 @@ def find_regions(
     min_rel_tic: float = 0.001,
     min_snr: float = 10.0,
     noise: float | None = None,
+    mass_traces: int = 0,
 ) -> list[Region]:
     """Split a run into regions around detected chromatographic peaks.
 
@@ -62,6 +67,16 @@ def find_regions(
     the noise floor decides. Neighbouring peaks become separate regions split at the valley
     between them, so each region's summed spectrum is dominated by one elution band; only peaks
     whose apexes are closer than their widths are deconvolved together.
+
+    The ion current sums every ion, and on a high background a species can rise a hundredfold
+    in its own mass channels while it raises the sum by a tenth, which opens no peak: a 2 %
+    impurity eluting a minute from the main species of the IP-HILIC conjugate run lies in no
+    region. With ``mass_traces`` above 0, up to that many further regions (the tallest first)
+    are made from peaks of the mass-trace chromatogram (:func:`mass_trace_chromatogram`: what
+    rises above each mass channel's own background) whose apex lies in no region of the trace.
+    They pass the same two floors, on that chromatogram's tallest peak and noise, reach two
+    widths at half height either side of the apex, and no further than the regions beside
+    them.
     """
     frames = run.frames(polarity)
     if not frames:
@@ -69,6 +84,7 @@ def find_regions(
     times = np.array([f.rt for f in frames])
 
     windows: list[tuple[float, float]] = []
+    extra: list[tuple[float, float]] = []
     if source in ("tic", "uv", "bpc"):
         chrom = _source_chromatogram(run, source, polarity)
         if chrom is not None and chrom.time.size > 3 and integration is not None:
@@ -85,6 +101,10 @@ def find_regions(
                 peaks = [p for p in peaks
                          if p.height >= floor and (total <= 0 or p.area >= min_rel_area * total)]
             windows = _peak_windows(peaks, margin_min)
+            if mass_traces > 0 and windows:
+                extra = _mass_trace_windows(frames, windows, integration, margin_min,
+                                            min_rel_height, min_snr, mass_traces)
+    fixed = not windows
     if not windows:
         t0, t1 = float(times.min()), float(times.max())
         n = max(1, int(np.ceil((t1 - t0) / max(window_min, 1e-6))))
@@ -92,12 +112,13 @@ def find_regions(
         windows = list(zip(edges[:-1], edges[1:]))
 
     regions: list[Region] = []
-    for i, (a, b) in enumerate(windows):
+    for i, (a, b) in enumerate(sorted(windows + extra)):
         sel = [f for f in frames if a <= f.rt <= b]
         if len(sel) < min_frames:
             continue
         pol = sel[0].polarity
-        regions.append(Region(i, float(a), float(b), pol, sel))
+        found_by = "fixed" if fixed else "mass traces" if (a, b) in extra else "trace"
+        regions.append(Region(i, float(a), float(b), pol, sel, found_by))
 
     # Deconvolving a stretch of baseline only produces envelopes fitted to noise, so regions
     # that carry a negligible share of the run's ion current are dropped.
@@ -109,6 +130,90 @@ def find_regions(
     for i, r in enumerate(regions):
         r.id = i
     return regions
+
+
+#: the mass-trace chromatogram: channel width (m/z); the length of the blocks a channel's
+#: background is read on (minutes; several peak widths); and how many times a channel's noise
+#: a point must stand above that background to count
+MASS_TRACE_BIN = 1.0
+MASS_TRACE_BLOCK_MIN = 1.0
+MASS_TRACE_SIGMAS = 5.0
+
+
+def mass_trace_chromatogram(frames: list[Spectrum], bin_mz: float = MASS_TRACE_BIN,
+                            block_min: float = MASS_TRACE_BLOCK_MIN,
+                            sigmas: float = MASS_TRACE_SIGMAS) -> Chromatogram | None:
+    """What rises above each mass channel's own background, summed over the channels.
+
+    The scans are binned into channels ``bin_mz`` wide. A channel's background is the median of
+    its trace over blocks of ``block_min`` minutes, the lowest of a block and its two
+    neighbours (so that a band filling one block is not its own background); its noise is read
+    on the trace's first differences (:func:`_trace_noise`). A point counts by what it stands
+    above the background plus ``sigmas`` times the noise, and only as far as the scan before
+    and the scan after stand there too (the lowest of the three), which leaves out single-scan
+    spikes. A background ion that is there throughout the run contributes nothing, however
+    strong; a species eluting as a band contributes its whole band. None for fewer than four
+    scans or no data.
+    """
+    frames = [f for f in frames]
+    spans = [(float(f.mz[0]), float(f.mz[-1])) for f in frames if len(f.mz)]
+    if len(frames) < 4 or not spans:
+        return None
+    lo, hi = min(a for a, _b in spans), max(b for _a, b in spans)
+    nbin = int(np.floor((hi - lo) / bin_mz)) + 1
+    x = np.zeros((len(frames), nbin))
+    for i, f in enumerate(frames):
+        if len(f.mz):
+            idx = ((np.asarray(f.mz, dtype=float) - lo) / bin_mz).astype(np.int64)
+            x[i] = np.bincount(idx, weights=np.clip(np.asarray(f.intensity, dtype=float), 0.0,
+                                                    None), minlength=nbin)[:nbin]
+    rt = np.array([f.rt for f in frames], dtype=float)
+    step = float(np.median(np.diff(rt))) if rt.size > 1 else 0.0
+    per_block = max(8, int(round(block_min / step))) if step > 0 else len(frames)
+    edges = np.linspace(0, len(frames), max(1, len(frames) // per_block) + 1).astype(int)
+    med = np.stack([np.median(x[a:b], axis=0) for a, b in zip(edges[:-1], edges[1:])])
+    pad = np.vstack([med[:1], med, med[-1:]])
+    low = np.minimum(np.minimum(pad[:-2], pad[1:-1]), pad[2:])
+    d = np.diff(x, axis=0)
+    noise = 1.4826 * np.median(np.abs(d - np.median(d, axis=0)), axis=0) / np.sqrt(2.0)
+    for j, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        x[a:b] -= low[j] + sigmas * noise
+    np.clip(x, 0.0, None, out=x)
+    held = x.copy()
+    held[1:-1] = np.minimum(np.minimum(x[:-2], x[1:-1]), x[2:])
+    held[0], held[-1] = np.minimum(x[0], x[1]), np.minimum(x[-1], x[-2])
+    return Chromatogram(rt, held.sum(axis=1), "mass traces", "other")
+
+
+def _mass_trace_windows(frames, windows, integration, margin_min, min_rel_height, min_snr,
+                        limit) -> list[tuple[float, float]]:
+    """Windows of the mass-trace chromatogram's peaks whose apex lies in none of ``windows``:
+    the ``limit`` tallest that pass the floors, each clipped to the windows beside it; those
+    that overlap one another are one window."""
+    from ..chrom.integrate import integrate_chromatogram
+
+    chrom = mass_trace_chromatogram(frames)
+    if chrom is None:
+        return []
+    peaks = integrate_chromatogram(chrom, integration).peaks
+    if not peaks:
+        return []
+    floor = max(min_rel_height * max(p.height for p in peaks),
+                min_snr * _trace_noise(chrom.intensity))
+    free = [p for p in peaks
+            if p.height >= floor and not any(a <= p.rt <= b for a, b in windows)]
+    free = sorted(sorted(free, key=lambda p: -p.height)[:limit], key=lambda p: p.rt)
+    out: list[tuple[float, float]] = []
+    for p in free:
+        # two widths at half height either side of the apex, within the peak's own bounds: on
+        # a chromatogram that is zero between bands the integrator's bounds run far out
+        lo = max(p.start, p.rt - 2.0 * p.width_half) - margin_min
+        hi = min(p.end, p.rt + 2.0 * p.width_half) + margin_min
+        lo = max([lo] + [b for _a, b in windows if b <= p.rt])
+        hi = min([hi] + [a for a, _b in windows if a >= p.rt])
+        if hi > lo:
+            out.append((lo, hi))
+    return _merge_windows(out)
 
 
 def source_noise(run: Run, source: str = "tic", polarity: int | None = None) -> float | None:

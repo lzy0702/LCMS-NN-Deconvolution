@@ -1,0 +1,27 @@
+{
+ "input": "base.mzML",
+ "polarity": "negative",
+ "analyzer": "orbitrap",
+ "rt_window": [5.0, 5.4],
+ "main": {"formula": "C201H234N77O103P21S21", "charges": [4, 5, 6, 7, 8, 9, 10]},
+ "intensity_per_charge": "auto",
+ "threshold": "auto",
+ "gap_noise_sigma_frac": 0.333,
+ "delta_table": "Transformation_synONIM.txt",
+ "avoid_tol_da": 0.01,
+ "seed": 11,
+ "runs": [
+  {"output": "spiked_0.1pct.mzML", "truth": "spiked_0.1pct.truth.csv", "seed": 1,
+   "impurities": [
+     {"name": "Na 0.1%", "delta": "Na", "level": 0.001},
+     {"name": "PS->PO 0.1%", "delta": "PS_to_PO", "level": 0.001},
+     {"name": "Af longmer 0.1% (+0.02 min)", "delta": "Af Lomgmer", "level": 0.001, "rt_shift": 0.02}
+   ]},
+  {"output": "spiked_1pct.mzML", "truth": "spiked_1pct.truth.csv", "seed": 2,
+   "impurities": [
+     {"name": "Na 1%", "delta": "Na", "level": 0.01},
+     {"name": "PS->PO 1%", "delta": "PS_to_PO", "level": 0.01},
+     {"name": "Af longmer 1% (+0.02 min)", "delta": "Af Lomgmer", "level": 0.01, "rt_shift": 0.02}
+   ]}
+ ]
+}

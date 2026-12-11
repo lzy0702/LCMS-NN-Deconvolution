@@ -697,8 +697,21 @@ Measured so far:
   confirmed fewer there (36 -> 33), species 318 -> 317 and 322 -> 321; the 5976.33 Da species
   (one confirmed charge state, 0.005 %) is still not reported with T.
 
-Still to measure before any default: the 36 peptide runs (C; S, C and T) and the synthetic
-presets, running.
+- The 36 peptide runs (C; S, C and T; window-view v6): the target is first in 33 runs, as
+  without a setting (before the mend 32: run 023 is back from rank 4 to 1, its amount 13.5
+  times what the fault had left it, with the monoisotopic reading and charge states 1 to 7).
+  The three runs where it is not first (028, 032, 061) are those of the run without a
+  setting. Species 2541 -> 2540 with C (2488 without a setting), explained among those with a
+  monoisotopic mass 486 of 556 (485 of 555); with S, C and T 2540 and 488 of 559 (486 of
+  556). Across 21 runs 32 species come and 33 go (13 and 19 of them explained, mostly weak
+  deletion products), and 8 of 2508 matched species change their amount by more than 1.5
+  times (five of them in runs 021 and 023).
+- The synthetic presets (84 sets): C 621 -> 622 reports with 360 matched as before; S, C and
+  T 660 reports and 368 matched, unchanged; the recall of every tier is the same. The mend
+  loses no synthetic species.
+
+With that the mend is measured on every data set; no default is moved by it (the settings it
+acts under stay off).
 
 Open question the trace raised, not decided: in a peptide method with ammonium among the
 adducts, a species and its in-source loss of ammonia are 17.03 Da apart, exactly an ammonium
@@ -895,7 +908,7 @@ Taken into the plan:
 
 1. Regions from mass traces beside the ion current's peaks (a method setting, off by default),
    so that a species whose own trace rises a hundredfold is not lost for raising the ion
-   current by a tenth.
+   current by a tenth. **Built** as `regions.mass_traces` (see below).
 2. A candidate is given to a stronger species' adduct column only if its ions elute with that
    species. **Built** as `deconvolution.shared_evidence_elution`, off by default (see below).
    The isotope comb, first meant to be the test, does not separate the measured case: the
@@ -937,3 +950,58 @@ of the three files gain a duplicate report, so half stays.) At 0.1 % the mass is
 low and the species is not named: its envelope is fitted together with the +K form's. Not yet
 measured: the other public runs, the peptide runs and the synthetic sets (on Colab, with the
 next setting, in one round), Confidential sample 1 (on this machine).
+
+**Regions from mass traces (item 1).** The scans are binned into channels 1 m/z wide; each
+channel's background (the median over one-minute blocks, the lowest of a block and its two
+neighbours) and five times its noise are taken off, a point counts only as far as the scans
+before and after it stand there too, and the channels are summed. In the IP-HILIC conjugate
+run that chromatogram has a noise of 2.6e4 where the ion current has 6.5e5, and takes 0.3 s
+to make. The integrator reads it with the method's settings; peaks whose apex lies in no
+region become regions under the same two floors, the tallest first up to
+`regions.max_mass_trace_regions` (10), two widths at half height either side of the apex
+(the integrator's own bounds run far out on a trace that is zero between bands) and no
+further than the regions beside them.
+
+| IP-HILIC conjugate run | default | `regions.mass_traces` |
+|---|---|---|
+| unspiked: regions / species / time | 11 / 13 / 11 s | 14 / 13, the same / 14 s |
+| 2 % spikes: before (15.2 min), after (17.5 min) | in no region | 2.04 % of 1.99 %; 1.66 % of 2.00 % |
+| 2 % file: other reports | - | one more (6590.8 Da at 15.32 min, 0.21 %, one charge state) |
+| 0.5 % spikes | in no region | in no region |
+
+The three regions the unspiked run gains (1.88-2.31, 2.91-3.54 and 10.48-11.48 min) give no
+species. The spike after the main species reads low because its region begins at 17.41 min,
+where the ion current's last region ends, inside the spike's band. At 0.5 % the spikes' peak
+in the chromatogram is 0.07 % of the tallest, under the method's 0.1 % floor
+(`regions.min_rel_height`); the noise floor (three times 2.6e4) lies at 0.026 %. Whether the
+relative floor should be its own, lower value for this chromatogram is left for the
+measurement on all sets: the public runs, the peptide runs and the synthetic sets on Colab,
+Confidential sample 1 on this machine. Also to settle before any default: the chromatogram
+is built on a scans x channels table in double precision with three working copies (a
+3000-scan run over 3000 m/z takes about 0.3 GB for a moment; a run of 36 000 scans would
+take 2-3 GB), which single precision and channel blocks would cut to a fraction.
+
+**The recall test (item 3).** `dev/digital-spike/` holds the generator, unchanged, and
+`recall.py`: for each level and seed one spiked file, processed with every arm (a method
+file, optionally with settings changed) and scored against the truth table and against the
+same arm's result on the unspiked run. First run, the IP-RPLC conjugate run with the three
+spikes of the test set, one seed (two files, three arms, 223 s with two jobs at a time); a
+cell is found / files, with the recovery (reported over written amount):
+
+| arm | level | 1.2 min before | 1.13 min after | co-eluting | reports not in the unspiked run | species of the unspiked run gone |
+|---|---|---|---|---|---|---|
+| default | 0.2 % | 0/1 | 1/1 (1.07) | 1/1 (1.00) | 0 | 2 |
+| default | 0.1 % | 0/1 | 1/1 (1.18) | 1/1 (0.98) | 0 | 1 |
+| `shared_evidence_elution` | 0.2 % | 1/1 (0.92) | 1/1 (1.07) | 1/1 (1.00) | 0 | 2 |
+| `shared_evidence_elution` | 0.1 % | 1/1 (0.99) | 1/1 (1.18) | 1/1 (0.98) | 0 | 1 |
+| with `regions.mass_traces` as well | 0.2 % | 1/1 (0.92) | 1/1 (1.07) | 1/1 (1.00) | 0 | 2 |
+| with `regions.mass_traces` as well | 0.1 % | 1/1 (0.99) | 1/1 (1.18) | 1/1 (0.98) | 0 | 1 |
+
+Mass traces change nothing here: all three spikes lie in regions the ion current finds. The
+last column is what the earlier comparisons (one setting against the default on the same
+file) could not show: with the spikes written in, every arm, the default among them, loses
+weak reports of the unspiked run in the region of the first spike (17.34-18.89 min): 6474.81 Da
+at 18.89 min (0.040 % of the main species, three charge states, 2.1 Da above the n-1 species
+at the same time) in both files, and 6672.93 Da at 18.71 min (0.030 %, EIC-confirmed in the
+public-run scoring) at 0.2 %. Open, not traced: whether a species of 0.1-0.2 % written into a
+region may cost two reports of 0.03-0.04 % there, or which rule drops them.

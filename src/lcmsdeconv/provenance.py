@@ -1069,6 +1069,7 @@ class Provenance:
                           "rt": ([float(r.frames[0].rt), float(r.frames[-1].rt)]
                                  if r.frames else None)},
                 "shared_boundaries": {"start": shared[0], "end": shared[1]},
+                "found_by": getattr(r, "found_by", "trace"),
                 "species": by_region.get(key, []),
                 "deconvolution": extra.get("deconvolution"),
             })

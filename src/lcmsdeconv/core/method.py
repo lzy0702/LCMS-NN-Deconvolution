@@ -271,6 +271,14 @@ class RegionSettings:
     #: noise floor of 3 lies higher (0.17-0.49 % of the tallest peak) and decides; on the IP-RPLC
     #: conjugate run it lies at 0.076 %, and the 0.1 % floor binds
     min_rel_height: float = 0.002
+    #: also make regions from mass traces. The ion current sums every ion: on a high background
+    #: a species that rises a hundredfold in its own mass channels can raise the sum by a tenth
+    #: and open no peak. With this on, peaks of the mass-trace chromatogram (what rises above
+    #: each 1 m/z channel's own background, summed; features.regions.mass_trace_chromatogram)
+    #: whose apex lies in no region become regions too, under the same two floors
+    mass_traces: bool = False
+    #: at most this many such regions in a run, the tallest peaks first
+    max_mass_trace_regions: int = 10
     #: the analysis window, [start, end] in minutes (either may be null: from the run's start, to
     #: its end); null analyses the whole run. Regions are found and deconvolved only within it, and
     #: the TIC and UV traces are integrated, and purity and content computed, only within it: the
@@ -967,6 +975,15 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             return {k: _from_plain(IntegrationSettings, sv) for k, sv in (v or {}).items()}
     if cls is RegionSettings and name == "rt_window":
         return rt_window_setting(v)
+    if cls is RegionSettings and name == "mass_traces":
+        if not isinstance(v, bool):
+            raise ValueError(f"regions.mass_traces must be true or false, not {v!r}")
+        return v
+    if cls is RegionSettings and name == "max_mass_trace_regions":
+        if isinstance(v, bool) or not isinstance(v, numbers.Integral) or v < 1:
+            raise ValueError(f"regions.max_mass_trace_regions must be a whole number of 1 or "
+                             f"more, not {v!r}")
+        return int(v)
     if cls is AcquisitionSettings and name == "assume_polarity":
         return assume_polarity_setting(v)
     if cls is AcquisitionSettings and name == "uv_ms_delay_ul":

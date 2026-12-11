@@ -175,6 +175,17 @@ the method sets none.
     found at 0.2 % (read as 0.185 % of the main species) and at 0.1 % (0.100 %), not at
     0.05 %, and no other species of the three files changes. The other data sets are being
     measured.
+  - `regions.mass_traces` (added after the three, off by default; at most
+    `regions.max_mass_trace_regions`, 10): regions are also made from peaks of a chromatogram
+    of what rises above each 1 m/z channel's own background, where the ion current shows no
+    peak. From the same spike-in set: the 2 % spikes 1.2 min before and 1.1 min after the main
+    species of the IP-HILIC conjugate run, which lie in no region, are found (read as 2.04 %
+    and 1.66 % of the main species for 1.99 % and 2.00 % written in; the second one's region
+    begins where the region before it ends, inside its band), with one further report in
+    the first one's region (0.21 %, one charge state); the 0.5 % spikes are not (their peak in
+    that chromatogram is 0.07 % of the tallest, under the 0.1 % floor). The unspiked run gets
+    three regions more and no species more or fewer, in 14 s against 11 s. `provenance.json`
+    names what found each region (`found_by`). The other data sets are being measured.
   - `deconvolution.coelution_subset`: where the charge states of a candidate do not co-elute
     with the strongest one, a group that co-elutes with another of them is enough. Confidential
     sample 1: four rows more (the phosphodiester form in two runs, 2.2 % against 3.5 % in the
@@ -256,9 +267,11 @@ the method sets none.
   reports 103 to 105. On the four public Orbitrap runs nothing changes without a setting or
   with `coelution_subset` (49 of 49 literature species each); with the targeted search the
   confirmed 6672.9 Da species is reported again, the 6414.9 Da candidate and three other
-  unconfirmed reports are gone (unconfirmed 36 to 33, species 318 to 317). The peptide runs
-  and the synthetic presets are measured again before either setting is considered as a
-  default.
+  unconfirmed reports are gone (unconfirmed 36 to 33, species 318 to 317). On the 36
+  peptide runs the target is first in 33 with `coelution_subset` and with all three settings,
+  as without a setting (32 before the mend), species 2541 to 2540; on the 84 synthetic sets
+  the matched species are unchanged (360 and 368) and the reports are 621 to 622 and 660 as
+  before.
 - **An adduct form held to the adduct ratio of the region's strongest species**
   (`deconvolution.adduct_ratio_bound`, 0 = off as in every bundled method;
   `adduct_ratio_floor`, 1). The fit gives every adduct state of a component a column of its

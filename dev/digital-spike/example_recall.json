@@ -1,0 +1,31 @@
+{
+ "base": "IPRPLC_GalNAc_conjugated_mix.mzML",
+ "spikegen": {
+  "polarity": "negative",
+  "analyzer": "orbitrap",
+  "rt_window": [19.0, 19.9],
+  "main": {"formula": "C224H315N68O118P15S15", "charges": [3, 4, 5, 6]},
+  "intensity_per_charge": "agc",
+  "agc_target": 1000000.0,
+  "max_injection_time_ms": 200,
+  "threshold": "auto",
+  "gap_noise_sigma_frac": 0.333,
+  "avoid_tol_da": 0.01,
+  "level_basis": "area",
+  "calibrate_area": false,
+  "seed": 7
+ },
+ "impurities": [
+  {"name": "D1 -dC PS (-1.20 min)", "delta": "C-9H-12N-3O-5P-1S-1", "rt_shift": -1.2},
+  {"name": "D2 +dT PS (+1.13 min)", "delta": "C10H13N2O6P1S1", "rt_shift": 1.13},
+  {"name": "D3 -dA PS (co-elutes)", "delta": "C-10H-12N-5O-4P-1S-1", "rt_shift": 0.0}
+ ],
+ "levels": [0.002, 0.001, 0.0005],
+ "seeds": [1, 2, 3],
+ "arms": {
+  "default": {"method": "orbitrap_iprp_neg_oligo.yaml"},
+  "elution": {"method": "orbitrap_iprp_neg_oligo.yaml",
+              "set": {"deconvolution.shared_evidence_elution": true}}
+ },
+ "match": {"mass_da": 1.5, "rt_min": 0.3}
+}

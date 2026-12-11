@@ -519,6 +519,7 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "shared_evidence_own_columns": bool(getattr(
                     d, "shared_evidence_own_columns", False)),
                 "shared_evidence_elution": bool(getattr(d, "shared_evidence_elution", False)),
+                "regions_mass_traces": bool(getattr(method.regions, "mass_traces", False)),
                 "coelution_subset": bool(getattr(d, "coelution_subset", False)),
                 "adduct_ratio_bound": float(getattr(d, "adduct_ratio_bound", 0.0)),
                 "adduct_ratio_floor": float(getattr(d, "adduct_ratio_floor", 1.0)),
@@ -787,7 +788,11 @@ def process_run(
                                integration=method.integration_for("tic"),
                                min_snr=getattr(method.regions, "min_snr", 10.0),
                                min_rel_height=getattr(method.regions, "min_rel_height", 0.002),
-                               noise=noise)
+                               noise=noise,
+                               mass_traces=(int(getattr(method.regions,
+                                                        "max_mass_trace_regions", 10))
+                                            if getattr(method.regions, "mass_traces", False)
+                                            else 0))
         if window is not None:
             # a region's scans lie within the window; its margin may not
             for r in regions:
