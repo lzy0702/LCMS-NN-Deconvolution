@@ -192,6 +192,15 @@ class DeconvSettings:
     #: another of them is enough: beside a much stronger neighbour the strongest state's window
     #: can be the one that holds the neighbour's ions (decode.refine_candidate_masses)
     coelution_subset: bool = False
+    #: an adduct column of a fitted species holds at most this many times the ratio of that
+    #: adduct state to the base form in the region's strongest species, times the species'
+    #: own base form (and never less than ``adduct_ratio_floor`` times its base form); what
+    #: a state holds beyond that is counted as a species of its own at that mass. 0 (the
+    #: default) sets no bound; 10 is the value measured (refine.bound_adduct_columns)
+    adduct_ratio_bound: float = 0.0
+    #: what an adduct state may hold of its species' base form under ``adduct_ratio_bound``
+    #: whatever the region's strongest species shows: 1 lets a state reach its base form
+    adduct_ratio_floor: float = 1.0
     #: from one charge state that resolved isotope spacing fixes, search the states next to it
     #: where its isotope peaks would be recorded, scan by scan, against control positions
     #: (:mod:`lcmsdeconv.deconv.targeted`): a candidate seen at that one state passes the gate
@@ -233,6 +242,10 @@ class DeconvSettings:
     grid_step: float = 2e-5
     max_components: int = 200
     quantify_frames: bool = True
+    #: the per-scan fit of a region holds its strongest components only, this many; the
+    #: others are fitted in the region's summed spectrum and not reported
+    #: (features.quantify.TemplateBank)
+    quantify_max_components: int = 20
 
 
 @dataclass
@@ -996,6 +1009,23 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             raise ValueError(f"deconvolution.second_charge_state_flag must be true or false, "
                              f"not {v!r}")
         return v
+    if cls is DeconvSettings and name == "adduct_ratio_bound":
+        if (isinstance(v, bool) or not isinstance(v, numbers.Real) or v < 0
+                or v == float("inf")):
+            raise ValueError(f"deconvolution.adduct_ratio_bound must be 0 (no bound) or a "
+                             f"factor above 0, e.g. 10, not {v!r}")
+        return float(v)
+    if cls is DeconvSettings and name == "adduct_ratio_floor":
+        if (isinstance(v, bool) or not isinstance(v, numbers.Real) or not v > 0
+                or v == float("inf")):
+            raise ValueError(f"deconvolution.adduct_ratio_floor must be a factor above 0, "
+                             f"e.g. 1, not {v!r}")
+        return float(v)
+    if cls is DeconvSettings and name == "quantify_max_components":
+        if isinstance(v, bool) or not isinstance(v, numbers.Integral) or v < 1:
+            raise ValueError(f"deconvolution.quantify_max_components must be a whole number "
+                             f"of 1 or more, e.g. 20, not {v!r}")
+        return int(v)
     if cls is DeconvSettings and name == "second_charge_state_min_mass":
         if (isinstance(v, bool) or not isinstance(v, numbers.Real) or v < 0
                 or v == float("inf")):

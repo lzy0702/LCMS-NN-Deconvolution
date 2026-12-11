@@ -680,9 +680,25 @@ Measured so far:
   before (the target's +K form listed apart and a double incorporation) were products of the
   fault and are gone.
 
-Still to measure before any default: Confidential sample 1 with C and with S and C (locally),
-the 36 peptide runs and the public Orbitrap runs with C and T (the reports 6672.9 Da and
-5976.3 Da that T lost).
+- Confidential sample 1 (11 runs, 92 reviewed rows; 66 found and 101 reports without a
+  setting): C 68 -> 70 rows found (71 counting species listed under an identify-only form),
+  reports 101 -> 100; S and C 71 -> 73 (74), reports 103 -> 105. With the form floor at 0 the
+  same counts (before the mend 69 and 72): the floor no longer decides a row. The two rows
+  regained are in run 6, the phosphodiester (8247.85 Da, 2.0 %) and the product + 32
+  (8295.08 Da, 1.4 %): before the mend a candidate of the relaxed test held 8296.22 Da as a
+  folded +177.16 form and gave 8264.05 Da 28 % in +TPAO (now 91 % base form). One duplicate
+  report less in run 1. Against no setting, C with the mend loses one row as a species of
+  its own (run 5, 8296.33 Da at 13.35 min, listed as the marked +177.16 form of the 8119.98 Da
+  species C brings, which is twice as strong); it counts in the identify-only score.
+- The four public Orbitrap runs: without a setting and with C nothing changes against before
+  the mend (49 of 49 literature species; 298 and 300 species). With T, and with S, C and T,
+  the 6672.93 Da species of the IP-RPLC GalNAc run that T had lost is reported again
+  (EIC-confirmed; the 6414.93 Da candidate that had taken it is gone), three reports not
+  confirmed fewer there (36 -> 33), species 318 -> 317 and 322 -> 321; the 5976.33 Da species
+  (one confirmed charge state, 0.005 %) is still not reported with T.
+
+Still to measure before any default: the 36 peptide runs (C; S, C and T) and the synthetic
+presets, running.
 
 Open question the trace raised, not decided: in a peptide method with ammonium among the
 adducts, a species and its in-source loss of ammonia are 17.03 Da apart, exactly an ammonium
@@ -725,3 +741,55 @@ absolute heights differ widely; can a split by those resolve it? Measured:
 To decide: the per-scan limit as a method value (it acts without any setting, in every
 crowded region), and the bound on adduct columns from the region's strongest species; both
 change results on every data set and would be measured on all of them first.
+
+#### The bound and the limit, built as settings (2026-12-11)
+
+Decided by the user: such judgements are written as constraints and fixed logic, not trained
+into the network. Built, both off (or unchanged) by default:
+
+- `deconvolution.quantify_max_components` (20): the per-scan limit.
+- `deconvolution.adduct_ratio_bound` (0 = off) and `adduct_ratio_floor` (1):
+  `refine.bound_adduct_columns`, run after the region's fit and before the shared-evidence
+  rule. It is a re-ownership of fitted columns, not a constraint inside the solve: the
+  matrix is not changed and nothing is fitted again. A bound inside the solve (one column
+  per species with the adduct ratios tied) was not built: it needs the ratios before the
+  fit, and the first fit is what measures them.
+
+How the rule came to its present form, each step measured on Confidential sample 1 (11 runs,
+`isobaric_decoder_evidence` on, bound 10, limit 200) and replayed on the peptide region:
+
+1. Every form over the bound became a species at the form's mass. Peptide region: as wanted
+   (19 species). Confidential sample 1, five runs: the n-1 found in two more runs, but
+   species made from the flank of the main species' envelope (a "+Na" form 6 Da above a
+   species 12 to 40 times stronger, reported at 2 to 5 %) and from columns that sat on the
+   main species' base form.
+2. A new species only on signal of its own (no other component holding as much within two
+   envelope sigmas, or ten times as much within four), columns on a stronger species'
+   envelopes left out. One run: six species of one charge state at 0.01 to 0.18 %.
+3. Two charge states of its own. Six runs: the 5 % report 6 Da above the main species stayed
+   (the main species holds 12 times its amount: at the edge of the flank test's factor of
+   ten).
+4. No species where the isotope peaks of the state are not resolved (spacing under four peak
+   widths). A mass a few daltons from a stronger species cannot be told from its flank
+   without them. This is the form built. Peptide region: unchanged from step 2 (19 species).
+
+Confidential sample 1 with the form built (rows found of 92, reports; before: 66, 101): 68,
+108. Gained: the n-1 in three runs (reviewed 1.3, 3.4, 1.9 %; its "+2 ion-pair" columns held
+the main species' base form and are left out, so it keeps its base form: what
+`shared_evidence_own_columns` does by another path). Lost as a report: the depurination row
+of run 6 (reviewed 1.3 %), which the isobaric split had reported from the "+2Na" form of the
+unconjugated species at 0.97 %; the bound keeps a neighbouring component (8105.38 Da, 3.4 Da
+from that form, itself a new report at 1.3 % with one charge state) and the split's excess
+falls to 0.42 %, under its 0.5 % floor: listed as a candidate. Reports not explained 22 to
+28; in one run a second species 2.6 Da from the n-1. Note for run 6: the product there is
+the unconjugated species plus 177.2 Da, the mass of its "+Na+TPAO" form; the bound counts
+8.1e6 of that form with the product, where the fit had left it with the unconjugated
+species.
+
+Limit alone on Confidential sample 1: identical on all 11 runs (no region over 20 species).
+
+Reading: on data without resolved isotope peaks and with a heavy adduct load the bound is
+not the setting (`shared_evidence_own_columns` with `coelution_subset` and the mend: 73 rows,
+105 reports, none lost). It was built for the peptide case; the public Orbitrap runs, the
+peptide runs (bound with limit on all; limit alone on a part) and the synthetic presets
+are being measured.

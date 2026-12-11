@@ -260,6 +260,8 @@ def test_results_json_names_the_version_and_the_effective_new_settings(run):
                      "isobaric_min_form_percent": 10.0,
                      "isobaric_decoder_evidence": False, "restrain_network_votes": False,
                      "shared_evidence_own_columns": False, "coelution_subset": False,
+                     "adduct_ratio_bound": 0.0, "adduct_ratio_floor": 1.0,
+                     "quantify_max_components": 20,
                      "targeted_charge_search": False,
                      "charge_isotope_check": True, "charge_isotope_ppm": 10.0,
                      "second_charge_state_flag": True, "second_charge_state_min_mass": 2000.0,

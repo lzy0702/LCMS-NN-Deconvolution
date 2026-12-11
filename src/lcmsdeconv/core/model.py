@@ -201,6 +201,13 @@ def join_confirmed(a: set[int] | None, a_charges, b: set[int] | None, b_charges)
 SHARED_ADDUCTS_FLAG = "adduct columns on a stronger species' envelopes left out"
 
 
+#: the flag of a component whose adduct columns held more than its base form can carry and of
+#: the species those columns were counted as (:func:`lcmsdeconv.deconv.refine.bound_adduct_columns`,
+#: where the species' flag goes on with the state and the mass it was taken from); carried from
+#: the region's fit to the species
+ADDUCT_BOUND_FLAG = "adduct columns above the region's adduct ratio counted as a species"
+
+
 def charge_text(charges) -> str:
     """Charge states as tables show them: runs as ranges ("3-6"), gaps kept ("2-3, 5")."""
     zs = sorted({int(z) for z in charges})

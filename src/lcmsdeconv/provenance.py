@@ -130,6 +130,11 @@ DROP_STEPS = {
                        "(a co-eluting subset of its charge states, or the targeted search), "
                        "whose base form the fit left under the share a form needs "
                        "(drop_coincident_adducts)",
+    "adduct_bound": "adduct columns that hold more than the component's base form allows by the "
+                    "adduct ratio of the region's strongest species: counted with the "
+                    "species at the mass of that form (the one attributed), or, where they "
+                    "lie on a stronger species' envelopes, left out and attributed to it "
+                    "(bound_adduct_columns, with deconvolution.adduct_ratio_bound)",
 }
 
 

@@ -24,6 +24,7 @@ from .decode import (
 from .mono import read_components
 from .nnls_solve import fit_weights
 from .refine import (
+    bound_adduct_columns,
     drop_coincident_adducts,
     drop_harmonic_readings,
     drop_multimers,
@@ -88,6 +89,13 @@ class DeconvParams:
     # columns are taken from it (refine.drop_shared_evidence; 0 = the component is dropped;
     # deconvolution.shared_evidence_own_columns sets 2)
     shared_evidence_own_states: int = 0
+    # an adduct state's columns of a component hold at most this many times the ratio the
+    # region's strongest species shows for the state, times the component's base form; what
+    # is beyond is counted as a species of its own (refine.bound_adduct_columns; 0 = no
+    # bound; deconvolution.adduct_ratio_bound)
+    adduct_ratio_bound: float = 0.0
+    # and never less than this many times its base form (deconvolution.adduct_ratio_floor)
+    adduct_ratio_floor: float = 1.0
     # the monoisotopic reading reads a charge state whose isotope spacing is at least this many
     # peak widths (FWHM) of the instrument model (deconvolution.mono_min_spacing_fwhm)
     mono_min_spacing_fwhm: float = 2.0
@@ -344,6 +352,12 @@ def deconvolve_spectrum(
                                             library, trace=trace, dropped=dropped,
                                             comb_test=params.harmonic_comb_test,
                                             raw_profile=raw_profile)
+    if params.adduct_ratio_bound > 0:
+        components = bound_adduct_columns(components, mode_library,
+                                          params.adduct_ratio_bound,
+                                          floor=params.adduct_ratio_floor, trace=trace,
+                                          dropped=dropped, parts=parts, polarity=polarity,
+                                          resolution=float(instrument.resolving_power(1000.0)))
     components = drop_shared_evidence(components, library, polarity,
                                       resolution=float(instrument.resolving_power(1000.0)),
                                       trace=trace, dropped=dropped,

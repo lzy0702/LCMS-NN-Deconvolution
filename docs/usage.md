@@ -144,6 +144,11 @@ deconvolution:
                                  # enough when the strongest state's window follows a neighbour
   targeted_charge_search: false  # from one charge state fixed by resolved isotope spacing, look
                                  # for the states next to it at the predicted isotope positions
+  adduct_ratio_bound: 0.0        # > 0: an adduct form may hold at most this many times the
+                                 # share it has in the region's strongest species; what is
+                                 # above becomes a species at the form's mass (0 = off)
+  adduct_ratio_floor: 1.0        # ... and never less than this many times the base form
+  quantify_max_components: 20    # species of one region that get columns in the per-scan fit
   charge_isotope_check: true  # test each species' charge states by its isotope peaks (by its
                               # envelopes where they are not resolved); decides what is listed
                               # and marked, never an amount (see "Charge states: the
@@ -664,8 +669,9 @@ setting is off by default; it has no effect with the comb estimator.
 
 ### Finding more of what is there
 
-Three settings under `deconvolution`, each off by default and off in every bundled method. Each
-answers one way in which a species that is in the data was lost on the reviewed runs; none is a
+Settings under `deconvolution`, each off by default (or at the value that leaves results as
+they were) and so in every bundled method. Each answers one way in which a species that is in
+the data was lost or listed under another on the reviewed runs; none is a
 default until it has been measured on every data set (the numbers so far are in
 [changes.md](changes.md)).
 
@@ -710,6 +716,44 @@ the known state. The search then goes on to the next charge, outward, until one 
 It makes no statement where control positions are occupied in more than a fifth of the cases
 (scans recorded without a cut) or where isotope peaks are less than three peak widths apart at
 that charge. Two places use it:
+
+**`adduct_ratio_bound`, `adduct_ratio_floor`.** A candidate mass that is a species of its own
+and one that is another species' adduct form are fitted with the same columns: when the lighter
+of two candidates one adduct apart is taken as the base, the heavier species is listed under it
+as "+NH4" (or another adduct) holding several times its base form. The fit cannot tell the two
+readings apart by m/z or by elution profile; the amounts can. Adduct formation is a property of
+the source and the mobile phase, so within one region every species carries an adduct in a
+similar proportion, and the region's strongest species measures it. With `adduct_ratio_bound`
+above 0, after the fit each adduct form of a component (summed over its charge states) may hold
+at most `adduct_ratio_bound` times the share that form has in the region's strongest species,
+and never less than `adduct_ratio_floor` times the component's own base form. What a form holds
+beyond that is not this component's adduct, and it is one of three things:
+
+- a species the fit already holds at the form's mass: the columns are counted with it;
+- a species of its own, where the form's columns stand on signal of their own at two charge
+  states whose isotope peaks the instrument resolves (the isotope spacing at least four peak
+  widths): they become its base form, the forms that contain it follow under the adducts that
+  remain, and both carry the flag
+  `adduct columns above the region's adduct ratio counted as a species`, the new species naming
+  the form and the mass it was taken from. Where isotope peaks are not resolved (an
+  oligonucleotide of 8 kDa on a time-of-flight instrument of 10 000) a mass a few daltons from
+  a stronger species cannot be told from the flank of its envelope, and no species is made;
+- no species, where they do not: the columns that lie on a stronger species' envelopes (a
+  column of another species holds at least as much within two envelope sigmas, or ten times
+  as much within four: the flank of an envelope) are left out of the component and counted
+  with nothing (flag `adduct columns on a stronger species' envelopes left out`), the others
+  stay its adduct form. An n-1 impurity whose "+2 ion-pair" columns held the main species'
+  base form keeps its own base form this way and is reported.
+
+The step moves fitted columns between species and solves nothing again: the run time does not
+change. Measured with the bound at 10 (see [changes.md](changes.md)); 0 (the default) leaves
+the step out.
+
+**`quantify_max_components`.** The fit of each scan builds columns for the strongest species of
+a region only, 20 as before. A region with more species (a crude peptide's main peak holds over
+30) leaves the weaker ones without a per-scan amount, and they are not reported although the
+region's fit found them. A larger value lets them through at the cost of a larger per-scan fit
+(measured on such a region: 197 columns against 128, 3.6 s against 3.2 s for 53 scans).
 
 - the candidate gate: a candidate left with one charge state passes with the states found, where
   it would otherwise be removed by the two-state rule (a state the gate measured and rejected is

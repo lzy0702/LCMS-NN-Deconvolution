@@ -6,7 +6,7 @@ import numpy as np
 
 from ..chem.adducts import AdductLibrary, AdductState, carrier_mass
 from ..chem.instrument import InstrumentModel
-from ..core.model import SHARED_ADDUCTS_FLAG, Component, join_confirmed
+from ..core.model import ADDUCT_BOUND_FLAG, SHARED_ADDUCTS_FLAG, Component, join_confirmed
 from .decode import Candidate
 from .nnls_solve import fit_weights, weighted_nnls
 from .templates import build_template
@@ -1278,6 +1278,270 @@ def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
 
 #: flag of a component kept on its own base columns whose shared adduct columns were taken
 #: from it (:func:`drop_shared_evidence` with ``own_states``)
+
+
+#: what an adduct state may hold of its component's base form whatever the region's strongest
+#: species shows (:func:`bound_adduct_columns`): under an ordinary adduct load the base form is
+#: the strongest member of its ladder, so a state up to its base form's amount is an adduct
+#: form everywhere (the run-level fold asks the same of a parent:
+#: :func:`lcmsdeconv.features.link.fold_adduct_forms`)
+ADDUCT_BOUND_FLOOR = 1.0
+#: a species made by the bound needs charge states whose isotope peaks are resolved: the spacing
+#: at least this many peak widths (the measure of the isotope-peak test of charge states)
+ADDUCT_BOUND_RESOLVED = 4.0
+_ISO_SPACING = 1.00335
+
+
+def bound_adduct_columns(components: list[Component], library: AdductLibrary, margin: float,
+                         floor: float = ADDUCT_BOUND_FLOOR, tol_da: float = 0.5,
+                         trace: list | None = None, dropped: list | None = None,
+                         parts: dict | None = None, max_splits: int = 3, polarity: int = 1,
+                         resolution: float = 30000.0, own_states: int = 2,
+                         flank: float = 0.1,
+                         resolved_fwhm: float = ADDUCT_BOUND_RESOLVED) -> list[Component]:
+    """Hold each component's adduct columns to what its own base form can carry.
+
+    The fit gives every adduct state of a component a column of its own, so nothing ties an
+    adduct column to the base form it is a form of, and the candidates' adduct dedupe takes the
+    lighter of two candidates an adduct ladder apart for the base form whatever their heights
+    (:func:`~lcmsdeconv.deconv.decode.dedupe_adduct_candidates`). A weak species an adduct mass
+    below a stronger one then holds the stronger one as its adduct form: a peptide impurity of
+    2632.06 Da was reported under the 2615.24 Da of its own loss of ammonia, 58 % of the amount
+    in the ammonium column and 7 % in the base form, while the main peptide of the same region
+    showed 0.5 % of its base form in that column. Mass and elution profile cannot tell an
+    adduct form from a species at the same place; the amounts can. Species that elute together
+    are ionised under one condition, so the adduct load of the region's strongest species (the
+    one with the largest base form) is the measure: a state's columns of a component may hold
+    at most ``margin`` times that species' ratio of the state to its base form, times the
+    component's own base form, and never less than ``floor`` times its base form.
+
+    What a state holds beyond that is not this component's adduct form. The states over the
+    bound are taken in turn, the largest first, and each is one of three things:
+
+    * where a component's templates already sit at the component's mass plus the state (within
+      ``tol_da``), the state's columns are counted with that component;
+    * where the state's columns stand on signal of their own at ``own_states`` charge states
+      whose isotope peaks the instrument resolves (the spacing at least ``resolved_fwhm`` peak
+      widths), they are a species of its own there: its columns become that species' base
+      form, and the component's columns of states that contain it follow under the remaining
+      adducts (+Na+NH4 of the component is +Na of the species at +NH4). Without resolved
+      isotope peaks a mass a few daltons from a stronger species cannot be told from the flank
+      of its envelope, and no species is made;
+    * otherwise no species stands there: its columns that lie on a stronger species' envelopes
+      are left out of the component, counted with nothing (:data:`SHARED_ADDUCTS_FLAG`): the
+      "+2 ion-pair" columns of an n-1 impurity that hold the main species' base form, or a
+      "+Na" column 6 Da above a species forty times stronger, which holds the flank of its
+      envelope. The others stay the component's adduct form.
+
+    A column stands on a stronger species' envelope when a column of another component holds at
+    least as much within two envelope sigmas of it (the measure of
+    :func:`drop_shared_evidence`), or ``1 / flank`` times as much within four: the flank of an
+    envelope the template does not follow to the end. Such columns never enter a new species.
+    The component keeps its base form and the states not taken; one left with no column is
+    dropped. Species and component are flagged
+    (:data:`~lcmsdeconv.core.model.ADDUCT_BOUND_FLAG`), and a new species is tested in its
+    turn (at most ``max_splits`` species from one component).
+
+    Only the ownership of fitted columns changes: no template is moved and nothing is fitted
+    again, so the step costs no solve. ``dropped`` receives the columns taken from each
+    component (step ``"adduct_bound"``, attributed to the species they went to), ``parts``
+    follows them (each column still where its own fit placed it).
+    """
+    if not margin > 0 or not components:
+        return components
+    from .decode import envelope_geometry
+
+    names = library.names()
+
+    def is_base(lab: str) -> bool:
+        return not lab or lab == "base"
+
+    def base_of(c: Component) -> float:
+        return float(sum(v for (_z, lab), v in c.columns.items() if v > 0 and is_base(lab)))
+
+    def placed(k: Component) -> float:
+        return k.mass * float(np.exp(k.template_shift))
+
+    def state(lab: str) -> AdductState | None:
+        return AdductState() if is_base(lab) else library.state_of(lab)
+
+    ref = max(components, key=base_of)
+    ref_base = base_of(ref)
+    if ref_base <= 0:
+        return components
+    carrier = carrier_mass(polarity)
+    masses = {st.label or "base": st.mass for st in library.states()}
+    masses.setdefault("base", 0.0)
+    geometry: dict[int, tuple] = {}
+
+    def columns_of(k: Component) -> tuple:
+        """(m/z, half-width, amount) of a component's columns (as drop_shared_evidence)."""
+        got = geometry.get(id(k))
+        if got is None or got[0] is not k.columns:
+            cols = [(z, lab, v) for (z, lab), v in k.columns.items() if v > 0]
+            env_sigma, _off = envelope_geometry(k.mass, k.compound_class)
+            zs = np.array([z for z, _lab, _v in cols], dtype=float)
+            mz = np.array([(k.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
+                           for z, lab, _v in cols])
+            hw = (np.maximum(2.0 * env_sigma / zs, mz / max(resolution, 1.0)) if cols
+                  else np.zeros(0))
+            got = (k.columns, mz, hw, np.array([v for _z, _lab, v in cols], dtype=float))
+            geometry[id(k)] = got
+        return got[1:]
+
+    def holders(c: Component, z: int, lab: str, v: float, others: list) -> list[Component]:
+        """The other components a column of ``c`` lies on (an envelope, or its flank)."""
+        mz = (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
+        out_ = []
+        for k in others:
+            kmz, khw, kv = columns_of(k)
+            d = np.abs(kmz - mz)
+            if kmz.size and (((d <= khw) & (kv >= v)).any()
+                             or ((d <= 2.0 * khw) & (flank * kv >= v)).any()):
+                out_.append(k)
+        return out_
+    ratio: dict[frozenset, float] = {}
+    for (_z, lab), v in ref.columns.items():
+        st = state(lab)
+        if v > 0 and st is not None and st.counts:
+            key = frozenset(st.counts)
+            ratio[key] = ratio.get(key, 0.0) + v / ref_base
+
+    def rebuild(c: Component, cols: dict) -> None:
+        charges: dict[int, float] = {}
+        adducts: dict[str, float] = {}
+        for (z, lab), v in cols.items():
+            charges[z] = charges.get(z, 0.0) + v
+            adducts[lab or "base"] = adducts.get(lab or "base", 0.0) + v
+        c.columns, c.charges, c.adducts = cols, charges, adducts
+        c.intensity = float(sum(v for v in cols.values() if v > 0))
+        if c.confirmed_charges is not None:
+            c.confirmed_charges = {z for z in c.confirmed_charges if z in charges}
+
+    out = list(components)
+    next_id = max((c.id for c in out), default=-1) + 1
+    settled: dict[int, set] = {}  # states of a component judged and left with it
+    queue = [(c, 0) for c in sorted(out, key=lambda c: -c.intensity) if c is not ref]
+    while queue:
+        c, depth = queue.pop(0)
+        if all(c is not k for k in out) or depth >= max_splits:
+            continue
+        own = base_of(c)
+        totals: dict[frozenset, list] = {}  # state -> [amount, state]
+        for (_z, lab), v in c.columns.items():
+            st = state(lab)
+            if v > 0 and st is not None and st.counts:
+                totals.setdefault(frozenset(st.counts), [0.0, st])[0] += v
+        over = [(amt, st) for key, (amt, st) in totals.items()
+                if amt > max(margin * ratio.get(key, 0.0), floor) * own
+                and key not in settled.get(id(c), ())]
+        if not over:
+            continue
+        amt, taken = max(over, key=lambda t: t[0])
+        need = dict(taken.counts)
+        at = placed(c) + taken.avg_mass
+        hit = next((k for k in out if k is not c
+                    and (abs(placed(k) - at) <= tol_da
+                         or abs(k.mass - (c.mass + taken.avg_mass)) <= tol_da)), None)
+        held: dict[tuple[int, str], list[Component]] = {}
+        if hit is None:
+            # no fitted component stands there: the state must stand on signal of its own
+            others = [k for k in out if k is not c]
+            mine = [(z, lab, v) for (z, lab), v in c.columns.items()
+                    if v > 0 and (st := state(lab)) is not None
+                    and frozenset(st.counts) == frozenset(taken.counts)]
+            for z, lab, v in mine:
+                by = holders(c, z, lab, v, others)
+                if by:
+                    held[(z, lab)] = by
+            free = {z for z, lab, _v in mine if (z, lab) not in held
+                    and _ISO_SPACING / z >= resolved_fwhm * (
+                        (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
+                        / max(resolution, 1.0))}
+            if len(free) < max(own_states, 1):
+                # no species stands on so little: the columns on a stronger species' envelopes
+                # are left out of the component, the others stay its adduct form
+                settled.setdefault(id(c), set()).add(frozenset(taken.counts))
+                if held:
+                    gone_cols = {(z, lab): v for z, lab, v in mine if (z, lab) in held}
+                    by_all: list[Component] = []
+                    for ks in held.values():
+                        by_all.extend(k for k in ks if all(k is not b for b in by_all))
+                    left = {k: v for k, v in c.columns.items() if k not in gone_cols}
+                    gone = not any(v > 0 for v in left.values())
+                    _dropped(dropped, "adduct_bound", c, gone_cols, by_all, whole=gone)
+                    if trace is not None:
+                        trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                                      "outcome": "adduct_bound_left_out", "mass": float(at)})
+                    if gone:
+                        out = [k for k in out if k is not c]
+                        continue
+                    rebuild(c, left)
+                    if SHARED_ADDUCTS_FLAG not in c.flags:
+                        c.flags.append(SHARED_ADDUCTS_FLAG)
+                queue.append((c, depth))
+                continue
+        moved: dict[tuple[int, str], tuple[tuple[int, str], float]] = {}
+        for (z, lab), v in c.columns.items():
+            st = state(lab)
+            if st is None or not st.counts:
+                continue
+            have = dict(st.counts)
+            if all(have.get(n, 0) >= k for n, k in need.items()):
+                rest = {n: k - need.get(n, 0) for n, k in have.items() if k - need.get(n, 0) > 0}
+                moved[(z, lab)] = ((z, AdductState._ordered(rest, names).label), v)
+        if held:
+            # the state's columns on a stronger species' envelopes enter no species
+            lost = {k: moved.pop(k)[1] for k in list(held) if k in moved}
+            by_all = []
+            for ks in held.values():
+                by_all.extend(k for k in ks if all(k is not b for b in by_all))
+            _dropped(dropped, "adduct_bound", c, lost, by_all, whole=False)
+            c.columns = {k: v for k, v in c.columns.items() if k not in lost}
+            if SHARED_ADDUCTS_FLAG not in c.flags:
+                c.flags.append(SHARED_ADDUCTS_FLAG)
+        if hit is None:
+            hit = Component(mass=at, intensity=0.0, mass_type=c.mass_type, score=c.score,
+                            mass_spread_ppm=c.mass_spread_ppm, compound_class=c.compound_class,
+                            id=next_id, relaxed=c.relaxed)
+            next_id += 1
+            out.append(hit)
+            cols_hit: dict = {}
+        else:
+            cols_hit = dict(hit.columns)
+            if parts is not None and id(hit) not in parts:
+                # the species was fitted as one: its own columns are a part at its own place
+                parts[id(hit)] = (hit, [(placed(hit), [(z, lab, (z, lab), v)
+                                                      for (z, lab), v in hit.columns.items()])])
+        for _key, (key, v) in moved.items():
+            cols_hit[key] = cols_hit.get(key, 0.0) + v
+        rebuild(hit, cols_hit)
+        if parts is not None:
+            entry = parts.get(id(c))
+            rows = ([(tm, [(z, lab, moved[k][0], v) for z, lab, k, v in cols if k in moved])
+                     for tm, cols in entry[1]] if entry is not None else
+                    [(placed(c), [(z, lab, key, v) for (z, lab), (key, v) in moved.items()])])
+            parts.setdefault(id(hit), (hit, []))[1].extend(r for r in rows if r[1])
+        left = {k: v for k, v in c.columns.items() if k not in moved}
+        gone = not any(v > 0 for v in left.values())
+        _dropped(dropped, "adduct_bound", c, {k: v for k, (_n, v) in moved.items()}, [hit],
+                 whole=gone)
+        text = f"{ADDUCT_BOUND_FLAG}: {taken.label} of {c.mass:.2f} Da"
+        if text not in hit.flags:
+            hit.flags.append(text)
+        if trace is not None:
+            trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                          "outcome": "adduct_bound", "mass": float(hit.mass)})
+        if gone:
+            out = [k for k in out if k is not c]
+        else:
+            rebuild(c, left)
+            if ADDUCT_BOUND_FLAG not in c.flags:
+                c.flags.append(ADDUCT_BOUND_FLAG)
+            queue.append((c, depth + 1))
+        if hit is not ref:
+            queue.append((hit, depth + 1))
+    return out
 
 
 def drop_shared_evidence(components: list[Component], library: AdductLibrary, polarity: int,

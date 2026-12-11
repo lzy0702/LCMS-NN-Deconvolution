@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..core.model import SHARED_ADDUCTS_FLAG, FrameResult, Species, join_confirmed
+from ..core.model import (
+    ADDUCT_BOUND_FLAG,
+    SHARED_ADDUCTS_FLAG,
+    FrameResult,
+    Species,
+    join_confirmed,
+)
 
 
 def link_species(
@@ -136,6 +142,10 @@ def link_species(
             flags.append("one charge state: charge read from isotope spacing")
         if any(SHARED_ADDUCTS_FLAG in comp.flags for comp in tr["frames"].values()):
             flags.append(SHARED_ADDUCTS_FLAG)
+        for comp in tr["frames"].values():
+            for f in comp.flags:
+                if f.startswith(ADDUCT_BOUND_FLAG) and f not in flags:
+                    flags.append(f)
         species.append(Species(
             id=sid, mass=tr["mass"], mass_type="average", polarity=tr["polarity"],
             compound_class=tr["cls"], time=times.copy(), intensity=inten,

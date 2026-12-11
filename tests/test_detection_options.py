@@ -268,3 +268,235 @@ def test_candidates_of_relaxed_tests_are_fitted_after_the_others():
     # by scores alone the lighter candidate is fitted first
     order, _comps = fit(relaxed=False)
     assert order[0] == round(light, 2)
+
+
+# ---- the bound on adduct columns (deconvolution.adduct_ratio_bound) --------------------------
+
+def _component(mass, columns, **kw):
+    charges: dict = {}
+    adducts: dict = {}
+    for (z, lab), v in columns.items():
+        charges[z] = charges.get(z, 0.0) + v
+        adducts[lab or "base"] = adducts.get(lab or "base", 0.0) + v
+    return Component(mass, float(sum(columns.values())), charges=charges, adducts=adducts,
+                     columns=dict(columns), **kw)
+
+
+def _bound_case(weak_nh4=58.0, main_nh4=5.0, na_nh4=12.0):
+    """A main peptide with a light ammonium load and, in its region, a weak component whose
+    ammonium column outweighs its base form: a species 17 Da above its own loss of ammonia."""
+    lib = AdductLibrary.from_mode("rplc", 1)
+    nh4 = lib.state_of("+NH4").avg_mass
+    main = _component(PEPTIDE, {(3, ""): 500.0, (4, ""): 500.0, (4, "+NH4"): main_nh4,
+                                (4, "+Na"): 20.0}, id=0)
+    weak = _component(PEPTIDE - 74.0, {(3, ""): 3.0, (4, ""): 4.0, (3, "+NH4"): weak_nh4 / 2,
+                                       (4, "+NH4"): weak_nh4 / 2, (4, "+Na+NH4"): na_nh4,
+                                       (4, "+Na"): 2.0, (4, "+2NH4"): 5.0}, id=1)
+    return lib, nh4, main, weak
+
+
+def test_an_adduct_column_above_the_regions_ratio_is_a_species_of_its_own():
+    from lcmsdeconv.core.model import ADDUCT_BOUND_FLAG
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    lib, nh4, main, weak = _bound_case()
+    dropped: list = []
+    out = bound_adduct_columns([main, weak], lib, 10.0, dropped=dropped)
+    assert len(out) == 3 and out[0] is main and out[1] is weak
+    new = out[2]
+    # the ammonium columns are the new species' base form, the states holding an ammonium follow
+    # under what is left of them, and the component keeps its base form and its sodium form
+    assert new.mass == pytest.approx(weak.mass + nh4) and new.template_shift == 0.0
+    assert new.columns == {(3, ""): 29.0, (4, ""): 29.0, (4, "+Na"): 12.0, (4, "+NH4"): 5.0}
+    assert new.adducts == {"base": 58.0, "+Na": 12.0, "+NH4": 5.0}
+    assert new.intensity == pytest.approx(75.0) and new.id == 2
+    assert weak.columns == {(3, ""): 3.0, (4, ""): 4.0, (4, "+Na"): 2.0}
+    assert weak.adducts == {"base": 7.0, "+Na": 2.0} and weak.intensity == pytest.approx(9.0)
+    assert ADDUCT_BOUND_FLAG in weak.flags
+    assert new.flags == [f"{ADDUCT_BOUND_FLAG}: +NH4 of {weak.mass:.2f} Da"]
+    # the strongest species keeps every column: it is the measure
+    assert main.columns[(4, "+NH4")] == 5.0 and not main.flags
+    (rec,) = dropped
+    assert rec["step"] == "adduct_bound" and rec["component"] is weak and not rec["whole"]
+    assert rec["attributed_to"] == [new] and sum(rec["columns"].values()) == pytest.approx(75.0)
+
+
+def test_the_bound_follows_the_strongest_species_and_never_falls_under_the_floor():
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    # off: nothing changes
+    lib, _nh4, main, weak = _bound_case()
+    assert bound_adduct_columns([main, weak], lib, 0.0) == [main, weak]
+    assert weak.adducts["+NH4"] == 58.0
+    # an ammonium form below the component's own base form is an adduct form whatever the
+    # main species shows (floor 1)
+    lib, _nh4, main, weak = _bound_case(weak_nh4=6.0, na_nh4=3.0)
+    assert len(bound_adduct_columns([main, weak], lib, 10.0)) == 2
+    assert weak.adducts["+NH4"] == 6.0
+    # a main species under a heavy ammonium load (0.9 of its base form): ten times that ratio
+    # lets the weak component's ammonium form stand at 8.3 times its base form
+    lib, _nh4, main, weak = _bound_case(main_nh4=900.0, na_nh4=3.0)
+    assert len(bound_adduct_columns([main, weak], lib, 10.0)) == 2
+    # and a higher floor keeps it under a light load
+    lib, _nh4, main, weak = _bound_case()
+    assert len(bound_adduct_columns([main, weak], lib, 10.0, floor=9.0)) == 2
+
+
+def test_columns_over_the_bound_at_another_species_place_are_counted_with_it():
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    lib, nh4, main, weak = _bound_case()
+    other = _component(weak.mass + nh4 + 0.2, {(3, ""): 30.0, (4, ""): 10.0}, id=2)
+    parts: dict = {}
+    out = bound_adduct_columns([main, weak, other], lib, 10.0, parts=parts)
+    assert out == [main, weak, other]
+    assert other.columns == {(3, ""): 59.0, (4, ""): 39.0, (4, "+Na"): 12.0, (4, "+NH4"): 5.0}
+    assert other.intensity == pytest.approx(115.0)
+    # each column still where its own fit placed it: the species' own part and the part taken
+    # from the weak component, at that component's templates under its labels
+    _c, rows = parts[id(other)]
+    assert [tm for tm, _cols in rows] == [pytest.approx(other.mass), pytest.approx(weak.mass)]
+    assert sorted(rows[1][1]) == [(3, "+NH4", (3, ""), 29.0), (4, "+2NH4", (4, "+NH4"), 5.0),
+                                  (4, "+NH4", (4, ""), 29.0), (4, "+Na+NH4", (4, "+Na"), 12.0)]
+
+
+def test_a_component_with_no_base_form_becomes_the_species_of_its_strongest_form():
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    lib, nh4, main, weak = _bound_case()
+    weak = _component(weak.mass, {(3, "+NH4"): 20.0, (4, "+NH4"): 20.0, (4, "+Na+NH4"): 5.0},
+                      id=1)
+    dropped: list = []
+    out = bound_adduct_columns([main, weak], lib, 10.0, dropped=dropped)
+    assert len(out) == 2 and out[0] is main and out[1] is not weak
+    assert out[1].mass == pytest.approx(weak.mass + nh4)
+    assert out[1].adducts == {"base": 40.0, "+Na": 5.0}
+    assert dropped[0]["whole"]
+
+
+def _bound_case_at(offset, main=500.0, na_nh4=12.0):
+    """The weak component placed so that its ammonium form lies ``offset`` Da above the main
+    species' base form: no component stands there, but the main species' envelope does."""
+    lib = AdductLibrary.from_mode("rplc", 1)
+    nh4 = lib.state_of("+NH4").avg_mass
+    strong = _component(PEPTIDE, {(3, ""): main, (4, ""): main, (4, "+NH4"): main / 100,
+                                  (4, "+Na"): main / 25}, id=0)
+    weak = _component(PEPTIDE - nh4 + offset,
+                      {(3, ""): 3.0, (4, ""): 4.0, (3, "+NH4"): 29.0, (4, "+NH4"): 29.0,
+                       (4, "+Na+NH4"): na_nh4, (4, "+Na"): 2.0, (4, "+2NH4"): 5.0}, id=1)
+    return lib, strong, weak
+
+
+def test_columns_over_the_bound_on_a_stronger_species_envelope_are_left_out():
+    from lcmsdeconv.deconv.decode import envelope_geometry
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    sigma, _off = envelope_geometry(PEPTIDE, "peptide")
+    # one envelope sigma above the main species: its ammonium columns hold the main species'
+    # base form, its sodium-ammonium column the main species' sodium form
+    lib, main, weak = _bound_case_at(sigma)
+    dropped: list = []
+    out = bound_adduct_columns([main, weak], lib, 10.0, dropped=dropped, polarity=1)
+    assert out == [main, weak]
+    assert weak.columns == {(3, ""): 3.0, (4, ""): 4.0, (4, "+Na"): 2.0, (4, "+2NH4"): 5.0}
+    assert weak.intensity == pytest.approx(14.0) and weak.flags == [SHARED_ADDUCTS_FLAG]
+    assert main.intensity == pytest.approx(1025.0) and not main.flags
+    assert [(r["step"], r["whole"], r["attributed_to"]) for r in dropped] \
+        == [("adduct_bound", False, [main])] * 2
+    assert [sum(r["columns"].values()) for r in dropped] == [58.0, 12.0]
+    # three sigmas above: outside the envelope proper, on its flank while the main species'
+    # column holds ten times the column or more ...
+    lib, main, weak = _bound_case_at(3 * sigma, na_nh4=1.5)
+    assert bound_adduct_columns([main, weak], lib, 10.0, polarity=1) == [main, weak]
+    assert "+NH4" not in weak.adducts
+    # ... and a species of its own when it holds more than a flank can
+    lib, main, weak = _bound_case_at(3 * sigma, main=200.0, na_nh4=1.5)
+    out = bound_adduct_columns([main, weak], lib, 10.0, polarity=1)
+    assert len(out) == 3 and out[2].adducts["base"] == 58.0
+    # a component with nothing but such columns is dropped
+    lib, main, weak = _bound_case_at(sigma)
+    weak = _component(weak.mass, {(3, "+NH4"): 29.0, (4, "+NH4"): 29.0}, id=1)
+    dropped = []
+    assert bound_adduct_columns([main, weak], lib, 10.0, dropped=dropped, polarity=1) == [main]
+    assert dropped[0]["whole"] and dropped[0]["attributed_to"] == [main]
+
+
+def test_a_form_over_the_bound_at_one_charge_state_makes_no_species():
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    lib, _nh4, main, weak = _bound_case()
+    weak = _component(weak.mass, {(3, ""): 3.0, (4, ""): 4.0, (4, "+NH4"): 30.0,
+                                  (4, "+Na+NH4"): 12.0}, id=1)
+    dropped: list = []
+    # one charge state is no species; the columns stand on nobody's envelope and stay
+    assert bound_adduct_columns([main, weak], lib, 10.0, dropped=dropped, polarity=1) \
+        == [main, weak]
+    assert weak.adducts == {"base": 7.0, "+NH4": 30.0, "+Na+NH4": 12.0}
+    assert not weak.flags and not dropped
+
+
+def test_the_bound_makes_no_species_where_isotope_peaks_are_not_resolved():
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    # at a resolving power of 3000 the isotope peaks of charges 3 and 4 are not resolved: a
+    # mass in the adduct pattern cannot be told from an envelope's flank, the columns stay
+    lib, _nh4, main, weak = _bound_case()
+    before = dict(weak.columns)
+    dropped: list = []
+    assert bound_adduct_columns([main, weak], lib, 10.0, dropped=dropped, polarity=1,
+                                resolution=3000.0) == [main, weak]
+    assert weak.columns == before and not weak.flags and not dropped
+    # resolved, the same columns are a species
+    lib, _nh4, main, weak = _bound_case()
+    assert len(bound_adduct_columns([main, weak], lib, 10.0, polarity=1,
+                                    resolution=30000.0)) == 3
+
+
+def test_a_species_made_by_the_bound_takes_no_column_on_a_stronger_species_envelope():
+    from lcmsdeconv.core.model import ADDUCT_BOUND_FLAG
+    from lcmsdeconv.deconv.decode import envelope_geometry
+    from lcmsdeconv.deconv.refine import bound_adduct_columns
+
+    sigma, _off = envelope_geometry(PEPTIDE, "peptide")
+    lib = AdductLibrary.from_mode("rplc", 1)
+    nh4 = lib.state_of("+NH4").avg_mass
+    main = _component(PEPTIDE, {(3, ""): 500.0, (4, ""): 500.0, (4, "+NH4"): 5.0}, id=0)
+    # the weak component's ammonium form stands free at charges 2 and 3; at charge 5 it falls
+    # on the main species' charge 4 (a fifth of its envelope above it in m/z terms)
+    mz4 = (PEPTIDE + 4 * 1.00728) / 4
+    mass = 5 * (mz4 + sigma / 8) - 5 * 1.00728 - nh4
+    weak = _component(mass, {(2, ""): 3.0, (3, ""): 4.0, (2, "+NH4"): 20.0, (3, "+NH4"): 25.0,
+                             (5, "+NH4"): 40.0}, id=1)
+    dropped: list = []
+    out = bound_adduct_columns([main, weak], lib, 10.0, dropped=dropped, polarity=1)
+    assert len(out) == 3
+    assert out[2].columns == {(2, ""): 20.0, (3, ""): 25.0}
+    assert weak.columns == {(2, ""): 3.0, (3, ""): 4.0}
+    assert weak.flags == [SHARED_ADDUCTS_FLAG, ADDUCT_BOUND_FLAG]
+    assert [(r["attributed_to"], sum(r["columns"].values())) for r in dropped] \
+        == [([main], 40.0), ([out[2]], 45.0)]
+
+
+def test_the_bound_and_the_per_scan_limit_are_method_settings_off_by_default():
+    from lcmsdeconv.core.model import ADDUCT_BOUND_FLAG
+
+    m = Method()
+    assert m.deconvolution.adduct_ratio_bound == 0.0
+    assert m.deconvolution.adduct_ratio_floor == 1.0
+    assert m.deconvolution.quantify_max_components == 20
+    m = Method.from_dict({"deconvolution": {"adduct_ratio_bound": 10, "adduct_ratio_floor": 2,
+                                            "quantify_max_components": 200}})
+    assert (m.deconvolution.adduct_ratio_bound, m.deconvolution.adduct_ratio_floor,
+            m.deconvolution.quantify_max_components) == (10.0, 2.0, 200)
+    for bad in ({"adduct_ratio_bound": -1}, {"adduct_ratio_bound": True},
+                {"adduct_ratio_floor": 0}, {"quantify_max_components": 0},
+                {"quantify_max_components": 2.5}):
+        with pytest.raises(ValueError):
+            Method.from_dict({"deconvolution": bad})
+    # the flag of the region's fit reaches the linked species
+    flag = f"{ADDUCT_BOUND_FLAG}: +NH4 of 2615.24 Da"
+    frames = [FrameResult(0.1 * i, 1, [Component(2632.0, 10.0 + i, charges={3: 5.0, 4: 5.0},
+                                                 adducts={"base": 10.0 + i}, id=0,
+                                                 flags=[flag])], 0.1, 0.0) for i in range(4)]
+    (sp,) = link_species(frames, flat_test=False)
+    assert flag in sp.flags

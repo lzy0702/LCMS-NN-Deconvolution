@@ -519,6 +519,9 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "shared_evidence_own_columns": bool(getattr(
                     d, "shared_evidence_own_columns", False)),
                 "coelution_subset": bool(getattr(d, "coelution_subset", False)),
+                "adduct_ratio_bound": float(getattr(d, "adduct_ratio_bound", 0.0)),
+                "adduct_ratio_floor": float(getattr(d, "adduct_ratio_floor", 1.0)),
+                "quantify_max_components": int(getattr(d, "quantify_max_components", 20)),
                 "targeted_charge_search": bool(getattr(d, "targeted_charge_search", False)),
                 "charge_isotope_check": bool(getattr(d, "charge_isotope_check", True)),
                 "charge_isotope_ppm": float(getattr(d, "charge_isotope_ppm", 10.0)),
@@ -575,6 +578,8 @@ def _deconv_params(method: Method) -> DeconvParams:
         coelution_subset=bool(getattr(d, "coelution_subset", False)),
         targeted_search=bool(getattr(d, "targeted_charge_search", False)),
         shared_evidence_own_states=2 if getattr(d, "shared_evidence_own_columns", False) else 0,
+        adduct_ratio_bound=float(getattr(d, "adduct_ratio_bound", 0.0)),
+        adduct_ratio_floor=float(getattr(d, "adduct_ratio_floor", 1.0)),
         mono_min_spacing_fwhm=float(getattr(d, "mono_min_spacing_fwhm", 2.0)),
     )
 
@@ -818,7 +823,9 @@ def process_run(
                                               exclude=params.adduct_exclude,
                                               max_per_type=params.adduct_max_per_type,
                                               max_total=params.adduct_max_total)
-            bank = TemplateBank(fr.components, grid, instrument, library)
+            bank = TemplateBank(fr.components, grid, instrument, library,
+                                max_components=int(getattr(
+                                    method.deconvolution, "quantify_max_components", 20)))
             frame_results = []
             if method.deconvolution.quantify_frames:
                 for spec in region.frames:

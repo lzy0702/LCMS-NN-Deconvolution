@@ -240,8 +240,58 @@ the method sets none.
   forms is dropped (the per-scan fit builds no column for such a form). Nothing changes
   without the two settings: no candidate is marked. Measured so far on the peptide run of
   the fault: with `coelution_subset` the target is back at rank 1 with its amount (1.88e6, as
-  without the setting), its monoisotopic reading and charge states 1 to 7. The other data
-  sets are measured again before either setting is considered as a default.
+  without the setting), its monoisotopic reading and charge states 1 to 7. On Confidential
+  sample 1 (11 runs, 92 reviewed rows; found counted by mass alone, and in brackets with rows
+  the software lists as identify-only forms): `coelution_subset` 68 before the mend, 70 (71)
+  with it, reports 101 to 100; with `shared_evidence_own_columns` as well 71 to 73 (74),
+  reports 103 to 105. On the four public Orbitrap runs nothing changes without a setting or
+  with `coelution_subset` (49 of 49 literature species each); with the targeted search the
+  confirmed 6672.9 Da species is reported again, the 6414.9 Da candidate and three other
+  unconfirmed reports are gone (unconfirmed 36 to 33, species 318 to 317). The peptide runs
+  and the synthetic presets are measured again before either setting is considered as a
+  default.
+- **An adduct form held to the adduct ratio of the region's strongest species**
+  (`deconvolution.adduct_ratio_bound`, 0 = off as in every bundled method;
+  `adduct_ratio_floor`, 1). The fit gives every adduct state of a component a column of its
+  own and nothing ties that column to the base form, so a weak component can hold several
+  times its base form as "+NH4" or "+2 ion-pair": a species of its own listed under the mass
+  of a form below it, or the signal of a stronger neighbour. Neither m/z nor the elution
+  profile tells the readings apart; the amounts do, because adducts form in the source in a
+  similar proportion for every species of a region. With the bound above 0, after the region's
+  fit an adduct form of a component may hold at most `adduct_ratio_bound` times the share the
+  same form has in the region's strongest species, and never less than `adduct_ratio_floor`
+  times the component's own base form. What a form holds beyond that is counted with the
+  species the fit already holds at the form's mass; or, where the form stands on signal of
+  its own at two charge states with resolved isotope peaks, it is a species there (flag
+  `adduct columns above the region's adduct ratio counted as a species`); or its columns that
+  lie on a stronger species' envelopes are left out and counted with nothing (flag
+  `adduct columns on a stronger species' envelopes left out`), the rest staying the
+  component's form. The step re-owns fitted columns after the fit: no row or column of the
+  fit's matrix is tied or combined and nothing is solved again, so the run time does not
+  change. Provenance records it as the drop step `adduct_bound`. Measured with the bound at
+  10:
+  - the saved region of the peptide fault (per-scan limit lifted): 19 species against 11; the
+    peptide 1.76e6 with 98 % in its base form; the 2632.02 Da species is listed at its own
+    mass (base form 7.1e4) and no longer under the 2615.24 Da form below it; the loss of
+    ammonia at 2672.06 Da holds 8.0 % of the peptide's base form (the spectra show 8.9 %);
+  - Confidential sample 1 (time-of-flight, isotope peaks not resolved, heavy ion-pair load;
+    the bound makes no species there, it moves and leaves out columns only): the n-1 impurity
+    is found in three more runs (reviewed at 1.3, 3.4 and 1.9 %), because its "+2 ion-pair"
+    columns, which held the main species' base form, are left out and it keeps its own base
+    form; one reviewed row falls from a species to a candidate (a depurination product of
+    1.3 % that the isobaric split reported at 0.97 %: a neighbouring component the bound keeps
+    takes part of the form, and the split's excess, 0.42 %, is under its 0.5 % floor). Rows
+    found 66 to 68 of 92, reports 101 to 108 (not explained 22 to 28). There
+    `shared_evidence_own_columns` with `coelution_subset` finds 73 with 105 reports and loses
+    none, so the bound is not the setting for such data;
+  - the public Orbitrap, peptide and synthetic runs: being measured.
+- **The per-scan fit's species limit is a method value** (`deconvolution.quantify_max_components`,
+  20 as before). The fit of each scan builds columns for the 20 strongest species of a region
+  and the others get no amount, so a region with more (the main peak of a crude peptide: 32)
+  loses weaker species that the region's fit found. On that region a limit of 200 gives 197
+  columns against 128 and a per-scan fit of 3.6 s against 3.2 s for 53 scans (the region's
+  own fit takes 70.6 s either way). On Confidential sample 1 no region holds more than 20
+  species: the 11 runs are identical with the limit at 200.
 - **The isobaric split's form floor is a setting** (`linking.isobaric_min_form_percent`, 10 as
   before). A split stays a candidate below this share of what its form's column holds; that
   amount counts the split itself and what co-eluting species put into the column, so one
