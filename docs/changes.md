@@ -171,7 +171,13 @@ the method sets none.
   to 309: the same one, 1607.20 Da at 1.95 min and 868.03 Da at 3.25 min, 0.002 % and
   0.003 %, one charge state each), in five regions more; the synthetic oligonucleotide sets
   (four presets, six seeds each) are the same, 212 reports and 132 matched. Confidential
-  sample 1 with the two together is being measured.
+  sample 1 (11 runs): no species gone and no amount moved by a tenth with either estimator,
+  and the score against the reviewed table is the same (network 66 of 92 rows, comb 63 of
+  92). The network goes from 177 to 179 species, the two rows named below under
+  `regions.mass_traces`; the comb from 979 to 999, those two and 18 others at 0.03 % of the
+  main species or less (17 of them of 25 kDa and more, the comb's high-mass readings of
+  lighter ions, under the impurity table's 0.1 % floor). Run time for the 11 runs: 30 to
+  34 min with the network, 3.0 to 3.3 min with the comb.
 - **Three settings for species that are in the data and were not reported**, each off by
   default and in every bundled method (see "Finding more of what is there" in
   [usage.md](usage.md)); measured with the window-view v6 network unless said otherwise.
@@ -212,8 +218,11 @@ the method sets none.
     the first one's region (0.21 %, one charge state); the 0.5 % spikes are not (their peak in
     that chromatogram is 0.07 % of the tallest, under the 0.1 % floor). The unspiked run gets
     three regions more and no species more or fewer, in 14 s against 11 s. `provenance.json`
-    names what found each region (`found_by`). Confidential sample 1: the 11 runs are the same
-    with it. Four public Orbitrap runs: the 49 literature species as before, 298 to 300
+    names what found each region (`found_by`). Confidential sample 1: the 11 runs score the
+    same against the reviewed table with it (66 of 92 rows), every species stays at its
+    amount, and one run gains two impurity rows where its sample begins to elute (0.33 % and
+    0.23 %, two and three confirmed charge states; an earlier form of this entry called the
+    runs the same, by the score alone). Four public Orbitrap runs: the 49 literature species as before, 298 to 300
     reports (4541.64 Da at 11.39 min, 0.023 %, confirmed by its extracted-ion trace;
     1607.20 Da at 1.95 min, 0.005 %), nothing gone. Synthetic sets (84): 620 to 624 reports,
     360 to 361 matched, no tier lower; six of the seven presets are the same, the centroided

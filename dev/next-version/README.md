@@ -1155,8 +1155,21 @@ and 4; the one confirmed by its extracted-ion trace above). New with the network
 charge state). Run time: 91 to 97 s for the four with the comb, 662 to 675 s with the
 network. Synthetic oligonucleotide sets (IP-RP,
 IP-RP centroided, Orbitrap, RDa; seeds 1000-1005; network): 212 reports and 132 matched
-before and after, every run the same. Confidential sample 1 with the two together is being
-measured (network on the 11 runs; comb on four of them).
+before and after, every run the same.
+
+| Confidential sample 1, 11 runs | before | with the two defaults |
+|---|---|---|
+| window-view v6: rows found / regions / species | 66 of 92 / 368 / 177 | 66 of 92 / 416 / 179 |
+| comb: rows found / regions / species | 63 of 92 / 368 / 979 | 63 of 92 / 416 / 999 |
+| species gone / amounts moved by a tenth | - | 0 / 0 (both estimators) |
+
+The network's two new species are the two rows of the mass-trace region named above; they
+were there with `regions.mass_traces` alone, so the elution test adds nothing to them. The
+comb's twenty are those two (0.70 % and 0.49 % of the main species by its reading) and 18 at
+0.03 % or less, 17 of them of 25 to 40 kDa: the comb's high-mass readings of lighter ions,
+which the impurity table's 0.1 % floor keeps out of a report. Run time for the 11 runs: 30
+to 34 min with the network, 3.0 to 3.3 min with the comb (summed over the runs; the two
+network sets were not run under the same load).
 
 **Regions from mass traces (item 1).** The scans are binned into channels 1 m/z wide; each
 channel's background (the median over one-minute blocks, the lowest of a block and its two
@@ -1182,8 +1195,12 @@ where the ion current's last region ends, inside the spike's band. At 0.5 % the 
 in the chromatogram is 0.07 % of the tallest, under the method's 0.1 % floor
 (`regions.min_rel_height`); the noise floor (three times 2.6e4) lies at 0.026 %. Whether the
 relative floor should be its own, lower value for this chromatogram is left for the
-measurement on all sets. Measured so far (v6 window): Confidential sample 1, the 11 runs are
-the same with the setting, species for species (66 of 92 rows, 101 reports); the four public
+measurement on all sets. Measured so far (v6 window): Confidential sample 1, the 11 runs score
+the same with the setting (66 of 92 rows) and keep every species at its amount; one run gains
+two impurity rows at 9.25 and 9.53 min, where the MS shows its sample beginning to elute
+(4226.54 Da, 0.33 %, charge states 4-5; 4437.57 Da, 0.23 %, charge states 4-6), in a region
+the mass traces add. (An earlier form of this paragraph said "species for species": the
+score's report count, 101, does not move, and the species lists had not been compared.) The four public
 Orbitrap runs keep their 49 literature species and go from 298 to 300 reports (4541.64 Da at
 11.39 min, 0.023 %, confirmed by its extracted-ion trace, in the IP-HILIC unconjugated run;
 1607.20 Da at 1.95 min, 0.005 %, in the IP-HILIC conjugate run), nothing gone and no amount
