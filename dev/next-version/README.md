@@ -383,12 +383,18 @@ network, bundled methods, fold/split fix on.
 
 Confidential sample 1 (11 runs, 92 reviewed rows; scorer of the reviewed table):
 
-| settings | rows found | reports | matched | adduct forms | duplicates | outside the table |
-| --- | --- | --- | --- | --- | --- | --- |
-| none | 66 | 101 | 61 | 17 | 1 | 22 |
-| S | 69 | 103 | 63 | 15 | 1 | 24 |
-| C | 68 | 101 | 62 | 17 | 2 | 20 |
-| S and C | 71 | 103 | 63 | 16 | 2 | 22 |
+| settings | rows found | with identify-only forms | reports | matched | adduct forms | duplicates | outside the table |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| none | 66 | 66 | 101 | 61 | 17 | 1 | 22 |
+| S | 69 | 69 | 103 | 63 | 15 | 1 | 24 |
+| C | 68 | 69 | 101 | 62 | 17 | 2 | 20 |
+| S and C | 71 | 72 | 103 | 63 | 16 | 2 | 22 |
+
+Two counts of the rows found are listed (decided 2026-12-11). "Rows found" is the scorer's:
+a reviewed row is found by a report. "With identify-only forms" also counts a row that a
+species listed apart under an identify-only adduct form (+177.16 and its combinations; such a
+species is no report) answers within the same tolerances (1.5 Da, the row's retention-time
+tolerance). The scorer writes both.
 
 - S finds the n-1 impurity in runs 3, 9 and 10 (7784.6-7784.7 Da; 0.35 %, 1.50 % and 1.03 %
   against 1.3 %, 3.4 % and 1.9 % in the table: its two-adduct forms, which lie on the
@@ -486,7 +492,8 @@ parents. The masses do not decide either: product + H2O is 8296.03 Da and (API +
 into the 8118.92 Da species at 13.60 min. What changes is how the row is counted: the scorer
 does not match a species listed apart as an adduct form to a reviewed row. Counting a species
 that is listed under an identify-only form as found, this is the only row of the 92 that
-differs: C 68 becomes 69, S and C 71 becomes 72.
+differs: C 68 becomes 69, S and C 71 becomes 72. Both counts are listed from here on. The
+species that answers the row holds one confirmed charge state (`no_second_charge_state`).
 
 **C, row of run 6 (phosphodiester form, 8247.85 Da, 2.0 %): the form floor is a setting.** The
 split's candidate failed one condition, 10 % of its form (`MIN_FORM_SHARE`): 8.9 % with C
@@ -499,11 +506,11 @@ over the 44 results of Confidential sample 1 (none, S, C, S and C) and the 12 sy
 candidate holds 23 % of its form or more on the real runs, 15 % on the synthetic ones. `linking.isobaric_min_form_percent` (10 as before) now sets it. Run 6 processed again
 with the floor at 0 (the other ten runs hold no candidate under 10 %, so they are as before):
 
-| settings | rows found, floor 10 | rows found, floor 0 |
-| --- | --- | --- |
-| none | 66 | 66 (run 6 identical) |
-| C | 68 | 69 |
-| S and C | 71 | 72 |
+| settings | floor 10: rows found | with identify-only forms | floor 0: rows found | with identify-only forms |
+| --- | --- | --- | --- | --- |
+| none | 66 | 66 | 66 (run 6 identical) | 66 |
+| C | 68 | 69 | 69 | 70 |
+| S and C | 71 | 72 | 72 | 73 |
 
 The row comes back at 8248.54 Da, 13.88 min; the scorer reads 0.26 % for it (0.49 % without
 C, 2.0 % in the table). One other split of run 6 (8582.5 Da, itself listed as the +2TPAO form of the

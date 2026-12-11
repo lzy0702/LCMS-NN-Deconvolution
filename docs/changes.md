@@ -179,7 +179,10 @@ the method sets none.
     300, neither new one confirmed (both seen at one charge state). Both settings together:
     71 of 92 on Confidential sample 1 (seven rows more, the same two no longer scoring), 103
     reports. With the split's form floor at 0 (`linking.isobaric_min_form_percent`, below) the
-    second of the two rows is split again: 69 of 92, and 72 with both settings.
+    second of the two rows is split again: 69 of 92, and 72 with both settings. The first
+    row is counted in a second score, listed beside the first: rows that a species listed
+    apart under an identify-only form answers (70 of 92, and 73 with both settings; 69 and
+    72 with the floor at 10; without `coelution_subset` the two scores are equal).
   - `deconvolution.targeted_charge_search`: from one charge state fixed by resolved isotope
     spacing, the next states are looked for at the predicted isotope positions, scan by scan,
     against control positions (thresholded scans with resolved isotopes only; nothing changes
