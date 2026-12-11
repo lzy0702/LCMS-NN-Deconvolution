@@ -1129,7 +1129,10 @@ Found on the way and left as it is, since it changes what the default does: outs
 elution test the shared-evidence rule still places a merged component's columns beyond the
 adduct list's limits at the base form's m/z. The four public Orbitrap runs with the
 rule above are the same as without the setting (298 reports, the 49 literature species, none
-new or gone). Not yet measured with it: the peptide runs and the synthetic sets.
+new or gone). The 84 synthetic sets are the same too (620 reports, 360 matched, every preset
+and tier as without it), and the 37 public peptide runs (2566 species, none new or gone, every
+amount and adduct share the same). So on every set measured the setting changes nothing but
+the spike it was built for; whether it becomes the default is the user's to decide.
 
 **Regions from mass traces (item 1).** The scans are binned into channels 1 m/z wide; each
 channel's background (the median over one-minute blocks, the lowest of a block and its two

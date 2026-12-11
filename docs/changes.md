@@ -179,8 +179,10 @@ the method sets none.
     66, 104 reports against 101). It now takes every stronger species of the region as a
     reference and asks for a compact band where none of them elutes; the 11 runs are then the
     same as without the setting, and the spike is found as before. The four public Orbitrap
-    runs are the same with it as well (298 reports, none new or gone). The peptide and
-    synthetic runs are not yet measured with it.
+    runs are the same with it as well (298 reports, none new or gone), and so are the 84
+    synthetic sets (620 reports, 360 matched, every tier) and the 37 public peptide runs
+    (2566 species, each at the same amount). On every set measured it changes nothing but
+    the spike.
   - `regions.mass_traces` (added after the three, off by default; at most
     `regions.max_mass_trace_regions`, 10): regions are also made from peaks of a chromatogram
     of what rises above each 1 m/z channel's own background, where the ion current shows no
