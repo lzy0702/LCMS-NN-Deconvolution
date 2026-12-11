@@ -616,4 +616,78 @@ form. Decision: none of the three becomes a default. S is harmless on the peptid
 stays a setting for the reasons above. C and T need the same mend first: a candidate admitted
 by the relaxed co-elution test or by the targeted search must not hold, in an adduct column,
 the base form of a species that passes the ordinary gate (and a candidate whose base form
-stays empty in the fit is no species). A 5.4-6.4 min cut of run 023 is kept to build and measure that.
+stays empty in the fit is no species).
+
+### The mend for candidates of the relaxed tests (2026-12-11)
+
+Traced on the whole run 023 with C (a 5.4-6.4 min cut does not show the fault: with the cut's
+masses the last step below lands inside its tolerance). The region of the main peak
+(5.65-6.52 min, 53 scans) was saved as it is deconvolved and replayed with changed code.
+
+How the fault comes about, step by step:
+
+1. **The gate.** With C the candidate at 2654.75 Da (score 3999; the peptide less two NH3)
+   passes on a co-eluting subset of its charge states. Without C it fails.
+2. **The candidates' adduct dedupe.** The lighter of two candidates an adduct ladder apart is
+   taken for the base form of both. The candidate at 2672.04 Da (score 32010; the peptide
+   less one NH3, 7 % of its height) is one NH4 above 2654.75 Da and becomes its +NH4 form. The
+   peptide itself (score 528794) is protected in the first pass only because it is among the
+   strongest candidates of the region (`hold`).
+3. **The fit.** The peptide is fitted first (1.09e8 in its base form) and leaves a remainder
+   on its envelopes (the class's isotope pattern does not match it exactly). The candidate's
+   +2NH4 column fits that remainder: 4.5e7 of the component's 6.2e7, against 1.2e6 in its base
+   form (1.9 %).
+4. **The rule against coincident adduct columns** takes such a column away when the
+   component's mass plus the adduct lies within 0.5 Da of a stronger component's mass. The
+   candidate's mass is measured at 2654.76 Da, 0.26 Da below where its templates sit
+   (2655.02 Da), and the peptide's at 2689.37 Da at that point (reported 2689.10 Da, where
+   its templates sit): 0.54 Da apart by the masses, 0.01 Da by the templates. The column
+   stays.
+5. **The per-scan fit** then holds two columns on the same signal, the peptide's base form and
+   the candidate's +2NH4, and gives 93 % to the candidate's; the base form of the candidate,
+   under 2 % of its forms, has no column there at all.
+
+Without C the same region shows the weakness in a milder form: the loss of one NH3
+(2672.06 Da) is fitted, takes the peptide's remainder in its +NH4 column and is dropped whole
+by the shared-evidence rule, so the 7 % form is not reported at all; and the species at
+2632.06 Da (57.04 Da below the peptide, a glycine deletion by its mass) is reported as the +NH4
+form of a species 17.0 Da below it (2615.24 Da, base form under 10 % of its forms).
+An ammonia-loss ladder downwards and an ammonium ladder upwards are the same masses; that is
+a question of its own (below), not part of this mend.
+
+The mend, built (all of it applies only to candidates the gate marks, so nothing changes
+without C or T):
+
+- The gate marks a candidate that passes only on a co-eluting subset (C) or on one state and
+  the targeted search (T): `Candidate.relaxed`, carried to `Component.relaxed`. A candidate at
+  the same mass that passed without takes the mark away.
+- **Dedupe**: an unmarked candidate is not made the adduct form of a marked one below it; both
+  stay candidates. A marked candidate an adduct ladder above an unmarked one is its adduct
+  form as before. The same in the merge of fitted components by adduct mass.
+- **Fit order**: marked candidates are fitted after the unmarked ones of the pass, whatever
+  their scores, on what those leave.
+- **Coincident adduct columns**: for a marked component the comparison is also made where the
+  templates sit; a column on the base form of an unmarked component is taken away whichever
+  of the two the fit made stronger; and the component is dropped when its base form is left
+  with less than 2 % of its fitted forms (`refine.RELAXED_MIN_BASE`, the share below which the
+  per-scan fit builds no column).
+
+Measured so far:
+
+- Run 023 with C, whole run: the target is found at rank 1, 1.88e6 (as without C), read by its
+  monoisotopic mass (+3.07 ppm), charge states 1 to 7. Against the run without C one species
+  is gone (unexplained) and none comes; the two "explained" species C had brought there
+  before (the target's +K form listed apart and a double incorporation) were products of the
+  fault and are gone.
+
+Still to measure before any default: Confidential sample 1 with C and with S and C (locally),
+the 36 peptide runs and the public Orbitrap runs with C and T (the reports 6672.9 Da and
+5976.3 Da that T lost).
+
+Open question the trace raised, not decided: in a peptide method with ammonium among the
+adducts, a species and its in-source loss of ammonia are 17.03 Da apart, exactly an ammonium
+ladder, and the dedupe takes the lighter one for the base form. Without any setting the run
+reports the 2632.06 Da species under the mass of the form 17.0 Da below it. Options: treat a loss of NH3 or H2O
+as a form below the species (a "loss" state the fit knows), or keep the stronger member of
+such a pair as the species whenever the lighter one is much weaker (the `hold` rule, for all
+candidates and passes).

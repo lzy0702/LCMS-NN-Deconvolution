@@ -219,8 +219,29 @@ the method sets none.
   (13 more explained, chance gives 3), and in one run it admits a candidate with an empty
   base form whose +2NH4 column lies on the target: the target keeps 7 % of its amount, loses
   its monoisotopic reading and falls from rank 1 to rank 4. None of the three is a default.
-  Before `coelution_subset` or `targeted_charge_search` can be one, a candidate that only
-  the relaxed test admits must not hold a species reported without it in an adduct column.
+- **A candidate that only a relaxed gate test admits takes no other species as its adduct
+  form.** This mends the fault above, and the one the targeted search showed on the Orbitrap
+  runs (a 6414.9 Da candidate it admitted took a confirmed 6672.9 Da species as its form with
+  two amines). The fault had two steps. Among the candidates, the lighter of two an adduct
+  ladder apart is taken for the base form of both, and a weak candidate that
+  `coelution_subset` admitted (an in-source loss of two ammonia from the peptide, 0.6 % of its
+  height) became the base form of a candidate eight times its score (the loss of one ammonia)
+  and carried a second ammonium column on the peptide itself. After the fit, an adduct column
+  on a stronger species' envelopes is taken away when the two masses agree within 0.5 Da; the
+  weak candidate's mass was measured 0.26 Da below where its templates sat and the two lay
+  0.54 Da apart, although the templates sat 0.01 Da apart, and in the per-scan fit that column
+  took 93 % of the peptide's amount. Now a candidate that passed the gate only on a co-eluting subset of its charge
+  states, or on one state and the targeted search, is marked, and for marked candidates: an
+  unmarked candidate an adduct ladder above one is not made its adduct form (both stay
+  candidates); they are fitted after the unmarked ones, on what those leave; their adduct
+  columns are compared with stronger species where the templates sit as well as by the masses
+  measured, and one on the base form of an unmarked species is taken away whichever of the
+  two the fit made stronger; and one whose base form is left with less than 2 % of its fitted
+  forms is dropped (the per-scan fit builds no column for such a form). Nothing changes
+  without the two settings: no candidate is marked. Measured so far on the peptide run of
+  the fault: with `coelution_subset` the target is back at rank 1 with its amount (1.88e6, as
+  without the setting), its monoisotopic reading and charge states 1 to 7. The other data
+  sets are measured again before either setting is considered as a default.
 - **The isobaric split's form floor is a setting** (`linking.isobaric_min_form_percent`, 10 as
   before). A split stays a candidate below this share of what its form's column holds; that
   amount counts the split itself and what co-eluting species put into the column, so one

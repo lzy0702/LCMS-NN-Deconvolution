@@ -601,6 +601,11 @@ def refine_frame(
     to z = 1 alone is unsupported like any other single charge state, and z = 1 is added for
     the fit only where its envelope is singly charged (:func:`observed_charges`).
 
+    Candidates that passed the gate only by a relaxed test (``Candidate.relaxed``) are fitted
+    after the others, whatever their scores, and their components carry the mark
+    (``Component.relaxed``); the merge of adduct forms leaves a component without the mark
+    apart from a marked one an adduct ladder below it.
+
     ``walks``, when a list is passed, receives one record per candidate the adduct walk moved
     onto a lighter species and the fit accepted there: the mass it came ``from`` and went ``to``,
     the adduct ``state`` between them ({adduct name: count}), the charge states the decoder
@@ -631,7 +636,9 @@ def refine_frame(
     components: list[Component] = []
     remaining = list(candidates)
     cid = start_id
-    remaining.sort(key=lambda c: -c.score)
+    # strongest first; the candidates that passed the gate only by a relaxed test after the
+    # others, so that their adduct columns fit what the others leave (``Candidate.relaxed``)
+    remaining.sort(key=lambda c: (bool(getattr(c, "relaxed", False)), -c.score))
 
     def decide(cand_mass: float, outcome: str, mass: float | None = None) -> None:
         if trace is not None:
@@ -758,6 +765,7 @@ def refine_frame(
                     adduct_int[lab or "base"] = adduct_int.get(lab or "base", 0.0) + v
                 comp.charges, comp.adducts, comp.intensity = charge_int, adduct_int, explained
         comp.columns = {k: float(v) for k, v in coeffs.items()}
+        comp.relaxed = bool(getattr(cand, "relaxed", False))
         # which of the fitted states are the species' own envelopes (the rest are fitted so that
         # their signal is not left over; tables do not list them)
         own = own_charges(cand)
@@ -885,6 +893,7 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
                       intensity=cand.intensity, gate_charges=cand.gate_charges,
                       gate_failed=cand.gate_failed, observed_extra=cand.observed_extra)
     trial.walk_steps = tuple(steps)
+    trial.relaxed = bool(getattr(cand, "relaxed", False))
     # the lighter form's isotopologues are its own: the heavier centre's alignment is not theirs.
     # It is placed by the rule that placed the candidate it is compared with, the adduct-form
     # guard included: a candidate placed by its comb against a trial pinned at the window's edge
@@ -1053,6 +1062,7 @@ def _merge_same_mass(components: list[Component], tol_ppm: float = 150.0, tol_da
         w0, w1 = hit.intensity, c.intensity
         _set_mass(hit, (hit.mass * w0 + c.mass * w1) / max(w0 + w1, 1e-12))
         hit.intensity += c.intensity
+        hit.relaxed = hit.relaxed and c.relaxed
         hit.confirmed_charges = join_confirmed(hit.confirmed_charges, hit.charges,
                                                c.confirmed_charges, c.charges)
         for z, v in c.charges.items():
@@ -1068,7 +1078,9 @@ def _merge_same_mass(components: list[Component], tol_ppm: float = 150.0, tol_da
 def _merge_adduct_components(components: list[Component], library: AdductLibrary,
                              tol_da: float = 0.5, parts: dict | None = None):
     """Merge components separated by an adduct delta into the more intense (base) one. ``parts``,
-    when a dict is passed, follows the merges (:func:`_carry_parts`)."""
+    when a dict is passed, follows the merges (:func:`_carry_parts`). A component is not merged
+    into one fitted from a candidate of a relaxed gate test unless it is one itself
+    (``Component.relaxed``)."""
     deltas = library.avg_deltas()
     names = library.names()
     components.sort(key=lambda c: -c.intensity)
@@ -1076,6 +1088,8 @@ def _merge_adduct_components(components: list[Component], library: AdductLibrary
     for c in components:
         merged = False
         for base in keep:
+            if base.relaxed and not c.relaxed:
+                continue
             dm = c.mass - base.mass
             for name, d in deltas.items():
                 for n in (1, 2, 3):
@@ -1159,6 +1173,12 @@ def _dropped(dropped: list | None, step: str, c: Component, columns: dict, partn
                         "attributed_to": [k for k in partners if k is not None], "whole": whole})
 
 
+#: the least share of a component's fitted columns its base form holds for a component of a
+#: relaxed gate test to stay (:func:`drop_coincident_adducts`): the share below which the
+#: per-scan fit builds no column for a form (``features.quantify.TemplateBank``)
+RELAXED_MIN_BASE = 0.02
+
+
 def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
                             tol_da: float = 0.5, trace: list | None = None,
                             dropped: list | None = None) -> list[Component]:
@@ -1173,18 +1193,39 @@ def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
     component's mass plus any adduct state of the library is removed from it, whether or not the
     stronger component fitted that state; a component left with no column is dropped.
     ``dropped``, when a list is passed, receives the columns removed (:func:`_dropped`).
+
+    A component fitted from a candidate that passed the decoder's gate only by a relaxed test
+    (``Component.relaxed``) is held to more. Its adduct columns are compared where the templates
+    sit as well as by the masses measured: the mass of a weak component is read from little
+    signal (the loss of two ammonia from a 2689.10 Da peptide was measured 0.26 Da below its
+    templates and the peptide, at this step, 0.27 Da above its own: the weak one's second
+    ammonium column lay 0.54 Da from the peptide by the masses and 0.01 Da by the templates,
+    and in the per-scan fit that column took 93 % of the peptide's amount). An adduct
+    column on the base form of a component without the mark is taken from it whichever of the
+    two the fit made stronger. And it is dropped when its base form then holds less than
+    :data:`RELAXED_MIN_BASE` of what it keeps: the gate's evidence was of envelopes at its own
+    mass, and the per-scan fit builds no column for a form below that share.
     """
     if len(components) < 2:
         return components
     # average masses compared: average-mass shifts
     shifts = sorted({s.avg_mass for s in library.states()} | {0.0})
     shift_of = {s.label or "base": s.avg_mass for s in library.states()}
+
+    def placed(k: Component) -> float:
+        """Where ``k``'s templates sit (Da)."""
+        return k.mass * float(np.exp(k.template_shift))
+
+    ordinary = [k for k in components if not k.relaxed]
     kept: list[Component] = []
     for c in sorted(components, key=lambda c: -c.intensity):
         cols = dict(c.columns)
         removed: dict = {}
         partners: list[Component] = []
-        if kept and cols:
+        # the components without the mark that the fit made weaker than a marked one
+        later = ([k for k in ordinary if all(k is not q for q in kept)]
+                 if c.relaxed and cols else [])
+        if (kept or later) and cols:
             for z, lab in list(cols):
                 if not lab or lab == "base" or cols[(z, lab)] <= 0:
                     continue
@@ -1195,26 +1236,42 @@ def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
                 m = c.mass + shift
                 hit = next((k for k in kept if any(abs(k.mass + d - m) <= tol_da for d in shifts)),
                            None)
+                if hit is None and c.relaxed:
+                    t = placed(c) + shift
+                    hit = next((k for k in kept
+                                if any(abs(placed(k) + d - t) <= tol_da for d in shifts)), None)
+                    if hit is None:
+                        hit = next((k for k in later if abs(k.mass - m) <= tol_da
+                                    or abs(placed(k) - t) <= tol_da), None)
                 if hit is not None:
                     if dropped is not None:
                         removed[(z, lab)] = cols[(z, lab)]
                         if all(hit is not k for k in partners):
                             partners.append(hit)
                     del cols[(z, lab)]
-            if len(cols) < len(c.columns):
-                total = float(sum(v for v in cols.values() if v > 0))
-                _dropped(dropped, "coincident_adducts", c, removed, partners, whole=total <= 0)
-                if total <= 0:
-                    if trace is not None:
-                        trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
-                                      "outcome": "coincident_adducts", "mass": float(c.mass)})
-                    continue
-                charges: dict[int, float] = {}
-                adducts: dict[str, float] = {}
-                for (z, lab), v in cols.items():
-                    charges[z] = charges.get(z, 0.0) + v
-                    adducts[lab or "base"] = adducts.get(lab or "base", 0.0) + v
-                c.columns, c.charges, c.adducts, c.intensity = cols, charges, adducts, total
+        total = float(sum(v for v in cols.values() if v > 0))
+        if c.relaxed and total > 0:
+            own = float(sum(v for (_z, lab), v in cols.items()
+                            if v > 0 and (not lab or lab == "base")))
+            if own < RELAXED_MIN_BASE * total:
+                _dropped(dropped, "relaxed_no_base", c, c.columns, partners)
+                if trace is not None:
+                    trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                                  "outcome": "relaxed_no_base", "mass": float(c.mass)})
+                continue
+        if len(cols) < len(c.columns):
+            _dropped(dropped, "coincident_adducts", c, removed, partners, whole=total <= 0)
+            if total <= 0:
+                if trace is not None:
+                    trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                                  "outcome": "coincident_adducts", "mass": float(c.mass)})
+                continue
+            charges: dict[int, float] = {}
+            adducts: dict[str, float] = {}
+            for (z, lab), v in cols.items():
+                charges[z] = charges.get(z, 0.0) + v
+                adducts[lab or "base"] = adducts.get(lab or "base", 0.0) + v
+            c.columns, c.charges, c.adducts, c.intensity = cols, charges, adducts, total
         kept.append(c)
     return kept
 

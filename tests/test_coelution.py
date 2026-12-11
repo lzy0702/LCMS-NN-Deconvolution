@@ -80,6 +80,7 @@ def test_gate_keeps_charge_states_that_elute_together():
     scans = _scans([(MASS, 3, 800.0, ELUTES), (MASS, 4, 1000.0, ELUTES)])
     out = _gate(scans, FrameStack(scans))
     assert len(out) == 1 and abs(out[0].mass - MASS) < 0.3 and out[0].charges >= {3, 4}
+    assert not out[0].relaxed
 
 
 def test_gate_rejects_a_ladder_of_ions_that_elute_apart():
@@ -340,6 +341,7 @@ def test_states_that_coelute_with_each_other_carry_a_candidate():
     assert gate(subset=False) == []
     (c,) = gate(subset=True)
     assert c.gate_charges == {3, 5} and 4 in c.gate_failed and abs(c.mass - MASS) < 0.5
+    assert c.relaxed  # passed by the relaxed test only
 
 
 def test_a_subset_needs_states_that_coelute():

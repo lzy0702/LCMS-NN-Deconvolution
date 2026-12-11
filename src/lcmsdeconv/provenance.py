@@ -126,6 +126,10 @@ DROP_STEPS = {
     "coincident_adducts": "adduct columns that coincide with a stronger component's adduct "
                           "ladder, given to it (drop_coincident_adducts); the component is "
                           "dropped where no column is left",
+    "relaxed_no_base": "a component of a candidate that passed the gate only by a relaxed test "
+                       "(a co-eluting subset of its charge states, or the targeted search), "
+                       "whose base form the fit left under the share a form needs "
+                       "(drop_coincident_adducts)",
 }
 
 

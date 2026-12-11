@@ -383,6 +383,8 @@ def _dedupe_by_mass(candidates, tol_ppm: float = 100.0, tol_da: float = 0.3):
         else:
             hit.charges |= c.charges
             hit.intensity += c.intensity
+            # a mass that passed the gate once without a relaxed test passed it
+            hit.relaxed = hit.relaxed and c.relaxed
             _merge_gate_verdicts(hit, c)
     return kept
 

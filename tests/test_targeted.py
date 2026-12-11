@@ -104,7 +104,7 @@ def test_the_gate_passes_a_candidate_with_a_state_the_search_finds():
     assert _gate(scans) == []
     (c,) = _gate(scans, targeted_search=True)
     assert c.gate_charges == {2, 3} and c.charges == {2, 3} and not c.single_charge
-    assert set(c.targeted) == {2} and c.targeted[2]["found"]
+    assert set(c.targeted) == {2} and c.targeted[2]["found"] and c.relaxed
     assert abs(c.mass - MASS) < 0.5
     # without a second state in the scans the candidate stays out
     assert _gate(_scans({3: 1000.0}, spikes=40), targeted_search=True) == []

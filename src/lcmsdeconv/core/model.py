@@ -250,6 +250,11 @@ class Component:
     #: a false species, and may hold another species' ions. None where there is no gate record
     #: (every fitted state then counts)
     confirmed_charges: set[int] | None = field(default=None, repr=False)
+    #: fitted from a candidate that passed the decoder's gate only by one of its relaxed tests
+    #: (``lcmsdeconv.deconv.decode.Candidate.relaxed``): the steps after the fit leave it no
+    #: adduct column on another component's envelopes
+    #: (:func:`lcmsdeconv.deconv.refine.drop_coincident_adducts`)
+    relaxed: bool = field(default=False, repr=False)
 
     @property
     def charge_range(self) -> tuple[int, int]:

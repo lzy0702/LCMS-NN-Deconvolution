@@ -77,6 +77,12 @@ class Candidate:
     # the charge states the gate found by a targeted search from one state that resolved isotope
     # spacing fixes (lcmsdeconv.deconv.targeted): charge -> the count's record. None otherwise
     targeted: dict | None = None
+    # passed the gate only by one of its relaxed tests (a co-eluting subset of its charge states,
+    # ``coelution_subset``; one state and a targeted search from it, ``targeted_search``): such a
+    # candidate does not take a candidate that passed without them as its adduct form
+    # (:func:`dedupe_adduct_candidates`, ``refine.refine_frame``,
+    # ``refine.drop_coincident_adducts``)
+    relaxed: bool = False
 
 
 def accumulate_mass_histogram(
@@ -279,6 +285,16 @@ def dedupe_adduct_candidates(
     A candidate moved down keeps no gate record of its own (its gate measured the heavier
     form). It takes the partner's where the partner has at least ``hold_ratio`` of its score,
     and none otherwise.
+
+    A candidate that passed the gate only by a relaxed test (``Candidate.relaxed``) is not made
+    the base form of a heavier one that passed without: both stay candidates. Such a candidate
+    is weak evidence of a species at its own mass and none that a stronger envelope an adduct
+    ladder above it is its adduct form: an in-source loss of two ammonia from a peptide, 0.6 %
+    of its height and admitted on a co-eluting subset of its charge states, took the peptide's
+    loss of one ammonia (7 %) as its ammonium form and then the peptide itself in a second
+    ammonium column, and a 6414.9 Da candidate admitted by the targeted search took a confirmed
+    6672.9 Da species as its form with two amines. The other way round nothing changes: a
+    relaxed candidate an adduct ladder above an ordinary one is its adduct form.
     """
     kept: list[Candidate] = []
     for c in sorted(candidates, key=lambda x: -x.score):
@@ -289,6 +305,10 @@ def dedupe_adduct_candidates(
                 continue
             if dm < 0 and i < hold and c.score < hold_ratio * base.score:
                 continue  # a species of its own below a held candidate
+            if (c.relaxed and not base.relaxed) if dm < 0 else (base.relaxed and not c.relaxed):
+                # the lighter of the two passed the gate only by a relaxed test, the heavier
+                # without one: both stay candidates (see ``Candidate.relaxed``)
+                continue
             for d in deltas.values():
                 for n in range(1, max_n + 1):
                     if abs(abs(dm) - n * d) > tol_da:
@@ -300,6 +320,7 @@ def dedupe_adduct_candidates(
                         # gate measured the heavier form's envelopes, not this mass's: they no
                         # longer say where this mass's isotopologues sit
                         base.mass = c.mass
+                        base.relaxed = c.relaxed
                         if c.score >= hold_ratio * base.score:
                             # a partner of comparable score is the base form of the ladder,
                             # and its own gate measured this mass's envelopes: its verdicts
@@ -871,6 +892,7 @@ def refine_candidate_masses(
         c.gate_charges = set(c.charges)
         c.gate_failed = (failed | set(matched_z)) - c.gate_charges
         c.targeted = found
+        c.relaxed = True
         out.append(c)
         return True
 
@@ -992,6 +1014,7 @@ def refine_candidate_masses(
                 if found is not None:
                     left_out += float(group_w[~found].sum())
                     keep = found
+                    c.relaxed = True
             best = best[keep]
         if best.size < min_charges or ws[best].sum() < min_cluster_weight * (ws.sum() - left_out):
             if (best.size == 1 and ws[best].sum() >= min_cluster_weight * ws.sum()
