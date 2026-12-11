@@ -210,8 +210,14 @@ the method sets none.
   charge state and are listed apart (3 of the 10 true ones among them); the base form's share
   of the species' own forms is 0.49 or more for the 10 true ones and under 0.4 for 12 of the
   34 others, but 0.45 for one of the three rows the setting gains on Confidential sample 1, so
-  a limit there would have no margin. None of the three is a default: the peptide runs are not
-  measured.
+  a limit there would have no margin. On the 36 peptide runs `shared_evidence_own_columns`
+  changes 12 of about 2490 species and no target; the targeted search makes no statement
+  there (scans recorded without a cut); `coelution_subset` brings 179 species and takes 126
+  (13 more explained, chance gives 3), and in one run it admits a candidate with an empty
+  base form whose +2NH4 column lies on the target: the target keeps 7 % of its amount, loses
+  its monoisotopic reading and falls from rank 1 to rank 4. None of the three is a default.
+  Before `coelution_subset` or `targeted_charge_search` can be one, a candidate that only
+  the relaxed test admits must not hold a species reported without it in an adduct column.
 - **The isobaric split's form floor is a setting** (`linking.isobaric_min_form_percent`, 10 as
   before). A split stays a candidate below this share of what its form's column holds; that
   amount counts the split itself and what co-eluting species put into the column, so one

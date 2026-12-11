@@ -465,7 +465,7 @@ is a species of the truth; the last four columns are the detectable species foun
 - A keeps what it showed before: 87 reports fewer and three species more.
 
 Open before any of the three can be a default: the four points below, of which the first
-three were worked through the same day (next section); the peptide runs (36) remain.
+three were worked through the same day (next section) and the peptide runs the day after.
 
 1. C: keep the two rows.
 2. T at the gate: classify the added reports.
@@ -570,3 +570,39 @@ runs without S do not (within 0.05 Da and 0.06 min): 10 are species of the truth
 Decision: S stays a setting; no limit added. The next step for S, if taken up, is to record
 per kept component how much of its base envelopes' signal the stronger species' adduct
 columns can explain, and measure that on the same runs.
+
+### The peptide runs with the three settings (2026-12-11)
+
+The 36 scored peptide runs (profile QTOF, `qtof_rplc_pos_peptide`, v6 window), each with S,
+with C and with all three; none and T alone on two runs as a check. Without a setting the two
+runs reproduce the earlier records species for species; T alone changes nothing there (the
+scans are recorded without a cut, so the search makes no statement).
+
+| settings | target found | at rank 1 | read by monoisotopic mass | species | with monoisotopic mass: explained | without: explained (by chance) |
+| --- | --- | --- | --- | --- | --- | --- |
+| none | 36 | 33 | 35 | 2488 | 483 of 554 | 643 of 1934 (212) |
+| S | 36 | 33 | 35 | 2490 | 486 of 557 | 641 of 1933 (211) |
+| C | 36 | 32 | 34 | 2541 | 485 of 555 | 654 of 1986 (215) |
+| S C T | 36 | 32 | 34 | 2541 | 486 of 556 | 649 of 1985 (213) |
+
+- **S** changes little: 7 species come (1 explained), 5 go (none explained), no target changes,
+  one species of 0.3 % changes its amount by more than 1.5 times.
+- **C** brings 179 species (36 explained) and takes 126 (25 explained): 53 more species, in all 13
+  more explained where chance gives 3 more. 19 species found both ways change their amount by
+  more than 1.5 times.
+- **C loses the target's amount in one run (023).** The target (2689.10 Da, the main peak)
+  keeps 7 % of its amount, loses charge states 6 and 7 and its monoisotopic reading, and
+  falls to rank 4. The amount is held by a candidate C admits: 2654.76 Da at the same
+  retention time, with no amount in its base form (0 of 2.0e6), whose +2NH4 column lies
+  0.28 Da from the target's base form. It is folded as the +Na+NH4 form of an unknown species
+  of 2615.24 Da (base form 0.6 % of its forms), which becomes the run's largest species (all forms). A
+  second case of the kind is small (run 017, 2.2 % of the top). Without C the candidate fails
+  the co-elution test and the target holds its amount.
+
+This is the defect the targeted search showed on the Orbitrap runs, in a stronger form: a
+candidate that only a relaxed gate admits takes a species reported without it as an adduct
+form. Decision: none of the three becomes a default. S is harmless on the peptide runs and
+stays a setting for the reasons above. C and T need the same mend first: a candidate admitted
+by the relaxed co-elution test or by the targeted search must not hold, in an adduct column,
+the base form of a species that passes the ordinary gate (and a candidate whose base form
+stays empty in the fit is no species). To build and measure that, run 023 is needed again.

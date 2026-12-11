@@ -689,6 +689,9 @@ that holds more species moves the amounts in the adduct columns: with `split_iso
 on, a species split from an adduct form can fall under the split's share of the form
 (`linking.isobaric_min_form_percent`, 10) and stay a candidate; setting that floor to 0 leaves
 the run's share as the only one (measured: one reviewed species kept, nothing else changed).
+Known fault, measured on the peptide runs: in one run of 36 a candidate the setting admits, with
+nothing in its base form, held the main peak in an adduct column, and the main species kept 7 %
+of its amount. Compare the main species' amount with and without the setting before relying on it.
 
 **`targeted_charge_search`.** For thresholded scans with resolved isotope peaks (an Orbitrap
 run). A species whose weaker charge states lie just under what the instrument records leaves
