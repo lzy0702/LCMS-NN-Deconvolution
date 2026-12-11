@@ -958,9 +958,9 @@ good for is the review: `expected_found` beside `found` tells a reviewer whether
 rejected state are what its strength explains, and `sure_missing` names a strong state that
 lacks a peak it must have.
 
-Q-TOF peptide runs (three read): a counting detector, 69 to 92 % of a scan's points above zero,
+Q-TOF peptide runs (four read): a counting detector, 69 to 92 % of a scan's points above zero,
 125 000 to 144 000 peak tops in a scan. A peak "expected" at 0.1 to 0.6 of the scan's smallest
-tops is found 97 to 99 % of the time, at 30 to 150 times the expected height: nearly every
+tops is found 97 to 100 % of the time, at 30 to 150 times the expected height: nearly every
 position holds a few counts, and presence says nothing. No reading is made there (the first
 form remains where a noise value exists, and says little). A reading for such scans would set
 the heights at the predicted positions against the local baseline; not built.
