@@ -869,14 +869,107 @@ tested by isotope peaks; 599 states not confirmed, 305 of them on the two fixed 
 on the share, 80 on the heights), 96 of those with a trace that peaks with the species and
 follows the reference; 114 species with one confirmed state, 55 of them with such a state.
 
-Next: (2) read the values off the public Orbitrap and peptide runs (the runs measured for
-the bound list them; not yet tabulated) and set them against the literature species and the
-EIC-confirmed list; (3) measure the scatter of an isotope peak's height per instrument on the
-elution flanks of strong species (the same species at a tenth and a hundredth of its apex
-height is a dilution series within the run), in place of the provisional 25 %; (4) only then
-a verdict from the reading, as a method setting off by default, measured on all data sets.
-Not covered: spectra without resolved isotope peaks (the envelope comparison has its own
-limits; the same idea would apply to them separately).
+Step 2, the values read off the public runs (the four Orbitrap runs and seven peptide runs
+measured for the per-scan limit; `tools/iso_reading.py`). Species tested by isotope peaks on the
+Orbitrap runs: 49 of the literature, 133 the EIC check confirms, 87 it does not, 28 others.
+
+| species | verdict now | states | evidence, median | a "sure" peak missing | reading would pass (3 or more, none missing) |
+| --- | --- | --- | --- | --- | --- |
+| literature and EIC confirmed | confirmed | 170 | 17 to 19 | 18 | 149 |
+| | rejected on the share | 135 | -0.1 to -0.7 | 20 | 11 |
+| | rejected on the heights | 44 | 16 to 17 | 12 | 31 |
+| EIC not confirmed | confirmed | 19 | 9.5 | 0 | 18 |
+| | rejected on the share | 69 | -0.4 | 13 | 8 |
+| | rejected on the heights | 31 | 13 | 12 | 17 |
+
+Three things show. The reading agrees with the fixed share on most of what it rejects, and what
+it would let through is no likelier a known species (11 of 135) than an unconfirmed one (8 of
+69). A state rejected on its heights has signal at every position (evidence as high as a
+confirmed state's): the reading counts presence, not heights, and cannot replace that limit.
+And the "sure" missing peak falls on confirmed states of known species (18 of 170) and on none
+of the unconfirmed species' 19: the model was too sure. In states of known species whose trace
+follows the reference, the share of strong peaks found against the share expected was 0.72
+against 0.90 at 2 to 4 floors, 0.90 against 0.99 at 4 to 10, 0.97 against 1.00 at 10 to 30.
+
+On the peptide runs (Q-TOF) 882 of 4081 tested states carry a reading at all (the others have
+no noise value), and in 532 of those the chance sits at its upper limit of 0.9, so that a
+confirmed state has evidence of 0.4 to 0.8: nothing can be read there (below).
+
+Step 3, the chance of seeing a peak measured (`tools/iso_dilution.py`). The reference state of a
+known species is the gauge: along the species' elution (1.5 min before the apex to 3 min after)
+a weaker confirmed state's isotope peaks are expected at gauge x (the state's share at the
+apex) x the reference pattern, wherever the gauge stands 30 times above the limit with all its
+strong peaks seen. Twelve species per run, the four Orbitrap runs.
+
+Against the floor of the summed scans (three sigma of one noise value read on the middle scan;
+`tools/iso_dilution_floor.py`):
+
+| expected height / floor | seen: IP-RPLC conjugate | IP-RPLC NC | IP-HILIC conjugate | IP-HILIC NC | first model |
+| --- | --- | --- | --- | --- | --- |
+| 1 to 1.5 | 0.34 | 0.22 | 0.33 | 0.20 | 0.70 |
+| 2 to 3 | 0.53 | 0.33 | 0.13 | 0.69 | 0.98 |
+| 5 to 10 | 0.79 | 0.73 | 0.66 | 1.00 | 1.00 |
+| 10 to 30 | 0.91 | 0.79 | 0.90 | 1.00 | 1.00 |
+
+The best fit of the model's own form puts the floor at 2.0, 2.6, 5.2 and 2.2 times the one
+used: no one value serves. The instrument thresholds each scan, and the smallest peak tops a
+scan stores (5th percentile) run from 143 to 14 648 within the IP-RPLC conjugate run, 142 to
+34 387, 291 to 36 091 and 267 to 42 050 within the others (the threshold follows the injection
+time: high where much elutes); within a scan it moves by half over the m/z range. Scan by scan
+against the scan's own threshold (the 5th percentile of the peak tops stored within 100 Th):
+
+| expected height / scan threshold | stored: IP-RPLC conjugate | IP-RPLC NC | IP-HILIC conjugate | IP-HILIC NC |
+| --- | --- | --- | --- | --- |
+| 0.6 to 1 | 0.37 | 0.23 | 0.32 | 0.11 |
+| 1 to 1.5 | 0.48 | 0.46 | 0.50 | 0.53 |
+| 2 to 3 | 0.85 | 0.82 | 0.87 | 0.82 |
+| 3 to 5 | 0.98 | 0.96 | 1.00 | 1.00 |
+| 5 and more | 1.00 | 1.00 | 1.00 | 1.00 |
+| peaks | 2308 | 1503 | 210 | 290 |
+
+One curve: half stored at 1.1, 1.1, 1.1 and 1.4 thresholds (a logistic in the log of the
+height, steepness 2.0 to 3.5). The height of a stored peak scatters around its expected height
+by 0.09 to 0.23 of it at 10 to 30 thresholds, 0.06 to 0.12 at 30 to 100, 0.03 to 0.08 at 100 to
+1000 (robust sd, the gauge state's own peaks in one scan): as the square root of the height, as
+ion statistics would have it, not the constant 25 % first assumed. The floor the verdict uses is
+not what rejects: counting every stored point as signal changes 6 of the 818 verdicts (three
+states of EIC-confirmed species, two of unconfirmed ones, one other).
+
+Built from it (`charge_check._evidence`, still listed only): where the scans are thresholded
+the reading is made scan by scan. A scan stores a peak expected at x thresholds with the chance
+1 / (1 + (1.1 / x)^2.5); a peak is seen where any of the summed scans stores it, each scan
+holding the share of the species its reference state shows; the state's scale is the one whose
+expected summed heights, each scan counted with its chance of storing the peak, fit those seen
+(least squares reads low near the threshold, where most scans leave a peak out); a decoy
+position counts where a peak top stands at half the height expected beside it. Every state of
+the four runs read again with it (`tools/iso_reread.py`): in known species whose trace follows
+the reference, 0.64 of the strong peaks found against 0.72 expected at 1 to 2 thresholds, 0.89
+against 0.92 at 2 to 4, 0.99 against 0.99 at 4 to 10; a "sure" peak missing in 2 of the 170
+confirmed states of known species (18 before) and none of the unconfirmed species' 19.
+
+As a verdict it would still not separate: at evidence of 3 or more with no sure peak missing it
+passes 167 of the 170 confirmed states of known species, and of the share-rejected states whose
+trace follows the reference 16 of 24 in known species and 11 of 14 in species the EIC check does
+not confirm. A weak state of a species nobody can confirm looks, on its isotope peaks, like a
+weak state of a real one. So the idea holds as physics (the chance of a missing peak is now
+measured, and the reading stops contradicting real states) and does not hold as a way to admit
+more states by itself: step (4), a verdict from the reading, is not taken. What the reading is
+good for is the review: `expected_found` beside `found` tells a reviewer whether the gaps of a
+rejected state are what its strength explains, and `sure_missing` names a strong state that
+lacks a peak it must have.
+
+Q-TOF peptide runs (three read): a counting detector, 69 to 92 % of a scan's points above zero,
+125 000 to 144 000 peak tops in a scan. A peak "expected" at 0.1 to 0.6 of the scan's smallest
+tops is found 97 to 99 % of the time, at 30 to 150 times the expected height: nearly every
+position holds a few counts, and presence says nothing. No reading is made there (the first
+form remains where a noise value exists, and says little). A reading for such scans would set
+the heights at the predicted positions against the local baseline; not built.
+
+Open: scans with a true noise floor (no public run has them; the first form stays, marked
+provisional); the baseline reading for counting detectors; whether the fixed share should use
+`expected_found` to mark, not to admit ("gaps as expected at this strength") in the review
+tables. Not covered: spectra without resolved isotope peaks (the envelope comparison has its
+own limits; the same idea would apply to them separately).
 
 
 ### Digital spike-in on the public Orbitrap runs (test set passed on by the user 2026-12-11)
@@ -1034,9 +1127,9 @@ column is enough. What the rule gives up: a species that co-elutes with any stro
 of its region stays with the default (dropped where its envelopes lie on stronger ones).
 Found on the way and left as it is, since it changes what the default does: outside the
 elution test the shared-evidence rule still places a merged component's columns beyond the
-adduct list's limits at the base form's m/z. Not yet measured with the rule above: the
-public Orbitrap runs (queued on the running Colab round), the peptide runs and the synthetic
-sets.
+adduct list's limits at the base form's m/z. The four public Orbitrap runs with the
+rule above are the same as without the setting (298 reports, the 49 literature species, none
+new or gone). Not yet measured with it: the peptide runs and the synthetic sets.
 
 **Regions from mass traces (item 1).** The scans are binned into channels 1 m/z wide; each
 channel's background (the median over one-minute blocks, the lowest of a block and its two
@@ -1067,7 +1160,10 @@ the same with the setting, species for species (66 of 92 rows, 101 reports); the
 Orbitrap runs keep their 49 literature species and go from 298 to 300 reports (4541.64 Da at
 11.39 min, 0.023 %, confirmed by its extracted-ion trace, in the IP-HILIC unconjugated run;
 1607.20 Da at 1.95 min, 0.005 %, in the IP-HILIC conjugate run), nothing gone and no amount
-moved by a tenth. The synthetic sets and the peptide runs are running on Colab. Also to
+moved by a tenth. The synthetic sets (84) go from 620 to 624 reports and from 360 to 361
+matched, no tier lower: six of the seven presets are the same, the centroided IP-RP set gains
+four reports, one of them a true species of 10 % or more (17 to 18 of 24). The peptide runs
+are running on Colab. Also to
 settle before any default: the chromatogram
 is built on a scans x channels table in double precision with three working copies (a
 3000-scan run over 3000 m/z takes about 0.3 GB for a moment; a run of 36 000 scans would

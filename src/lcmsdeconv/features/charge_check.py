@@ -31,11 +31,15 @@ point): one that is recorded throughout has heights to compare, and failed on th
 
 The comparison's two thresholds (``FOUND_MIN``, ``SHAPE_MIN``) do not move with the strength of
 a state, although the chance that an isotope peak is missing grows as the signal falls towards
-the floor. Each tested state therefore also carries a reading that does (:func:`_evidence`,
-listed only: no verdict depends on it yet): the share of the strong peaks a real state of this
-strength would show, how often signal lies at decoy positions between the peaks, and the
-log-likelihood ratio of the peaks seen and missing between "a state of this strength" and
-"chance".
+the level below which nothing is recorded. Each tested state therefore also carries a reading
+that does (:func:`_evidence`, listed only: no verdict depends on it): the share of the strong
+peaks a real state of this strength would show, how often a peak lies at decoy positions
+between the predicted ones, and the log-likelihood ratio of the peaks seen and missing between
+"a state of this strength" and "chance". Where the instrument thresholded the scans the reading
+is made scan by scan, against each scan's own threshold (:meth:`_Scans.threshold`): that level
+moves a hundredfold within a run, and measured so, on the elution flanks of known species in
+four public Orbitrap runs, one curve describes how often a peak is stored (``STORED_HALF``,
+``STORED_STEEP``).
 
 The test changes which states tables list as the species' own (:meth:`Species.listed_charges`)
 and marks a reference envelope that does not look like one species. It changes no amount, mass
@@ -90,6 +94,30 @@ EVIDENCE_REL_SD = 0.25
 EVIDENCE_DECOYS = (0.25, 0.5, 0.75)
 EVIDENCE_CHANCE = (0.02, 0.9)
 EVIDENCE_SURE = 0.99
+#: thresholded scans (the instrument stores a peak whose top passes its threshold, and nothing
+#: between the peaks). The threshold of a scan near an m/z is read off the peaks it stores: this
+#: percentile of the peak tops within ``THRESHOLD_REACH`` Th, of the whole scan where fewer than
+#: ``THRESHOLD_TOPS`` are (within a scan it moves by half; from scan to scan a hundredfold, with
+#: the injection time)
+THRESHOLD_PCT = 5.0
+THRESHOLD_REACH = 100.0
+THRESHOLD_TOPS = 30
+#: how often a scan stores a peak expected at ``x`` thresholds: ``1 / (1 + (STORED_HALF / x) **
+#: STORED_STEEP)``. Measured on four public Orbitrap runs (the reference state of a known species
+#: as the gauge of a weaker state's peaks, scan by scan along its elution): a half at 1.1 to 1.4
+#: thresholds, 0.82 to 0.87 at 2 to 3, 0.96 to 1.00 at 3 to 5, every peak above 5
+STORED_HALF = 1.1
+STORED_STEEP = 2.5
+#: a decoy position counts where a peak top stands at this share or more of the height the state
+#: would show beside it (a flank of the state's own peaks has no top; a noise peak under a
+#: strong state is no chance of its peaks)
+EVIDENCE_DECOY_REL = 0.5
+#: how far above the least-squares scale the scale of a state in thresholded scans is looked for
+SCALE_REACH = 30.0
+#: a scan's m/z axis has gaps where this share of its steps is more than ``GAP_STEPS`` times the
+#: steps around it: the islands a reader leaves of a thresholded profile whose zeros it drops
+GAP_STEPS = 2.5
+GAP_SHARE = 0.02
 #: a second top of the reference envelope counts where it stands this far (relative height)
 #: above the dip before it
 TOP_STEP = 0.15
@@ -159,6 +187,37 @@ def _half_window(mass: float) -> float:
     return 3.0 + 0.5 * min(1.0, mass / 5000.0)
 
 
+def _gapped(mz: np.ndarray) -> bool:
+    """Whether a scan's m/z axis has gaps (``GAP_STEPS``, ``GAP_SHARE``)."""
+    d = np.diff(np.asarray(mz, dtype=float))
+    if d.size < 50:
+        return False
+    from scipy.ndimage import median_filter
+
+    return float(np.mean(d > GAP_STEPS * median_filter(d, size=9, mode="nearest"))) > GAP_SHARE
+
+
+def _stored(x: np.ndarray) -> np.ndarray:
+    """How often a thresholded scan stores a peak expected at ``x`` thresholds."""
+    r = (np.maximum(np.asarray(x, dtype=float), 0.0) / STORED_HALF) ** STORED_STEEP
+    return r / (1.0 + r)
+
+
+def _stored_scale(o: np.ndarray, heights: np.ndarray, shares: np.ndarray, limits: np.ndarray,
+                  start: float) -> float:
+    """The scale of a state in thresholded scans. A scan stores a peak or leaves it out whole,
+    so near the threshold the summed height of a peak holds only the scans that stored it and
+    a least-squares scale (``start``) reads low. Taken instead: the scale, from ``start`` up to
+    ``SCALE_REACH`` times it, at which the summed heights expected (each scan counted with the
+    chance that it stores the peak) fit those seen best."""
+    if not start > 0:
+        return 0.0
+    grid = start * np.geomspace(1.0, SCALE_REACH, 80)
+    x = grid[:, None, None] * shares[None, :, None] * heights[None, None, :]
+    e = (_stored(x / limits[None, :, None]) * x).sum(axis=1)
+    return float(grid[int(np.argmin(((e - o[None, :]) ** 2).sum(axis=1)))])
+
+
 def _maxima(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     if x.size < 3:
         return np.zeros(0), np.zeros(0)
@@ -212,6 +271,30 @@ class _Scans:
         if self.frames:
             pos = mid[mid > 0]
             self.counts = bool(pos.size and pos.min() <= 3.0 and np.all(pos == np.round(pos)))
+        # thresholded scans hold islands of points: zeros between them (no noise floor, above),
+        # or gaps in the m/z axis where the reader dropped the zeros. Counts are read otherwise
+        self.thresholded = bool(self.frames) and not self.counts and (
+            self.sigma == 0.0 or _gapped(self.frames[len(self.frames) // 2].mz))
+        self._thresholds: dict[tuple[int, int], float | None] = {}
+
+    def threshold(self, i: int, mz: float) -> float | None:
+        """The level under which scan ``i`` stores no peak near ``mz``: the ``THRESHOLD_PCT``-th
+        percentile of the peak tops it stores within ``THRESHOLD_REACH`` of ``mz`` (of the whole
+        scan where fewer than ``THRESHOLD_TOPS`` lie there). None where the scans are not
+        thresholded or the scan stores too few peaks to tell."""
+        if not self.thresholded:
+            return None
+        key = (int(i), int(mz // THRESHOLD_REACH))
+        if key not in self._thresholds:
+            f = self.frames[i]
+            c = (key[1] + 0.5) * THRESHOLD_REACH
+            a, b = np.searchsorted(f.mz, [c - THRESHOLD_REACH, c + THRESHOLD_REACH])
+            tops = _maxima(f.mz[a:b], f.intensity[a:b])[1]
+            if tops.size < THRESHOLD_TOPS:
+                tops = _maxima(f.mz, f.intensity)[1]
+            self._thresholds[key] = (float(np.percentile(tops, THRESHOLD_PCT))
+                                     if tops.size >= THRESHOLD_TOPS else None)
+        return self._thresholds[key]
 
     def around(self, rt: float) -> np.ndarray:
         """The scans within ``SPECTRUM_HALF_MIN`` of ``rt`` (the nearest one where none is)."""
@@ -356,50 +439,81 @@ def _theory_heights(pattern, masses: np.ndarray, heights: np.ndarray) -> float |
 
 
 def _evidence(x, y, floor: float, p: np.ndarray, o: np.ndarray, heights: np.ndarray, z: int,
-              tol: float) -> dict[str, Any]:
+              tol: float, per_scan: tuple[np.ndarray, np.ndarray] | None = None) -> dict[str, Any]:
     """The peaks seen and missing at the predicted m/z, read by the state's strength.
 
     The state's scale is fitted to the heights at the predicted positions (least squares, a
-    missing peak counting as zero). An isotope peak of relative height ``h`` is then expected at
-    ``scale * h`` and is seen (a point above ``floor``, three noise sigmas of the summed scans)
-    with the probability that a normal reading around that height, with the noise and
-    ``EVIDENCE_REL_SD`` of the height as its scatter, lies above the floor: near 1 far above the
-    floor, a half at it, near 0 below. Chance is measured in the same spectrum: how often a
-    point above the floor lies at the decoy positions between the predicted peaks.
+    missing peak counting as zero; in thresholded scans :func:`_stored_scale`); an isotope peak
+    of relative height ``h`` is then expected at ``scale * h``.
 
-    ``strength``: the tallest expected peak over the floor. ``expected_found``: the share of the
-    strong peaks a state of this strength would show, to set against ``found``. ``chance``: the
-    share of decoy positions with signal. ``evidence``: the natural log of the likelihood ratio
-    of the pattern seen, "a state of this strength" against "chance", summed over the peaks; a
-    peak seen where chance is rare adds much, a missing peak takes away the more the surer it
-    would have been seen. ``sure_missing``: the missing peaks whose chance of being seen was
-    ``EVIDENCE_SURE`` or more. Empty without a floor."""
-    if not floor > 0 or not heights.size:
+    Thresholded scans (``per_scan``: each summed scan's share of the species, read on the
+    reference state, and its threshold near the state's m/z): a scan stores the peak with the
+    chance :func:`_stored` gives its expected height in that scan over the scan's threshold,
+    and the peak is seen in the summed scans where any scan stores it. A decoy position between
+    the predicted peaks counts where a peak top stands there at ``EVIDENCE_DECOY_REL`` or more
+    of the height expected beside it.
+
+    Scans with a noise floor (``floor``, three noise sigmas of the summed scans): the peak is
+    seen (a point above the floor) with the probability that a normal reading around its
+    expected height, with the noise and ``EVIDENCE_REL_SD`` of the height as its scatter, lies
+    above the floor; a decoy position counts where a point above the floor lies. This form is
+    provisional: no run with such scans has been measured.
+
+    ``reading``: which of the two. ``strength``: the tallest expected peak over the threshold of
+    the scan that shows it best (over the floor). ``expected_found``: the share of the strong
+    peaks a state of this strength would show, to set against ``found``. ``chance``: the share
+    of decoy positions that count. ``evidence``: the natural log of the likelihood ratio of the
+    pattern seen, "a state of this strength" against "chance", summed over the peaks; a peak
+    seen where chance is rare adds much, a missing peak takes away the more the surer it would
+    have been seen. ``sure_missing``: the missing peaks whose chance of being seen was
+    ``EVIDENCE_SURE`` or more. Empty where the scans give neither thresholds nor a floor."""
+    if not heights.size:
         return {}
-    from scipy.special import ndtr
-
     scale = float((o * heights).sum() / (heights * heights).sum())
     expected = scale * heights
-    sd = np.sqrt((floor / 3.0) ** 2 + (EVIDENCE_REL_SD * expected) ** 2)
-    p_seen = ndtr((expected - floor) / sd)
     hits = trials = 0
-    for shift in EVIDENCE_DECOYS:
-        d = _heights(x, y, p + shift * ISO / z, tol)
-        hits += int((d > floor).sum())
-        trials += int(d.size)
+    if per_scan is not None:
+        shares, limits = per_scan
+        scale = _stored_scale(o, heights, shares, limits, scale)
+        expected = scale * heights
+        missed = np.ones(heights.size)
+        for share, limit in zip(shares, limits):
+            missed *= 1.0 - _stored(share * expected / limit)
+        p_seen = 1.0 - missed
+        seen = o > 0
+        strength = scale * float(np.max(shares / limits))
+        tx, ty = _maxima(x, y)
+        for shift in EVIDENCE_DECOYS:
+            d = _heights(tx, ty, p + shift * ISO / z, tol)
+            hits += int(((d > 0) & (d >= EVIDENCE_DECOY_REL * expected)).sum())
+            trials += int(d.size)
+        reading = "scan thresholds"
+    elif floor > 0:
+        from scipy.special import ndtr
+
+        sd = np.sqrt((floor / 3.0) ** 2 + (EVIDENCE_REL_SD * expected) ** 2)
+        p_seen = ndtr((expected - floor) / sd)
+        seen = o > floor
+        strength = scale / floor
+        for shift in EVIDENCE_DECOYS:
+            d = _heights(x, y, p + shift * ISO / z, tol)
+            hits += int((d > floor).sum())
+            trials += int(d.size)
+        reading = "noise floor"
+    else:
+        return {}
     chance = min(max((hits + 0.5) / (trials + 1.0), EVIDENCE_CHANCE[0]), EVIDENCE_CHANCE[1])
-    seen = o > floor
     ps = np.clip(p_seen, 1e-4, 1.0 - 1e-4)
     llr = float(np.where(seen, np.log(ps / chance), np.log((1.0 - ps) / (1.0 - chance))).sum())
     strong = heights >= STRONG_REL
-    return {"strength": round(scale / floor, 2),
+    return {"reading": reading, "strength": round(strength, 2),
             "expected_found": round(float(p_seen[strong].mean()), 3),
             "chance": round(float(chance), 3), "evidence": round(llr, 2),
             "sure_missing": int((~seen & (p_seen >= EVIDENCE_SURE)).sum())}
 
 
 def _test_state(scans: _Scans, x, y, floor, masses, heights, z: int, carrier: float, rt: float,
-                t_ref, y_ref, tol: float) -> dict[str, Any]:
+                t_ref, y_ref, tol: float, per_scan=None) -> dict[str, Any]:
     p = masses / z + carrier
     o = _heights(x, y, p, tol)
     strong = heights >= STRONG_REL
@@ -438,7 +552,7 @@ def _test_state(scans: _Scans, x, y, floor, masses, heights, z: int, carrier: fl
             else round(pearson if pearson is not None else cosine, 3),
             "shape_by": "pearson" if pearson is not None else "cosine",
             "purity": round(purity, 3), "trace_r": round(r, 3), "apex": apex,
-            **_evidence(x, y, floor, p, o, heights, z, tol)}
+            **_evidence(x, y, floor, p, o, heights, z, tol, per_scan)}
 
 
 def _untested(species, reason: str) -> dict[str, Any]:
@@ -475,8 +589,8 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
     "envelope_tops", "template_purity", "atypical_envelope", "tolerance_ppm", "states"}``,
     ``states`` mapping each fitted charge state to ``{"status": "reference" | "confirmed" |
     "not confirmed" | "untested", "reason", "found", "shape", "shape_by", "purity", "trace_r",
-    "apex", "strength", "expected_found", "chance", "evidence", "sure_missing"}`` (the measures
-    only for a tested state; the last five are :func:`_evidence`'s, listed only)."""
+    "apex", "reading", "strength", "expected_found", "chance", "evidence", "sure_missing"}`` (the
+    measures only for a tested state; the last six are :func:`_evidence`'s, listed only)."""
     fitted = sorted(int(z) for z, v in species.charges.items() if v > 0)
     if len(fitted) < 2:
         return _untested(species, "one charge state")
@@ -536,6 +650,24 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
     masses, heights, purity, tops = tpl
     theory = _theory_heights(_class_pattern(species, mass), masses, heights)
     t_ref, y_ref = scans.comb_trace(masses / ref + carrier, rt, tol)
+    # each summed scan's share of the species, read on the reference state's peaks
+    shares = np.zeros(idx.size)
+    if scans.thresholded:
+        for k, i in enumerate(idx):
+            f = scans.frames[i]
+            shares[k] = float(_heights(f.mz, f.intensity, masses / ref + carrier, tol).sum())
+    if shares.sum() > 0:
+        shares /= shares.sum()
+
+    def per_scan(z: int):
+        """The summed scans' shares and their thresholds near the state; None without them."""
+        if not shares.any():
+            return None
+        limits = [scans.threshold(int(i), centre(z)[0]) for i in idx]
+        if any(v is None or not v > 0 for v in limits):
+            return None
+        return shares, np.array(limits, dtype=float)
+
     states: dict[int, dict] = {ref: {"status": REFERENCE, "reason": ""}}
     for z in fitted:
         if z == ref:
@@ -547,7 +679,7 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
             states[z] = {"status": UNTESTED, "reason": "isotope peaks not resolved"}
         else:
             states[z] = _test_state(scans, *spectrum(z), floor, masses, heights, z, carrier, rt,
-                                    t_ref, y_ref, tol)
+                                    t_ref, y_ref, tol, per_scan(z))
             if targeted and states[z]["status"] == NOT_CONFIRMED:
                 count = _targeted(scans, instrument, masses, heights, ref, z, carrier, rt)
                 if count is not None and count["found"]:

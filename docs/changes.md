@@ -178,8 +178,9 @@ the method sets none.
     second readings and unlisted ion forms of the main species (65 of 92 reviewed rows against
     66, 104 reports against 101). It now takes every stronger species of the region as a
     reference and asks for a compact band where none of them elutes; the 11 runs are then the
-    same as without the setting, and the spike is found as before. The public Orbitrap,
-    peptide and synthetic runs are still to be measured with it.
+    same as without the setting, and the spike is found as before. The four public Orbitrap
+    runs are the same with it as well (298 reports, none new or gone). The peptide and
+    synthetic runs are not yet measured with it.
   - `regions.mass_traces` (added after the three, off by default; at most
     `regions.max_mass_trace_regions`, 10): regions are also made from peaks of a chromatogram
     of what rises above each 1 m/z channel's own background, where the ion current shows no
@@ -193,7 +194,9 @@ the method sets none.
     names what found each region (`found_by`). Confidential sample 1: the 11 runs are the same
     with it. Four public Orbitrap runs: the 49 literature species as before, 298 to 300
     reports (4541.64 Da at 11.39 min, 0.023 %, confirmed by its extracted-ion trace;
-    1607.20 Da at 1.95 min, 0.005 %), nothing gone. The synthetic sets and the peptide runs
+    1607.20 Da at 1.95 min, 0.005 %), nothing gone. Synthetic sets (84): 620 to 624 reports,
+    360 to 361 matched, no tier lower; six of the seven presets are the same, the centroided
+    IP-RP set gains four reports, one of them a true species of 10 % or more. The peptide runs
     are being measured.
   - `deconvolution.coelution_subset`: where the charge states of a candidate do not co-elute
     with the strongest one, a group that co-elutes with another of them is enough. Confidential
@@ -334,20 +337,34 @@ the method sets none.
   Orbitrap runs 298 to 301 reports (three new ones of 0.0005 to 0.005 %, nothing gone); seven
   peptide runs 556 to 933 species with the target first in all seven as before. The limit of
   20 is what keeps a crowded peptide run's list short, so it stays the default.
-- **The isotope-peak test lists a reading by the strength of each state** (no verdict uses it
-  yet). The test's two limits (signal at 60 % of the strong isotope peaks, heights correlating
+- **The isotope-peak test lists a reading by the strength of each state** (no verdict uses
+  it). The test's two limits (signal at 60 % of the strong isotope peaks, heights correlating
   at 0.7) do not move with the signal, although a weak cluster misses peaks by chance and a
-  strong one cannot. Each tested state now carries `strength`, `expected_found`, `chance`,
-  `evidence` and `sure_missing` (see usage.md, "Charge states: the isotope-peak test"): the
-  share of the strong peaks a real state of its strength would show, how often signal lies at
-  decoy positions between the predicted peaks, the log-likelihood ratio of the pattern seen
-  between "a state of this strength" and "chance", and the missing peaks that could not have
-  been missed. On the four public Orbitrap runs 305 of the 599 states not confirmed fail on
-  the two fixed limits, 96 of them with a trace that follows the reference state's, and 55 of
-  the 114 species left with one confirmed state have such a state: the cases a rule by
-  strength would judge again. The reading is measured on the public runs before any verdict
-  is made from it; the scatter of an isotope peak's height (25 % of the height beyond the
-  noise) is provisional until measured per instrument.
+  strong one cannot. Each tested state now carries `reading`, `strength`, `expected_found`,
+  `chance`, `evidence` and `sure_missing` (see usage.md, "Charge states: the isotope-peak
+  test"): the share of the strong peaks a real state of its strength would show, how often a
+  peak lies at decoy positions between the predicted ones, the log-likelihood ratio of the
+  pattern seen between "a state of this strength" and "chance", and the missing peaks that
+  could not have been missed.
+  As first built the reading set the summed scans against one noise value of the run. Measured
+  on the four public Orbitrap runs (the reference state of a known species as the gauge of its
+  weaker states along its elution, a dilution series within the run) that form was too sure of
+  a peak: at 2 to 3 times its floor it expected 0.98 of the peaks and 0.13 to 0.69 were there,
+  and it named a peak that "could not have been missed" in 18 of the 170 confirmed states of
+  literature and EIC-confirmed species. The instrument thresholds each scan, and the threshold
+  moves a hundredfold within a run (143 to 14 648 in one, with the injection time). Read scan
+  by scan against the scan's own threshold (the 5th percentile of the peak tops it stores
+  nearby), the four runs follow one curve: a peak is stored half the time at 1.1 to 1.4
+  thresholds, 0.82 to 0.87 of the time at 2 to 3, always above 5. The reading is now made so
+  where the scans are thresholded, and its scale takes into account that a scan stores a peak
+  whole or not at all. On the same runs it expects 0.72, 0.92 and 0.99 of the strong peaks at 1
+  to 2, 2 to 4 and 4 to 10 thresholds where 0.64, 0.89 and 0.99 are found, and names a missing
+  peak in 2 of the 170 states.
+  What it does not do is tell real weak states from others: of the states the fixed share
+  rejects whose trace follows the reference state's, the reading (evidence of 3 or more, no
+  sure peak missing) would pass 16 of 24 in literature and EIC-confirmed species and 11 of 14
+  in species the EIC check does not confirm. It stays a listing. On the Q-TOF peptide runs it
+  is not made: nearly every position of those scans holds counts.
 - **The isobaric split's form floor is a setting** (`linking.isobaric_min_form_percent`, 10 as
   before). A split stays a candidate below this share of what its form's column holds; that
   amount counts the split itself and what co-eluting species put into the column, so one

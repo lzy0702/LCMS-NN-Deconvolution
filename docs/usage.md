@@ -910,14 +910,29 @@ Each species' record is in `results.json` (`species[].charge_check`: the reading
 tops, and per state its status, reason and measures) and in the provenance record. A state that fails is not thereby another compound: a
 weak real state can miss the limits, which were set on six public oligonucleotide runs against a
 reading of six cases by eye. For that case each state tested by its isotope peaks also carries
-a reading that moves with its strength, listed only (no verdict uses it yet): `strength` (its
-tallest expected isotope peak over the level below which a point is no signal),
-`expected_found` (the share of the strong peaks a real state of that strength would show, to
-set against `found`: a state at 1.3 times the floor is expected to show 0.43 of them),
-`chance` (how often signal lies at decoy positions between the predicted peaks), `evidence`
-(the natural log of the likelihood ratio of the peaks seen and missing, "a state of this
-strength" against "chance") and `sure_missing` (missing peaks that a state of this strength
-would have shown with a probability of 0.99 or more). The output is meant to be reviewed ("Review after processing"
+a reading that moves with its strength, listed only (no verdict uses it):
+
+- `reading`: how it was made. `"scan thresholds"` where the instrument thresholded the scans (it
+  stores a peak whose top passes a threshold and nothing between the peaks, as an Orbitrap
+  does): each of the summed scans is read against its own threshold, taken off the smallest
+  peaks that scan stores near the state's m/z. `"noise floor"` where the scans have a noise
+  floor, or store too few peaks to tell their threshold: the summed scans are read against
+  three noise sigmas;
+- `strength`: the state's tallest expected isotope peak over the threshold of the scan that
+  shows it best (over the floor);
+- `expected_found`: the share of the strong peaks a real state of that strength would show, to
+  set against `found`. In known species of four public Orbitrap runs a state at 1 to 2
+  thresholds is expected to show 0.72 of them and shows 0.64, at 2 to 4 thresholds 0.92 and
+  0.89, above 4 thresholds all of them;
+- `chance`: how often a peak lies at decoy positions between the predicted peaks;
+- `evidence`: the natural log of the likelihood ratio of the peaks seen and missing, "a state
+  of this strength" against "chance";
+- `sure_missing`: missing peaks that a state of this strength would have shown with a
+  probability of 0.99 or more.
+
+Scans of a counting detector with no noise value carry no reading: there (the public Q-TOF
+peptide runs) nearly every position of a scan holds a few counts, and whether a point lies at a
+predicted m/z says nothing without its height. The output is meant to be reviewed ("Review after processing"
 below).
 
 ### Compound class

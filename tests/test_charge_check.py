@@ -147,6 +147,69 @@ def test_a_tested_state_carries_a_reading_by_its_strength():
     # no signal at all: nothing either way
     none = state5()
     assert none["found"] == 0.0 and none["sure_missing"] == 0 and abs(none["evidence"]) < 1.0
+    # these scans store too few peaks to tell the instrument's threshold: read by the noise
+    assert {strong["reading"], weak["reading"], gap["reading"]} == {"noise floor"}
+
+
+def _thresholded_run(states, threshold=100.0, drop=()):
+    """As ``_run``, the instrument's way: a scan stores a peak whose top passes ``threshold``
+    and nothing else, and some 190 noise peaks just above the threshold. ``drop``: (charge,
+    isotope peak) left out whatever its height."""
+    rng = np.random.default_rng(7)
+    centres = np.array([MASS / z - PROTON_MASS for z in range(2, 9)])
+    spectra = []
+    for i, t in enumerate(TIMES):
+        y = np.zeros(AXIS.size)
+        for z, k in states.items():
+            h = 1e6 * k * HEIGHTS * np.exp(-0.5 * ((t - RT) / 0.05) ** 2)
+            ok = h >= threshold
+            for zd, j in drop:
+                if zd == z:
+                    ok[j] = False
+            _peaks(y, ((MASS + OFFSETS) / z - PROTON_MASS)[ok], h[ok])
+        mz = rng.uniform(620.0, 1980.0, 200)
+        mz = mz[np.min(np.abs(mz[:, None] - centres[None, :]), axis=1) > 3.0]
+        _peaks(y, mz, threshold * (1.0 + rng.exponential(0.5, mz.size)))
+        keep = y > 1.0
+        spectra.append(Spectrum(AXIS[keep], y[keep].astype(np.float32), float(t), -1, 1,
+                                f"scan={i}", i, True))
+    return Run(spectra, {}, "synthetic", "")
+
+
+def test_thresholded_scans_are_read_scan_by_scan_against_their_own_threshold():
+    """The instrument stores a peak whose top passes the scan's threshold. The reading takes
+    that threshold off the peaks each scan stores and expects a peak where one of the summed
+    scans would store it. Listed only."""
+    from lcmsdeconv.features.charge_check import _Scans
+
+    def state5(strength, drop=()):
+        s = _species({3: 5.0, 4: 10.0, 5: 7.0}, {3, 4, 5})
+        check_charge_states([s], _thresholded_run({3: 0.5, 4: 1.0, 5: strength}, drop=drop), ORBI)
+        return s.charge_check["states"][5]
+
+    scans = _Scans(_thresholded_run({4: 1.0}), -1)
+    assert scans.thresholded and 100.0 <= scans.threshold(50, 999.0) < 115.0
+    assert _Scans(_run({4: 1.0}), -1).threshold(50, 999.0) is None  # too few peaks to tell
+
+    strong = state5(0.7)
+    assert strong["status"] == "confirmed" and strong["reading"] == "scan thresholds"
+    assert strong["strength"] > 1000 and strong["expected_found"] == 1.0
+    assert strong["sure_missing"] == 0 and strong["evidence"] > 20
+    # the tallest peak at twice the threshold in the apex scan: the smaller ones are under it
+    # in every scan, and the reading expects some of them missing
+    weak = state5(2e-4)
+    assert weak["reading"] == "scan thresholds" and weak["found"] == 0.8
+    assert 1.5 < weak["strength"] < 3.0 and 0.8 < weak["expected_found"] < 1.0
+    assert weak["sure_missing"] == 0 and 0 < weak["evidence"] < strong["evidence"]
+    # at 1.2 thresholds most scans leave the peaks out: the summed heights read low, the
+    # strength is read with that in mind, and the fixed share rejects what the reading expects
+    faint = state5(1.2e-4)
+    assert faint["status"] == "not confirmed" and faint["found"] == 0.4
+    assert 0.9 < faint["strength"] < 1.5 and faint["expected_found"] < weak["expected_found"]
+    assert faint["sure_missing"] == 0 and faint["evidence"] > 0
+    # a strong state without its tallest peak: no scan could have left it out
+    gap = state5(0.7, drop=[(5, 2)])
+    assert gap["sure_missing"] == 1 and gap["evidence"] < strong["evidence"]
 
 
 def test_a_state_whose_trace_peaks_elsewhere_is_not_the_species_own():
