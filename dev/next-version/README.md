@@ -997,11 +997,47 @@ cell is found / files, with the recovery (reported over written amount):
 | with `regions.mass_traces` as well | 0.2 % | 1/1 (0.92) | 1/1 (1.07) | 1/1 (1.00) | 0 | 2 |
 | with `regions.mass_traces` as well | 0.1 % | 1/1 (0.99) | 1/1 (1.18) | 1/1 (0.98) | 0 | 1 |
 
-Mass traces change nothing here: all three spikes lie in regions the ion current finds. The
-last column is what the earlier comparisons (one setting against the default on the same
+Mass traces change nothing here: all three spikes lie in regions the ion current finds.
+(The arms are the test set's method for this run, which names no network: the comb. The
+tables of items 1 and 2 above are with that method too.)
+
+The last column is what the earlier comparisons (one setting against the default on the same
 file) could not show: with the spikes written in, every arm, the default among them, loses
-weak reports of the unspiked run in the region of the first spike (17.34-18.89 min): 6474.81 Da
-at 18.89 min (0.040 % of the main species, three charge states, 2.1 Da above the n-1 species
-at the same time) in both files, and 6672.93 Da at 18.71 min (0.030 %, EIC-confirmed in the
-public-run scoring) at 0.2 %. Open, not traced: whether a species of 0.1-0.2 % written into a
-region may cost two reports of 0.03-0.04 % there, or which rule drops them.
+weak reports of the unspiked run: 6474.81 Da at 18.89 min (0.040 % of the main species; named
+n-1 (2'-OMe C) by its mass, 2.1 Da above the n-1 (C) species whose apex is the same scan) in
+both files, and 6672.93 Da at 18.71 min (0.030 %, EIC-confirmed in the public-run scoring) at
+0.2 %. Traced for the first, with the window-view v6 network, which loses it too (and keeps
+the second): it is read in the main species' region, whose scans are the same in both files
+(18.89-20.00 min). The co-eluting spike, written 10.2 Da below it and five times as strong,
+moves the pick of the candidate from 6474.71 to 6473.77 Da, one isotope spacing down, with
+the same charge states and nearly the same score (3198, 3149), and the candidate picked there
+does not pass the gate. So a real species can cost a weak neighbour within its envelope's
+reach its report by shifting where the neighbour is picked; nothing about regions is
+involved. What the spike does to the regions is separate: the spike before the main species
+joins two peaks of the ion current (17.34-17.75 and 17.75-18.89 min) into one region, which is
+where the second report lies. Open: whether the gate should try a candidate one isotope
+spacing either side of its pick before it rejects it (a fixed rule, to be measured on all
+sets like the others).
+
+The same test with the window-view v6 network (89 species in the unspiked run; default and
+`shared_evidence_elution`; a report read 0.6 to 1.5 Da from where the unspiked run has it
+counts as moved, not as lost and new):
+
+| arm | level | 1.2 min before | 1.13 min after | co-eluting | new | gone | mass moved |
+|---|---|---|---|---|---|---|---|
+| default | 0.2 % | 0/1 | 1/1 (1.03) | 1/1 (1.00) | 2 | 2 | 1 |
+| default | 0.1 % | 0/1 | 1/1 (1.10) | 1/1 (0.97) | 0 | 0 | 1 |
+| `shared_evidence_elution` | 0.2 % | 1/1 (0.91) | 1/1 (1.03) | 1/1 (1.00) | 3 | 2 | 1 |
+| `shared_evidence_elution` | 0.1 % | 1/1 (0.98) | 1/1 (1.10) | 1/1 (0.97) | 0 | 1 | 1 |
+
+The setting finds the spike at both levels with this network too. What else differs from the
+default: at 0.2 % one more report without a base-form amount (6547.43 Da at 17.65 min); at
+0.1 % the 5976.33 Da species at 18.62 min (0.005 %) is gone. Traced: the elution test does
+not judge that species at all. Its region has 23 components without the setting and 24 with
+it (the spike, now kept), the per-scan fit builds columns for the 20 strongest
+(`quantify_max_components`), and the species falls from that list; with the limit at 200 it
+is reported with the same amount (4.56e3). So keeping one more species in a full region costs
+the weakest its amount, under any setting that keeps more: a reason of its own to raise the
+limit, which is being measured on the public runs. The other differences are the default's
+too: at 0.2 % the 6474.81 Da report (above) and one of 0.003 % are gone, two reports under
+0.004 % are new, and one report of 0.018 % is read 0.69 Da lower in both files.

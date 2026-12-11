@@ -23,7 +23,9 @@ reported species lies within ``match`` of its average mass and of the main speci
 time plus its shift; its recovery is the species' base-form amount over the main species',
 divided by the level the truth table says was realised. A report of a spiked run that is no
 spike and has no species of the arm's unspiked run within 0.6 Da and 0.15 min is a new
-report; a species of the unspiked run with no such partner in the spiked run is a lost one.
+report; a species of the unspiked run with no such partner in the spiked run is a lost one;
+a lost one and a new one within ``match["mass_da"]`` and 0.15 min of each other are one
+report whose mass moved, and count as that.
 Writes DIR/recall.json and DIR/recall.md. Spiked files are deleted once processed unless
 ``--keep`` is given.
 """
@@ -107,10 +109,18 @@ def _score(species: list[dict], base: list[dict], truth: list[dict], match: dict
     rest = [s for s in species if not any(s is t for t in taken)]
     new = [s for s in rest if not _near(s, base) and not _near(s, taken)]
     lost = [s for s in base if not _near(s, species)]
+    moved = []
+    for b in list(lost):
+        partner = [s for s in new if _near(s, [b], (match["mass_da"], SAME[1]))]
+        if partner:
+            moved.append((b, partner[0]))
+            lost.remove(b)
+            new.remove(partner[0])
     brief = lambda s: {"mass": round(s["mass_average"], 2), "rt": round(s["rt_apex"], 2),  # noqa: E731
                        "amount": s["base_intensity"] / main["base_intensity"]}
     return {"n_species": len(species), "spikes": spikes, "new": [brief(s) for s in new],
-            "lost": [brief(s) for s in lost]}
+            "lost": [brief(s) for s in lost],
+            "moved": [{"from": brief(b), "to": brief(s)} for b, s in moved]}
 
 
 def main(argv=None) -> int:
@@ -165,8 +175,9 @@ def main(argv=None) -> int:
     names = [i["name"] for i in cfg["impurities"]]
     lines = [f"Recall on {base.name}: {len(cfg['seeds'])} seed(s) per level; a cell is "
              "found/files (median recovery).", "",
-             "| arm | level | " + " | ".join(names) + " | new reports | lost species |",
-             "|---|---|" + "---|" * (len(names) + 2)]
+             "| arm | level | " + " | ".join(names)
+             + " | new reports | lost species | mass moved |",
+             "|---|---|" + "---|" * (len(names) + 3)]
     for arm in methods:
         for level in cfg["levels"]:
             rs = [r for r in records if r["arm"] == arm and r["level"] == level]
@@ -178,7 +189,8 @@ def main(argv=None) -> int:
                              + (f" ({statistics.median(rec):.2f})" if rec else ""))
             lines.append(f"| {arm} | {100 * level:g} % | " + " | ".join(cells)
                          + f" | {sum(len(r['new']) for r in rs)}"
-                         + f" | {sum(len(r['lost']) for r in rs)} |")
+                         + f" | {sum(len(r['lost']) for r in rs)}"
+                         + f" | {sum(len(r['moved']) for r in rs)} |")
     (out / "recall.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0

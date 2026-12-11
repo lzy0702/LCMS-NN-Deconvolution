@@ -14,8 +14,8 @@ profile run at known amounts, and counts what the package then reports.
 - `recall.py`: the test. For each level and seed it makes one spiked file, processes it with
   every arm (a method file, optionally with settings changed), and scores it against the
   truth table and against the same arm's result on the unspiked run: spikes found, their
-  recovery, reports that are neither spikes nor in the unspiked run, and species of the
-  unspiked run that are gone. `example_recall.json` is the configuration for the public
+  recovery, reports that are neither spikes nor in the unspiked run, species of the
+  unspiked run that are gone, and reports whose mass moved. `example_recall.json` is the configuration for the public
   IP-RPLC conjugate run (Zenodo 14927266), with the three spikes of the first test set.
 
 ```
