@@ -500,3 +500,111 @@ def test_the_bound_and_the_per_scan_limit_are_method_settings_off_by_default():
                                                  flags=[flag])], 0.1, 0.0) for i in range(4)]
     (sp,) = link_species(frames, flat_test=False)
     assert flag in sp.flags
+
+
+# --- a column on a stronger species' envelope whose ions elute apart from that species ------
+
+T = np.arange(24)
+EARLY = np.exp(-0.5 * ((T - 6.0) / 2.0) ** 2)
+LATE = np.exp(-0.5 * ((T - 17.0) / 2.0) ** 2)
+
+
+def _stick_scans(sticks):
+    """Scans of sticks: ``sticks`` = [(m/z, height, time profile over the scans)]."""
+    from lcmsdeconv.core.model import Spectrum
+    from lcmsdeconv.deconv.coelution import FrameStack
+
+    order = sorted(sticks, key=lambda s: s[0])
+    mz = np.array([s[0] for s in order])
+    return FrameStack([Spectrum(mz, np.array([h * prof[k] for _mz, h, prof in order]),
+                                10.0 + 0.05 * k, -1) for k in T])
+
+
+def test_the_share_of_a_window_that_does_not_elute_with_the_reference():
+    from lcmsdeconv.deconv.refine import own_elution_share
+
+    # the reference's species puts 100 into the window too; 150 more elute earlier
+    frames = _stick_scans([(1000.0, 1000.0, LATE), (1010.0, 100.0, LATE),
+                           (1010.2, 150.0, EARLY)])
+    assert own_elution_share(frames, (1010.1, 0.5), [(1000.0, 0.5)]) == pytest.approx(0.6, abs=0.01)
+    # all of it elutes with the reference: nothing of its own
+    frames = _stick_scans([(1000.0, 1000.0, LATE), (1010.0, 100.0, LATE)])
+    assert own_elution_share(frames, (1010.1, 0.5), [(1000.0, 0.5)]) == pytest.approx(0.0, abs=1e-9)
+    # one scan above the co-eluting trace is no profile
+    spike = np.where(T == 4, 1.0, 0.0)
+    frames = _stick_scans([(1000.0, 1000.0, LATE), (1010.0, 100.0, LATE),
+                           (1010.2, 500.0, spike)])
+    assert own_elution_share(frames, (1010.1, 0.5), [(1000.0, 0.5)]) == 0.0
+    # a second species that holds the window accounts for what the first does not
+    frames = _stick_scans([(1000.0, 1000.0, LATE), (1010.0, 100.0, LATE),
+                           (1010.2, 150.0, EARLY), (1020.0, 900.0, EARLY)])
+    assert own_elution_share(frames, (1010.1, 0.5), [(1000.0, 0.5)]) == pytest.approx(0.6, abs=0.01)
+    assert own_elution_share(frames, (1010.1, 0.5),
+                             [(1000.0, 0.5), (1020.0, 0.5)]) == pytest.approx(0.0, abs=1e-6)
+    # no profile in the reference, or no signal in the window: not judged
+    frames = _stick_scans([(1000.0, 1000.0, np.where(T < 2, 1.0, 0.0)), (1010.2, 150.0, EARLY)])
+    assert own_elution_share(frames, (1010.1, 0.5), [(1000.0, 0.5)]) is None
+    assert own_elution_share(frames, (1500.0, 0.5), [(1010.2, 0.5)]) is None
+    assert own_elution_share(frames, (1010.1, 0.5), []) is None
+
+
+def _on_an_adduct_envelope(own_profile):
+    """A strong species with a weak adduct form, and a species 2 Da above that form: within
+    its envelope at both charge states, and fitted below it."""
+    mp = 1.00727646688
+    strong = Component(NEIGHBOUR, 2100.0, charges={9: 1050.0, 10: 1050.0},
+                       adducts={"base": 2000.0, STATE.label: 100.0},
+                       columns={(9, ""): 1000.0, (10, ""): 1000.0,
+                                (9, STATE.label): 50.0, (10, STATE.label): 50.0})
+    mass = NEIGHBOUR + STATE.mass + 2.0
+    weak = Component(mass, 80.0, charges={9: 40.0, 10: 40.0}, adducts={"base": 80.0},
+                     columns={(9, ""): 40.0, (10, ""): 40.0})
+    sticks = []
+    for z in (9, 10):
+        sticks.append(((NEIGHBOUR - z * mp) / z, 1000.0, LATE))
+        sticks.append(((NEIGHBOUR + STATE.mass - z * mp) / z, 50.0, LATE))
+        sticks.append(((mass - z * mp) / z, 75.0, own_profile))
+    return strong, weak, _stick_scans(sticks)
+
+
+def test_a_species_on_a_stronger_envelope_stays_when_its_ions_elute_apart():
+    strong, weak, frames = _on_an_adduct_envelope(EARLY)
+    # as it was: both of its envelopes lie on the stronger species' adduct envelopes
+    assert drop_shared_evidence([strong, weak], LIB, -1) == [strong]
+    assert drop_shared_evidence([strong, weak], LIB, -1, frames=frames) == [strong]
+    assert drop_shared_evidence([strong, weak], LIB, -1, own_elution=0.5) == [strong]
+
+    trace: list = []
+    dropped: list = []
+    out = drop_shared_evidence([strong, weak], LIB, -1, frames=frames, own_elution=0.5,
+                               trace=trace, dropped=dropped)
+    assert out == [strong, weak] and dropped == []
+    # kept whole, as fitted
+    assert weak.columns == {(9, ""): 40.0, (10, ""): 40.0} and weak.flags == []
+    (record,) = trace
+    assert record["outcome"] == "own_elution" and record["mass"] == weak.mass
+    assert [(z, lab) for z, lab, _share in record["columns"]] == [(9, "base"), (10, "base")]
+    assert all(share == pytest.approx(0.6, abs=0.01) for _z, _lab, share in record["columns"])
+
+
+def test_a_reading_of_the_stronger_species_ions_elutes_with_it_and_is_dropped():
+    strong, weak, frames = _on_an_adduct_envelope(LATE)
+    dropped: list = []
+    out = drop_shared_evidence([strong, weak], LIB, -1, frames=frames, own_elution=0.5,
+                               dropped=dropped)
+    assert out == [strong]
+    (record,) = dropped
+    assert record["step"] == "shared_evidence" and record["attributed_to"] == [strong]
+
+
+def test_the_elution_setting_reaches_the_decoder_and_the_summary():
+    from lcmsdeconv.process import _deconv_params
+
+    m = Method()
+    assert m.deconvolution.shared_evidence_elution is False
+    assert _deconv_params(m).shared_evidence_own_elution == 0.0
+    m.deconvolution.shared_evidence_elution = True
+    assert _deconv_params(m).shared_evidence_own_elution == 0.5
+    assert Method.from_dict(m.to_dict()).deconvolution.shared_evidence_elution is True
+    with pytest.raises(ValueError, match="shared_evidence_elution"):
+        Method.from_dict({"deconvolution": {"shared_evidence_elution": 1}})

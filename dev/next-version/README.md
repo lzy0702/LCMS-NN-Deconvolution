@@ -891,17 +891,49 @@ summed apex scans; the instrument drops points scan by scan, before any sum. A v
 the reading as built would speak against true weak species beside a strong one. Spiked files
 are the labelled series step (3) needs.
 
-Taken into the plan, none built yet:
+Taken into the plan:
 
 1. Regions from mass traces beside the ion current's peaks (a method setting, off by default),
    so that a species whose own trace rises a hundredfold is not lost for raising the ion
    current by a tenth.
-2. Where isotope peaks are resolved, a candidate is given to a stronger species' adduct column
-   only if its isotope comb lies on that form's (1.8 Da apart they do not), with the elution
-   profile as the second test.
+2. A candidate is given to a stronger species' adduct column only if its ions elute with that
+   species. **Built** as `deconvolution.shared_evidence_elution`, off by default (see below).
+   The isotope comb, first meant to be the test, does not separate the measured case: the
+   1.8 Da between the spike and the +K form are average masses; monoisotopic, the spike
+   (6484.238) lies 1.994 Da above the form (6482.244), 0.013 Da from two isotope spacings, so
+   the two share one comb and differ by where the envelope's centre is.
 3. Spiked files as the recall test of each new setting (a run of this kind takes about a
    minute here), with several seeds per level at the edge of detection, and the count of
    reports that are not spikes compared with the unspiked run.
 4. For the generator: adduct forms at the main species' measured ratios; the intensity of one
    charge anchored to the stored threshold; ToF data need their own check before the
    confidential runs are spiked (on this machine only).
+
+**The elution test of the shared-evidence rule (item 2).** In the region of the lost spike
+(17.34-18.89 min, 32 scans) the trace of its 3- window (m/z 2161.87 +- 0.8) has two peaks: its
+own at 18.01 min and the +K form of the n-1 (A) species at 18.71 min, under which the window's
+apex lies. Against the n-1 species' own trace the window correlates at 0.54, above the 0.5 the
+co-elution tests ask for, so a correlation does not tell the two apart; taking the species'
+profile out by least squares leaves 64 % of the window's trace, with its apex at 18.01 min.
+The rule as built: for a component the shared-evidence rule would drop, each envelope a
+stronger envelope holds is tested against the elution profiles of all stronger components
+with an envelope there (their strongest envelopes' traces, fitted together, non-negative); an
+envelope with half or more of its trace left, in three or more scans in a row around the apex
+of what is left, is the component's own; the 80 % rule is then applied to what remains
+shared. Judged against the first holder only, the same file gained a second report (6673.05 Da
+at 18.71 min: two stronger species hold its 4- envelope, the first elutes at 18.89 min and
+not with the window's ions, the second elutes with them); judged against all holders it does
+not. A run makes 47 such tests, and takes 30.5 s against 29.8 s.
+
+| IP-RPLC conjugate run, spike 1.2 min before the main species | 0.2 % | 0.1 % | 0.05 % |
+|---|---|---|---|
+| default | lost | lost | lost |
+| `shared_evidence_elution` | 6488.82 Da, 0.185 % | 6488.21 Da, 0.100 % | lost |
+| other species changed against the default | none | none | none |
+
+(Amounts as a share of the main species' base form; 0.2008 %, 0.1003 % and 0.0497 % were
+written in. With a quarter of the trace as the limit instead of half, nothing more is found and two
+of the three files gain a duplicate report, so half stays.) At 0.1 % the mass is read 0.41 Da
+low and the species is not named: its envelope is fitted together with the +K form's. Not yet
+measured: the other public runs, the peptide runs and the synthetic sets (on Colab, with the
+next setting, in one round), Confidential sample 1 (on this machine).

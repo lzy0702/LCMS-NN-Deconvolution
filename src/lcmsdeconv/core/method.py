@@ -187,6 +187,14 @@ class DeconvSettings:
     #: envelopes it shares are left out of it. Meant for a weak species whose adduct ladder
     #: falls on a co-eluting neighbour's envelopes (refine.drop_shared_evidence)
     shared_evidence_own_columns: bool = False
+    #: the same rule takes a species for a misreading when its envelopes lie on a stronger
+    #: species' (an impurity 2 Da above another impurity's potassium form shares its isotope
+    #: comb). With this on, a species the rule would drop is tested on the region's scans
+    #: first: an envelope whose ions elute apart from the stronger species (half or more of
+    #: its trace is left, with a profile of its own, once the stronger species' elution
+    #: profile is taken out) is its own and not counted as shared
+    #: (refine.own_elution_share)
+    shared_evidence_elution: bool = False
     #: the charge states of a candidate must co-elute with its strongest one (``coelution_r``).
     #: With this on, when that leaves too few states, a group of states that co-elute with
     #: another of them is enough: beside a much stronger neighbour the strongest state's window
@@ -1039,7 +1047,8 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
                              f"above 0, e.g. 10, not {v!r}")
         return float(v)
     if cls is DeconvSettings and name in ("restrain_network_votes",
-                                          "shared_evidence_own_columns", "coelution_subset",
+                                          "shared_evidence_own_columns",
+                                          "shared_evidence_elution", "coelution_subset",
                                           "targeted_charge_search"):
         if not isinstance(v, bool):
             raise ValueError(f"deconvolution.{name} must be true or false, not {v!r}")

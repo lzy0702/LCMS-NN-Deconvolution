@@ -140,6 +140,8 @@ deconvolution:
   shared_evidence_own_columns: false  # keep a species whose adduct envelopes fall on a stronger
                                       # species' when its own base envelopes span two measured
                                       # charge states (see "Finding more of what is there")
+  shared_evidence_elution: false  # keep a species whose envelopes lie on a stronger species'
+                                  # when its ions elute apart from that species
   coelution_subset: false        # a group of charge states that co-elute with one another is
                                  # enough when the strongest state's window follows a neighbour
   targeted_charge_search: false  # from one charge state fixed by resolved isotope spacing, look
@@ -684,6 +686,21 @@ own base envelopes, which no stronger envelope holds, span two measured charge s
 the adduct envelopes it shares are taken out of it, and the species carries the flag
 `adduct columns on a stronger species' envelopes left out`. A charge misreading has no base
 envelope of its own at two measured states and is dropped as before.
+
+**`shared_evidence_elution`.** The same rule judges on the summed spectrum of a region, and two
+species that elute apart within one region can lie on one envelope there: a deletion impurity
+2 Da above the potassium form of another impurity has that form's isotope comb, two spacings
+on, and nothing in the summed spectrum tells it from a reading of the stronger species. The
+scans do. With the setting on, a component the rule would drop is first tested on the region's
+scans: for each of its envelopes that a stronger envelope holds, the elution profiles of the
+stronger species that hold it are taken out of the trace of the envelope's m/z window (each
+scaled to fit best), and where half or more of the trace is left, in at least three scans in a
+row around its apex, the envelope counts as the component's own. A charge misreading is made
+of the stronger species' ions, elutes with it, and is dropped as before; so is a species that
+co-elutes with the one it lies on (the profile split of `linking.split_isobaric_forms` is the
+test for that case), and one whose window the stronger species fills many times over. The
+component is kept whole, as fitted, and carries no flag; the provenance record of the region
+does not list it among the dropped.
 
 **`coelution_subset`.** The charge states of a candidate must co-elute with its strongest one
 (`coelution_r`). Beside a much stronger neighbour the strongest state's window can be the one

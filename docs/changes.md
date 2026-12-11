@@ -166,6 +166,15 @@ the method sets none.
     in the table, its shared adduct forms being left out); reports 101 to 103, those outside
     the table 22 to 24. Four public Orbitrap runs: 49 of 49 literature species as before,
     reports 298 to 300, both new ones confirmed by their extracted-ion traces.
+  - `deconvolution.shared_evidence_elution` (added after the three, off by default): a species
+    the same rule would drop is tested on the region's scans first, and an envelope whose
+    ions elute apart from the stronger species that hold it is its own. From the digital
+    spike-in set (see dev/next-version): the spike 1.2 min before the main species of the
+    IP-RPLC conjugate run, 2 Da above the potassium form of another impurity in the same
+    region, was found at 2 % and 0.5 % and lost at 0.2 % and below; with the setting it is
+    found at 0.2 % (read as 0.185 % of the main species) and at 0.1 % (0.100 %), not at
+    0.05 %, and no other species of the three files changes. The other data sets are being
+    measured.
   - `deconvolution.coelution_subset`: where the charge states of a candidate do not co-elute
     with the strongest one, a group that co-elutes with another of them is enough. Confidential
     sample 1: four rows more (the phosphodiester form in two runs, 2.2 % against 3.5 % in the

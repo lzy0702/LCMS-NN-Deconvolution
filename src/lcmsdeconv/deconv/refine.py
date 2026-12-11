@@ -1547,7 +1547,8 @@ def bound_adduct_columns(components: list[Component], library: AdductLibrary, ma
 def drop_shared_evidence(components: list[Component], library: AdductLibrary, polarity: int,
                          resolution: float = 30000.0, shared_fraction: float = 0.8,
                          trace: list | None = None, dropped: list | None = None,
-                         own_states: int = 0) -> list[Component]:
+                         own_states: int = 0, frames=None,
+                         own_elution: float = 0.0) -> list[Component]:
     """Remove components whose envelopes a stronger component already explains.
 
     A charge misassignment reads a strong envelope as some other mass: charge 40 read as 39,
@@ -1570,6 +1571,19 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     taken from it (recorded in ``dropped`` as columns, not as the component) and it is flagged
     :data:`SHARED_ADDUCTS_FLAG`. A charge misassignment has no base column of its own at two
     measured states and is dropped as before.
+
+    Two species that elute apart within one region can lie on one envelope: a deletion impurity
+    2 Da above the potassium form of another impurity shares its isotope comb, two spacings on,
+    and the summed spectrum gives no way to tell the weaker from a reading of the stronger. The
+    scans do. With ``own_elution`` above 0 and the region's scans in ``frames``
+    (:class:`lcmsdeconv.deconv.coelution.FrameStack`), a column that a stronger column holds is
+    counted as shared only if its ions elute with the stronger components that hold it
+    (:func:`own_elution_share`): where at least ``own_elution`` of the trace of the column's
+    window is left once those components' elution profiles are taken out of it, and what is
+    left has a profile of its own, the column is the component's. A misreading's ions are the
+    stronger species' and elute with it. The test runs only for a component the rule would
+    drop, before ``own_states`` is looked at, and it abstains (the column stays shared) where
+    none of the stronger components shows a profile.
     """
     from .decode import envelope_geometry
 
@@ -1583,6 +1597,7 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     # (mz, half-width, coef) of each kept component's columns, and the component
     kept_cols: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     owners: list[Component] = []
+    refs: list[tuple[float, float]] = []  # (m/z, half-width) of each one's strongest column
     for c in order:
         cols = [(z, lab, v) for (z, lab), v in c.columns.items() if v > 0]
         if kept and cols:
@@ -1590,6 +1605,8 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
             shared = 0.0
             by: dict[int, float] = {}
             held: set[tuple[int, str]] = set()
+            holder: dict[tuple[int, str], int] = {}
+            c_sigma = envelope_geometry(c.mass, c.compound_class)[0]
             for z, lab, v in cols:
                 mz = (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
                 for j, (kmz, khw, kcoef) in enumerate(kept_cols):
@@ -1597,9 +1614,35 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                     if hit.any():
                         shared += v
                         held.add((z, lab))
-                        if dropped is not None:
-                            by[j] = by.get(j, 0.0) + v
+                        holder[(z, lab)] = j
+                        by[j] = by.get(j, 0.0) + v
                         break
+            if (total > 0 and shared >= shared_fraction * total and own_elution > 0
+                    and frames is not None):
+                # the columns whose ions do not elute with the component that holds them
+                freed: dict[tuple[int, str], float] = {}
+                for z, lab, v in cols:
+                    j = holder.get((z, lab))
+                    if j is None:
+                        continue
+                    mz = (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
+                    hw = max(2.0 * c_sigma / z, mz / max(resolution, 1.0))
+                    # every stronger component with a column there may account for the ions
+                    holders = [refs[k] for k, (kmz, khw, kcoef) in enumerate(kept_cols)
+                               if ((np.abs(kmz - mz) <= khw) & (kcoef >= v)).any()]
+                    share = own_elution_share(frames, (mz, hw), holders)
+                    if share is not None and share >= own_elution:
+                        freed[(z, lab)] = share
+                        shared -= v
+                        held.discard((z, lab))
+                        if j in by:
+                            by[j] -= v
+                if freed and shared < shared_fraction * total and trace is not None:
+                    trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                                  "outcome": "own_elution", "mass": float(c.mass),
+                                  "columns": [[int(z), lab or "base", round(float(f), 3)]
+                                              for (z, lab), f in sorted(freed.items())]})
+                by = {j: v for j, v in by.items() if v > 0}
             if total > 0 and shared >= shared_fraction * total:
                 partners = [owners[j] for j in sorted(by, key=lambda j: -by[j])]
                 measured = c.confirmed_charges
@@ -1636,9 +1679,60 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                            for z, lab, _v in cols])
             # two envelope sigmas hold 95 % of an isotope envelope's ions
             hw = np.maximum(2.0 * env_sigma / zs, mz / max(resolution, 1.0))
-            kept_cols.append((mz, hw, np.array([v for _z, _lab, v in cols])))
+            coef = np.array([v for _z, _lab, v in cols])
+            kept_cols.append((mz, hw, coef))
             owners.append(c)
+            top = int(np.argmax(coef))  # the column that shows the component's elution
+            refs.append((float(mz[top]), float(hw[top])))
     return kept
+
+
+#: scans in a row, the apex among them, at half the apex or more: a profile of its own
+OWN_ELUTION_RUN = 3
+
+
+def own_elution_share(frames, window: tuple[float, float],
+                      references: list[tuple[float, float]]) -> float | None:
+    """The share of a window's signal that does not elute with any of the reference windows.
+
+    ``window`` and each of ``references`` are ``(m/z, half-width)``; ``frames`` is the region's
+    scans (:class:`lcmsdeconv.deconv.coelution.FrameStack`). The references' traces, each
+    scaled so that together they fit the window's trace best (non-negative least squares), are
+    taken out of it; the share is what is left above zero over the window's whole trace. It is
+    0 where what is left has no profile of its own: fewer than :data:`OWN_ELUTION_RUN` scans in
+    a row around its apex at half the apex or more, which is what noise on a co-eluting trace
+    leaves. A reference without a profile (:func:`lcmsdeconv.deconv.coelution.can_judge`) is
+    left out. None where the test cannot judge: too few scans, no reference with a profile, or
+    no signal in the window.
+    """
+    from scipy.optimize import nnls
+
+    from .coelution import can_judge
+
+    if not references:
+        return None
+    tr = frames.traces([window[0]] + [r[0] for r in references],
+                       [window[1]] + [r[1] for r in references])
+    own = tr[0]
+    total = float(own.sum())
+    use = [k for k in range(1, tr.shape[0]) if can_judge(tr, k)]
+    if not use or total <= 0:
+        return None
+    basis = tr[use].T
+    scale, _rnorm = nnls(basis, own)
+    left = np.clip(own - basis @ scale, 0.0, None)
+    if left.max() <= 0:
+        return 0.0
+    apex = int(np.argmax(left))
+    above = left >= 0.5 * left[apex]
+    lo = hi = apex
+    while lo > 0 and above[lo - 1]:
+        lo -= 1
+    while hi < left.size - 1 and above[hi + 1]:
+        hi += 1
+    if hi - lo + 1 < OWN_ELUTION_RUN:
+        return 0.0
+    return float(left.sum()) / total
 
 
 def drop_multimers(components: list[Component], polarity: int, resolution: float = 30000.0,
