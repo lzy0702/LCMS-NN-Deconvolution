@@ -605,7 +605,7 @@ scans are recorded without a cut, so the search makes no statement).
   at 0.6 % of the target's height, 34.04-34.06 Da below the target on three isotope peaks
   (2 NH3 are 34.05 Da), with the target's elution profile: the target less two NH3. Read the
   other way round, "candidate + 2 NH4" lands on every isotope peak of the target, so the two
-  columns are the same signal and the fit is free to give it to either. It is folded as the +Na+NH4 form of an unknown species
+  columns are the same signal and the fit is free to give it to either. The candidate is folded as the +Na+NH4 form of an unknown species
   of 2615.24 Da (base form 0.6 % of its forms), which becomes the run's largest species (all forms). A
   second case of the kind is small (run 017, 2.2 % of the top). Without C the candidate fails
   the co-elution test and the target holds its amount.
