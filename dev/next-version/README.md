@@ -793,3 +793,43 @@ not the setting (`shared_evidence_own_columns` with `coelution_subset` and the m
 105 reports, none lost). It was built for the peptide case; the public Orbitrap runs, the
 peptide runs (bound with limit on all; limit alone on a part) and the synthetic presets
 are being measured.
+
+#### Missing isotope peaks judged by the strength of the signal (proposed by the user 2026-12-11)
+
+The chance that some isotope peaks of a cluster are missing grows as the signal weakens;
+take it in as a soft rule. Now the isotope-peak test asks for signal at 60 % of the strong
+reference peaks and a height correlation of 0.7 whatever the strength: a strong state may
+miss a peak it could not have missed, a weak one is rejected for gaps that chance explains.
+
+Form of the rule (fixed logic, nothing trained):
+
+- per expected isotope peak a probability of being seen, from its expected height (the
+  state's scale times the reference's relative height), the floor and the noise;
+- the chance of signal at a position where no peak is predicted, measured in the same
+  spectrum at decoy combs between the predicted peaks;
+- evidence = the log-likelihood ratio of the pattern seen, "a state of this strength"
+  against "chance". It has to be this ratio and not a relaxed limit: a weak cluster with
+  gaps is also what noise looks like, and a relaxed limit alone would add false positives;
+- a missing peak that a state of this strength would have shown almost surely contradicts
+  the state however many others are seen.
+
+Step 1, built: the reading is listed with every state the test compares (`strength`,
+`expected_found`, `chance`, `evidence`, `sure_missing`; `charge_check._evidence`), no
+verdict uses it. Synthetic check: a state at 1.3 times the floor shows 0.40 of its strong
+peaks, the reading expects 0.43, and the fixed limit rejects it; a strong state without its
+tallest peak passes the fixed share (0.8) and is named by `sure_missing`.
+
+Where it would act (four public Orbitrap runs, window-view v6, no setting): 294 species
+tested by isotope peaks; 599 states not confirmed, 305 of them on the two fixed limits (225
+on the share, 80 on the heights), 96 of those with a trace that peaks with the species and
+follows the reference; 114 species with one confirmed state, 55 of them with such a state.
+
+Next: (2) read the values off the public Orbitrap and peptide runs (they come with the runs
+being measured for the bound) and set them against the literature species and the
+EIC-confirmed list; (3) measure the scatter of an isotope peak's height per instrument on the
+elution flanks of strong species (the same species at a tenth and a hundredth of its apex
+height is a dilution series within the run), in place of the provisional 25 %; (4) only then
+a verdict from the reading, as a method setting off by default, measured on all data sets.
+Not covered: spectra without resolved isotope peaks (the envelope comparison has its own
+limits; the same idea would apply to them separately).
+

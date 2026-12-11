@@ -857,7 +857,15 @@ Each species' record is in `results.json` (`species[].charge_check`: the reading
 (`reference_theory`), for the isotope peaks the number of reference peaks and the envelope's
 tops, and per state its status, reason and measures) and in the provenance record. A state that fails is not thereby another compound: a
 weak real state can miss the limits, which were set on six public oligonucleotide runs against a
-reading of six cases by eye. The output is meant to be reviewed ("Review after processing"
+reading of six cases by eye. For that case each state tested by its isotope peaks also carries
+a reading that moves with its strength, listed only (no verdict uses it yet): `strength` (its
+tallest expected isotope peak over the level below which a point is no signal),
+`expected_found` (the share of the strong peaks a real state of that strength would show, to
+set against `found`: a state at 1.3 times the floor is expected to show 0.43 of them),
+`chance` (how often signal lies at decoy positions between the predicted peaks), `evidence`
+(the natural log of the likelihood ratio of the peaks seen and missing, "a state of this
+strength" against "chance") and `sure_missing` (missing peaks that a state of this strength
+would have shown with a probability of 0.99 or more). The output is meant to be reviewed ("Review after processing"
 below).
 
 ### Compound class

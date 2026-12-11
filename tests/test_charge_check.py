@@ -117,6 +117,38 @@ def test_a_state_the_gate_left_out_is_listed_where_its_isotope_peaks_show():
     assert s.listed_charges() == [3, 4, 5] and s.unconfirmed_charges() == []
 
 
+def test_a_tested_state_carries_a_reading_by_its_strength():
+    """Listed only: what a state of this strength would show, and how far the peaks seen and
+    missing speak for it against chance. No verdict uses it."""
+    def state5(strength=None, extra=()):
+        states = {3: 0.5, 4: 1.0}
+        if strength is not None:
+            states[5] = strength
+        s = _species({3: 5.0, 4: 10.0, 5: 7.0}, {3, 4, 5})
+        check_charge_states([s], _run(states, extra=extra), ORBI)
+        return s.charge_check["states"][5]
+
+    strong = state5(0.7)
+    assert strong["status"] == "confirmed" and strong["found"] == 1.0
+    assert strong["strength"] > 100 and strong["expected_found"] == 1.0
+    assert strong["sure_missing"] == 0 and strong["evidence"] > 20
+    # near the floor part of the peaks is under it: the fixed share rejects the state, the
+    # reading expects about that many missing and still counts the peaks seen for it
+    weak = state5(7e-5)
+    assert weak["status"] == "not confirmed" and weak["found"] == 0.4
+    assert 1.0 < weak["strength"] < 2.0 and abs(weak["expected_found"] - weak["found"]) < 0.1
+    assert weak["sure_missing"] == 0 and 0 < weak["evidence"] < strong["evidence"]
+    # a strong state without its tallest peak: the share of peaks found passes, the reading
+    # names the peak that could not have been missed
+    mz = (MASS + OFFSETS) / 5 - PROTON_MASS
+    gap = state5(extra=[(m, 0.7 * h, RT) for i, (m, h) in enumerate(zip(mz, HEIGHTS)) if i != 2])
+    assert gap["found"] == 0.8 and gap["sure_missing"] == 1
+    assert gap["evidence"] < strong["evidence"]
+    # no signal at all: nothing either way
+    none = state5()
+    assert none["found"] == 0.0 and none["sure_missing"] == 0 and abs(none["evidence"]) < 1.0
+
+
 def test_a_state_whose_trace_peaks_elsewhere_is_not_the_species_own():
     """The right isotope peaks at z = 6, from a compound of the same mass eluting 0.1 min
     later: the heights agree, the trace does not."""

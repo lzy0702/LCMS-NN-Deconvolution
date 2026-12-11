@@ -292,6 +292,20 @@ the method sets none.
   columns against 128 and a per-scan fit of 3.6 s against 3.2 s for 53 scans (the region's
   own fit takes 70.6 s either way). On Confidential sample 1 no region holds more than 20
   species: the 11 runs are identical with the limit at 200.
+- **The isotope-peak test lists a reading by the strength of each state** (no verdict uses it
+  yet). The test's two limits (signal at 60 % of the strong isotope peaks, heights correlating
+  at 0.7) do not move with the signal, although a weak cluster misses peaks by chance and a
+  strong one cannot. Each tested state now carries `strength`, `expected_found`, `chance`,
+  `evidence` and `sure_missing` (see usage.md, "Charge states: the isotope-peak test"): the
+  share of the strong peaks a real state of its strength would show, how often signal lies at
+  decoy positions between the predicted peaks, the log-likelihood ratio of the pattern seen
+  between "a state of this strength" and "chance", and the missing peaks that could not have
+  been missed. On the four public Orbitrap runs 305 of the 599 states not confirmed fail on
+  the two fixed limits, 96 of them with a trace that follows the reference state's, and 55 of
+  the 114 species left with one confirmed state have such a state: the cases a rule by
+  strength would judge again. The reading is measured on the public runs before any verdict
+  is made from it; the scatter of an isotope peak's height (25 % of the height beyond the
+  noise) is provisional until measured per instrument.
 - **The isobaric split's form floor is a setting** (`linking.isobaric_min_form_percent`, 10 as
   before). A split stays a candidate below this share of what its form's column holds; that
   amount counts the split itself and what co-eluting species put into the column, so one

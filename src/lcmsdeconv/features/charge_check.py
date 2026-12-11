@@ -29,6 +29,14 @@ them. A state found so is confirmed, its record saying ``"by": "targeted search"
 count. Only a sparse state is counted (under ``TARGETED_MAX_FILL`` of its slots holding a
 point): one that is recorded throughout has heights to compare, and failed on them.
 
+The comparison's two thresholds (``FOUND_MIN``, ``SHAPE_MIN``) do not move with the strength of
+a state, although the chance that an isotope peak is missing grows as the signal falls towards
+the floor. Each tested state therefore also carries a reading that does (:func:`_evidence`,
+listed only: no verdict depends on it yet): the share of the strong peaks a real state of this
+strength would show, how often signal lies at decoy positions between the peaks, and the
+log-likelihood ratio of the peaks seen and missing between "a state of this strength" and
+"chance".
+
 The test changes which states tables list as the species' own (:meth:`Species.listed_charges`)
 and marks a reference envelope that does not look like one species. It changes no amount, mass
 or species. Where it cannot be made (centroided scans, no reference with three peaks on a comb,
@@ -73,6 +81,15 @@ SHAPE_MIN = 0.7
 COSINE_MIN = 0.9
 #: and its trace with the reference's
 TRACE_R_MIN = 0.7
+#: the strength-aware reading of a tested state (:func:`_evidence`; listed, no verdict): the
+#: scatter of an isotope peak's height beyond the noise, as a share of the height (provisional,
+#: not yet measured per instrument); the decoy combs, in isotope spacings from the predicted
+#: peaks; the limits of the chance estimate, which a few dozen decoy positions cannot place
+#: lower; and the chance of being seen from which a missing peak contradicts the state
+EVIDENCE_REL_SD = 0.25
+EVIDENCE_DECOYS = (0.25, 0.5, 0.75)
+EVIDENCE_CHANCE = (0.02, 0.9)
+EVIDENCE_SURE = 0.99
 #: a second top of the reference envelope counts where it stands this far (relative height)
 #: above the dip before it
 TOP_STEP = 0.15
@@ -338,6 +355,49 @@ def _theory_heights(pattern, masses: np.ndarray, heights: np.ndarray) -> float |
     return best
 
 
+def _evidence(x, y, floor: float, p: np.ndarray, o: np.ndarray, heights: np.ndarray, z: int,
+              tol: float) -> dict[str, Any]:
+    """The peaks seen and missing at the predicted m/z, read by the state's strength.
+
+    The state's scale is fitted to the heights at the predicted positions (least squares, a
+    missing peak counting as zero). An isotope peak of relative height ``h`` is then expected at
+    ``scale * h`` and is seen (a point above ``floor``, three noise sigmas of the summed scans)
+    with the probability that a normal reading around that height, with the noise and
+    ``EVIDENCE_REL_SD`` of the height as its scatter, lies above the floor: near 1 far above the
+    floor, a half at it, near 0 below. Chance is measured in the same spectrum: how often a
+    point above the floor lies at the decoy positions between the predicted peaks.
+
+    ``strength``: the tallest expected peak over the floor. ``expected_found``: the share of the
+    strong peaks a state of this strength would show, to set against ``found``. ``chance``: the
+    share of decoy positions with signal. ``evidence``: the natural log of the likelihood ratio
+    of the pattern seen, "a state of this strength" against "chance", summed over the peaks; a
+    peak seen where chance is rare adds much, a missing peak takes away the more the surer it
+    would have been seen. ``sure_missing``: the missing peaks whose chance of being seen was
+    ``EVIDENCE_SURE`` or more. Empty without a floor."""
+    if not floor > 0 or not heights.size:
+        return {}
+    from scipy.special import ndtr
+
+    scale = float((o * heights).sum() / (heights * heights).sum())
+    expected = scale * heights
+    sd = np.sqrt((floor / 3.0) ** 2 + (EVIDENCE_REL_SD * expected) ** 2)
+    p_seen = ndtr((expected - floor) / sd)
+    hits = trials = 0
+    for shift in EVIDENCE_DECOYS:
+        d = _heights(x, y, p + shift * ISO / z, tol)
+        hits += int((d > floor).sum())
+        trials += int(d.size)
+    chance = min(max((hits + 0.5) / (trials + 1.0), EVIDENCE_CHANCE[0]), EVIDENCE_CHANCE[1])
+    seen = o > floor
+    ps = np.clip(p_seen, 1e-4, 1.0 - 1e-4)
+    llr = float(np.where(seen, np.log(ps / chance), np.log((1.0 - ps) / (1.0 - chance))).sum())
+    strong = heights >= STRONG_REL
+    return {"strength": round(scale / floor, 2),
+            "expected_found": round(float(p_seen[strong].mean()), 3),
+            "chance": round(float(chance), 3), "evidence": round(llr, 2),
+            "sure_missing": int((~seen & (p_seen >= EVIDENCE_SURE)).sum())}
+
+
 def _test_state(scans: _Scans, x, y, floor, masses, heights, z: int, carrier: float, rt: float,
                 t_ref, y_ref, tol: float) -> dict[str, Any]:
     p = masses / z + carrier
@@ -377,7 +437,8 @@ def _test_state(scans: _Scans, x, y, floor, masses, heights, z: int, carrier: fl
             "shape": None if (pearson if pearson is not None else cosine) is None
             else round(pearson if pearson is not None else cosine, 3),
             "shape_by": "pearson" if pearson is not None else "cosine",
-            "purity": round(purity, 3), "trace_r": round(r, 3), "apex": apex}
+            "purity": round(purity, 3), "trace_r": round(r, 3), "apex": apex,
+            **_evidence(x, y, floor, p, o, heights, z, tol)}
 
 
 def _untested(species, reason: str) -> dict[str, Any]:
@@ -414,7 +475,8 @@ def check_species(species, scans: _Scans, instrument, tolerance_ppm: float = 10.
     "envelope_tops", "template_purity", "atypical_envelope", "tolerance_ppm", "states"}``,
     ``states`` mapping each fitted charge state to ``{"status": "reference" | "confirmed" |
     "not confirmed" | "untested", "reason", "found", "shape", "shape_by", "purity", "trace_r",
-    "apex"}`` (the measures only for a tested state)."""
+    "apex", "strength", "expected_found", "chance", "evidence", "sure_missing"}`` (the measures
+    only for a tested state; the last five are :func:`_evidence`'s, listed only)."""
     fitted = sorted(int(z) for z, v in species.charges.items() if v > 0)
     if len(fitted) < 2:
         return _untested(species, "one charge state")
