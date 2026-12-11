@@ -803,9 +803,41 @@ Limit alone on Confidential sample 1: identical on all 11 runs (no region over 2
 
 Reading: on data without resolved isotope peaks and with a heavy adduct load the bound is
 not the setting (`shared_evidence_own_columns` with `coelution_subset` and the mend: 73 rows,
-105 reports, none lost). It was built for the peptide case; the public Orbitrap runs, the
-peptide runs (bound with limit on all; limit alone on a part) and the synthetic presets
-are being measured.
+105 reports, none lost). It was built for the peptide case.
+
+Public data (v6 window; bound 10 with the limit at 200, and the limit alone beside it):
+
+| data | no setting | limit 200 | bound + limit 200 |
+|---|---|---|---|
+| four Orbitrap runs: literature species | 49 of 49 | 49 of 49 | 49 of 49 |
+| four Orbitrap runs: reports | 298 | 301 | 311 |
+| synthetic sets (84): reports / matched | 620 / 360 | not run | 644 / 367 |
+| synthetic species found, 1-10 % / 0.1-1 % | 95 / 51 | not run | 95 / 57 |
+| peptide runs (36): target found / first | 36 / 33 | (7 runs) 7 / 7 | 36 / 33 |
+| peptide runs (36): species | 2488 | (7 runs) 556 to 933 | 4665 (the 7 runs: 1113) |
+| peptides, with monoisotopic mass: explained | 483 of 554 | (7 runs) 116 of 139 | 515 of 609 |
+| peptides, without: explained (by chance) | 643 of 1934 (212) | (7 runs) 253 of 794 (108) | 1220 of 4056 (507) |
+
+- Limit alone, Orbitrap runs: three new reports of 0.0005 to 0.005 % (one confirmed by its
+  extracted-ion trace), nothing gone, no amount moved by a tenth.
+- Bound with limit, Orbitrap runs: the IP-HILIC conjugate run goes from 17 to 21 species:
+  six new reports, among them 4.75 % (6914.06 Da), 1.93 % (6930.17 Da) and 1.86 %
+  (7071.43 Da), two reports gone (7012.43 Da at 1.02 %, 7071.43 Da at 0.60 %) and 6951.21 Da from 1.49 to
+  3.54 %; in the IP-HILIC unconjugated run the sodium ladder is reported at other members
+  (+3Na at 6.29 % where +2Na stood at 4.37 %). The IP-RPLC runs gain seven and six reports
+  under 0.02 % and lose three under 0.06 %.
+- Synthetic: the 1-10 % count is the same by one lost (RDa preset, 16 to 15) and one gained
+  (polymer preset, 14 to 15). A lost synthetic species is a failure of the hard gate; which of
+  the two settings loses it was not separated (the limit alone was not run on the sets).
+- Peptides: the three runs whose target is not first (028 at rank 4, 032 at 5, 061 at 26)
+  stay as they are. The limit of 20 acts as a floor in crowded regions: without it a run
+  reports two thirds more species (556 to 933 on seven runs), of which, without a
+  monoisotopic mass, 18 % are explained beyond chance (23 % before).
+
+Reading: neither moves a default. The bound moves percent-level amounts on adduct-rich
+Orbitrap data and stays a setting for the case it was built on; the limit is what keeps a
+crowded peptide run's list short, and a species lost to it (the recall test below) is the
+price. A limit by signal rather than by count is the open point.
 
 #### Missing isotope peaks judged by the strength of the signal (proposed by the user 2026-12-11)
 
@@ -837,8 +869,8 @@ tested by isotope peaks; 599 states not confirmed, 305 of them on the two fixed 
 on the share, 80 on the heights), 96 of those with a trace that peaks with the species and
 follows the reference; 114 species with one confirmed state, 55 of them with such a state.
 
-Next: (2) read the values off the public Orbitrap and peptide runs (they come with the runs
-being measured for the bound) and set them against the literature species and the
+Next: (2) read the values off the public Orbitrap and peptide runs (the runs measured for
+the bound list them; not yet tabulated) and set them against the literature species and the
 EIC-confirmed list; (3) measure the scatter of an isotope peak's height per instrument on the
 elution flanks of strong species (the same species at a tenth and a hundredth of its apex
 height is a dilution series within the run), in place of the provisional 25 %; (4) only then
@@ -947,9 +979,64 @@ not. A run makes 47 such tests, and takes 30.5 s against 29.8 s.
 (Amounts as a share of the main species' base form; 0.2008 %, 0.1003 % and 0.0497 % were
 written in. With a quarter of the trace as the limit instead of half, nothing more is found and two
 of the three files gain a duplicate report, so half stays.) At 0.1 % the mass is read 0.41 Da
-low and the species is not named: its envelope is fitted together with the +K form's. Not yet
-measured: the other public runs, the peptide runs and the synthetic sets (on Colab, with the
-next setting, in one round), Confidential sample 1 (on this machine).
+low and the species is not named: its envelope is fitted together with the +K form's.
+
+**The elution test on Confidential sample 1, and what it took to make it safe there.** As
+first built (above), the test changed the 11 runs for the worse: 65 of 92 reviewed rows
+against 66 (a 2.0 % row of run 6 lost), 104 reports against 101, among the new ones a
+7.25 % report in run 3 and four in run 11; with `shared_evidence_own_columns` and
+`coelution_subset`, 71 rows against 73. Traced on the scans, the columns it had judged to
+elute on their own were of four kinds, none of them a species eluting apart:
+
+- the flank of something eluting before the region (what was left peaked at the region's
+  first scan), and a bump of three scans on a background lasting eighteen (run 3: one column
+  of each kind kept a component of 7 %);
+- a second reading of a species the region already holds (run 6). The stronger reading was not
+  among the references: its strongest column was an adduct column lying on another species
+  (the product is that species plus 177.2 Da), and that column's trace shows the other
+  species' elution, eight scans earlier. Kept, the second reading took the 2.0 % row's signal;
+- ion forms of the main species that the adduct list does not hold, on a main peak whose own
+  trace is twice as wide as its neighbours' (run 11: masses 163 Da below and 20 Da above the
+  main species, their bands within the main species' peak but 6 to 10 scans after its
+  apex). The main species has no column at their m/z, so it was not a reference;
+- a merged component's columns beyond the adduct list's limits (+3 and more of an adduct):
+  the rule places them at the base form's m/z, so nine columns were judged by one window.
+
+The rule now (fixed logic; `refine.own_elution_share`, `refine.drop_shared_evidence`):
+
+1. every stronger component of the region is a reference, by the trace of its strongest
+   *base* column, whether or not it has a column at the tested m/z;
+2. what is left of a window's trace must be a band apart from all of them: its apex where
+   no reference stands at a tenth of its own apex or more; not at the region's first or last
+   scan; no wider than twice the widest reference; and at a tenth of its apex no more than
+   three times as wide as at half of it;
+3. a column whose label the adduct list cannot place is not tested, and one beyond the
+   list's limits is tested at its own m/z;
+4. where a component's columns show different bands, only the largest set that shows one
+   band counts.
+
+| Confidential sample 1 (11 runs, v6 window) | reviewed rows found | reports | not explained |
+|---|---|---|---|
+| no setting | 66 of 92 | 101 | 22 |
+| elution test as first built | 65 | 104 | 23 |
+| elution test, rule above | 66 | 101 | 22 |
+| own columns + co-eluting subset | 73 | 105 | 24 |
+| the same with the elution test as first built (and mass traces) | 71 | 104 | 26 |
+| the same with the elution test, rule above | 73 | 105 | 24 |
+
+With the rule above the 11 runs are the same as without the setting, species for species:
+on this data nothing the shared-evidence rule drops elutes apart from every stronger species.
+The spike that the test was built for is found as before (comb: 0.2 % read at 0.92 of what
+was written in, 0.1 % at 0.99; v6 window: 0.91 and 0.98; both tables of the recall test
+below come out the same with the rule above, cell for cell). A version that also asked for two
+charge states showing one band lost the 0.1 % spike (one of its envelopes passes), so one
+column is enough. What the rule gives up: a species that co-elutes with any stronger species
+of its region stays with the default (dropped where its envelopes lie on stronger ones).
+Found on the way and left as it is, since it changes what the default does: outside the
+elution test the shared-evidence rule still places a merged component's columns beyond the
+adduct list's limits at the base form's m/z. Not yet measured with the rule above: the
+public Orbitrap runs (queued on the running Colab round), the peptide runs and the synthetic
+sets.
 
 **Regions from mass traces (item 1).** The scans are binned into channels 1 m/z wide; each
 channel's background (the median over one-minute blocks, the lowest of a block and its two
@@ -975,8 +1062,13 @@ where the ion current's last region ends, inside the spike's band. At 0.5 % the 
 in the chromatogram is 0.07 % of the tallest, under the method's 0.1 % floor
 (`regions.min_rel_height`); the noise floor (three times 2.6e4) lies at 0.026 %. Whether the
 relative floor should be its own, lower value for this chromatogram is left for the
-measurement on all sets: the public runs, the peptide runs and the synthetic sets on Colab,
-Confidential sample 1 on this machine. Also to settle before any default: the chromatogram
+measurement on all sets. Measured so far (v6 window): Confidential sample 1, the 11 runs are
+the same with the setting, species for species (66 of 92 rows, 101 reports); the four public
+Orbitrap runs keep their 49 literature species and go from 298 to 300 reports (4541.64 Da at
+11.39 min, 0.023 %, confirmed by its extracted-ion trace, in the IP-HILIC unconjugated run;
+1607.20 Da at 1.95 min, 0.005 %, in the IP-HILIC conjugate run), nothing gone and no amount
+moved by a tenth. The synthetic sets and the peptide runs are running on Colab. Also to
+settle before any default: the chromatogram
 is built on a scans x channels table in double precision with three working copies (a
 3000-scan run over 3000 m/z takes about 0.3 GB for a moment; a run of 36 000 scans would
 take 2-3 GB), which single precision and channel blocks would cut to a fraction.
@@ -1038,6 +1130,7 @@ it (the spike, now kept), the per-scan fit builds columns for the 20 strongest
 (`quantify_max_components`), and the species falls from that list; with the limit at 200 it
 is reported with the same amount (4.56e3). So keeping one more species in a full region costs
 the weakest its amount, under any setting that keeps more: a reason of its own to raise the
-limit, which is being measured on the public runs. The other differences are the default's
+limit (measured on the public runs, above: lifted, a peptide run reports two thirds more
+species). The other differences are the default's
 too: at 0.2 % the 6474.81 Da report (above) and one of 0.003 % are gone, two reports under
 0.004 % are new, and one report of 0.018 % is read 0.69 Da lower in both files.

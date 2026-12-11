@@ -1577,13 +1577,20 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     and the summed spectrum gives no way to tell the weaker from a reading of the stronger. The
     scans do. With ``own_elution`` above 0 and the region's scans in ``frames``
     (:class:`lcmsdeconv.deconv.coelution.FrameStack`), a column that a stronger column holds is
-    counted as shared only if its ions elute with the stronger components that hold it
-    (:func:`own_elution_share`): where at least ``own_elution`` of the trace of the column's
-    window is left once those components' elution profiles are taken out of it, and what is
-    left has a profile of its own, the column is the component's. A misreading's ions are the
-    stronger species' and elute with it. The test runs only for a component the rule would
+    counted as shared only if its ions elute with a stronger component of the region
+    (:func:`own_elution_share`; each stronger component kept so far is a reference, shown by
+    the trace of its strongest base column, whether or not it has a column at that m/z: an
+    ion form of it that the adduct list does not hold elutes with it all the same): where at
+    least ``own_elution`` of the trace of the column's window is left once those components'
+    elution profiles are taken out of it, and what is left is an elution band apart from all
+    of them, the column shows an elution band of its own. The ions of one species elute
+    together, so where such columns show different bands only the largest set that shows one
+    band (each one's run at half height holds the apex of the set's first) counts as the
+    component's. A misreading's ions are
+    the stronger species' and elute with it. The test runs only for a component the rule would
     drop, before ``own_states`` is looked at, and it abstains (the column stays shared) where
-    none of the stronger components shows a profile.
+    none of the stronger components shows a profile or the library cannot place the column's
+    label.
     """
     from .decode import envelope_geometry
 
@@ -1597,7 +1604,10 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     # (mz, half-width, coef) of each kept component's columns, and the component
     kept_cols: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     owners: list[Component] = []
-    refs: list[tuple[float, float]] = []  # (m/z, half-width) of each one's strongest column
+    # (m/z, half-width) of each one's strongest base column, which shows where it elutes (its
+    # strongest column of all may be an adduct column on another species), and their traces
+    refs: list[tuple[float, float]] = []
+    ref_traces: list[np.ndarray] = []
     for c in order:
         cols = [(z, lab, v) for (z, lab), v in c.columns.items() if v > 0]
         if kept and cols:
@@ -1619,22 +1629,41 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                         break
             if (total > 0 and shared >= shared_fraction * total and own_elution > 0
                     and frames is not None):
-                # the columns whose ions do not elute with the component that holds them
-                freed: dict[tuple[int, str], float] = {}
-                for z, lab, v in cols:
-                    j = holder.get((z, lab))
-                    if j is None:
+                # the columns whose ions elute apart from every stronger component of the region
+                found: dict[tuple[int, str], tuple[float, int, int, int]] = {}
+                for z, lab, _v in cols:
+                    if (z, lab) not in holder:
                         continue
-                    mz = (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
+                    delta = masses.get(lab or "base")
+                    if delta is None:  # a merged component's column beyond the library's limits
+                        state = library.state_of(lab)
+                        if state is None:
+                            continue
+                        delta = state.mass
+                    mz = (c.mass + delta + z * carrier) / z
                     hw = max(2.0 * c_sigma / z, mz / max(resolution, 1.0))
-                    # every stronger component with a column there may account for the ions
-                    holders = [refs[k] for k, (kmz, khw, kcoef) in enumerate(kept_cols)
-                               if ((np.abs(kmz - mz) <= khw) & (kcoef >= v)).any()]
-                    share = own_elution_share(frames, (mz, hw), holders)
-                    if share is not None and share >= own_elution:
-                        freed[(z, lab)] = share
+                    if len(ref_traces) < len(refs):
+                        more = refs[len(ref_traces):]
+                        ref_traces.extend(frames.traces([r[0] for r in more],
+                                                        [r[1] for r in more]))
+                    band = _own_band(frames.traces([mz], [hw])[0], np.array(ref_traces))
+                    if band is not None and band[0] >= own_elution:
+                        found[(z, lab)] = band
+                # the ions of one species elute together: of columns that show different
+                # bands, the largest set that shows one (by what the fit put on it)
+                freed: dict[tuple[int, str], float] = {}
+                weight = {(z, lab): v for z, lab, v in cols}
+                best = 0.0
+                for b0 in found.values():
+                    group = {k: b[0] for k, b in found.items() if b[2] <= b0[1] <= b[3]}
+                    held_by = sum(weight[k] for k in group)
+                    if held_by > best:
+                        best, freed = held_by, group
+                for z, lab, v in cols:
+                    if (z, lab) in freed:
                         shared -= v
                         held.discard((z, lab))
+                        j = holder[(z, lab)]
                         if j in by:
                             by[j] -= v
                 if freed and shared < shared_fraction * total and trace is not None:
@@ -1682,13 +1711,22 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
             coef = np.array([v for _z, _lab, v in cols])
             kept_cols.append((mz, hw, coef))
             owners.append(c)
-            top = int(np.argmax(coef))  # the column that shows the component's elution
+            base = [i for i, (_z, lab, _v) in enumerate(cols) if not lab or lab == "base"]
+            top = max(base or range(len(cols)), key=lambda i: coef[i])
             refs.append((float(mz[top]), float(hw[top])))
     return kept
 
 
 #: scans in a row, the apex among them, at half the apex or more: a profile of its own
 OWN_ELUTION_RUN = 3
+#: a reference's reach: the scans where it stands at this share of its apex or more. What peaks
+#: there rides on the reference's peak and cannot be told from an ion form of it.
+OWN_ELUTION_BAND = 0.1
+#: what is left may be this many times as wide (at half height) as the widest reference
+OWN_ELUTION_WIDTH = 2.0
+#: what is left may reach this many times as far at a tenth of its apex as at half of it: an
+#: elution band stands on its own foot (1.8 for a Gaussian), a bump on a background does not
+OWN_ELUTION_FOOT = 3.0
 
 
 def own_elution_share(frames, window: tuple[float, float],
@@ -1701,38 +1739,79 @@ def own_elution_share(frames, window: tuple[float, float],
     taken out of it; the share is what is left above zero over the window's whole trace. It is
     0 where what is left has no profile of its own: fewer than :data:`OWN_ELUTION_RUN` scans in
     a row around its apex at half the apex or more, which is what noise on a co-eluting trace
-    leaves. A reference without a profile (:func:`lcmsdeconv.deconv.coelution.can_judge`) is
-    left out. None where the test cannot judge: too few scans, no reference with a profile, or
-    no signal in the window.
+    leaves. It is 0 as well where what is left is not an elution band apart from the
+    references: where its run at half height reaches the first or the last scan (the flank of
+    something eluting outside the region), where it is more than :data:`OWN_ELUTION_WIDTH`
+    times as wide as the widest reference (a plateau of background), where its run at a tenth
+    of its apex is more than :data:`OWN_ELUTION_FOOT` times its run at half height (a bump on
+    a background), or where it peaks within
+    a reference's reach (the scans where that reference stands at :data:`OWN_ELUTION_BAND` of
+    its apex or more: a trace that peaks on a reference's peak and differs from it in shape,
+    as an ion form of a species whose own trace is flattened at the top does, is still that
+    reference's signal). A reference without a profile
+    (:func:`lcmsdeconv.deconv.coelution.can_judge`) is left out. None where the test cannot
+    judge: too few scans, no reference with a profile, or no signal in the window.
     """
-    from scipy.optimize import nnls
-
-    from .coelution import can_judge
-
     if not references:
         return None
     tr = frames.traces([window[0]] + [r[0] for r in references],
                        [window[1]] + [r[1] for r in references])
-    own = tr[0]
-    total = float(own.sum())
-    use = [k for k in range(1, tr.shape[0]) if can_judge(tr, k)]
-    if not use or total <= 0:
-        return None
-    basis = tr[use].T
-    scale, _rnorm = nnls(basis, own)
-    left = np.clip(own - basis @ scale, 0.0, None)
-    if left.max() <= 0:
-        return 0.0
-    apex = int(np.argmax(left))
-    above = left >= 0.5 * left[apex]
+    band = _own_band(tr[0], tr[1:])
+    return None if band is None else band[0]
+
+
+def _run(trace: np.ndarray, apex: int, level: float = 0.5) -> tuple[int, int]:
+    """First and last scan of the run around ``apex`` at ``level`` of its height or more."""
+    above = trace >= level * trace[apex]
     lo = hi = apex
     while lo > 0 and above[lo - 1]:
         lo -= 1
-    while hi < left.size - 1 and above[hi + 1]:
+    while hi < trace.size - 1 and above[hi + 1]:
         hi += 1
+    return lo, hi
+
+
+def _own_band(own: np.ndarray, refs: np.ndarray) -> tuple[float, int, int, int] | None:
+    """:func:`own_elution_share` on traces (``refs``: one row per reference), with the band of
+    what is left: the share, the scan of its apex and the first and last scan of its run at
+    half height (indices within the region)."""
+    from scipy.optimize import nnls
+
+    from .coelution import can_judge
+
+    total = float(own.sum())
+    if len(refs) == 0 or total <= 0:
+        return None
+    use = [k for k in range(len(refs)) if can_judge(refs, k)]
+    if not use:
+        return None
+    basis = np.asarray(refs, dtype=float)[use].T
+    scale, _rnorm = nnls(basis, own)
+    left = np.clip(own - basis @ scale, 0.0, None)
+    if left.max() <= 0:
+        return 0.0, 0, 0, 0
+    apex = int(np.argmax(left))
+    lo, hi = _run(left, apex)
     if hi - lo + 1 < OWN_ELUTION_RUN:
-        return 0.0
-    return float(left.sum()) / total
+        return 0.0, apex, lo, hi
+    if lo == 0 or hi == left.size - 1:
+        return 0.0, apex, lo, hi  # the flank of something that elutes outside the region
+    widest = 0
+    for k in range(basis.shape[1]):
+        ref = basis[:, k]
+        top = float(ref.max())
+        if top <= 0:
+            continue
+        if ref[apex] >= OWN_ELUTION_BAND * top:
+            return 0.0, apex, lo, hi  # it peaks on this reference's peak
+        a, b = _run(ref, int(np.argmax(ref)))
+        widest = max(widest, b - a + 1)
+    if hi - lo + 1 > OWN_ELUTION_WIDTH * widest:
+        return 0.0, apex, lo, hi  # a plateau, not an elution band
+    foot = _run(left, apex, 0.1)
+    if foot[1] - foot[0] + 1 > OWN_ELUTION_FOOT * (hi - lo + 1):
+        return 0.0, apex, lo, hi  # a bump on a background
+    return float(left.sum()) / total, apex, lo, hi
 
 
 def drop_multimers(components: list[Component], polarity: int, resolution: float = 30000.0,

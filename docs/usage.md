@@ -141,7 +141,7 @@ deconvolution:
                                       # species' when its own base envelopes span two measured
                                       # charge states (see "Finding more of what is there")
   shared_evidence_elution: false  # keep a species whose envelopes lie on a stronger species'
-                                  # when its ions elute apart from that species
+                                  # when its ions elute apart from every stronger species
   coelution_subset: false        # a group of charge states that co-elute with one another is
                                  # enough when the strongest state's window follows a neighbour
   targeted_charge_search: false  # from one charge state fixed by resolved isotope spacing, look
@@ -696,14 +696,30 @@ species that elute apart within one region can lie on one envelope there: a dele
 on, and nothing in the summed spectrum tells it from a reading of the stronger species. The
 scans do. With the setting on, a component the rule would drop is first tested on the region's
 scans: for each of its envelopes that a stronger envelope holds, the elution profiles of the
-stronger species that hold it are taken out of the trace of the envelope's m/z window (each
-scaled to fit best), and where half or more of the trace is left, in at least three scans in a
-row around its apex, the envelope counts as the component's own. A charge misreading is made
-of the stronger species' ions, elutes with it, and is dropped as before; so is a species that
-co-elutes with the one it lies on (the profile split of `linking.split_isobaric_forms` is the
+stronger species of the region (each shown by the trace of its strongest base envelope, all
+scaled together to fit best) are taken out of the trace of the envelope's m/z window, and
+where half or more of the trace is left as an elution band of its own, the envelope counts as
+the component's own. A band of its own is
+
+- three or more scans in a row at half its apex or more, none of them the region's first or
+  last scan (that would be the flank of something eluting outside the region);
+- no more than twice as wide as the widest of the stronger species, and at a tenth of its
+  apex no more than three times as wide as at half of it (a bump on a background that lasts
+  is neither);
+- apart from every stronger species of the region: its apex lies where none of them stands
+  at a tenth of its own apex or more. A signal that rides on a stronger species' peak cannot
+  be told from an ion form of that species the adduct list does not hold, whether or not the
+  stronger species has an envelope at that m/z.
+
+Where the envelopes of a component show different bands, only the largest set that shows one
+band counts: the ions of one species elute together. A charge misreading is made of the
+stronger species' ions, elutes with it, and is dropped as before; so is a species that
+co-elutes with a stronger one (the profile split of `linking.split_isobaric_forms` is the
 test for that case), and one whose window the stronger species fills many times over. The
 component is kept whole, as fitted, and carries no flag; the provenance record of the region
-does not list it among the dropped.
+does not list it among the dropped. The test can only keep what the rule would drop, and only
+a species that elutes alone: on data with a broad main peak and a heavy adduct load it finds
+little to keep (see dev/next-version for the measurements).
 
 **Regions from mass traces (`regions.mass_traces`).** A region is made where the ion current has
 a peak. The ion current sums every ion, and on a high background a species can rise a

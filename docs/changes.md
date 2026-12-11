@@ -168,13 +168,18 @@ the method sets none.
     reports 298 to 300, both new ones confirmed by their extracted-ion traces.
   - `deconvolution.shared_evidence_elution` (added after the three, off by default): a species
     the same rule would drop is tested on the region's scans first, and an envelope whose
-    ions elute apart from the stronger species that hold it is its own. From the digital
-    spike-in set (see dev/next-version): the spike 1.2 min before the main species of the
-    IP-RPLC conjugate run, 2 Da above the potassium form of another impurity in the same
-    region, was found at 2 % and 0.5 % and lost at 0.2 % and below; with the setting it is
-    found at 0.2 % (read as 0.185 % of the main species) and at 0.1 % (0.100 %), not at
-    0.05 %, and no other species of the three files changes. The other data sets are being
-    measured.
+    ions elute as a band of their own, apart from every stronger species of the region, is its
+    own. From the digital spike-in set (see dev/next-version): the spike 1.2 min before the
+    main species of the IP-RPLC conjugate run, 2 Da above the potassium form of another
+    impurity in the same region, was found at 2 % and 0.5 % and lost at 0.2 % and below; with
+    the setting it is found at 0.2 % and at 0.1 % (read at 0.92 and 0.99 of what was written
+    in), not at 0.05 %. As first built, the test judged a window against the stronger species
+    with an envelope there only, and on Confidential sample 1 it kept flanks, background bumps,
+    second readings and unlisted ion forms of the main species (65 of 92 reviewed rows against
+    66, 104 reports against 101). It now takes every stronger species of the region as a
+    reference and asks for a compact band where none of them elutes; the 11 runs are then the
+    same as without the setting, and the spike is found as before. The public Orbitrap,
+    peptide and synthetic runs are still to be measured with it.
   - `regions.mass_traces` (added after the three, off by default; at most
     `regions.max_mass_trace_regions`, 10): regions are also made from peaks of a chromatogram
     of what rises above each 1 m/z channel's own background, where the ion current shows no
@@ -185,7 +190,11 @@ the method sets none.
     the first one's region (0.21 %, one charge state); the 0.5 % spikes are not (their peak in
     that chromatogram is 0.07 % of the tallest, under the 0.1 % floor). The unspiked run gets
     three regions more and no species more or fewer, in 14 s against 11 s. `provenance.json`
-    names what found each region (`found_by`). The other data sets are being measured.
+    names what found each region (`found_by`). Confidential sample 1: the 11 runs are the same
+    with it. Four public Orbitrap runs: the 49 literature species as before, 298 to 300
+    reports (4541.64 Da at 11.39 min, 0.023 %, confirmed by its extracted-ion trace;
+    1607.20 Da at 1.95 min, 0.005 %), nothing gone. The synthetic sets and the peptide runs
+    are being measured.
   - `deconvolution.coelution_subset`: where the charge states of a candidate do not co-elute
     with the strongest one, a group that co-elutes with another of them is enough. Confidential
     sample 1: four rows more (the phosphodiester form in two runs, 2.2 % against 3.5 % in the
@@ -306,14 +315,25 @@ the method sets none.
     found 66 to 68 of 92, reports 101 to 108 (not explained 22 to 28). There
     `shared_evidence_own_columns` with `coelution_subset` finds 73 with 105 reports and loses
     none, so the bound is not the setting for such data;
-  - the public Orbitrap, peptide and synthetic runs: being measured.
+  - the public runs, measured with the limit below at 200 (and the limit alone beside it).
+    Four Orbitrap runs: the 49 literature species as before; reports 298 to 311, with moves
+    among the percent-level reports of the IP-HILIC runs (conjugate run: new reports of up to
+    4.8 %, one species from 1.5 to 3.5 %, two reports of 0.6 and 1.0 % gone;
+    unconjugated run: the sodium ladder is reported at other members). Synthetic sets (84):
+    620 to 644 reports, 360 to 367 matched; one species of 1 to 10 % of the RDa preset is
+    lost. Peptide runs (36 scored): the target found in 36 and first in 33, as without it;
+    species 2488 to 4665, most of them the limit's (below). The bound stays a setting for the
+    case it was built on.
 - **The per-scan fit's species limit is a method value** (`deconvolution.quantify_max_components`,
   20 as before). The fit of each scan builds columns for the 20 strongest species of a region
   and the others get no amount, so a region with more (the main peak of a crude peptide: 32)
   loses weaker species that the region's fit found. On that region a limit of 200 gives 197
   columns against 128 and a per-scan fit of 3.6 s against 3.2 s for 53 scans (the region's
   own fit takes 70.6 s either way). On Confidential sample 1 no region holds more than 20
-  species: the 11 runs are identical with the limit at 200.
+  species: the 11 runs are identical with the limit at 200. On the public runs at 200: four
+  Orbitrap runs 298 to 301 reports (three new ones of 0.0005 to 0.005 %, nothing gone); seven
+  peptide runs 556 to 933 species with the target first in all seven as before. The limit of
+  20 is what keeps a crowded peptide run's list short, so it stays the default.
 - **The isotope-peak test lists a reading by the strength of each state** (no verdict uses it
   yet). The test's two limits (signal at 60 % of the strong isotope peaks, heights correlating
   at 0.7) do not move with the signal, although a weak cluster misses peaks by chance and a

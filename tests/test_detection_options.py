@@ -541,6 +541,24 @@ def test_the_share_of_a_window_that_does_not_elute_with_the_reference():
     assert own_elution_share(frames, (1010.1, 0.5), [(1000.0, 0.5)]) == pytest.approx(0.6, abs=0.01)
     assert own_elution_share(frames, (1010.1, 0.5),
                              [(1000.0, 0.5), (1020.0, 0.5)]) == pytest.approx(0.0, abs=1e-6)
+    # a trace that peaks with the reference and differs from it in shape (the reference
+    # flattened at its top, as a saturated species' is): much is left of it in the fit, and it
+    # is still the reference's signal, because what is left peaks within the reference's band
+    flat = np.minimum(LATE, 0.4) / 0.4
+    frames = _stick_scans([(1000.0, 1000.0, flat), (1010.0, 300.0, LATE)])
+    assert own_elution_share(frames, (1010.0, 0.5), [(1000.0, 0.5)]) == 0.0
+    # the same shape of reference with the window's signal eluting apart: its own
+    frames = _stick_scans([(1000.0, 1000.0, flat), (1010.2, 150.0, EARLY)])
+    assert own_elution_share(frames, (1010.2, 0.5), [(1000.0, 0.5)]) == pytest.approx(1.0, abs=0.01)
+    # a band on the reference's flank, where the reference still stands at a tenth of its apex
+    # (0.135 at two sigma): it cannot be told from an ion form of the reference
+    frames = _stick_scans([(1000.0, 1000.0, LATE),
+                           (1010.2, 150.0, np.exp(-0.5 * ((T - 13.0) / 1.0) ** 2))])
+    assert own_elution_share(frames, (1010.2, 0.5), [(1000.0, 0.5)]) == 0.0
+    # a bump on a background that lasts: its foot is many times as wide as its top
+    bump = 0.3 * ((T > 1) & (T < 12)) + np.exp(-0.5 * ((T - 6.0) / 1.0) ** 2)
+    frames = _stick_scans([(1000.0, 1000.0, LATE), (1010.2, 150.0, bump)])
+    assert own_elution_share(frames, (1010.2, 0.5), [(1000.0, 0.5)]) == 0.0
     # no profile in the reference, or no signal in the window: not judged
     frames = _stick_scans([(1000.0, 1000.0, np.where(T < 2, 1.0, 0.0)), (1010.2, 150.0, EARLY)])
     assert own_elution_share(frames, (1010.1, 0.5), [(1000.0, 0.5)]) is None
@@ -548,9 +566,10 @@ def test_the_share_of_a_window_that_does_not_elute_with_the_reference():
     assert own_elution_share(frames, (1010.1, 0.5), []) is None
 
 
-def _on_an_adduct_envelope(own_profile):
+def _on_an_adduct_envelope(own_profile, second_profile=None):
     """A strong species with a weak adduct form, and a species 2 Da above that form: within
-    its envelope at both charge states, and fitted below it."""
+    its envelope at both charge states, and fitted below it. ``second_profile`` is the elution
+    of its ions at the second charge state where that differs from the first."""
     mp = 1.00727646688
     strong = Component(NEIGHBOUR, 2100.0, charges={9: 1050.0, 10: 1050.0},
                        adducts={"base": 2000.0, STATE.label: 100.0},
@@ -563,12 +582,14 @@ def _on_an_adduct_envelope(own_profile):
     for z in (9, 10):
         sticks.append(((NEIGHBOUR - z * mp) / z, 1000.0, LATE))
         sticks.append(((NEIGHBOUR + STATE.mass - z * mp) / z, 50.0, LATE))
-        sticks.append(((mass - z * mp) / z, 75.0, own_profile))
-    return strong, weak, _stick_scans(sticks)
+        own = second_profile if z == 10 and second_profile is not None else own_profile
+        sticks.append(((mass - z * mp) / z, 75.0, own))
+    return strong, weak, sticks
 
 
 def test_a_species_on_a_stronger_envelope_stays_when_its_ions_elute_apart():
-    strong, weak, frames = _on_an_adduct_envelope(EARLY)
+    strong, weak, sticks = _on_an_adduct_envelope(EARLY)
+    frames = _stick_scans(sticks)
     # as it was: both of its envelopes lie on the stronger species' adduct envelopes
     assert drop_shared_evidence([strong, weak], LIB, -1) == [strong]
     assert drop_shared_evidence([strong, weak], LIB, -1, frames=frames) == [strong]
@@ -588,13 +609,52 @@ def test_a_species_on_a_stronger_envelope_stays_when_its_ions_elute_apart():
 
 
 def test_a_reading_of_the_stronger_species_ions_elutes_with_it_and_is_dropped():
-    strong, weak, frames = _on_an_adduct_envelope(LATE)
+    strong, weak, sticks = _on_an_adduct_envelope(LATE)
+    frames = _stick_scans(sticks)
     dropped: list = []
     out = drop_shared_evidence([strong, weak], LIB, -1, frames=frames, own_elution=0.5,
                                dropped=dropped)
     assert out == [strong]
     (record,) = dropped
     assert record["step"] == "shared_evidence" and record["attributed_to"] == [strong]
+
+
+def test_columns_with_different_bands_do_not_add_up():
+    # the ions of one species elute together: two columns that each elute apart from the
+    # stronger species, and apart from one another, count one at a time
+    mp = 1.00727646688
+    for second, kept in ((EARLY, True), (np.exp(-0.5 * ((T - 11.0) / 2.0) ** 2), False)):
+        strong, weak, sticks = _on_an_adduct_envelope(EARLY, second_profile=second)
+        # most of the weak component's fit lies on a third envelope that elutes with the
+        # stronger species: both of the others must be its own for it to stay
+        strong.columns[(8, STATE.label)] = 200.0
+        weak.columns = {(8, ""): 150.0, (9, ""): 25.0, (10, ""): 25.0}
+        sticks.append(((NEIGHBOUR - 8 * mp) / 8, 1000.0, LATE))
+        sticks.append(((weak.mass - 8 * mp) / 8, 200.0, LATE))
+        out = drop_shared_evidence([strong, weak], LIB, -1, frames=_stick_scans(sticks),
+                                   own_elution=0.5)
+        assert out == ([strong, weak] if kept else [strong])
+
+
+def test_every_stronger_component_is_a_reference_by_its_strongest_base_column():
+    # a kept species that elutes early has small columns where the weak component sits (the
+    # stronger species' adduct columns hold the weak one's fit), and its strongest column is
+    # an adduct column on a late-eluting species: its base column shows where it elutes, and
+    # the weak component's ions are its ions
+    mp = 1.00727646688
+    strong, weak, sticks = _on_an_adduct_envelope(EARLY)
+    twin = Component(weak.mass + 0.3, 1100.0, charges={8: 1040.0, 9: 30.0, 10: 30.0},
+                     adducts={"base": 500.0, STATE.label: 600.0},
+                     columns={(8, ""): 440.0, (8, STATE.label): 600.0, (9, ""): 30.0,
+                              (10, ""): 30.0})
+    sticks.append(((twin.mass - 8 * mp) / 8, 440.0, EARLY))
+    sticks.append(((twin.mass + STATE.mass - 8 * mp) / 8, 600.0, LATE))
+    frames = _stick_scans(sticks)
+    out = drop_shared_evidence([strong, twin, weak], LIB, -1, frames=frames, own_elution=0.5)
+    assert out == [strong, twin]
+    # without the twin, the weak one's ions are its own
+    assert drop_shared_evidence([strong, weak], LIB, -1, frames=frames,
+                                own_elution=0.5) == [strong, weak]
 
 
 def test_the_elution_setting_reaches_the_decoder_and_the_summary():
