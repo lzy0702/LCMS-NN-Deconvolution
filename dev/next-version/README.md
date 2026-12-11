@@ -878,8 +878,8 @@ scripts gives the set's truth table to the digit):
   intensity of one charge from the AGC target and the total ion current the file states; its
   conversion script states the sum of the profile points, 3.95 times the sum of peak heights
   on this grid, while the value is used per peak height. Stored threshold times injection time
-  at the apex is near one value in the three files (7460, 8220, 4750), as one instrument
-  would give; in charges by the set's values it is 24.9, 17.9 and 2.4. The spread touches the
+  at the apex (taking the window's shortest injection time for the apex scan) is near one
+  value in the three files (7460, 8220, 4750), as one instrument would give; in charges by the set's values it is 24.9, 17.9 and 2.4. The spread touches the
   scatter of weak isotope peaks, not the threshold losses above.
 - **v6 window finds one level more than the comb** on the NC run (0.05 % against 0.2 % and
   0.1 % for the spikes eluting on their own), the same elsewhere.
