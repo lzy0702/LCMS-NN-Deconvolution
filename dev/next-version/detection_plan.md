@@ -349,14 +349,109 @@ the main table's misses.
   +K and +Na+K (2 %).
 - So of comb meas' 51 missed forms 17 belong to spikes not found, 16 to types the method does
   not fit, 2 are not measurable and 16 are misses of detection; of comb syn's 26, 10, 0, 3 and
-  13. Why the fit takes no column for the larger forms of a found spike was not traced (the
-  results directory keeps no region trace); it needs these cases run again with a trace.
+  13. Why the fit takes no column for the larger forms of a found spike is traced in the next
+  section.
 - Linked forms against what was written (rule 3, measurable forms): fitted over base fraction
   divided by `adduct_rel_realised`, median 0.98 (range 0.68-3.67) for comb meas, 0.97
   (0.78-2.08) for comb syn; one of 27 off by more than three times (comb meas), none in syn.
   v6w the same within 0.03.
 - No spike's mass moved by more than 0.5 Da between a file with adducts and its pair without,
   in any arm.
+
+### Traced re-runs and the method's scope (2026-12-14, this branch)
+
+The nine files with the larger missed forms were run again with region traces and provenance,
+and the arms below on all 63 spiked files (3 data sets x meas/syn/off x 7 levels), the four
+public runs and the two synthetic oligonucleotide presets. Arms: cur = the method as is; N = TBA
+in `include` and `max_per_type: 3` (three in all as before); T = TBA only; P = three of a type
+only; NVX = N with `evidence_from_run`, `coincident_by_evidence` and the unattributed check on.
+
+Why the fit takes no column for a found spike's larger forms (cur, the nine traced files):
+
+- 14 forms: the region's own fit evidences only some types, and the evidenced library drops the
+  others' columns; run-level evidence (`evidence_from_run`) is what restores them.
+- 4 forms of RGA D1: the form's column coincides within 0.5 Da with a sample species' form
+  (6472.69 Da +K) and `drop_coincident_adducts` drops it; only `coincident_by_evidence` keeps
+  it.
+- 1 form (HNC D1 +3Na): beyond the two-of-a-type limit. With three allowed (N) the +3Na column is
+  fitted (z = 4) and then dropped as coincident with 5313.18 Da +HFIP+2K (0.04 Da apart, types
+  the region did not evidence); NVX keeps it (fitted over written 0.76).
+
+All 63 files, required forms linked / apart / missed:
+
+| arm | A | C | D | E |
+| --- | --- | --- | --- | --- |
+| bench (cur) | 0/0/27 | 2/1/16 | 0/0/5 | 44/0/29 |
+| N | 0/0/27 | 9/0/10 | 0/0/5 | 44/0/29 |
+| NVX | 4/0/23 | 9/1/9 | 5/0/0 | 61/0/12 |
+
+- N links 7 more class C forms. +3Na: HNC D1 at 0.5 % and 2 %, D2 at 2 % (fitted over written
+  0.90-1.05); at 0.2 % only NVX. +TBA: RGA D1 and D2 at 2 % (0.88, 1.18; D1 was apart). The two
+  +TBA links at 0.2 % and 0.5 % (6.40, 2.82) are false: D1's +TBA column (6673.97 Da) takes the
+  sample species at 6673.28 Da (0.034 %, apex 18.71 min against the spike's 18.01), which
+  disappears. +TBAO stays identified only (8 missed, 2 linked).
+- N finds the same spikes as bench in every file; NVX finds one more in the HNC files at 0.05 %
+  and 0.1 % (6 files) and RGA meas at 0.1 %, and loses one in the RGA files at 0.02 % (3 files).
+- Species N loses against bench at 0.05 % or more: HGA 6970.74 Da (2.44 %, every file),
+  HNC 4907.02 Da (0.23 %, 18 files) and 3273.95 Da (0.094 %, every file) - these three come from
+  three of a type (P, below); RGA 7324.5 Da (0.062 %), which is n+1 + TBA and is now a form of
+  n+1; the rest move by under 0.2 min or occur in one or two files.
+
+Public runs (literature found, reports; species gone at 0.05 % or more):
+
+| run | cur | T | P | N | NVX |
+| --- | --- | --- | --- | --- | --- |
+| IPHILIC_GalNAc | 6/6, 13 | 6/6, 13 | 6/6, 12 | 6/6, 12 | 12 |
+| IPHILIC_NC | 20/20, 66 | 20/20, 66 | 20/20, 65 | 20/20, 66 | 62 |
+| IPRPLC_GalNAc | 5/5, 64 | 5/5, 62 | 5/5, 64 | 5/5, 63 | 60 |
+| IPRPLC_NC | 18/18, 93 | 18/18, 93 | 18/18, 91 | 18/18, 94 | 89 |
+
+- P drops 6970.74 Da on IPHILIC_GalNAc whole (`drop_shared_evidence`: its envelopes lie on the new
+  +3K and other columns of 6951.21 and 6854.23 Da) and loses 4907.02 and 3273.95 Da on
+  IPHILIC_NC. NVX loses IPHILIC_NC 5279.76 (2.74 %), 5167.57 (1.15 %) and 5232.61 Da (0.45 %).
+- T changes nothing on the two IP-HILIC runs (no TBA form is fitted there). On IPRPLC_GalNAc
+  7324.51 Da (n+1 + TBA, same apex, extracted-ion r 0.95 with n+1) becomes a form of n+1, the
+  merge TBA was added for; 6672.93 Da (0.03 %, the sample species the spike's false link takes)
+  disappears, cause not traced. IPRPLC_NC: one 0.02 % report gone, one 0.03 % new.
+
+Synthetic (precision, recall at 0.1-1 %, unmatched reports not explained):
+
+| preset | cur | T | P | N |
+| --- | --- | --- | --- | --- |
+| oligo_orbitrap | 62 %, 5/9, 14 | 62 %, 5/9, 14 | 65 %, 4/9, 11 | 65 %, 4/9, 11 |
+| oligo_orbitrap_lowres | 45 %, 4/9, 25 | 44 %, 4/9, 26 | 42 %, 4/9, 30 | 41 %, 4/9, 32 |
+
+P and N lose a true species on oligo_orbitrap: 6140.67 Da (+cyanoethyl, 0.17 %), dropped by
+`drop_shared_evidence` attributed to 6071.68 Da (whose +3Na lies 3 Da away) and 6039.61 Da;
+`shared_evidence_own_columns: true` does not keep it.
+
+Do the fitted forms elute with their species? Each form holding at least 3 % of a species on the
+two IP-RP runs, its summed extracted-ion trace (all charge states, +-1.2 Da) against the
+species' own within +-0.6 min: it follows when r >= 0.7 and the apexes are within 0.1 min.
+
+| run, arm | TBA forms follow / not | other forms follow / not |
+| --- | --- | --- |
+| IPRPLC_GalNAc, cur | - | 24 / 38 |
+| IPRPLC_GalNAc, T | 4 / 20 | 21 / 33 |
+| IPRPLC_NC, cur | - | 22 / 46 |
+| IPRPLC_NC, T | 2 / 9 | 19 / 42 |
+
+- Every +TBAO form of the strong species follows (r 0.91-1.00), so the test reads strong
+  species right. For weak species in crowded regions it is coarse: a raw trace cannot separate
+  overlapping envelopes.
+- Most TBA forms that do not follow peak at the main product's apex (19.21 min), not their
+  species': 6590.77 Da's +TBA and +Na+TBA (39 % together; r -0.3 with the species, 0.93-1.00
+  with the main product and PO) take the main product's isotope tail (+4 Da) and PO's envelope
+  (-1.8 Da). The same holds for forms the method fits now: 6590.77 Da's +DIPEA+2Na (39 % in cur,
+  r 0.98 with the main product). Forms are listed as hints by default and not folded into
+  amounts, but a reader is misled.
+
+Conclusion, put to the user: three of a type alone is not workable (a true species lost, the
+target form recovered only with `coincident_by_evidence`); TBA alone loses no true species and
+makes the one true TBA form a form, but most TBA forms it fits are not the species'. The method
+stays as it is. Proposed next: a form is kept only when its per-scan amounts follow its
+species' (from the fit's own per-scan profiles), as a setting off by default and measured on all
+sets, then TBA alone measured again with it on.
 
 ## Phase 2: testing candidates on the 2D traces
 
