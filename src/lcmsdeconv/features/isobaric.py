@@ -129,6 +129,14 @@ JOIN_Z = 2.0
 #: the scans' correlation is read from the second differences of the forms whose own gain is at
 #: most this many times the run's (the median form's): see :func:`split_isobaric_forms`
 RHO_GAIN_TRIM = 4.0
+#: :func:`trim_untracked_forms`: a scan of a fitted form may hold up to this many times the
+#: form's share of the parent's base form read on the parent's core (a saturating adduct's share
+#: is up to three times lower at the parent's top than on its flanks) ...
+TRIM_SHARE_FACTOR = 4.0
+#: ... plus this many times its reading's error (the template fit's, times the run's gain) ...
+TRIM_NOISE = 3.0
+#: ... and the readings above that are taken out where they hold this share of the form or more
+TRIM_MIN_SHARE = 0.10
 #: a co-eluting species' ions reach a column where its base form or one of its fitted forms lies
 #: within this many isotope-envelope sigmas of the column's position, or another adduct state of
 #: the run's within :data:`REACH_STATE` sigmas (:func:`reachable`)
@@ -141,6 +149,7 @@ SPLIT_FLAG = "adduct form split by elution profile: "
 EXPLAINED_FLAG = "adduct form holds ions following another species' profile: "
 UNLISTED_FLAG = "adduct form column: "
 CANDIDATE_FLAG = "possible species isobaric with its "
+TRIM_FLAG = "adduct form reading not following this species' elution, left out: "
 #: the start of a ladder record's text (in the checks and the provenance, not a flag)
 LADDER_TEXT = "ladder step departs from independent attachment: "
 
@@ -795,71 +804,14 @@ def _decoder_evidence(walks, p: Species, lab: str, apart: bool, t_apex: float,
     return None
 
 
-def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN_EXCESS_Z,
-                         min_scans: int = MIN_BAND_SCANS, log: list | None = None,
-                         names=None, library_states=(), min_ratio: float = MIN_EXCESS_RATIO,
-                         min_percent: float = MIN_RUN_PERCENT,
-                         min_form_share: float = MIN_FORM_SHARE, rho_from: str = "differences",
-                         join_forms: bool = True, bound_sources: bool = False,
-                         decoder_walks: list | None = None) -> list[Species]:
-    """Split the excess of adduct-form traces over their parents' profiles into species.
-
-    For every species (strongest base form first) and each of its adduct forms with per-scan
-    errors (:attr:`~lcmsdeconv.core.model.Species.adduct_sigma`) - its adduct columns, fewest
-    adducts first, and the species marked as its adduct forms
-    (:func:`lcmsdeconv.features.annotate.mark_adduct_forms`) - :func:`profile_test` against the
-    species' base form, with the run's noise: the gain pooled over every form tested (the median
-    form's) and the scans' correlation read from the second differences of the forms whose gain
-    is at most :data:`RHO_GAIN_TRIM` times the run's ("differences"; "differences_all": of every
-    form, as first implemented; "residuals": from the share fits' residuals, the
-    residual-correlation estimate, which the extended null refuses: it reads the correlation low
-    where the share fit takes up slow noise). An excess of ``z_min`` or more, over
-    ``min_scans`` scans or more, whose smoothed maximum lies inside the form's scans (not on their
-    first or last two: a neighbour's tail entering the window) and that is at least ``min_ratio``
-    times what the parent's share predicts over its band (the ratio guard) is fitted to its
-    likely sources (:func:`decompose_excess`): species this parent's columns already gave at a
-    form with fewer adducts (that part joins them as their form) and co-eluting species whose
-    ions reach the column (:func:`reachable`, ``library_states`` the run's adduct states, as
-    average-mass shifts; species split from other parents before it among them; that part stays
-    in the column, the parent's flags name them; with ``bound_sources``, each source's part is
-    bounded by what its form can put into the column, :func:`source_cap`). What no source explains,
-    tested again the same way, is a possible species at the form's mass:
-    ``reader(parent, form_mass, band, listed, share=...)`` (where given) reads the scans where the
-    excess dominates (``listed``: the envelopes listed there, ``(mass, charge states, species
-    id)``, of the species eluting there, of their adduct columns and of the species marked as
-    their forms). Where it finds an envelope one adduct lighter and taller that none of these
-    explains, the excess is that species' form: flagged, not split. Otherwise the excess becomes
-    a species of its own if the reader confirms it (its ions above what the parent's form
-    predicts, by the chance level read off the listed envelopes, on :data:`CONFIRM_STATES` charge
-    states or more that no other listed envelope overlaps and on :data:`CONFIRM_EXPECTED` of the
-    states where the form's prediction itself stands above that level; without a reader nothing
-    is confirmed or refused), it holds
-    ``min_form_share`` of its form or more and
-    ``min_percent`` % of the run's listed base forms or more; otherwise it is a candidate, left in
-    the form and named in the parent's flags.
-
-    A split species takes its mass as read again on its band (else the form's), its trace from
-    the form, a flag naming the form and ``isobaric_with`` (the parent's id, the form's label)
-    with ``isobaric_record`` (the form's amount before and after, the test), so that
-    :func:`lcmsdeconv.features.annotate.mark_adduct_forms` never makes it that form again; the
-    parent's flags name what was split off, and forms folded into the parent that brought the
-    column give their share (``split_off`` in their records). With ``join_forms``, it then takes
-    its own adduct forms from the parent's other columns where its profile's part there stands
-    :data:`JOIN_Z` standard errors (:func:`join_split_forms`, the join of split pieces). Ladder
-    steps that depart from independent attachment are recorded (:func:`ladder_steps`), not
-    flagged.
-
-    ``log``, when a list is passed, receives a record of the run's noise (outcome "noise") and
-    one dict per form tested and per ladder step, with its outcome (:data:`OUTCOMES`). Returns
-    the species, the new ones added.
-    """
+def _prepare_tests(species: list[Species], min_scans: int, names=None,
+                   rho_from: str = "differences"):
+    """The forms :func:`split_isobaric_forms` and :func:`trim_untracked_forms` test, each with
+    its parent's band and errors (:func:`_test_pairs`, strongest parent first, columns before
+    forms listed apart, fewest adducts first), and the run's noise read from all of them:
+    (prepared, pooled, the noise record)."""
     from .link import _on
 
-    out = list(species)
-    next_id = max((s.id for s in species), default=-1) + 1
-    run_total = _listed_total(species)
-    scales: dict[int, list[float]] = {}
-    made: dict[int, list] = {}
     pairs = list(_test_pairs(species, min_scans))
     rank = {id(p): i for i, p in enumerate(sorted(species, key=lambda x: -x.base_intensity))}
     pairs.sort(key=lambda it: (rank.get(id(it[0]), 0), isinstance(it[2], tuple),
@@ -934,6 +886,73 @@ def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN
             noise_rec["rho_residuals"] = rho
         pooled = _pooled_noise(g0, rho)
         noise_rec.update(pooled=pooled, gain=pooled[0], rho=rho)
+    return prepared, pooled, noise_rec
+
+
+def split_isobaric_forms(species: list[Species], reader=None, z_min: float = MIN_EXCESS_Z,
+                         min_scans: int = MIN_BAND_SCANS, log: list | None = None,
+                         names=None, library_states=(), min_ratio: float = MIN_EXCESS_RATIO,
+                         min_percent: float = MIN_RUN_PERCENT,
+                         min_form_share: float = MIN_FORM_SHARE, rho_from: str = "differences",
+                         join_forms: bool = True, bound_sources: bool = False,
+                         decoder_walks: list | None = None) -> list[Species]:
+    """Split the excess of adduct-form traces over their parents' profiles into species.
+
+    For every species (strongest base form first) and each of its adduct forms with per-scan
+    errors (:attr:`~lcmsdeconv.core.model.Species.adduct_sigma`) - its adduct columns, fewest
+    adducts first, and the species marked as its adduct forms
+    (:func:`lcmsdeconv.features.annotate.mark_adduct_forms`) - :func:`profile_test` against the
+    species' base form, with the run's noise: the gain pooled over every form tested (the median
+    form's) and the scans' correlation read from the second differences of the forms whose gain
+    is at most :data:`RHO_GAIN_TRIM` times the run's ("differences"; "differences_all": of every
+    form, as first implemented; "residuals": from the share fits' residuals, the
+    residual-correlation estimate, which the extended null refuses: it reads the correlation low
+    where the share fit takes up slow noise). An excess of ``z_min`` or more, over
+    ``min_scans`` scans or more, whose smoothed maximum lies inside the form's scans (not on their
+    first or last two: a neighbour's tail entering the window) and that is at least ``min_ratio``
+    times what the parent's share predicts over its band (the ratio guard) is fitted to its
+    likely sources (:func:`decompose_excess`): species this parent's columns already gave at a
+    form with fewer adducts (that part joins them as their form) and co-eluting species whose
+    ions reach the column (:func:`reachable`, ``library_states`` the run's adduct states, as
+    average-mass shifts; species split from other parents before it among them; that part stays
+    in the column, the parent's flags name them; with ``bound_sources``, each source's part is
+    bounded by what its form can put into the column, :func:`source_cap`). What no source explains,
+    tested again the same way, is a possible species at the form's mass:
+    ``reader(parent, form_mass, band, listed, share=...)`` (where given) reads the scans where the
+    excess dominates (``listed``: the envelopes listed there, ``(mass, charge states, species
+    id)``, of the species eluting there, of their adduct columns and of the species marked as
+    their forms). Where it finds an envelope one adduct lighter and taller that none of these
+    explains, the excess is that species' form: flagged, not split. Otherwise the excess becomes
+    a species of its own if the reader confirms it (its ions above what the parent's form
+    predicts, by the chance level read off the listed envelopes, on :data:`CONFIRM_STATES` charge
+    states or more that no other listed envelope overlaps and on :data:`CONFIRM_EXPECTED` of the
+    states where the form's prediction itself stands above that level; without a reader nothing
+    is confirmed or refused), it holds
+    ``min_form_share`` of its form or more and
+    ``min_percent`` % of the run's listed base forms or more; otherwise it is a candidate, left in
+    the form and named in the parent's flags.
+
+    A split species takes its mass as read again on its band (else the form's), its trace from
+    the form, a flag naming the form and ``isobaric_with`` (the parent's id, the form's label)
+    with ``isobaric_record`` (the form's amount before and after, the test), so that
+    :func:`lcmsdeconv.features.annotate.mark_adduct_forms` never makes it that form again; the
+    parent's flags name what was split off, and forms folded into the parent that brought the
+    column give their share (``split_off`` in their records). With ``join_forms``, it then takes
+    its own adduct forms from the parent's other columns where its profile's part there stands
+    :data:`JOIN_Z` standard errors (:func:`join_split_forms`, the join of split pieces). Ladder
+    steps that depart from independent attachment are recorded (:func:`ladder_steps`), not
+    flagged.
+
+    ``log``, when a list is passed, receives a record of the run's noise (outcome "noise") and
+    one dict per form tested and per ladder step, with its outcome (:data:`OUTCOMES`). Returns
+    the species, the new ones added.
+    """
+    out = list(species)
+    next_id = max((s.id for s in species), default=-1) + 1
+    run_total = _listed_total(species)
+    scales: dict[int, list[float]] = {}
+    made: dict[int, list] = {}
+    prepared, pooled, noise_rec = _prepare_tests(species, min_scans, names, rho_from)
     if log is not None:
         log.append(noise_rec)
     tested: list[dict] = []
@@ -1220,6 +1239,81 @@ def _listed_envelopes(species: list[Species], t: float, names=None
     out += [(float(q.mass), _charge_states(q), q.id) for q in species
             if q.adduct_form_of in ids and id(q) not in seen]
     return out
+
+
+def trim_untracked_forms(species: list[Species], factor: float = TRIM_SHARE_FACTOR,
+                         noise: float = TRIM_NOISE, min_share: float = TRIM_MIN_SHARE,
+                         min_scans: int = MIN_BAND_SCANS, log: list | None = None,
+                         names=None) -> list[dict]:
+    """Take out of each fitted adduct column the reading that does not follow its species.
+
+    A form's amount follows its parent's scan by scan: its share of the parent's base form
+    changes with the parent's height (a saturating adduct's share is up to three times lower at
+    the parent's top), not with the time. A column whose reading rises where its parent's base
+    form does not holds other ions: the isotope tail or envelope of a stronger species eluting
+    nearby, read in the column because its mass lies within that envelope's reach (on the
+    public IP-RP runs weak species' fitted forms peaking at the main product's apex, ten to a
+    hundred times their parent's share there).
+
+    For each species' fitted adduct column with per-scan errors - not the forms listed apart
+    (species of their own) nor a column a folded form brought amount to (the fold judged that
+    form co-eluting) - the share is read on the parent's core (the scans where its smoothed base
+    form stands at half its top or more, :data:`MIN_BAND_SCANS` of them at least) as the
+    column's sum over the base form's there. A scan may hold up to ``factor`` times that share
+    of the parent's base form, plus ``noise`` times its reading's error (the template fit's,
+    times the run's gain read as :func:`split_isobaric_forms` reads it). Where the readings
+    above that hold ``min_share`` of the column's amount or more, they are taken out of the
+    column and of the species' trace; less is left as it is (a pure form's noise). This judges
+    the size of what departs, not its significance as the split's test does: the split's
+    statistic reads each form's scatter from its own share, which a neighbour's ions make
+    erratic. What is taken out is attributed to no species; the parent's flags say how much of
+    the form it was (:data:`TRIM_FLAG`).
+
+    Returns the run's noise record and one record per column tested (``outcome`` "tracks",
+    "short", "folded" or "trimmed"; each with its ``share``, a trimmed one with
+    ``amount_before``, ``amount_removed`` and the ``bands`` of scans it was taken from), also
+    appended to ``log`` where given."""
+    prepared, _pooled, noise_rec = _prepare_tests(species, min_scans, names)
+    gain = float(noise_rec.get("gain_raw") or 1.0)
+    recs = [noise_rec]
+    for p, lab, _f, _src, apart, t, base, _band, sig, _sig_b, read in prepared:
+        if apart:
+            continue
+        rec = {"parent": p, "form": lab, "outcome": "tracks", "bands": []}
+        recs.append(rec)
+        if any(float(r.labels.get(lab, 0.0)) > 0 for r in p.folded_forms):
+            rec["outcome"] = "folded"
+            continue
+        f = np.asarray(p.adduct_intensity[lab], dtype=float)
+        b = np.clip(base, 0.0, None)
+        bs = _smooth(b)
+        core = read & (bs >= 0.5 * float(bs.max()))
+        if np.count_nonzero(core) < min_scans or not float(b[core].sum()) > 0:
+            rec["outcome"] = "short"
+            continue
+        share = max(float(np.clip(f[core], 0.0, None).sum() / b[core].sum()), 0.0)
+        rec["share"] = share
+        allowed = factor * share * b + noise * np.sqrt(gain) * sig
+        cut = np.where(read, np.clip(f - allowed, 0.0, None), 0.0)
+        before = _amount(np.clip(f, 0.0, None), t)
+        removed = _amount(cut, t)
+        rec["amount_before"], rec["amount_above"] = before, removed
+        if not before > 0 or removed < min_share * before:
+            continue
+        on = np.flatnonzero(cut > 0)
+        dt = np.gradient(t) if t.size > 1 else np.ones(1)
+        rec["bands"] = [{"start": float(t[r[0]]), "end": float(t[r[-1]]),
+                         "amount": float(np.sum(cut[r] * dt[r]))}
+                        for r in np.split(on, np.flatnonzero(np.diff(on) > 1) + 1) if r.size]
+        p.adduct_intensity[lab] = f - cut
+        p.intensity = np.clip(p.intensity - cut, 0.0, None)
+        rec.update(outcome="trimmed", amount_removed=removed)
+        where = ", ".join(f"{x['start']:.2f}-{x['end']:.2f} min" for x in rec["bands"]
+                          if x["end"] - x["start"] > 0) or "single scans"
+        p.flags.append(TRIM_FLAG + f"{lab}, {100.0 * removed / before:.0f} % of it ({where})")
+    if log is not None:
+        log.extend(recs)
+    return recs
 
 
 def _ratio(f: np.ndarray, model: np.ndarray, lo: int, hi: int) -> float:

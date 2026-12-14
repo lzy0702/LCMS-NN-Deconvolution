@@ -148,6 +148,11 @@ class ProcessResult:
     #: (:func:`lcmsdeconv.features.adduct_check.unattributed_adduct_signal`); None where
     #: ``deconvolution.adducts.unattributed_check`` is off
     unattributed_adduct_signal: list | None = None
+    #: the fitted adduct columns whose reading did not follow their species' elution, taken out
+    #: (``linking.trim_untracked_forms``,
+    #: :func:`lcmsdeconv.features.isobaric.trim_untracked_forms`): columns tested, columns
+    #: trimmed and one record each; None where that is off
+    form_trim: dict | None = None
 
     def species_eic(self, species: Species) -> Chromatogram:
         return Chromatogram(species.time, species.intensity,
@@ -178,6 +183,7 @@ class ProcessResult:
             if self.no_second_charge_state is not None else {}) | (
             {"adduct_evidence_run": self.adduct_evidence_run}
             if self.adduct_evidence_run is not None else {}) | (
+            {"form_trim": self.form_trim} if self.form_trim is not None else {}) | (
             {"unattributed_adduct_signal": self.unattributed_adduct_signal}
             if self.unattributed_adduct_signal is not None else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
@@ -541,6 +547,8 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "coincident_by_evidence": bool(getattr(d.adducts, "coincident_by_evidence",
                                                        False)),
                 "unattributed_check": bool(getattr(d.adducts, "unattributed_check", False)),
+                "trim_untracked_forms": bool(getattr(method.linking, "trim_untracked_forms",
+                                                     False)),
                 "quantify_max_components": int(getattr(d, "quantify_max_components", 20)),
                 "targeted_charge_search": bool(getattr(d, "targeted_charge_search", False)),
                 "charge_isotope_check": bool(getattr(d, "charge_isotope_check", True)),
@@ -993,6 +1001,14 @@ def process_run(
     elif split_on:
         result.warnings.append("linking.split_isobaric_forms needs "
                                "deconvolution.quantify_frames: no adduct form was tested")
+    if getattr(method.linking, "trim_untracked_forms", False):
+        # a fitted form's reading that does not follow its species' elution (a stronger
+        # neighbour's tail or envelope read in the column): taken out, attributed to no species
+        if method.deconvolution.quantify_frames:
+            result.form_trim = _trim_forms(all_species, result, region_names)
+        else:
+            result.warnings.append("linking.trim_untracked_forms needs "
+                                   "deconvolution.quantify_frames: no adduct form was tested")
     # which adduct forms each species' merged amount leaves out (contested, ambiguous)
     accounts = merged_amount_guards(all_species)
     result.form_accounts = accounts
@@ -1523,6 +1539,26 @@ def _split_isobaric(all_species, result, method, view, instrument, polarities, f
             n_candidates=sum(1 for r in log if r.get("outcome") == "candidate"))
     result.timings["isobaric_s"] = time.perf_counter() - t0
     return out
+
+
+def _trim_forms(all_species, result, region_names) -> dict:
+    """:func:`lcmsdeconv.features.isobaric.trim_untracked_forms` on the run's species: the
+    columns tested and trimmed, one record per trimmed column (the species' id and mass, the
+    form, its share of the species' core, its amount before and the amount taken out, the
+    bands)."""
+    from .features.isobaric import trim_untracked_forms
+
+    t0 = time.perf_counter()
+    recs = trim_untracked_forms(all_species, names=region_names)
+    cut = [r for r in recs if r.get("outcome") == "trimmed"]
+    result.timings["form_trim_s"] = time.perf_counter() - t0
+    return {"n_tested": sum(1 for r in recs if r.get("form") is not None),
+            "n_trimmed": len(cut),
+            "forms": [{"species": int(r["parent"].id), "mass": float(r["parent"].mass),
+                       "form": r["form"], "share": float(r["share"]),
+                       "amount_before": float(r["amount_before"]),
+                       "amount_removed": float(r["amount_removed"]),
+                       "bands": [dict(b) for b in r["bands"]]} for r in cut]}
 
 
 #: how far an envelope's tallest isotope lies from its average mass, at most, in envelope sigmas,

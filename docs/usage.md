@@ -212,6 +212,9 @@ linking:
                                     # found on charge states of its own is split out of the
                                     # form it was folded into (rda_iprp_neg_oligo; see "Species
                                     # isobaric with an adduct form" below)
+  trim_untracked_forms: false  # true: an adduct form's amount is kept only where it follows
+                               # its species' elution (off in every bundled method; see
+                               # "Adduct forms that do not follow their species" below)
 quant:
   purity_signal: uv        # uv | tic
   impurity_floor_pct: 0.01
@@ -1346,6 +1349,30 @@ the table because the masses differ by more than the scorer's tolerance. The mas
 and its own position is read to no better than that: the band holds both. On the synthetic
 `oligo_rda` preset (8 runs) every score is the same with and without the setting.
 
+**Adduct forms that do not follow their species** (`linking.trim_untracked_forms: true`; off in
+every bundled method). The per-scan fit gives each adduct column of a species an amount in every
+scan of the region. Where a neighbour elutes a little earlier or later and has ions at the
+form's m/z (an impurity at the form's mass, the tail of a stronger peak, a form of the
+neighbour's own), the column can take them, and the form's amount, and with it the species'
+total, then grows by signal that does not elute with the species. With this setting the form's
+share of its species is read on the species' core (the scans where its smoothed base form is
+at least half its top), and in each scan the column keeps at most four times that share of the
+base form plus three times the fit's error of the column there; what lies above is taken out of
+the form and out of the species' total where it comes to at least 10 % of the form. The signal
+taken out is given to no species: the fit has already given the neighbour what it explains. The
+bound is on size, not on significance. A column that holds a neighbour's ions scatters from
+scan to scan, and the fit's errors grow with it, so the profile test of the split (an excess of
+6.5 standard deviations) misses such a column even where it follows another peak by a factor
+of ten; on the public IP-RP GalNAc run the 6590.77 Da species' +TBA column peaks at 19.2 min,
+with the main product, while the species' own base form peaks at 19.8 min. A form folded into the
+species from a species of its own is not tested, nor is a form whose species has fewer than three
+core scans. The species' flags name each trimmed form, the part taken out and its bands
+("adduct form reading not following this species' elution, left out: +TBA, 78 % of it
+(18.89-19.67 min, 20.05-20.30 min, 20.42-20.78 min)", the 6590.77 Da species above with
+tributylamine fitted), and `form_trim` in `results.json` lists the trimmed columns. It needs
+`deconvolution.quantify_frames` (on in every bundled method); without it the run's warnings
+say that no form was tested.
+
 ### Monoisotopic and average masses
 
 Every species is reported with its average mass (`mass_average`) and, where the isotopes are
@@ -1466,7 +1493,7 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | Key | Holds |
 | --- | --- |
 | `run`, `method` | the run's and the method's names |
-| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope`, `adduct_evidence_from_run`, `adduct_evidence_scope`, `coincident_by_evidence`, `unattributed_check` |
+| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope`, `adduct_evidence_from_run`, `adduct_evidence_scope`, `coincident_by_evidence`, `unattributed_check`, `trim_untracked_forms` |
 | [`alias_pairs`] | the number of name-alias pairs applied ("Name aliases" below) |
 | `n_species`, `n_regions` | the counts of species and of regions deconvolved |
 | `rt_window`, `lock_mass` | the analysis window (null: the whole run) and the lock-mass correction's record (null: none) |
@@ -1480,6 +1507,7 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | [`no_second_charge_state`] | where `deconvolution.second_charge_state_flag` is on: how many species have fewer than two confirmed charge states (flag `no_second_charge_state`), their share of the base-form signal (`share_percent`) and the mass below which none is flagged |
 | [`adduct_evidence_run`] | where `adducts.evidence_from_run` is on: the adduct types the run shows, by polarity ("+", "-"), which every region fits ("Adduct evidence across the run" above) |
 | [`unattributed_adduct_signal`] | where `adducts.unattributed_check` is on: one record per species and adduct type with signal no reported species accounts for (`id`, `mass`, `rt_apex`, `adduct`, `adduct_mass`, `share` of the base form, `states` [{`z`, `mz`, `share`, `r`}]) |
+| [`form_trim`] | where `linking.trim_untracked_forms` is on: `n_tested` (adduct columns tested), `n_trimmed` and one record per trimmed column (`species` id, `mass`, `form`, `share` of the base form on the species' core, `amount_before`, `amount_removed`, `bands` [{`start`, `end`, `amount`}]) |
 | `review` | the stages after processing: `status` "not reviewed" and each stage (`software` "done", `model`, `human`); "Review after processing" below |
 | `purity` | the purity signal, its main peak, its rows (with a UV purity scope: `counted`, `counted_in`, `excluded`, `area_pct_all`, `ms_relative_response`, `ion_excess_z`, `same_species_as`), the `scope` (the readings and the delay) and the MS purity (`ms`: both percents and the primary `basis`) |
 | `potency`, `saturation` | the potency and the saturation checks |

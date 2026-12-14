@@ -414,6 +414,13 @@ class LinkSettings:
     #: a species lying at the mass of a stronger neighbour's adduct form can stay counted into
     #: that neighbour
     isobaric_decoder_evidence: bool = False
+    #: take out of each fitted adduct column the reading that does not follow its species'
+    #: elution (:func:`lcmsdeconv.features.isobaric.trim_untracked_forms`; needs
+    #: deconvolution.quantify_frames): an excess over the parent's share, by the split's bars,
+    #: edge included - the isotope tail or envelope of a stronger species eluting nearby, read
+    #: in a weak species' column. What is taken out is attributed to no species; the parent's
+    #: flags say how much of the form it was. Off by default
+    trim_untracked_forms: bool = False
 
 
 @dataclass
@@ -1098,7 +1105,8 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             raise ValueError(f"deconvolution.{name} must be true or false, not {v!r}")
         return v
     if cls is LinkSettings and name in ("identify_read_off", "mark_evidenced_only",
-                                        "split_isobaric_forms", "isobaric_decoder_evidence"):
+                                        "split_isobaric_forms", "isobaric_decoder_evidence",
+                                        "trim_untracked_forms"):
         if not isinstance(v, bool):
             raise ValueError(f"linking.{name} must be true or false, not {v!r}")
         return v

@@ -266,6 +266,7 @@ def test_results_json_names_the_version_and_the_effective_new_settings(run):
                      "adduct_evidence_from_run": False, "adduct_evidence_scope": "all",
                      "coincident_by_evidence": False,
                      "unattributed_check": False,
+                     "trim_untracked_forms": False,
                      "quantify_max_components": 20,
                      "targeted_charge_search": False,
                      "charge_isotope_check": True, "charge_isotope_ppm": 10.0,

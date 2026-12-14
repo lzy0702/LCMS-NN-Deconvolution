@@ -1188,3 +1188,135 @@ def test_a_listed_neighbour_s_ions_on_the_form_s_charge_states_do_not_confirm_it
     assert (q.mass, (3, 4, 5), 7) in envs and (p.mass + NA, (7,), 9) in envs
     assert (p.mass + TPAO, tuple(sorted(ZH)), 0) in [(pytest.approx(a), b, c) for a, b, c in envs]
     assert not [e for e in envs if e[2] == 10] and len([e for e in envs if e[2] == 0]) == 3
+
+
+# -- a fitted form's reading that does not follow its species, taken out (trim_untracked_forms)
+
+
+def test_pure_adduct_forms_are_not_trimmed():
+    """Pure forms (a flat share, or one three times lower at the parent's top): nothing taken
+    out of any column, in 5 runs of 31 forms each; every column tested is recorded, and what
+    lies above the bound is a few percent of a form at most."""
+    for drop, seed in ((0.0, 31), (2.0, 32)):
+        rng = np.random.default_rng(seed)
+        for _ in range(5):
+            species = _quiet(rng) + [_parent(rng, drop=drop)]
+            before = [s.adduct_intensity["+Na"].copy() for s in species]
+            recs = iso.trim_untracked_forms(species)
+            assert recs[0]["outcome"] == "noise"
+            assert len([r for r in recs if r.get("form") is not None]) == len(species)
+            assert not [r for r in recs if r.get("outcome") == "trimmed"]
+            assert max(r["amount_above"] / r["amount_before"] for r in recs
+                       if "amount_above" in r) < 0.05
+            assert all(np.array_equal(s.adduct_intensity["+Na"], b)
+                       for s, b in zip(species, before))
+            assert not [f for s in species for f in s.flags if f.startswith(iso.TRIM_FLAG)]
+
+
+def test_a_neighbour_s_tail_in_a_form_is_taken_out_and_attributed_to_no_species():
+    """A stronger species' ions peaking 18 scans before the parent, read in its +Na column (half
+    the form's amount): taken out of the column and the species' trace, the form left close to
+    its share of the parent, the parent's flags saying how much; no species is made."""
+    rng = np.random.default_rng(5)
+    leak = _late(0.5, apex_s=12)
+    p = _parent(rng, extra=leak)
+    pure = 0.25 * 3e5 * _band(30)
+    total0, base0 = p.total_intensity, p.base_intensity
+    species = _quiet(rng) + [p]
+    recs = iso.trim_untracked_forms(species)
+    rec = next(r for r in recs if r.get("parent") is p)
+    assert rec["outcome"] == "trimmed" and rec["bands"]
+    assert rec["share"] == pytest.approx(0.25, rel=0.15)
+    assert 0.7 < rec["amount_removed"] / trapezoid(leak, T) < 1.3
+    left = trapezoid(p.adduct_intensity["+Na"], T)
+    assert abs(left / trapezoid(pure, T) - 1.0) < 0.15
+    assert rec["amount_before"] - rec["amount_removed"] == pytest.approx(left, rel=1e-6)
+    assert p.total_intensity == pytest.approx(total0 - rec["amount_removed"], rel=1e-6)
+    assert p.base_intensity == base0
+    assert len(species) == 31 and not [s for s in species if s.isobaric_with is not None]
+    flag = next(f for f in p.flags if f.startswith(iso.TRIM_FLAG))
+    assert "+Na" in flag and "%" in flag
+
+
+def test_a_tail_at_the_edge_of_the_form_s_scans_is_taken_out_unlike_the_split():
+    """A neighbour's tail entering the window at its last scans: the split leaves it ("edge"),
+    the trim takes it out."""
+    def make():
+        rng = np.random.default_rng(6)
+        q_trace = 4e5 * _band(64, fwhm_s=30.0)
+        return rng, _parent(rng, extra=0.1 * q_trace)
+
+    rng, p = make()
+    log = []
+    iso.split_isobaric_forms(_quiet(rng) + [p], log=log)
+    assert next(r for r in log if r.get("parent") is p)["outcome"] == "edge"
+    rng, p = make()
+    before = trapezoid(p.adduct_intensity["+Na"], T)
+    rec = next(r for r in iso.trim_untracked_forms(_quiet(rng) + [p]) if r.get("parent") is p)
+    assert rec["outcome"] == "trimmed"
+    assert rec["bands"][0]["end"] == pytest.approx(T[-1])
+    assert trapezoid(p.adduct_intensity["+Na"], T) < before
+
+
+def test_a_column_a_folded_form_brought_is_not_trimmed():
+    """A column a folded form brought amount to (the fold judged that form co-eluting): left
+    as it is, recorded as "folded"."""
+    rng = np.random.default_rng(5)
+    p = _parent(rng, extra=_late(0.5, apex_s=12))
+    col = float(trapezoid(p.adduct_intensity["+Na"], T))
+    p.folded_forms = [AdductFormRecord(parent=p.id, adduct="+Na", how="folded", id=55,
+                                       amount=col, amount_base=col, labels={"+Na": col})]
+    before = p.adduct_intensity["+Na"].copy()
+    rec = next(r for r in iso.trim_untracked_forms(_quiet(rng) + [p]) if r.get("parent") is p)
+    assert rec["outcome"] == "folded"
+    assert np.array_equal(p.adduct_intensity["+Na"], before)
+
+
+def test_the_trim_is_a_linking_setting_off_in_every_bundled_method():
+    from lcmsdeconv.core.method import bundled_methods
+
+    for name in bundled_methods():
+        assert Method.load(name).linking.trim_untracked_forms is False
+    m = Method.load("orbitrap_iprp_neg_oligo")
+    m.linking.trim_untracked_forms = True
+    assert Method.from_dict(m.to_dict()).linking.trim_untracked_forms is True
+    d = m.to_dict()
+    d["linking"]["trim_untracked_forms"] = "yes"
+    with pytest.raises(ValueError, match="trim_untracked_forms"):
+        Method.from_dict(d)
+
+
+def test_the_processing_trims_a_form_and_records_it(monkeypatch):
+    """With the split off and the trim on, the impurity's ions in the parent's +TPAO column are
+    taken out of it: results.json records the column ("form_trim") and the setting; with the
+    setting off (every bundled method) neither the key nor a trimmed form appears."""
+    run, species = _rendered()
+    method = Method.load("rda_iprp_neg_oligo")
+    method.linking.split_isobaric_forms = False
+    method.linking.trim_untracked_forms = True
+    res = _process(monkeypatch, species, run, method=method)
+    d = res.summary()
+    assert d["software"]["settings"]["trim_untracked_forms"] is True
+    ft = d["form_trim"]
+    assert ft["n_trimmed"] >= 1 and ft["n_tested"] >= ft["n_trimmed"]
+    row = next(r for r in ft["forms"] if r["form"] == "+TPAO")
+    assert row["species"] == 0 and 0 < row["amount_removed"] < row["amount_before"]
+    p = next(s for s in res.species if s.id == 0)
+    assert any(f.startswith(iso.TRIM_FLAG + "+TPAO") for f in p.flags)
+    json.dumps(d)
+    run, species = _rendered()
+    method = Method.load("rda_iprp_neg_oligo")
+    method.linking.split_isobaric_forms = False
+    d = _process(monkeypatch, species, run, method=method).summary()
+    assert "form_trim" not in d and d["software"]["settings"]["trim_untracked_forms"] is False
+
+
+def test_the_trim_needs_the_frames_quantified(monkeypatch):
+    run, species = _rendered()
+    method = Method.load("rda_iprp_neg_oligo")
+    method.deconvolution.quantify_frames = False
+    method.linking.trim_untracked_forms = True
+    res = _process(monkeypatch, species, run, method=method)
+    assert any("trim_untracked_forms needs deconvolution.quantify_frames" in w
+               for w in res.warnings)
+    assert "form_trim" not in res.summary()
