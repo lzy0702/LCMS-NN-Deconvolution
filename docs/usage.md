@@ -167,6 +167,12 @@ deconvolution:
     max_total: 3           # adducts per ion
     identify_only: []      # adduct states identified at the run level only, never fitted as
                            # columns, e.g. ['+177.16', '+TPAO+177.16'] (rda_iprp_neg_oligo)
+    evidence_from_run: false       # fit in every region the adduct types any region of the run
+                                   # shows (see "Adduct evidence across the run")
+    coincident_by_evidence: false  # the coincident-adduct rule counts only the fitted types and
+                                   # keeps a column whose ions elute with its own species
+    unattributed_check: false      # list adduct signal of a fitted type that no reported species,
+                                   # column or folded form accounts for
 regions:
   min_snr: 10.0            # a TIC peak this many times the trace's noise makes a region
   min_rel_height: 0.002    # ... and at least this share of the tallest TIC peak's height
@@ -997,6 +1003,38 @@ column of a class that lists an oxidation is left out of its species' merged amo
 and a species reported apart one isotope off an ammonium form is not identified as one. Excluding
 adducts that the mobile phase cannot produce removes the ambiguity.
 
+### Adduct evidence across the run
+
+A region's decoder fits only the adduct types it sees beside the region's two strongest
+candidates. A weak species far from the main peak, alone in a region of its own, may then show
+an adduct form too weak to be seen as evidence there, although the main peak shows the same
+adduct plainly: the form is left out of its species' amount, or is fitted as a species of its
+own. Three settings under `deconvolution.adducts`, all off by default, deal with this:
+
+- `evidence_from_run: true` reads the adduct types in every region first and fits, in every
+  region, the types any region of the run shows (per polarity). The first reading's candidates
+  are kept, so the second pass does not detect again and the run takes little longer.
+  `results.json` lists the types read (`adduct_evidence_run`, by polarity) and the region traces
+  name the types added from the run (`from_run`).
+- `coincident_by_evidence: true` makes the coincident-adduct rule (a column whose window lies on a
+  stronger species' adduct column) count only the types the region fits, and keeps a column
+  whose ions elute with its own species: at least half of the column's signal follows its own
+  species' base-form trace and peaks inside that species' band at half height. Without it, a
+  weak species' adduct column that falls within a peak width of a stronger species' column of an
+  unfitted type is dropped.
+- `unattributed_check: true` lists adduct signal no reported species accounts for: for each
+  reported species and each fitted adduct type, one adduct of that type in the species' charge
+  states, where it reaches at least 5 % of the base form's signal, follows the base form in time
+  (Pearson r at least 0.7) and is not the window of another reported species, of a fitted column
+  or of a folded form. The list (`unattributed_adduct_signal` in `results.json`, a table in the
+  report) is for review; nothing is merged or moved.
+
+A species of a region found from mass traces only, where the region trace (TIC) shows no peak,
+carries the flag "found from mass traces only ... whether it counts toward the total is for the
+analyst to decide", and the report marks its name with "†". Such species are often far from the
+main peak and easily taken for noise by eye; the software reports them and leaves the decision
+on the total to the analyst. Their amounts count in every percentage as before.
+
 ### Adduct forms: identified, merged on request
 
 Every adduct form a run identifies is listed with its parent, its adduct state and its amount, in
@@ -1423,7 +1461,7 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | Key | Holds |
 | --- | --- |
 | `run`, `method` | the run's and the method's names |
-| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope` |
+| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope`, `adduct_evidence_from_run`, `coincident_by_evidence`, `unattributed_check` |
 | [`alias_pairs`] | the number of name-alias pairs applied ("Name aliases" below) |
 | `n_species`, `n_regions` | the counts of species and of regions deconvolved |
 | `rt_window`, `lock_mass` | the analysis window (null: the whole run) and the lock-mass correction's record (null: none) |
@@ -1435,6 +1473,8 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | [`uv_blank`] | where a blank was given: whether its UV trace was subtracted and why not ("UV blank" above) |
 | [`charge_check`] | where the test of charge states ran: the species tested (`tested`; `tested_by_envelopes` of them by their envelopes) and not tested, the states confirmed, not confirmed and not testable, the species flagged `atypical_envelope` and the tolerance ("Charge states: the isotope-peak test" above); each species carries its own record in `species[].charge_check` |
 | [`no_second_charge_state`] | where `deconvolution.second_charge_state_flag` is on: how many species have fewer than two confirmed charge states (flag `no_second_charge_state`), their share of the base-form signal (`share_percent`) and the mass below which none is flagged |
+| [`adduct_evidence_run`] | where `adducts.evidence_from_run` is on: the adduct types the run shows, by polarity ("+", "-"), which every region fits ("Adduct evidence across the run" above) |
+| [`unattributed_adduct_signal`] | where `adducts.unattributed_check` is on: one record per species and adduct type with signal no reported species accounts for (`id`, `mass`, `rt_apex`, `adduct`, `adduct_mass`, `share` of the base form, `states` [{`z`, `mz`, `share`, `r`}]) |
 | `review` | the stages after processing: `status` "not reviewed" and each stage (`software` "done", `model`, `human`); "Review after processing" below |
 | `purity` | the purity signal, its main peak, its rows (with a UV purity scope: `counted`, `counted_in`, `excluded`, `area_pct_all`, `ms_relative_response`, `ion_excess_z`, `same_species_as`), the `scope` (the readings and the delay) and the MS purity (`ms`: both percents and the primary `basis`) |
 | `potency`, `saturation` | the potency and the saturation checks |
