@@ -1336,5 +1336,12 @@ presets, oligonucleotide sets):
    regions use) is that species' in-source loss: folded into its amount and named, or listed
    apart as "in-source -NH3", never a species of its own, and never the parent of the species
    through an NH4 column. The same question for b and y ions of the target.
+   The user's rule for the cases where masses cancel (2026-12-14, verbatim): "这类质量抵消的案例如果不是独立的峰，而是和其它峰有相似的EIC迹线，应当优先视作源内裂解"
+   (where a loss and an adduct shift cancel, and the lighter envelope is no peak of its own but
+   has an extracted-ion trace like another peak's, read it first as in-source fragmentation of
+   that peak). So the order of readings is: a peak of its own (its trace peaks apart from every
+   stronger species') is a species; one whose trace follows a stronger species' is that
+   species' in-source loss; reading the stronger species as the lighter one's adduct form comes
+   last and only where the adduct itself is evidenced on species that elute apart.
 3. **Scoring.** Rows that are in-source losses or fragments of a reported species are counted
    as such, not as explained impurities.
