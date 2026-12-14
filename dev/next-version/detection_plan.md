@@ -174,8 +174,10 @@ interference only. That is rules 2 and 3 in kind, with two differences:
 - **The limit.** 0.3.0 asks one point, the top of one isotope peak at the apex, to reach the
   threshold; rule 2 asks half the form's signal to be recorded. A form just past 0.3.0's limit
   keeps far less than half (the other isotope peaks, the flanks and the other scans fall
-  below the threshold), so it is required there and unmeasurable here; part of the baseline's
-  missed forms (comb meas 56 of 76, v6w meas 53 of 76) may be such. The truth row carries
+  below the threshold), so it is required there and unmeasurable here; part of the missed
+  forms in the adduct table below may be such (scheme meas, 76 required forms: comb 56 missed
+  on 2026-12-13 and 51 with the new defaults, v6w 53 and 48; both runs scored by spikebench
+  0.1.0 on files of spikegen 0.3.0). The truth row carries
   both measures (`apex_over_threshold_2nd_charge`; `level_area_kept` against
   `level_area_injected`, and `height_kept_fraction`), so the adduct table can be scored both
   ways from the same files.
