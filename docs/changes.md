@@ -425,6 +425,27 @@ the method sets none.
     (V) and 2201 s (without), with the comb 416 s (VX) against 281 s.
   - Every arm marks the species of regions found from mass traces only with "†" (2 in
     Confidential sample 1 with the network, both run 6's rows above; 9 to 11 with the comb).
+- **An adduct form's amount kept only where it follows its species**
+  (`linking.trim_untracked_forms`, off in every bundled method; see "Adduct forms that do not
+  follow their species" in [usage.md](usage.md)). A species' adduct column can take ions of a
+  neighbour that elutes a little apart (its isotope tail, an impurity at the form's mass, its
+  own forms); on the public IP-RPLC conjugate run the 6590.77 Da species' +TBA column, with
+  tributylamine fitted, peaks with the main product 0.6 min before the species. With the
+  setting each form's share is read on the species' core, and per scan the column keeps at most
+  four times that share of the base form plus three times its fit error; the excess, where it
+  is 10 % of the form or more, leaves the form and the species' total and goes to no species.
+  The species' flags and `form_trim` in `results.json` name the trimmed forms and their bands.
+  - No species changes on any set (Confidential sample 1, the four public Orbitrap runs, five
+    synthetic oligonucleotide presets, the 63 spiked files). Confidential sample 1: 32 of 417
+    forms trimmed; shares against the reviewed table, median difference 1.93 to 1.88 percentage
+    points. Public runs: 12, 13, 1 and 0 forms trimmed. Synthetic: 10 of 992, no matched
+    species' amount moving by more than 5 %. Spiked files: of the spikes' linked forms one moves
+    towards its written amount (fitted over written 2.08 to 1.32) and one away (1.02 to 0.74).
+  - With `+TBA` in `adducts.include` the setting corrects two false +TBA links in one base
+    run's spiked files (6.36 to 1.06, 2.82 to 0.77), but the two sample species those columns
+    take (6673.28 and 6979.83 Da, 0.03 % and 0.013 %) stay unreported, since the signal taken
+    out goes to no species; tributylamine is not in the bundled list. Not yet measured on the
+    public peptide runs.
 - **The per-scan fit's species limit is a method value** (`deconvolution.quantify_max_components`,
   20 as before). The fit of each scan builds columns for the 20 strongest species of a region
   and the others get no amount, so a region with more (the main peak of a crude peptide: 32)

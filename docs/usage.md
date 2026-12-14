@@ -1373,6 +1373,28 @@ tributylamine fitted), and `form_trim` in `results.json` lists the trimmed colum
 `deconvolution.quantify_frames` (on in every bundled method); without it the run's warnings
 say that no form was tested.
 
+Measured with and without the setting (the window-view v6 network, the bundled methods). The
+setting changes no species on any set; it changes amounts only. Confidential sample 1 (11 runs,
+92 reviewed rows): 66 rows found, 101 reports, 40 of them outside the table, as without; 32 of
+417 tested forms trimmed; each species' share of its run against the reviewed share, median
+difference 1.93 to 1.88 percentage points (2.01 to 1.99 with forms folded; rows of 5 % or more
+4.76 to 4.77 and 4.27 to 4.25). The four public Orbitrap runs: the same species found and
+reported; forms trimmed 12 of 178 and 13 of 116 on the IP-RPLC runs, 1 of 130 and 0 of 50 on
+the IP-HILIC runs. The synthetic oligonucleotide presets (`oligo_iprp`, `oligo_iprp_centroid`,
+`oligo_orbitrap`, `oligo_orbitrap_lowres`, `oligo_rda`, six runs each): the same scores; 10 of
+992 forms trimmed, mostly of main species beside a designed impurity or conjugate
+(`oligo_rda`); no matched species' amount relative to its main species moves by more than 5 %.
+The 63 files of the spiked recall set in dev/next-version (three base runs, spikes at 0.01 to
+2 %): the same species and the same spikes found; two of the spikes' linked forms change, one
+towards its written amount (fitted over written 2.08 to 1.32, a +Na+K form at 0.5 %) and one
+away from it (1.02 to 0.74, a +DIPEA form at 2 % of a spike eluting with the main product, 28 %
+taken out of its late tail). With tributylamine fitted (`+TBA` in `adducts.include`) the
+setting corrects the two false +TBA links in one base run's spiked files (fitted over written
+6.36 to 1.06 at 0.2 % and 2.82 to 0.77 at 0.5 %), but the sample species those +TBA columns
+take stay unreported (6673.28 Da, 0.03 %, and 6979.83 Da, 0.013 %, 0.2 to 0.7 min from the
+species whose columns take them): the signal taken out goes to no species. Tributylamine is not
+in the bundled list. The public peptide runs are not yet measured.
+
 ### Monoisotopic and average masses
 
 Every species is reported with its average mass (`mass_average`) and, where the isotopes are

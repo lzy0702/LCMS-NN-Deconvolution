@@ -453,6 +453,57 @@ stays as it is. Proposed next: a form is kept only when its per-scan amounts fol
 species' (from the fit's own per-scan profiles), as a setting off by default and measured on all
 sets, then TBA alone measured again with it on.
 
+A note on the table above: a raw extracted-ion trace cannot separate overlapping envelopes, so it
+overstates "not following" for weak species in crowded regions. Read from the fit's own per-scan
+amounts (below), only 12 to 14 forms per IP-RP run depart from their species by more than the
+bound.
+
+### Forms that do not follow their species (2026-12-14, this branch)
+
+Setting `linking.trim_untracked_forms` (off in every bundled method; usage.md "Adduct forms that
+do not follow their species"). A form's share of its species is read on the species' core
+(smoothed base form at least half its top); per scan the column keeps at most 4 x share x base
+plus 3 x the fit's error of the column; the excess, where it is at least 10 % of the form, is
+taken out of the form and the species' total and given to no species. Size, not significance:
+the split's profile test (z >= 6.5) cannot see such columns, because a column holding a
+neighbour's ions scatters and its errors grow with it (pooled rho about 0.9).
+
+Arms: C1 = the setting; T0 = TBA in `include`; T1 = both. Window-view v6 network.
+
+| set | without | C1 |
+| --- | --- | --- |
+| Confidential sample 1 (11 runs, 92 rows) | 66 found, 101 reports, 40 outside, F1 0.656 | the same; 32 of 417 forms trimmed |
+| share vs reviewed, median abs. difference (points) | 1.93 (folded 2.01) | 1.88 (1.99) |
+| rows of 5 % or more (31) | 4.76 (folded 4.27) | 4.77 (4.25) |
+| public Orbitrap, 4 runs | lit. 6/6, 20/20, 5/5, 18/18; reports 13, 66, 64, 93 | the same; trimmed 0/50, 1/130, 12/178, 13/116 |
+| synthetic, 5 presets x 6 runs | scores as before | the same; 10 of 992 trimmed |
+| spiked set, 63 files | A 0/0/27, C 2/1/16, D 0/0/5, E 44/0/29 | the same |
+
+- Synthetic: the trimmed forms are mostly of `oligo_rda`'s main species beside designed
+  isobaric impurities or conjugates (8795.22 Da +TPAO 13 %, +2TPAO 26 %; 7172.86 Da forms) and
+  one +TEA+2HFIP form of `oligo_iprp` already under its true amount (0.31 % of the species
+  against 0.76 % true; 0.30 % with C1). No matched species' amount relative to its main moves
+  by more than 5 %.
+- Spiked set: two linked forms change, RGA syn 0.5 % D1 +Na+K (fitted over written 2.08 to
+  1.32, towards) and RGA meas 2 % D3 +DIPEA (1.02 to 0.74, away; the spike elutes with the main
+  product, 28 % taken out at 19.71-20.00 min; not traced).
+- TBA again, with C1 (T1 against T0): C linked 6 / missed 13 in both (from 2 / 16); the false
+  +TBA links of RGA D1 corrected, 6.36 to 1.06 at 0.2 % (spike 6488.80 Da at 18.01 min, its
+  +TBA column 83 % trimmed at 18.52-18.89 min) and 2.82 to 0.77 at 0.5 %. Species lost in the
+  RGA files against C1 are lost in T1 as in T0 (about 3 per file): 7324.5 Da at 20.34 min is a
+  right merge (the TBA form of 7139.30 Da); 6673.28 Da (0.03 %) and 6979.83 Da (0.013 %), both
+  at 18.71 min, are taken by +TBA columns of species 0.2 to 0.7 min away (6979.83 Da into
+  6792.93 Da at 18.89 min, +TBA 0.315 of it, not trimmed: the elutions are too close); at 0.5 %
+  also 7299.63 and 6509.23 Da. HNC: one more species in two files with TBA.
+- Public runs with T1: lit. found and reports as T; trimmed 14/215, 13/126, 1/125, 0/49.
+
+Conclusion: C1 alone changes no detection and moves amounts slightly towards the reviewed
+table; with TBA it fixes the TBA forms' amounts but cannot give back the species the TBA
+columns took, because trimming happens after the fit. TBA alone stays out of the list. Options
+for the user: (a) put the bound inside the fit (a second, bounded per-scan fit, so the signal
+held back goes to the other candidates, or to a re-detection of what is left), then measure TBA
+again; (b) leave TBA identify-only. Public peptide runs (36) not yet measured with C1.
+
 ## Phase 2: testing candidates on the 2D traces
 
 The aim: whether a mass is a real species is judged on its per-scan extracted-ion traces, not
