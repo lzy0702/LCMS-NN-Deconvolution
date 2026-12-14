@@ -308,6 +308,56 @@ Adducts (required forms: linked / apart / missed; the schemes as spikebench name
 
 One spike per file against three together: 30 cases, none differ (baseline 24, none differ).
 
+**The adduct misses of the new defaults, re-scored by rules 1-3 (this branch, 2026-12-15).**
+Read from the results directory of 2026-12-14 (`runs/` and `truth/`; no run repeated) with a
+scorer of this branch that matches spikes and forms as spikebench 0.1.0 does; it gives
+spikebench's counts in all four rows of the table above. Each required form is put in the
+first class that applies:
+
+- A, parent not found: the form's spike was not reported (rule 1);
+- B, on base signal: spikegen's `confounded`;
+- C, type not fitted: the method does not fit the form's label. `orbitrap_iprp_neg_oligo`
+  fits TEA, DIPEA, HFIP, Na and K, at most two of a type, four in all, two types together;
+  +TBAO is identified only, +TBA is not in the list;
+- D, not measurable: `height_kept_fraction` < 0.5 (rule 2);
+- E, measurable.
+
+Required forms, linked / apart / missed:
+
+| arm, scheme | A | C | D | E | spikebench |
+| --- | --- | --- | --- | --- | --- |
+| comb meas | 0/0/17 | 2/1/16 | 0/0/2 | 22/0/16 | 24/1/51 |
+| comb syn | 0/0/10 | - | 0/0/3 | 22/0/13 | 22/0/26 |
+| v6w meas | 0/0/14 | 3/1/15 | 2/0/2 | 22/0/17 | 27/1/48 |
+| v6w syn | 0/0/9 | - | 1/0/3 | 23/1/11 | 24/1/23 |
+
+No required form is in class B; every class-A parent is in the recorded group, i.e. among
+the main table's misses.
+
+- Class C, comb meas: RGA +TBAO 8 missed and 2 linked (identified, not fitted), RGA +TBA 4
+  missed and 1 apart, HNC +3Na 4 missed. These are misses of the method's scope, not of
+  detection: whether the IP-RPLC list should hold TBA, and whether three of a type should be
+  fitted, is the user's decision. They are scored apart.
+- Class E misses, comb meas 16: RGA D1 +Na, +K, +DIPEA at three levels (9) and RGA D3 +Na, +K
+  at 2 % (2), all with written ratios of 1.6-2.2 %; HNC D2 +Na (33 %, 0.2 % level) and HGA D1
+  +Na, +K, +Na+K, +2K (17-37 %, 0.5 % level). In the last five the parent was found as a plain
+  species with no adduct fraction and no species lies within 5 Da and 0.4 min of the form.
+  v6w meas adds RGA D2 +DIPEA.
+- Class E misses, comb syn 13: all with written ratios of 5-20 %, parent found, no species
+  within 5 Da and 0.4 min of the form: RGA D1 +Na and +Na+K (levels 0.1 and 0.2 %), RGA D2 +K
+  and D3 +Na+K (2 %), HNC D1 +K and +Na+K, D2 +K (0.5 %), D2 +Na (0.2 %), HGA D1 +Na (0.5 %),
+  +K and +Na+K (2 %).
+- So of comb meas' 51 missed forms 17 belong to spikes not found, 16 to types the method does
+  not fit, 2 are not measurable and 16 are misses of detection; of comb syn's 26, 10, 0, 3 and
+  13. Why the fit takes no column for the larger forms of a found spike was not traced (the
+  results directory keeps no region trace); it needs these cases run again with a trace.
+- Linked forms against what was written (rule 3, measurable forms): fitted over base fraction
+  divided by `adduct_rel_realised`, median 0.98 (range 0.68-3.67) for comb meas, 0.97
+  (0.78-2.08) for comb syn; one of 27 off by more than three times (comb meas), none in syn.
+  v6w the same within 0.03.
+- No spike's mass moved by more than 0.5 Da between a file with adducts and its pair without,
+  in any arm.
+
 ## Phase 2: testing candidates on the 2D traces
 
 The aim: whether a mass is a real species is judged on its per-scan extracted-ion traces, not
