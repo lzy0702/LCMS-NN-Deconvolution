@@ -1181,7 +1181,9 @@ RELAXED_MIN_BASE = 0.02
 
 def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
                             tol_da: float = 0.5, trace: list | None = None,
-                            dropped: list | None = None) -> list[Component]:
+                            dropped: list | None = None, frames=None, polarity: int = 0,
+                            resolution: float = 30000.0,
+                            own_elution: float = 0.0) -> list[Component]:
     """Give a weaker species' adduct envelopes that coincide with a stronger species' to it.
 
     Adduct ladders overlap: the PS-to-PO impurity of an oligonucleotide plus potassium
@@ -1205,12 +1207,61 @@ def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
     two the fit made stronger. And it is dropped when its base form then holds less than
     :data:`RELAXED_MIN_BASE` of what it keeps: the gate's evidence was of envelopes at its own
     mass, and the per-scan fit builds no column for a form below that share.
+
+    A rich adduct list puts some state of the stronger species within ``tol_da`` of a tenth of
+    all masses (58 states of six types on the RDa method: a 4437.57 Da species' TPAO form lay
+    0.12 Da from a co-eluting 4226.54 Da species plus two triethylamine and one HFIP, types no
+    envelope of the region showed, and its TPAO columns, a quarter of its signal, were taken
+    away). Passed the library of the types the spectrum evidences (``library``) and its scans
+    (``frames``, :class:`lcmsdeconv.deconv.coelution.FrameStack`) with ``own_elution`` above 0
+    and the spectrum's ``polarity``, a column of a component without the relaxed mark that
+    coincides so stays where its ions elute with its own component and apart from the stronger
+    one: at least ``own_elution`` of its trace is left, as a band of its own
+    (:func:`own_elution_share`), once the stronger component's elution profile is taken out,
+    and that band's apex lies within its own component's run at half height (each component
+    shown by the trace of its strongest base column). An adduct column that is the stronger
+    species' ions elutes with that species and goes as before.
     """
     if len(components) < 2:
         return components
     # average masses compared: average-mass shifts
     shifts = sorted({s.avg_mass for s in library.states()} | {0.0})
     shift_of = {s.label or "base": s.avg_mass for s in library.states()}
+    elution = own_elution > 0 and frames is not None and polarity != 0
+    carrier = carrier_mass(polarity) if elution else 0.0
+    base_traces: dict[int, np.ndarray | None] = {}
+
+    def window(k: Component, z: int, shift: float) -> tuple[float, float]:
+        """(m/z, half-width) of ``k``'s envelope at charge ``z`` shifted by ``shift`` Da."""
+        from .decode import envelope_geometry
+
+        mz = (k.mass + shift + z * carrier) / z
+        sigma = envelope_geometry(k.mass, k.compound_class)[0]
+        return mz, max(2.0 * sigma / z, mz / max(resolution, 1.0))
+
+    def base_trace(k: Component) -> np.ndarray | None:
+        """The trace of ``k``'s strongest base column (None where it has none)."""
+        if id(k) not in base_traces:
+            base = [(v, z) for (z, lab), v in k.columns.items()
+                    if v > 0 and (not lab or lab == "base")]
+            if base:
+                mz, hw = window(k, max(base)[1], 0.0)
+                base_traces[id(k)] = frames.traces([mz], [hw])[0]
+            else:
+                base_traces[id(k)] = None
+        return base_traces[id(k)]
+
+    def own_ions(c: Component, k: Component, z: int, shift: float) -> bool:
+        """Whether ``c``'s column at ``z`` and ``shift`` elutes with ``c`` and apart from ``k``."""
+        own, other = base_trace(c), base_trace(k)
+        if own is None or other is None or own.max() <= 0:
+            return False
+        mz, hw = window(c, z, shift)
+        band = _own_band(frames.traces([mz], [hw])[0], np.array([other]))
+        if band is None or band[0] < own_elution:
+            return False
+        lo, hi = _run(own, int(np.argmax(own)))
+        return lo <= band[1] <= hi
 
     def placed(k: Component) -> float:
         """Where ``k``'s templates sit (Da)."""
@@ -1243,6 +1294,13 @@ def drop_coincident_adducts(components: list[Component], library: AdductLibrary,
                     if hit is None:
                         hit = next((k for k in later if abs(k.mass - m) <= tol_da
                                     or abs(placed(k) - t) <= tol_da), None)
+                if hit is not None and elution and not c.relaxed and own_ions(c, hit, z, shift):
+                    if trace is not None:
+                        trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                                      "outcome": "coincident_own_elution",
+                                      "mass": float(c.mass), "column": [int(z), lab],
+                                      "stronger": float(hit.mass)})
+                    continue
                 if hit is not None:
                     if dropped is not None:
                         removed[(z, lab)] = cols[(z, lab)]

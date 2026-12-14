@@ -33,7 +33,7 @@ from .features.link import (
     set_aside_later_elutions,
 )
 from .features.quantify import TemplateBank
-from .features.regions import Region, find_regions, source_noise
+from .features.regions import MASS_TRACE_ONLY_FLAG, Region, find_regions, source_noise
 from .io.lockmass import lock_mass_corrected
 from .nn.grid import LogMzGrid
 from .nn.infer import ChargePredictor  # noqa: F401  (public re-export)
@@ -139,6 +139,14 @@ class ProcessResult:
     #: forms" where :func:`set_split_view` shows them as part of their parent's form); None where
     #: the method does not turn it on and nothing else set it
     isobaric_split: dict | None = None
+    #: the adduct types some region of the run evidenced, by polarity ("+", "-"), which every
+    #: region may then fit (``deconvolution.adducts.evidence_from_run``); None where that is off
+    adduct_evidence_run: dict | None = None
+    #: signal at a species' mass plus an adduct state of the types the run evidences that elutes
+    #: with it and that no reported species or form accounts for
+    #: (:func:`lcmsdeconv.features.adduct_check.unattributed_adduct_signal`); None where
+    #: ``deconvolution.adducts.unattributed_check`` is off
+    unattributed_adduct_signal: list | None = None
 
     def species_eic(self, species: Species) -> Chromatogram:
         return Chromatogram(species.time, species.intensity,
@@ -166,7 +174,11 @@ class ProcessResult:
             else {}) | ({"uv_blank": self.uv_blank} if self.uv_blank is not None else {}) | (
             {"charge_check": self.charge_check} if self.charge_check is not None else {}) | (
             {"no_second_charge_state": self.no_second_charge_state}
-            if self.no_second_charge_state is not None else {}) | {
+            if self.no_second_charge_state is not None else {}) | (
+            {"adduct_evidence_run": self.adduct_evidence_run}
+            if self.adduct_evidence_run is not None else {}) | (
+            {"unattributed_adduct_signal": self.unattributed_adduct_signal}
+            if self.unattributed_adduct_signal is not None else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
             "purity": self.purity,
@@ -523,6 +535,10 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "coelution_subset": bool(getattr(d, "coelution_subset", False)),
                 "adduct_ratio_bound": float(getattr(d, "adduct_ratio_bound", 0.0)),
                 "adduct_ratio_floor": float(getattr(d, "adduct_ratio_floor", 1.0)),
+                "adduct_evidence_from_run": bool(getattr(d.adducts, "evidence_from_run", False)),
+                "coincident_by_evidence": bool(getattr(d.adducts, "coincident_by_evidence",
+                                                       False)),
+                "unattributed_check": bool(getattr(d.adducts, "unattributed_check", False)),
                 "quantify_max_components": int(getattr(d, "quantify_max_components", 20)),
                 "targeted_charge_search": bool(getattr(d, "targeted_charge_search", False)),
                 "charge_isotope_check": bool(getattr(d, "charge_isotope_check", True)),
@@ -571,6 +587,7 @@ def _deconv_params(method: Method) -> DeconvParams:
         adduct_max_total=d.adducts.max_total,
         adduct_max_per_type=d.adducts.max_per_type,
         adduct_require_evidence=getattr(d.adducts, "require_evidence", True),
+        coincident_by_evidence=bool(getattr(d.adducts, "coincident_by_evidence", False)),
         single_charge_isotopes=bool(getattr(d, "single_charge", False)),
         singly_charged_species=bool(getattr(d, "singly_charged_species", True)),
         isotope_charges=_isotope_mode(method),
@@ -769,6 +786,10 @@ def process_run(
 
     all_species: list[Species] = []
     evidenced: dict[int, set[str]] = {}
+    run_evidence = bool(getattr(method.deconvolution.adducts, "evidence_from_run", False)
+                        and params.adduct_require_evidence)
+    if run_evidence:
+        result.adduct_evidence_run = {}
     # the boundaries two regions share (polarity, time) and the scan spacing, by polarity
     boundaries: list[tuple[int, float]] = []
     # the decoder candidates the fit took as adduct forms of lighter species, by region: the
@@ -802,6 +823,24 @@ def process_run(
         rts = np.array([f.rt for f in view.frames(pol)])
         step = float(np.median(np.diff(rts))) if rts.size > 1 else 0.0
         steps[pol] = step
+        # the adduct types any region evidences may be fitted in every region: a first pass reads
+        # each region's evidence (kept, with its first-pass candidates, for the second)
+        run_params, first = params, {}
+        if run_evidence:
+            t_ev = time.perf_counter()
+            types: set[str] = set()
+            ev_params = dataclasses.replace(params, adduct_evidence_only=True)
+            for ri, region in enumerate(regions):
+                if progress:
+                    progress(f"reading adduct evidence in region {region.id}")
+                first[ri] = {}
+                fr0 = deconvolve_spectrum(region.summed(view), predictor, ev_params, instrument,
+                                          evidence=first[ri])
+                types.update(fr0.meta.get("adducts", ()))
+            run_params = dataclasses.replace(params, adduct_extra=tuple(sorted(types)))
+            result.adduct_evidence_run["+" if pol > 0 else "-"] = sorted(types)
+            result.timings["adduct_evidence_s"] = (result.timings.get("adduct_evidence_s", 0.0)
+                                                   + time.perf_counter() - t_ev)
         for ri, region in enumerate(regions):
             shared = (ri > 0 and region.start - regions[ri - 1].end <= 0.5 * step,
                       ri + 1 < len(regions) and regions[ri + 1].start - region.end <= 0.5 * step)
@@ -812,8 +851,8 @@ def process_run(
             summed = region.summed(view)
             region_trace: list | None = [] if trace is not None else None
             keep: dict | None = {} if recorder is not None else None
-            fr = deconvolve_spectrum(summed, predictor, params, instrument, trace=region_trace,
-                                     keep=keep)
+            fr = deconvolve_spectrum(summed, predictor, run_params, instrument,
+                                     trace=region_trace, keep=keep, evidence=first.pop(ri, None))
             walks.extend({"region": region.id, "start": float(region.start),
                           "end": float(region.end), "polarity": pol, **w}
                          for w in fr.meta.get("walks", ()))
@@ -1005,6 +1044,22 @@ def process_run(
         result.no_second_charge_state = flag_no_second_charge_state(
             all_species, float(getattr(method.deconvolution, "second_charge_state_min_mass", 2000.0)))
 
+    # a species no TIC or UV peak shows, found from mass traces alone, is marked: whether it
+    # counts toward the total is the analyst's call
+    if all_species:
+        mark_mass_trace_species(all_species, result)
+    # signal at a species' adduct masses that nothing reported accounts for: listed only
+    if all_species and getattr(method.deconvolution.adducts, "unattributed_check", False):
+        from .features.adduct_check import unattributed_adduct_signal
+
+        t_un = time.perf_counter()
+        libs = {pol: AdductLibrary([a for a in fold_libraries[pol].adducts
+                                    if a.name in evidenced.get(pol, set())], 1, 1)
+                for pol in polarities}
+        result.unattributed_adduct_signal = unattributed_adduct_signal(all_species, view,
+                                                                       instrument, libs)
+        result.timings["unattributed_check_s"] = time.perf_counter() - t_un
+
     if all_species:
         annotate_species(all_species)
         result.impurities = impurity_table(all_species, floor_pct=method.quant.impurity_floor_pct,
@@ -1034,6 +1089,24 @@ def process_run(
         result.provenance = recorder.finish(result, merges)
     result.timings["total_s"] = time.perf_counter() - t_start
     return result
+
+
+def mark_mass_trace_species(species: list[Species], result: ProcessResult) -> int:
+    """Flag (:data:`MASS_TRACE_ONLY_FLAG`) each species of ``species`` whose region a peak of the
+    mass-trace chromatogram opened where the method's region trace shows none
+    (``Region.found_by``); a mark made again replaces it. Returns how many were flagged. No
+    amount or species changes. A small UV peak there does not lift the mark: on run 6 of
+    Confidential sample 1 the UV trace integrates peaks of 0.13 % and 0.11 % at the apexes of
+    two such species, which an analyst reading the chromatograms passes over all the same."""
+    found = {(int(r.polarity), int(r.id)): r.found_by for r in result.regions}
+    n = 0
+    for s in species:
+        if MASS_TRACE_ONLY_FLAG in s.flags:
+            s.flags.remove(MASS_TRACE_ONLY_FLAG)
+        if found.get((int(s.polarity), int(s.region_id))) == "mass traces":
+            s.flags.append(MASS_TRACE_ONLY_FLAG)
+            n += 1
+    return n
 
 
 def _lock_mass(run: Run, method: Method, result: ProcessResult) -> Run:

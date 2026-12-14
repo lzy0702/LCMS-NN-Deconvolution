@@ -8,6 +8,12 @@ import numpy as np
 
 from ..core.model import Chromatogram, Run, Spectrum
 
+#: the flag of a species found from mass traces alone: its region was opened by a peak of the
+#: mass-trace chromatogram where the method's region trace (the ion current, or the UV) has none
+#: (``regions.mass_traces``; :func:`lcmsdeconv.process.mark_mass_trace_species`)
+MASS_TRACE_ONLY_FLAG = ("found from mass traces only, where the region trace (TIC) shows no peak: "
+                        "whether it counts toward the total is for the analyst to decide")
+
 
 @dataclass
 class Region:

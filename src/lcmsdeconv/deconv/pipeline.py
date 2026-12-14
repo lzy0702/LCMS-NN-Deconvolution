@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 
 import numpy as np
@@ -59,6 +60,17 @@ class DeconvParams:
     adduct_max_total: int = 3
     adduct_max_per_type: int = 2
     adduct_require_evidence: bool = True
+    # with evidence required, adduct types fitted although this spectrum does not evidence them
+    # (another region of the run did: process_run with deconvolution.adducts.evidence_from_run)
+    adduct_extra: tuple[str, ...] = ()
+    # stop once the adduct evidence is read: the result holds no component, only the evidenced
+    # types in ``meta["adducts"]`` (process_run's first pass over the regions)
+    adduct_evidence_only: bool = False
+    # a weaker component's adduct column is compared with a stronger component's states of the
+    # adduct types fitted here only (not every state the mobile phase could make), and one that
+    # coincides stays where its ions elute with its own component and apart from the stronger
+    # one (refine.drop_coincident_adducts; deconvolution.adducts.coincident_by_evidence)
+    coincident_by_evidence: bool = False
     # accept a species seen at one charge state when resolved isotope spacing fixes the charge
     # (high-resolution instruments; see refine_candidate_masses)
     single_charge_isotopes: bool = False
@@ -132,6 +144,7 @@ def deconvolve_spectrum(
     instrument: InstrumentModel | None = None,
     trace: list | None = None,
     keep: dict | None = None,
+    evidence: dict | None = None,
 ) -> FrameResult:
     """Deconvolve one spectrum into neutral-mass components.
 
@@ -153,6 +166,13 @@ def deconvolve_spectrum(
     drop_coincident_adducts), each with its step and the stronger components it was attributed
     to (:func:`lcmsdeconv.deconv.refine._dropped`). Passing nothing leaves the computation
     unchanged.
+
+    ``evidence``, when a dict is passed, carries the first pass's candidates and the adduct
+    types they evidence between two calls on one spectrum: a call with
+    ``params.adduct_evidence_only`` fills it (``candidates``, ``names``) and returns no
+    component, and a later call reads them back instead of running the charge estimator and the
+    evidence test again (unless ``trace`` or ``keep`` is passed: those record the first pass,
+    which is then run again, to the same result).
     """
     polarity = spectrum.polarity
     if instrument is None:
@@ -265,26 +285,47 @@ def deconvolve_spectrum(
         snap("detected", cands, it)
         return cands
 
-    candidates = detect(observed)
+    reuse = evidence is not None and "candidates" in evidence and trace is None and keep is None
+    if reuse:
+        candidates = copy.deepcopy(evidence["candidates"])
+    else:
+        candidates = detect(observed)
     if not candidates:
-        return FrameResult(spectrum.rt, polarity, [], noise_sigma, 1.0, meta={"grid": grid})
+        if evidence is not None:
+            evidence.update(candidates=[], names=[])
+        return FrameResult(spectrum.rt, polarity, [], noise_sigma, 1.0,
+                           meta={"grid": grid, "adducts": []})
 
     # every adduct the mobile phase could make, evidenced or not: what a stronger species'
     # adduct ladder may put where a weaker one's adduct column would sit
     mode_library = library
     if params.adduct_require_evidence and library.adducts:
-        names = evidenced_adducts(candidates, library, raw_mz, raw_int, polarity, noise_sigma,
-                                  params, gate_class, instrument, spectrum.is_profile is not False,
-                                  frames=frames)
+        if reuse and "names" in evidence:
+            names = list(evidence["names"])
+        else:
+            names = evidenced_adducts(candidates, library, raw_mz, raw_int, polarity,
+                                      noise_sigma, params, gate_class, instrument,
+                                      spectrum.is_profile is not False, frames=frames)
+        if evidence is not None and "names" not in evidence:
+            evidence.update(candidates=copy.deepcopy(candidates), names=list(names))
+        # the types another region of the run evidenced (process_run, adducts.evidence_from_run)
+        extra = [n for n in params.adduct_extra if n in library.names() and n not in names]
         if trace is not None:
             trace.append({"pass": 0, "stage": "adducts", "kept": sorted(names),
-                          "library": library.names()})
+                          "library": library.names(), "from_run": sorted(extra)})
+        if params.adduct_evidence_only:
+            return FrameResult(spectrum.rt, polarity, [], noise_sigma, 1.0,
+                               meta={"grid": grid, "adducts": sorted(names)})
+        names = list(names) + extra
         library = AdductLibrary.from_mode(params.adduct_mode, polarity,
                                           include=params.adduct_include,
                                           exclude=tuple(params.adduct_exclude)
                                           + tuple(n for n in library.names() if n not in names),
                                           max_per_type=params.adduct_max_per_type,
                                           max_total=params.adduct_max_total)
+    elif params.adduct_evidence_only:
+        return FrameResult(spectrum.rt, polarity, [], noise_sigma, 1.0,
+                           meta={"grid": grid, "adducts": []})
 
     cls = params.compound_class
     auto_selected = cls == "auto"
@@ -369,7 +410,16 @@ def deconvolve_spectrum(
                                       own_states=params.shared_evidence_own_states,
                                       frames=frames,
                                       own_elution=params.shared_evidence_own_elution)
-    components = drop_coincident_adducts(components, mode_library, trace=trace, dropped=dropped)
+    if params.coincident_by_evidence:
+        # only the states of the types fitted here, and a column whose ions elute with its own
+        # component and apart from the stronger one stays
+        components = drop_coincident_adducts(components, library, trace=trace, dropped=dropped,
+                                             frames=frames, polarity=polarity,
+                                             resolution=float(instrument.resolving_power(1000.0)),
+                                             own_elution=0.5)
+    else:
+        components = drop_coincident_adducts(components, mode_library, trace=trace,
+                                             dropped=dropped)
     # a species whose templates its own isotope comb placed is reported where they sit
     report_comb_masses(components)
     # each final component's monoisotopic reading, on its own signal (deconv.mono); it reads the

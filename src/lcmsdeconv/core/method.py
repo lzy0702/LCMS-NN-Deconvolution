@@ -97,6 +97,26 @@ class AdductSettings:
     #: envelope at M + delta of the strongest species passes the same consistency gate as a
     #: species would (two charge states, isotope comb where resolved)
     require_evidence: bool = True
+    #: with ``require_evidence``, an adduct type that some region of the run evidences may be
+    #: fitted in every region of the run, the fit deciding how much of it each species holds. A
+    #: region's evidence is read on its two strongest species: a weaker species away from the
+    #: main peak gets no adduct column of a type only the main peak's region shows, and its
+    #: adduct forms are then fitted to nothing or read as species of their own. Costs a first
+    #: pass over the regions (the charge estimator and the evidence test). Off by default
+    evidence_from_run: bool = False
+    #: an adduct column of a weaker species that lies within half a dalton of a stronger
+    #: species' adduct state is given to the stronger species. With this on, only the states of
+    #: the types the region fits count (not every state the mode's list could make: 58 states of
+    #: six types put some state within half a dalton of a tenth of all masses), and a column
+    #: that coincides still stays where its ions elute with its own species and apart from the
+    #: stronger one (refine.drop_coincident_adducts). Off by default
+    coincident_by_evidence: bool = False
+    #: list, for each reported species, signal at its mass plus an adduct state of the types the
+    #: run evidences, at its charge states, that elutes with it and that no reported species or
+    #: adduct form accounts for (results.json's ``unattributed_adduct_signal``; the report's
+    #: table of the same name). A listing for a reader: no amount, mass or species changes. Off
+    #: by default
+    unattributed_check: bool = False
     #: adduct states never fitted as adduct columns, only identified at the run level: a species
     #: reported apart at a stronger co-eluting species' mass plus one of these states is that
     #: species' adduct form (folded, or marked), within the tolerance of a form read apart and only

@@ -263,6 +263,8 @@ def test_results_json_names_the_version_and_the_effective_new_settings(run):
                      "shared_evidence_elution": True, "regions_mass_traces": False,
                      "coelution_subset": False,
                      "adduct_ratio_bound": 0.0, "adduct_ratio_floor": 1.0,
+                     "adduct_evidence_from_run": False, "coincident_by_evidence": False,
+                     "unattributed_check": False,
                      "quantify_max_components": 20,
                      "targeted_charge_search": False,
                      "charge_isotope_check": True, "charge_isotope_ppm": 10.0,

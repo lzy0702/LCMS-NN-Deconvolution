@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from ..features.charge_check import ATYPICAL_FLAG, NO_SECOND_FLAG
+from ..features.regions import MASS_TRACE_ONLY_FLAG
 
 _TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -179,7 +180,8 @@ def build_report(result, path: str | Path, title: str | None = None, plots: bool
                 mono_cell = _fmt(r.get("mass_mono"), 4)
             pcts = [_fmt(r.get("percent_base", r["percent"]), 4),
                     _fmt(r.get("percent_merged"), 4)]
-            rows.append([r["name"] or "-", _fmt(r["mass"], 2) + mono, mono_cell]
+            dagger = " \u2020" if MASS_TRACE_ONLY_FLAG in r.get("flags", ()) else ""
+            rows.append([(r["name"] or "-") + dagger, _fmt(r["mass"], 2) + mono, mono_cell]
                         + ([_fmt(r.get("mass_average", r["mass"]), 2)] if any_mono else [])
                         + [_fmt(r["delta_vs_main"], 3)
                            + (" (mono)" if r.get("delta_type") == "mono" else ""),
@@ -222,6 +224,13 @@ def build_report(result, path: str | Path, title: str | None = None, plots: bool
                          'envelope unlike the theoretical one): more than one compound within '
                          'a dalton or two may be reported here '
                          f'(flag {_e(ATYPICAL_FLAG)}).</p>')
+        if any(MASS_TRACE_ONLY_FLAG in r.get("flags", ()) for r in result.impurities):
+            parts.append('<p class="sub">\u2020 Found from mass traces only, where the ion '
+                         'current shows no peak (a small UV peak may lie there): such a species '
+                         'is easily passed over by eye, and '
+                         'whether it counts toward the total is for the analyst to decide. It '
+                         'is counted in every percentage of this report '
+                         f'(flag {_e(MASS_TRACE_ONLY_FLAG)}).</p>')
         if reasons:
             parts.append('<p class="sub">No monoisotopic mass: '
                          + "; ".join(f"[{i + 1}] {_e(t)}" for i, t in enumerate(reasons))
@@ -232,6 +241,9 @@ def build_report(result, path: str | Path, title: str | None = None, plots: bool
         iso_html = _isobaric_section(result)
         if iso_html:
             parts.append(iso_html)
+        un_html = _unattributed_section(result)
+        if un_html:
+            parts.append(un_html)
 
     if result.purity:
         parts.append("<h2>Purity</h2>")
@@ -514,6 +526,32 @@ def _isobaric_section(result) -> str:
                else "") + "</p>")
     return head + _table(["Form", "Mass (Da)", "Apex (min)", "z", "Ratio",
                           "% of form / % of run", "Charge states", "Outcome"], rows, classes)
+
+
+def _unattributed_section(result) -> str:
+    """The listing of adduct signal no reported species accounts for
+    (``deconvolution.adducts.unattributed_check``), where there is any."""
+    recs = getattr(result, "unattributed_adduct_signal", None)
+    if not recs:
+        return ""
+    by_id = {s.id: s for s in result.species}
+    rows = []
+    for r in recs:
+        sp = by_id.get(r["id"])
+        rows.append([(sp.name if sp is not None and sp.name else "-"), _fmt(r["mass"], 2),
+                     _fmt(r["rt_apex"], 3), r["adduct"], _fmt(r["adduct_mass"], 2),
+                     ", ".join(str(x["z"]) for x in r["states"]),
+                     _fmt(100.0 * r["share"], 1) + " %",
+                     ", ".join(_fmt(x["r"], 2) for x in r["states"])])
+    head = ("<h2>Adduct signal no reported species accounts for</h2>"
+            '<p class="sub">At a species\' mass plus one unit of an adduct type the run '
+            "evidences, at its charge states: signal that follows the species' own trace "
+            "(r) and holds the share shown of its base form's signal at those states, where "
+            "no reported species, fitted column or folded form sits "
+            "(deconvolution.adducts.unattributed_check). Listed for review only: no amount "
+            "includes it.</p>")
+    return head + _table(["Species", "Mass (Da)", "RT (min)", "Adduct", "Adduct mass (Da)",
+                          "Charge states", "Share of base", "r"], rows)
 
 
 def _window_and_lock(result) -> str:
