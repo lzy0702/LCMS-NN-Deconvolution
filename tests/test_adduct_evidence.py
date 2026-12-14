@@ -212,5 +212,19 @@ def test_the_settings_are_off_by_default_and_read_from_the_method():
     assert _deconv_params(m).coincident_by_evidence is False
     a.coincident_by_evidence = True
     assert _deconv_params(m).coincident_by_evidence is True
+    a.evidence_scope = "main"
     again = Method.from_dict(m.to_dict())
     assert again.deconvolution.adducts.coincident_by_evidence is True
+    assert again.deconvolution.adducts.evidence_scope == "main"
+
+
+def test_the_run_types_are_any_regions_or_the_main_regions():
+    from lcmsdeconv.process import run_adduct_types
+
+    regions = [(5.0, {"Na"}), (90.0, {"TPAO"}), (2.0, {"HFIP", "Na"})]
+    assert run_adduct_types(regions) == {"Na", "TPAO", "HFIP"}
+    assert run_adduct_types(regions, "main") == {"TPAO"}
+    assert run_adduct_types([], "main") == set() and run_adduct_types([]) == set()
+    assert run_adduct_types([(0.0, {"Na"})], "main") == set()
+    with pytest.raises(ValueError):
+        run_adduct_types(regions, "strongest")

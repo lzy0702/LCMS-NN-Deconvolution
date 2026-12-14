@@ -104,6 +104,10 @@ class AdductSettings:
     #: adduct forms are then fitted to nothing or read as species of their own. Costs a first
     #: pass over the regions (the charge estimator and the evidence test). Off by default
     evidence_from_run: bool = False
+    #: with ``evidence_from_run``, which regions' evidence counts: "all" (the types any region
+    #: shows) or "main" (the types the region of the run's strongest species shows: a type one
+    #: small region reads, a solvent cluster say, is then not fitted in every other region)
+    evidence_scope: str = "all"
     #: an adduct column of a weaker species that lies within half a dalton of a stronger
     #: species' adduct state is given to the stronger species. With this on, only the states of
     #: the types the region fits count (not every state the mode's list could make: 58 states of

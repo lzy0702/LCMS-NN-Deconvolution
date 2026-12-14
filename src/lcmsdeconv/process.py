@@ -139,8 +139,9 @@ class ProcessResult:
     #: forms" where :func:`set_split_view` shows them as part of their parent's form); None where
     #: the method does not turn it on and nothing else set it
     isobaric_split: dict | None = None
-    #: the adduct types some region of the run evidenced, by polarity ("+", "-"), which every
-    #: region may then fit (``deconvolution.adducts.evidence_from_run``); None where that is off
+    #: the adduct types the run evidenced, by polarity ("+", "-"), which every region may then
+    #: fit (``deconvolution.adducts.evidence_from_run``; any region's, or with ``evidence_scope``
+    #: "main" the main region's); None where that is off
     adduct_evidence_run: dict | None = None
     #: signal at a species' mass plus an adduct state of the types the run evidences that elutes
     #: with it and that no reported species or form accounts for
@@ -536,6 +537,7 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "adduct_ratio_bound": float(getattr(d, "adduct_ratio_bound", 0.0)),
                 "adduct_ratio_floor": float(getattr(d, "adduct_ratio_floor", 1.0)),
                 "adduct_evidence_from_run": bool(getattr(d.adducts, "evidence_from_run", False)),
+                "adduct_evidence_scope": str(getattr(d.adducts, "evidence_scope", "all")),
                 "coincident_by_evidence": bool(getattr(d.adducts, "coincident_by_evidence",
                                                        False)),
                 "unattributed_check": bool(getattr(d.adducts, "unattributed_check", False)),
@@ -828,7 +830,7 @@ def process_run(
         run_params, first = params, {}
         if run_evidence:
             t_ev = time.perf_counter()
-            types: set[str] = set()
+            per_region: list[tuple[float, set[str]]] = []
             ev_params = dataclasses.replace(params, adduct_evidence_only=True)
             for ri, region in enumerate(regions):
                 if progress:
@@ -836,7 +838,10 @@ def process_run(
                 first[ri] = {}
                 fr0 = deconvolve_spectrum(region.summed(view), predictor, ev_params, instrument,
                                           evidence=first[ri])
-                types.update(fr0.meta.get("adducts", ()))
+                per_region.append((max((float(c.intensity) for c in first[ri].get("candidates")
+                                        or ()), default=0.0), set(fr0.meta.get("adducts", ()))))
+            types = run_adduct_types(per_region, str(getattr(method.deconvolution.adducts,
+                                                             "evidence_scope", "all")))
             run_params = dataclasses.replace(params, adduct_extra=tuple(sorted(types)))
             result.adduct_evidence_run["+" if pol > 0 else "-"] = sorted(types)
             result.timings["adduct_evidence_s"] = (result.timings.get("adduct_evidence_s", 0.0)
@@ -1089,6 +1094,18 @@ def process_run(
         result.provenance = recorder.finish(result, merges)
     result.timings["total_s"] = time.perf_counter() - t_start
     return result
+
+
+def run_adduct_types(per_region, scope: str = "all") -> set[str]:
+    """The adduct types a run evidences, from each region's (strongest candidate's intensity,
+    evidenced types): with ``scope`` "all" the types any region shows, with "main" those of the
+    region whose strongest candidate is the run's strongest (none where no region has one)."""
+    if scope == "main":
+        best = max(per_region, key=lambda p: p[0], default=(0.0, set()))
+        return set(best[1]) if best[0] > 0 else set()
+    if scope != "all":
+        raise ValueError(f"adducts.evidence_scope must be 'all' or 'main', not {scope!r}")
+    return set().union(*(t for _i, t in per_region))
 
 
 def mark_mass_trace_species(species: list[Species], result: ProcessResult) -> int:

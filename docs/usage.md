@@ -169,6 +169,8 @@ deconvolution:
                            # columns, e.g. ['+177.16', '+TPAO+177.16'] (rda_iprp_neg_oligo)
     evidence_from_run: false       # fit in every region the adduct types any region of the run
                                    # shows (see "Adduct evidence across the run")
+    evidence_scope: all            # all: any region's types; main: the types of the region of
+                                   # the run's strongest species
     coincident_by_evidence: false  # the coincident-adduct rule counts only the fitted types and
                                    # keeps a column whose ions elute with its own species
     unattributed_check: false      # list adduct signal of a fitted type that no reported species,
@@ -1016,6 +1018,9 @@ own. Three settings under `deconvolution.adducts`, all off by default, deal with
   are kept, so the second pass does not detect again and the run takes little longer.
   `results.json` lists the types read (`adduct_evidence_run`, by polarity) and the region traces
   name the types added from the run (`from_run`).
+  `evidence_scope: main` takes only the types the region of the run's strongest species shows (the
+  main peak's adducts), so that a type one small region reads, a solvent cluster such as HFIP for
+  example, is not fitted in every other region; `all` (the default) takes any region's.
 - `coincident_by_evidence: true` makes the coincident-adduct rule (a column whose window lies on a
   stronger species' adduct column) count only the types the region fits, and keeps a column
   whose ions elute with its own species: at least half of the column's signal follows its own
@@ -1461,7 +1466,7 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | Key | Holds |
 | --- | --- |
 | `run`, `method` | the run's and the method's names |
-| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope`, `adduct_evidence_from_run`, `coincident_by_evidence`, `unattributed_check` |
+| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope`, `adduct_evidence_from_run`, `adduct_evidence_scope`, `coincident_by_evidence`, `unattributed_check` |
 | [`alias_pairs`] | the number of name-alias pairs applied ("Name aliases" below) |
 | `n_species`, `n_regions` | the counts of species and of regions deconvolved |
 | `rt_window`, `lock_mass` | the analysis window (null: the whole run) and the lock-mass correction's record (null: none) |
