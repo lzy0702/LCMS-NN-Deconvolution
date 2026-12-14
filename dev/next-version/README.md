@@ -1297,3 +1297,44 @@ limit (measured on the public runs, above: lifted, a peptide run reports two thi
 species). The other differences are the default's
 too: at 0.2 % the 6474.81 Da report (above) and one of 0.003 % are gone, two reports under
 0.004 % are new, and one report of 0.018 % is read 0.69 Da lower in both files.
+
+## Planned: in-source losses of peptides and the NH4 type (agreed 2026-12-14)
+
+Measuring `adducts.evidence_from_run` on the peptide runs showed a peptide read as the +NH4 form
+of its own ammonia loss: -NH3 (17.0265 Da) and +NH4 (in place of H+, 17.0265 Da) cancel exactly,
+so the fit can give the peptide's signal to a "species" 17.03 Da lighter as that species' +NH4
+form. Runs 027, 028, 031 and 032 hold peptides of one composition (2241.14 Da monoisotopic, four
+sequences), run 036 another (3252.80 Da). Mass traces from the profile scans (z 2-6, six
+isotope windows each):
+
+- **M-NH3 elutes as the peptide does.** Its trace is 6, 19, 10, 8 and 3 % of the peptide's at
+  the apex, peaks in the same scan, correlates with the peptide's trace at r 0.99-1.00 within
+  0.4 min of the apex, and follows its tail and its smaller peaks (028's at 7.0 min, 032's two
+  peaks). No M-NH3 peak elutes apart within 1.5 min. The N-termini are M, W, D, A and Y (no
+  pyroglutamate), and the share differs between runs of the same composition (6-19 %): an
+  in-source loss of the peptide, not a product in the sample. With MS1 only, a product that
+  co-eluted exactly could not be told apart.
+- **The peptide has no NH4 adduct in these runs.** For the 2241 Da peptide the trace at M+17.03
+  does not follow it (r -0.2 to 0.2; its own small peak elutes 0.2-0.3 min earlier, likely the
+  isotopes of an M+H2O species in the same windows); 036 shows 0.8 % that does follow. The NH4
+  "evidence" in these runs is the M / M-NH3 pair.
+- **What the software reports.** Without the new settings the loss is a species of its own in
+  027, 031 and 032 (4.1, 2.7 and 1.5 % of the run, scored as "modified target" and counted as
+  explained) and the trap itself in 028 (the peptide 2.6 %, the "species" at 2225.74 Da 34.6 %
+  with 84 % in "+NH4"). With `evidence_from_run` NH4 is fitted in every region and the trap
+  spreads: 027 from 44.6 to 5.1 %, 031 from 41.7 to 2.1 %. Run 023's case above (the peptide
+  less two NH3 holding the peptide as its +2NH4 form) is the same coincidence.
+
+Peptides fragment in the source readily (the scorer's "source fragment" class counts b ions as
+well). Three items, each measured on all sets before any default (peptide runs, synthetic
+presets, oligonucleotide sets):
+
+1. **The peptide method fits no NH4 by default.** `qtof_rplc_pos_peptide` excludes NH4 from the
+   rplc list; a method for ammonium buffers includes it.
+2. **In-source losses are the species' own.** An envelope at -17.03 (NH3) or -18.01 Da (H2O),
+   and their sums, whose trace follows a species' trace (the elution test the mass-trace
+   regions use) is that species' in-source loss: folded into its amount and named, or listed
+   apart as "in-source -NH3", never a species of its own, and never the parent of the species
+   through an NH4 column. The same question for b and y ions of the target.
+3. **Scoring.** Rows that are in-source losses or fragments of a reported species are counted
+   as such, not as explained impurities.
