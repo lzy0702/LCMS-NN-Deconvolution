@@ -121,6 +121,42 @@ put into a region. Whether the generator gets an option to write adduct forms at
 component's measured ratios is the user's decision, as the generator is the user's tool. (The
 same item is in the README's spike-in section, "For the generator", item 4.)
 
+**Scoring spikes written with adduct forms (agreed by the user 2026-12-14).** Where the
+generator writes a spike's adduct forms, some forms will be too weak to be measured. A form
+that cannot be measured and is not found is the acquisition's limit, not a miss; a form of any
+strength that is read wrongly is an error. Five rules:
+
+1. **Detection is per species.** The adduct forms are not targets of their own. The spike's
+   group (recorded or not, item 1) stays set by its base form's recorded share, since the
+   species is reported at its mass through its base form.
+2. **Forms are scored apart, each by whether it can be measured.** The truth table gives each
+   written form its own recorded share; a form with less than half its signal recorded is
+   counted as "not measurable" and apart, not as missed, and a form with half or more that is
+   not linked to its species is a miss. On full spectra with no stored threshold (Q-TOF) the
+   limit is the form's expected peak height over the local noise, as the generator computes
+   it, at a value fixed before the runs (three, say), not set after the results are seen. At
+   low levels nearly every form is unmeasurable (a +K form at 5 % of the base form of a 0.1 %
+   spike is 0.005 % of the main species), so the form scores mean most at 2 % to 0.5 %; at low
+   levels the forms matter by the ion current they add to the spike's elution band.
+3. **Unmeasurable excuses absence only.** A form of any strength, measurable or not, that is
+   reported as a species of its own, takes signal from another species, or moves the spike's
+   mass or its monoisotopic pick, is counted as an error. (On the synthetic presets
+   `adducts.evidence_from_run` over all species moved a cyanoethyl impurity by 4.4 Da through
+   a +K column: that kind.)
+4. **Two recoveries.** The main recovery stays on the base form, as the report's amounts are
+   (adduct forms are not merged by default, decided by the user). A second line gives the
+   recovery with the forms, against two truths: the measurable forms only, and every form
+   written. Their difference is what the threshold took, the acquisition's share, not the
+   software's error.
+5. **A base-form-only arm stays** as a control, so that results remain comparable with the
+   phase 1 baseline below.
+
+Where a benchmark already scores "required forms" (the adduct table of the baseline below),
+its definition of "required" is to be checked against rule 2 before its missed counts are read
+as the software's: spikebench 0.1.0 and spikegen 0.3.0 are not in this repository, and if
+"required" does not follow the recorded share, part of the missed forms may be unmeasurable
+ones.
+
 **Note (this branch).** For peptide spikes: a spike at -17.03 or -18.01 Da (or their sum) from
 the main species that co-elutes with it is what the planned in-source rule claims as the main
 species' own loss. Such spikes are written eluting apart, or scored as "read as an in-source
