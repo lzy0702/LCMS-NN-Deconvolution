@@ -620,6 +620,7 @@ NOT_ALIASED = {"instrument.shape", "instrument.saturation_kind", "acquisition.po
                "deconvolution.compound_class", "deconvolution.class_candidates",
                "deconvolution.mass_type", "deconvolution.adducts.mode",
                "deconvolution.adducts.include", "deconvolution.adducts.exclude",
+               "deconvolution.adducts.evidence_scope",
                "deconvolution.model", "deconvolution.providers", "regions.source",
                "integration.*.shoulders", "integration.*.tangent_skim_mode", "quant.main_species",
                "quant.calibration.mode", "integration.*.peak_end", "integration.*.slope_noise",
