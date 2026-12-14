@@ -367,6 +367,64 @@ the method sets none.
     lost. Peptide runs (36 scored): the target found in 36 and first in 33, as without it;
     species 2488 to 4665, most of them the limit's (below). The bound stays a setting for the
     case it was built on.
+- **Adduct evidence across the run, and two related settings**, each off by default and in
+  every bundled method (see "Adduct evidence across the run" in [usage.md](usage.md)). In run 6
+  of Confidential sample 1 two weak species far from the main peak (4226.54 Da at 9.25 min and
+  4437.57 Da at 9.53 min, regions found from mass traces) had their +TPAO forms reported as
+  species of their own: each region's decoder fits the adduct types it sees beside its two
+  strongest candidates, and there the forms were too weak to be seen, although the main peak
+  shows TPAO plainly. Measured with the window-view v6 network unless said otherwise; arms are
+  named by the settings on: V = `adducts.evidence_from_run` (scope "all"), MV = the same with
+  `adducts.evidence_scope: main`, X = `adducts.coincident_by_evidence`, L =
+  `adducts.unattributed_check` (L alone changes no species).
+  - Confidential sample 1 (11 runs, 92 reviewed rows): 66 rows found in every arm and no reviewed
+    row lost. Reports 101 (L) to 103 (X), 103 (V), 108 (VX), 104 (MV), 107 (MVX); reports
+    outside the table 40 to 43, 41, 46, 42, 45; F1 0.656 to 0.643, 0.655, 0.638, 0.651, 0.641.
+    V and MV fold the +TPAO form of 4226.54 Da; only with X as well is that of 4437.57 Da
+    folded (its +TPAO column lies on the main species' column of an unfitted type). The types
+    read over each run: TPAO in all, Na in most, HFIP in run 1, TEA in run 5, K in run 11;
+    "main" differs from "all" in run 1 only (no HFIP). With the comb: reports 81 to 79 (VX) and
+    82 (MVX), outside the table 21 to 19 and 22, rows found 63 in each.
+  - Four public Orbitrap runs: paper and SI species 20/20 and 29/29 in every arm. Other reports
+    (comb / v6 network): 189 / 248 without the settings, X 190 / 251, V 177 / 232, VX 177 / 231,
+    MV 181 / 236, MVX 181 / 235. Of them, reports at the mass of a Na or K form of another
+    report: 4 / 8, X 4 / 7, V 1 / 3, VX 1 / 2, MV 3 / 7, MVX 3 / 6; reports with an
+    extracted-ion peak at their time: 122 / 143, V 118 / 136, MV 115 / 133 (an adduct form has
+    one too). The IP-RPLC conjugate run moves most (network: 113 reports, V 103, MV 105).
+  - Synthetic oligonucleotide presets (`oligo_iprp`, `oligo_iprp_centroid`, `oligo_orbitrap`,
+    `oligo_rda`, six runs each): X alone scores the same. V and VX lose one true species
+    (`oligo_rda` seed 1000, the 0.7 % +cyanoethyl impurity of the main species at 7869.46 Da,
+    reported 4.4 Da off): the run's other peak shows K, the main peak's region then fits a +K
+    column (7854.4 Da) whose envelopes overlap the impurity's at this resolving power and take
+    part of its signal. MV and MVX lose nothing; precision `oligo_orbitrap` 82 % to 85 %, the
+    others as before (V also `oligo_iprp_centroid` 59 % to 65 % and `oligo_rda` 53 % to 51 %).
+  - Public peptide runs (36 scored Q-TOF runs, `qtof_rplc_pos_peptide`): V harms them. The run's
+    types are K, NH4 and Na in every run, and fitted in every region they let weak species hold
+    most of their amount in adduct combinations: species whose base form is under half of their
+    amount 20 % to 70 %, the impurities' amount in adduct forms 25 % to 60 % (the target's own
+    4 % to 5 %), species 2463 to 2102. The target is found in every run with and without, its
+    share of the run falls by more than 5 points in 20 runs (median 41.7 % to 27.4 %), and it
+    is rank 1 in 31 runs instead of 33. NH4 adds a second fault: -NH3 and +NH4 cancel, and a
+    peptide's in-source ammonia loss, which elutes exactly with it, takes the peptide as its
+    +NH4 form (runs with such a species: 5 to 18; the target from 44.6 % to 5.1 % and from
+    41.7 % to 2.1 % in two runs). The planned fix for that is in dev/next-version.
+    On 24 of these runs, each arm with L on (L changes no species): MVX keeps the target where
+    it was (median share 42.5 % against 43.5 %, no run down by more than 5 points, first in 22
+    runs as without; VX 27.9 %, 15 runs down, first in 20); species 1374 against 1488 (VX
+    1275), of them explained by an expected impurity class 683 against 729 (about 160 by chance
+    in each); adduct forms hold 26.7 % of all amount against 21.0 % (VX 50.0 %). Read over the
+    main peak only, the run's types are none in 5 runs, Na or K or both in 15, NH4 with one of
+    them in 4. With `adduct_ratio_bound: 10` as well: without V the target's share holds
+    (median 43.7 %), species 1586 (not explained 850 against 766), forms 16.9 % of all amount;
+    with VX the target loses more than 5 points in 9 runs instead of 15 and forms hold 39.7 %,
+    so the bound narrows VX's fault without removing it.
+  - L lists 21 records over Confidential sample 1 with the network (6 with V, 2 with VX) and 57
+    with the comb; several hold more than the base form's signal and are other species' ions
+    rather than missed adducts, so the list is a review aid and its precision is not measured.
+  - Run time: V reuses the first reading's candidates; with the network the 11 runs took 2099 s
+    (V) and 2201 s (without), with the comb 416 s (VX) against 281 s.
+  - Every arm marks the species of regions found from mass traces only with "†" (2 in
+    Confidential sample 1 with the network, both run 6's rows above; 9 to 11 with the comb).
 - **The per-scan fit's species limit is a method value** (`deconvolution.quantify_max_components`,
   20 as before). The fit of each scan builds columns for the 20 strongest species of a region
   and the others get no amount, so a region with more (the main peak of a crude peptide: 32)
