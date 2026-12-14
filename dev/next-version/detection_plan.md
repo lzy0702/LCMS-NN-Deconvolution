@@ -1,0 +1,525 @@
+# Detecting more: a plan in four phases (proposed 2026-12-14)
+
+**Status: a plan; nothing in it is built beyond the phase 1 benchmark.** It was written in a
+separate working session and passed on by the user on 2026-12-14, together with the phase 1
+baseline measured there the same day. The user asked for the notes of this branch to be
+written in too: they are the paragraphs headed **Note (this branch)** and the last section.
+Numbers are measurements only where the text says so; every acceptance figure is a target.
+
+The ruler comes before the changes to detection. Phase 1 turns the existing spike recall test
+into a standing benchmark; phase 2 adds a candidate test on the two-dimensional traces; phase 3
+replaces the fixed gates by a calibrated score; phase 4 trains a transformer judge with a
+feature FFN. Each phase has acceptance numbers, and one that fails them stops the work at the
+phase before. The first three reuse functions already on this branch and need no new
+dependency; phase 4 needs a new data tool and training code, and whether to do it is decided
+after the first three are accepted. In the assessment this plan answers these were proposals 2,
+3 and 4; the order here is 4, 2, 3, because without a benchmark the later changes cannot be
+judged. The evidence and the acceptance numbers come from Orbitrap oligonucleotide data; what
+other sample types need is in "Scope by sample type".
+
+## The phases at a glance
+
+| phase | content | main places of change | acceptance | size |
+| --- | --- | --- | --- | --- |
+| 1 | standing spike benchmark | `dev/digital-spike/recall.py` | recall by recorded signal, detection probabilities and side-effect counts; baseline of the defaults archived | small |
+| 2 | candidate test on 2D traces | new module `deconv/trace_test.py`, `decode.refine_candidate_masses`, `features/regions.py`, method files | recall of spikes with half or more of their signal recorded reaches 85 %; no literature species and no found review row lost | large |
+| 3 | calibrated score | new module `deconv/score.py`, report layer | recall not below phase 2 at the same number of false reports; decoy-estimated false rate matches the measured one on synthetic data | medium |
+| 4 | trained feature FFN and judge | new candidate-patch data tool and training code, `deconv/score.py` | on held-out base files, recall above phase 3 at the same number of false reports, else not adopted | large, optional |
+
+## Scope by sample type
+
+The framework holds for every sample type, but the choice of evidence and the acceptance
+numbers hold only for Orbitrap oligonucleotide data. For another type, phase 1 first rebuilds
+the baseline on that type's data, phase 2 adjusts its evidence as below, and phase 3 is
+calibrated per type.
+
+| sample type | data in the repository | usable as is | must change |
+| --- | --- | --- | --- |
+| oligonucleotides, Orbitrap, stored threshold | 4 public runs, 11 confidential runs, spike tests | all | nothing; the reference case of this plan |
+| peptides, Q-TOF, full spectra | 36 public crude SPPS runs without impurity truth; a synthetic set | per-scan traces, co-elution correlation, isotope agreement, own-elution share | the stored-point count test says nothing on full spectra: an intensity-over-local-noise test instead; misses grouped by signal-to-noise, not by recorded share; charges 1 to 8 only, so two charge states cannot be required |
+| intact proteins, ToF, isotopes unresolved | synthetic only | co-elution of charge states, own-elution share | no isotope-direction evidence: envelope windows instead; forms 1 Da from the main component cannot be separated and are not targets |
+| polymers (PEG and the like) | synthetic only | co-elution and charge-ladder evidence | neighbouring degrees of polymerisation and two sodium exchanges differ by 0.06 Da: the repeat-unit series is a prior, and decoy offsets avoid the repeat unit |
+| glycans, native SEC, small molecules | method files exist; results not checked this time | not checked | not checked |
+
+Changes per phase for other types:
+
+- **Phase 1.** One baseline per sample type, with acceptance numbers of its own. Peptides use
+  the 36 public runs as bases, with the generator set not to cut low points (the option
+  exists). Spike lists per type; for peptides missing residues, protecting-group remnants and
+  oxidation. Proteins and polymers have only synthetic data until real data come.
+- **Phase 2.** `candidate_evidence` picks its evidence by data kind: the count test for data
+  with a stored threshold, the intensity ratio of predicted to control positions on full
+  spectra, no isotope-direction items where isotopes are unresolved. Peptides are judged
+  mainly by the isotope chain, the number of charge states second. The target list's series
+  change with the type; for peptides missing and repeated residues, protecting-group remnants,
+  oxidation, dehydration and deamidation.
+- **Two confusions particular to peptides.** Loss of NH3 and an ammonium adduct are both a
+  17.03 Da ladder; the development record has a target peptide's amount given to another
+  species, and the setting that splits signal by each species' own base peaks is available. A
+  form that co-elutes with the main component and differs by 0.98 Da cannot be separated by
+  elution or by m/z and is not reported as a species of its own.
+- **Phase 3.** Scores are fitted and calibrated per sample type and instrument kind, with no
+  shared coefficients. Decoy offsets avoid the type's modification mass differences.
+- **Phase 4.** Self-supervised pre-training of the feature FFN on real runs is done per sample
+  type and instrument kind (peak shapes, resolving power and noise differ); pre-training on
+  synthetic data can be shared. By the count of real runs the 36 public peptide runs serve
+  better than the 4 public oligonucleotide runs; oligonucleotides need the confidential runs
+  or new ones.
+
+**Note (this branch, measured 2026-12-11 and 2026-12-14), on the two peptide confusions.**
+
+- On the public peptide runs the 17.03 Da ladder is the peptide's in-source loss of NH3, not
+  an ammonium adduct: the M-NH3 trace follows the peptide's (r 0.99-1.00, same apex scan, no
+  peak of its own), and the peptide's own +NH4 trace does not (README, "Planned: in-source
+  losses of peptides and the NH4 type").
+- The setting meant above, `deconvolution.shared_evidence_own_columns`, was measured on the 36
+  peptide runs: it changes 12 of about 2490 species and no target. It does not undo the case
+  of run 028, which the default makes (the peptide 2.6 % of the run, its loss of NH3 34.6 %
+  with 84 % in "+NH4"). The bound on adduct columns (`deconvolution.adduct_ratio_bound`, 10)
+  is being measured on 24 peptide runs, with and without `adducts.evidence_from_run`. The mend
+  planned in the README: no NH4 in the peptide method by default, and an envelope at -17.03 or
+  -18.01 Da whose trace follows a species' is that species' in-source loss, in the order of
+  readings the user set (quoted there).
+- The +0.98 Da form that co-elutes: not a species of its own, agreed. But where something
+  appears it is reported for a person to decide (the user, 2026-12-14, on weak forms far from
+  the main peak: "它既然出现了就应该汇报出来，由人类裁决它是否计入总含量计算"), so it is marked
+  on the main species' row where the isotope check finds excess at +1, not dropped silently.
+  The same holds for deamidation and for any difference near a whole number of isotope
+  spacings (README, in-source losses item 4).
+
+## Phase 1: a standing spike benchmark
+
+`recall.py` already makes spiked files per level, seed and combination of settings and counts
+found spikes, recovery, new reports, lost reports and moved masses. Six things are added:
+
+1. **Grouping by recorded signal.** The generator's truth table states how much of each spike's
+   signal stays above the stored threshold. Scoring reads this share and splits the spikes
+   into half or more and less than half, with a recall for each. The first group is what the
+   software should find; the second is the acquisition's limit.
+2. **Detection probability.** Per spike position and level, the number of times found over the
+   number of seeds, and the lowest level found more than half the time. A single seed's yes or
+   no no longer stands for a detection limit.
+3. **Coverage.** Three public runs (RP conjugate, HILIC unconjugated, HILIC conjugate), three
+   positions each (before, after and with the main peak), seven levels from 2 % to 0.01 %.
+   First one seed per level, then five seeds at the two or three levels at the edge.
+4. **One spike per file.** The three spikes are now written into one file, and the record shows
+   them interfering: the spike before the main peak joins two ion-current peaks into one
+   region, and the co-eluting spike moves a nearby weak species' candidate by one isotope
+   spacing. At the edge levels a version with one spike per file is made.
+5. **Scoreboard.** Each run writes one line: recall of the recorded group, recall of the
+   unrecorded group, new reports that are not spikes, lost reports, moved masses, run time. A
+   comparison script compares two results and fails on any lost literature species.
+6. **Confidential data.** The same script runs on the machine that holds them and keeps only
+   the counts.
+
+**Acceptance.** The comb and the window network each give a baseline with the defaults,
+archived (measured below).
+
+**A point for the user to decide.** The generator writes base forms only. Real impurities carry
+the main component's adduct forms, so their ion current is higher and they are more readily
+put into a region. Whether the generator gets an option to write adduct forms at the main
+component's measured ratios is the user's decision, as the generator is the user's tool. (The
+same item is in the README's spike-in section, "For the generator", item 4.)
+
+**Note (this branch).** For peptide spikes: a spike at -17.03 or -18.01 Da (or their sum) from
+the main species that co-elutes with it is what the planned in-source rule claims as the main
+species' own loss. Such spikes are written eluting apart, or scored as "read as an in-source
+loss", not as misses; the same for +0.98 Da co-eluting. Data placement follows the user's
+ruling (verbatim): "保密数据只在本地跑，公开数据在colab跑" (confidential data are processed
+only on the local machine; public data may run on Colab).
+
+### Phase 1 baseline, measured 2026-12-14 (outside this branch)
+
+All figures from that session's `results/*/scoreboard.md`, read back there; the 2026-12-13
+baseline from its earlier scoreboard.
+
+What ran:
+
+- Code: this branch at 3f139a6, installed from source (reports 0.1.3). The 2026-12-13 baseline
+  used the test kit's wheel 0.1.3+e914257.
+- The two defaults of 6895bc8: `deconvolution.shared_evidence_elution: true`, and
+  `regions.mass_traces: true` in `orbitrap_iprp_neg_oligo`; both read back as true after
+  installing.
+- spikebench 0.1.0, spikegen 0.3.0; runs RGA, HNC and HGA (the IP-RPLC conjugate, IP-HILIC NC
+  and IP-HILIC conjugate runs); spike positions D1, D2, D3 (before, after, with the main
+  species); seven levels. Spike inputs equal the baseline's line by line.
+- Arms: comb, and v6w (window network `ladder_v6_window.onnx`).
+- Control: the same branch with both new defaults false, main table only.
+- RGA's edge levels taken by hand as the union of the baseline's and the new ones (0.5, 0.2,
+  0.1, 0.05, 0.02 %); HNC's and HGA's by vote, the same as the baseline's.
+- Not run: confidential data (not available there).
+
+Main table (one seed; recorded group, 41 cases):
+
+| arm | baseline 2026-12-13 | new defaults | new defaults switched off |
+| --- | --- | --- | --- |
+| comb | 21/41 | 25/41 | 21/41 |
+| v6w | 24/41 | 28/41 | 24/41 |
+
+- The unrecorded group stays at 0/20. No literature species lost (RGA 5/5, HNC 20/20, HGA 6/6).
+- The control equals the baseline in every entry of the main table (new, lost, moved,
+  recovery, base species, detection grid): the branch's other ~40 commits do not change the
+  main table, and the gain is all from the two new defaults.
+- Side effects: new reports comb 18 -> 19, v6w 27 -> 28; lost comb 14 unchanged, v6w 18 -> 19;
+  moved unchanged (3 / 4). Base species comb 66/65/13 -> 66/66/13, v6w 89/87/17 -> 89/89/18.
+- Recovery: RGA median 1.016 -> 0.998, lower end of the range 0.961 -> 0.92; HGA range
+  0.821-1.024.
+- Time (s per file, one machine): comb 57.5 (on) against 64.8 (off), v6w 253.4 against 263.5;
+  no measurable cost. The baseline's 53.9 / 219.7 are from another machine.
+
+Detection probability (seeds pooled; changes from the baseline, the same for both arms):
+
+- RGA D1: 0.2 % 0/5 -> 5/5, 0.1 % 0/5 -> 5/5, 0.05 % still 0/5. Lowest level found more than
+  half the time 0.5 % -> 0.1 %.
+- HGA D1 and D2: 2 % 0/5 -> 5/5; the lowest level from "not reached" to 2 %. HGA D3 still 2 %
+  (0.5 % 0/5).
+- HNC unchanged: comb D1 0.2 %, D2 0.1 %, D3 0.5 %; v6w D1/D2 0.05 %, D3 0.5 % (0.5 % 4/5).
+- RGA D3 0.1 % 3/5, as the baseline.
+
+Misses left in the recorded group:
+
+- comb 16: HGA 8 (D1 0.5-0.05 % four, D2 0.5-0.1 % three, D3 0.5 % one), HNC 3 (D1 0.1 and
+  0.05 %; D2 0.05 %), RGA 5 (D1 0.05/0.02/0.01 %, D3 0.05/0.02 %).
+- v6w 13: the same less HNC's three.
+- HGA holds 8 in both arms. The cause was not traced again; the report of 2026-12-11 put it on
+  regions taken from the whole run's ion current.
+
+Adducts (required forms: linked / apart / missed; the schemes as spikebench names them):
+
+| arm, scheme | baseline | new defaults |
+| --- | --- | --- |
+| comb meas | 19/1/56 | 24/1/51 |
+| comb syn | 21/0/27 | 22/0/26 |
+| v6w meas | 22/1/53 | 27/1/48 |
+| v6w syn | 21/1/26 | 24/1/23 |
+
+- Base species lost in adduct pairs: comb meas 13, syn 24 (unchanged); v6w meas 31 -> 30,
+  syn 24.
+- New reports: comb meas +14 -> +15; v6w meas +15 -> +18, syn +14 -> +13.
+- One new spike loss: D1 of `RGA_meas_all_L0.1_s1` (both arms). No literature species lost in
+  the adduct part.
+
+One spike per file against three together: 30 cases, none differ (baseline 24, none differ).
+
+## Phase 2: testing candidates on the 2D traces
+
+The aim: whether a mass is a real species is judged on its per-scan extracted-ion traces, not
+on the region's summed spectrum alone.
+
+### Code to reuse
+
+| function | what it does | use in the new test |
+| --- | --- | --- |
+| `coelution.FrameStack.traces` | intensity of a set of m/z windows in each scan | the candidate's line x time patch |
+| `coelution.correlation`, `coeluting` | correlation and co-elution of two traces | whether the lines rise and fall together |
+| `targeted.state_evidence` | counts stored points at predicted positions against control positions, binomial test | the verdict where the signal is near the stored threshold |
+| `refine.own_elution_share` | what is left as a peak of its own after a stronger species' profile is taken out | telling it from a strong neighbour |
+| `regions.mass_trace_chromatogram` | a chromatogram from mass traces | elution bands the ion current does not show |
+
+### New function `candidate_evidence`
+
+Input: the scans of a region or of the run, a candidate mass, a charge range, and windows of the
+stronger species in the region as references. Output: evidence values, no verdict.
+
+1. From the compound class's isotope distribution take the isotope peaks that hold 80 % of the
+   intensity, their m/z for each charge, windows half a peak width wide. Where isotopes are not
+   resolved, the envelope kernel window, as the present gate does.
+2. Take the patch: charge x isotope x scan.
+3. Find the common elution profile: the patch approximated as "amplitude per line x one time
+   profile", by non-negative least squares.
+4. Evidence:
+   - the number of charge states correlating with the common profile above a limit
+   - the median correlation of the lines with the common profile
+   - the agreement of the amplitudes along the isotope direction with the theoretical
+     distribution
+   - the own-elution share left after taking out the references
+   - the binomial probability of the stored-point count
+   - the number of consecutive scans of the common profile above half height
+   - the signal ratio against control positions half an isotope spacing away
+   - the spread of the masses the charge states give
+
+Phase 2 judges with fixed rules first: two or more charge states rising and falling together
+with an elution band of their own pass; one charge state with resolved isotopes and a passed
+count test is marked as one charge state. Phase 3 replaces the rules by a score.
+
+### Three sources of candidates
+
+1. **A second look at the rejected.** Candidates the gate rejected, and those the
+   shared-evidence rule dropped after the fit, are judged again with `candidate_evidence`. The
+   smallest change; it answers 11 of the 13 rows traced on Confidential sample 1.
+2. **Votes in time slices.** Within a region, sliding windows of about twice the peak's half
+   height width, step half that, each summed, voted on and giving candidates. A weak species
+   is no longer diluted by the whole region. Comb only: the window network is about 7 times
+   slower.
+3. **A target list.** The method file gains a target entry: the main component's sequence or
+   formula, from which the n-1, n+1, PO, depurination and adduct series are generated, or a
+   table of masses. Each target is tested over the whole run, not in a region: the traces of
+   the isotopes of its strongest expected charge state summed into one extracted-ion trace,
+   the existing integrator finds a peak, and the evidence is taken on that peak's scans.
+   Species in no region are found again this way.
+
+One parameter besides: the relative floor of the mass-trace chromatogram shares the ion
+current's 0.1 %. A 0.5 % spike peaks at 0.07 % on that chromatogram, with three times the
+noise at 0.026 %. Proposed: a floor of its own, the larger of three times the noise and 0.03 %,
+on in the oligonucleotide methods only, and measured on the peptide runs before anything there.
+
+**Note (this branch), on the target list.** The rules for a stated composition (README,
+"Planned: in-source losses of peptides and the NH4 type", item 4) apply to it: the composition
+checks the main species and breaks ties between readings that explain the same ions; it moves
+no measured mass, pick, charge, fold or split; the series are offsets from the main species
+as measured; where no species lies at the expected mass the report says "expected main
+component not found" with the differences and their possible explanations, and renames
+nothing; a difference near a whole number of isotope spacings is not used.
+
+**Note (this branch), on the floor and on overlaps.** The floor is the open point the README
+records for the mass-trace regions ("Whether the relative floor should be its own, lower value
+for this chromatogram is left for the measurement on all sets"); one measurement settles both.
+The peptide method keeps `regions.mass_traces` off until it is measured there (decided by the
+user 2026-12-11). Two more open points meet this phase: whether the gate tries a candidate one
+isotope spacing either side of its pick before rejecting it (the co-eluting spike that moved a
+weak neighbour's pick), which `candidate_evidence` would answer for the rejected; and the
+per-scan fit's limit of 20 components per region (`quantify_max_components`), which made the
+weakest species lose its amount when one more was kept: a phase that keeps more candidates
+needs the limit measured with it.
+
+### Hooks and guards
+
+- The second look sits at the end of `refine_candidate_masses` and inside the shared-evidence
+  rule, which already has an elution test.
+- The target list runs as one more pass after `process_run`'s region loop; its results state
+  that they come from the target test.
+- Candidates passed by the second look carry the existing relaxed mark and must not take a
+  candidate that passed normally as their own adduct form (the record has a weak candidate
+  swallowing a stronger species).
+- Quantitation stays the template fit. Only where the target test passes and the fit gives no
+  amount, the trace area against the main component's at the same charge gives an estimate,
+  marked as estimated.
+- Everything phase 2 adds goes into the one-charge-state or weak-evidence layer, not the main
+  table. The earlier targeted search added 26 reports on the public data, most not confirmed
+  by their traces.
+
+**Note (this branch).** The layering agrees with the user's rule (verbatim): "注：通常人工判读时不会将仅有一个电荷态的物种纳入最终结果（对于多电荷物种，小分子除外）"
+(a species seen in one charge state is not put into the final results, for multiply charged
+species; small molecules excepted). A peptide seen in one charge state is listed apart, as
+the peptide method's mark already does, not dropped. Zero true species lost stays a hard gate
+(agreed 2026-12-07).
+
+### Acceptance
+
+| measure | requirement |
+| --- | --- |
+| spikes of the recorded group | of 41: comb >= 33, window network >= 35 (about 80-85 %); HGA's lowest level found more than half the time <= 0.5 % |
+| new reports that are not spikes | none more in the main table; the weak-evidence layer counted apart |
+| 49 literature species of the public data | none lost |
+| 92 rows of Confidential sample 1 | not below 73; no found row lost |
+| run time, comb | at most twice the present |
+
+These are targets set from the 2026-12-14 measurement, not measurements. Most must come from
+HGA: its recorded group from 3/11 to at least 8/11 per arm, the rest from RGA's low levels and
+HNC, keeping the literature species, no more main-table reports, and the unrecorded group
+reported apart.
+
+## Phase 3: a calibrated score
+
+### Method
+
+1. **Features.** The eight values of `candidate_evidence`, whether the candidate passed by the
+   second look, and whether its mass difference from the main component lies on a known
+   impurity series.
+2. **Positives.** All spikes of the phase 1 benchmark, every level and seed; the 49 literature
+   species of the public data and the found review rows of Confidential sample 1 as additions,
+   the latter on the local machine only.
+3. **Mass decoys.** Each real candidate mass plus an offset that matches no chemistry, as many
+   decoys as candidates. Offsets avoid reported species and their isotopes, known adducts and
+   impurity series, by at least an envelope width; charge range and retention time unchanged.
+   The same `candidate_evidence` runs on the decoys; those that pass do so by chance.
+4. **Time decoys.** The same mass with the charge states' traces shifted against each other
+   by some scans: the chance rate of the co-elution evidence alone.
+5. **Model.** Logistic regression first, about ten coefficients, each explicable;
+   cross-validation leaves out whole data files, not candidates.
+6. **Thresholds.** Each data file sets its lines from its own decoys: strict at 1 % of decoys
+   passing, wide at 10 %. Each species gets a score and an estimated false rate.
+7. **Report layers.** Confirmed: past the strict line with two or more charge states. One
+   charge state: past the strict line with one. Weak evidence: between the wide and the
+   strict line. The impurity % of the main table counts the confirmed layer only.
+8. **Switching.** The fixed gates stay as a switch, defaults unchanged. The score is first a
+   parallel output; after comparison on all data sets the user decides the default.
+
+### Acceptance
+
+| measure | requirement |
+| --- | --- |
+| spike recall | at the same number of non-spike new reports, not below phase 2's rules |
+| estimated false rate | on synthetic data with full truth, at most 3 % false among species estimated within 1 % |
+| 92 rows of Confidential sample 1 | not below phase 2 |
+
+## Phase 4: a trained feature FFN and judge
+
+A transformer judge of a feature FFN and attention replaces phase 3's logistic regression,
+and is not adopted unless it beats phase 3 on held-out data. The first three phases do not
+depend on it.
+
+### No feature FFN exists to use
+
+| in the repository | what it is | why it is not a ready feature FFN |
+| --- | --- | --- |
+| charge networks | trained, 9,500 to 22,000 parameters, on synthetic spectra only | input is a region's summed 1D spectrum, output charge per point, no time axis. Of the 92 rows of Confidential sample 1 it finds 64-66, the comb 63 |
+| the transformer of the design document | weights written by hand, never trained | version 0 reproduces the comb numerically and has not run as a network; the species circuit that would use the time axis is design only. Hand weights may guide initialisation, not serve as a start |
+| phase 2's eight values | hand-written calculation, not a network | expresses only criteria already thought of; here the baseline and the control |
+
+### Structure, and what is trained
+
+| part | content | source |
+| --- | --- | --- |
+| input | the candidate's charge x isotope x scan patch, with control-position traces and the region's stronger species' traces; charge and theoretical isotope distribution as channels | computed, with phase 2's patch code; it tells the network where to look and is not a feature |
+| feature FFN | turns each trace and its neighbourhood into a feature vector | trained |
+| attention | compares charge states and isotope peaks of one candidate, and candidates with each other | trained |
+| output head | combines the features into a score | trained |
+| hand-written bypass | phase 2's eight values straight to the head | fixed; can be switched off as a control |
+
+Start at a few tens of thousands of parameters, the size of the present charge networks, and
+adjust by the results on held-out bases.
+
+### Training data
+
+| data | labels | amount | use in this phase | known defects |
+| --- | --- | --- | --- | --- |
+| real runs without labels | none needed | public Orbitrap oligonucleotides 4, confidential 11, public peptides 36 | self-supervised pre-training of the feature FFN | few runs, oligonucleotides especially; confidential runs only on the machine that holds them |
+| whole synthetic runs (the repository's synthetic benchmark) | full truth: each species' mass, charge distribution, elution profile, adducts, amount | as needed | self-supervised and supervised pre-training; checking false-rate estimates | a gap to real data: the charge network trained only on synthetic data reports 15-20 more on real samples and finds only 1-3 more rows |
+| digital spikes in real data | spike mass, level and kept share exactly known; background unlabelled | as needed | the judge's positives | base forms only; elution profile and charge distribution copied from the main peak; not compared with physical spikes |
+| mass decoys | negative by construction | as many as candidates | the judge's negatives; per-file thresholds | an offset that hits a real species is a mislabelled negative |
+| time decoys | negative by construction | as many as candidates | phase 3's chance rate of co-elution only; not training negatives | shifted traces bear marks of their making that features learn to see |
+| real labels: 49 literature species, the 92 reviewed rows, the targets of the public peptide data | partial; what is not listed is unknown | a little over a hundred | calibration checks and held-out acceptance, not training | incomplete, biased towards high amounts |
+
+**What the feature FFN lacks is distinct real runs, not labels.** Self-supervised pre-training
+needs no labels; what limits it is that real runs number in the tens and runs of one batch of
+samples resemble each other. More unlabelled real runs are the cheapest improvement; they stay
+on the machines that hold them. Held-out sets are base files, never seen in any training step.
+
+### Training steps
+
+1. **A data tool for candidate patches.** Patches with labels from whole synthetic runs, real
+   runs and spiked runs; candidates are the species the present pipeline reports, rejected
+   candidates and random masses. The whole-run generator exists, but its labels are per-point
+   charge shares for the charge network; the patch labels are new. Depends on phase 2's
+   candidate flow.
+2. **Self-supervised pre-training of the feature FFN.** One charge state's or one isotope line's
+   trace in the patch is hidden and predicted from the others. A real species' traces rise
+   and fall together; noise and chance peaks cannot be predicted, so this teaches co-elution
+   and isotope regularities from real peak shapes, adducts and noise. Data: whole synthetic
+   runs and real runs without labels or spikes; it never sees a spike and cannot learn the
+   spikes' marks.
+3. **Supervised training on synthetic data.** With full truth: is this candidate a real
+   species; is it an adduct, harmonic or isotope-shifted alias of a stronger one; what is its
+   order of amount. This teaches the known confusions.
+4. **Accepting the features before the judge.** The feature FFN frozen, a linear read-out on
+   its output, two comparisons: can it reproduce phase 2's eight hand-written values; does a
+   logistic regression on the learned features alone do no worse than phase 3 on held-out
+   bases. Both must pass, else stop at phase 3.
+5. **Training spikes.** Mass differences partly from the impurity table and partly off it, so
+   that the model does not learn particular differences; levels log-uniform from 2 % to
+   0.01 %; retention offsets from co-eluting to fully apart; charge offsets -1, 0, +1. Training
+   spikes and phase 1 benchmark spikes use different mass differences and seeds; the benchmark
+   takes no part in training.
+6. **Training the judge.** Spike positives and mass decoys train attention and head with the
+   feature FFN frozen. Only after the anti-bias checks pass is the feature FFN released at a
+   small learning rate, since then it is most apt to learn the spikes' marks. Unlabelled
+   candidates of the bases take no part.
+7. **Calibration.** The held-out files' mass decoys turn scores into estimated false rates, as
+   in phase 3.
+
+### Acceptance
+
+| measure | requirement |
+| --- | --- |
+| features | the linear read-out reproduces the eight values; learned features alone no worse than phase 3 on held-out bases |
+| spike recall | above phase 3's logistic regression at the same non-spike new reports, on held-out bases and on a sealed set never used in training or tuning |
+| controls | hand-written values only, learned features only, both: one line each; no gain from the learned features, no adoption |
+| scores on real labels | known literature species and review rows in held-out files score no lower than in phase 3 |
+| spikes against real | in one range of amounts, spikes' and known real species' score distributions show no clear gap |
+| other generator settings | spikes made with another generator setting lose no clear recall |
+| false-rate estimate | as phase 3 |
+| 92 rows of Confidential sample 1 | not below phase 3 |
+
+### Preconditions and points for the user
+
+- **Spikes more like real impurities are a precondition here.** Learned features memorise how
+  spikes are made more readily than a score of a few coefficients. Before step 6 the generator
+  must write adduct forms and vary peak width, tailing and charge distribution. The generator
+  is the user's tool, and how it changes is the user's decision.
+- **Confidential data.** Self-supervised pre-training, spiking and training on them happen only
+  on the machine that holds them. Whether weights trained on them may leave that machine is
+  for the user to judge by the company's rules; until then, a model that leaves is trained on
+  public data only.
+- **Whether to do this phase.** New data tool and training code, no smaller than phase 2,
+  uncertain gain. Proposed: decide after the first three phases are accepted.
+
+**Note (this branch).** Training on a hosted runtime uses public data only, by the ruling quoted
+under phase 1; models come back as ONNX.
+
+### Possible gain and what does not change
+
+Learned features may catch regularities the hand-written evidence does not cover, such as the
+asymmetry of real peaks and the joint rise and fall of an adduct series; how much is not known.
+Signal the instrument did not store stays lost. Fit, quantitation and adduct folding keep their
+fixed logic.
+
+**End to end is outside this plan.** A model that outputs the species table and amounts needs
+complete real truth to train and accept it, and the real labels are a little over a hundred and
+incomplete. A feasible order: the judge first, then the same structure proposing candidates
+(recall only; the judge filters), with fit and quantitation fixed. True end to end needs batches
+of physical spikes: known impurities mixed into real samples at known levels and measured.
+
+## Not in this plan
+
+- Template fit, quantitation and adduct folding unchanged.
+- Co-eluting near-isobaric species need exact-formula fitting; a separate matter.
+- Changes to acquisition.
+- Retraining the charge networks.
+
+## Basis and what is not verified
+
+- Function names, fields and the test tools' abilities were read from this branch's code and
+  documents of 2026-12-11; the plan's author did not run the code, and the interfaces are as the
+  code has them when built.
+- The acceptance numbers are targets. The phase 1 baseline was measured on 2026-12-14 and the
+  phase 2 recall target set from it; the other numbers were not revisited.
+- The mass decoys carry the target-decoy idea of proteomics over; whether it holds here is what
+  phase 3's false-rate acceptance tests.
+- How much the time slices and the target list recover rests on single cases of the record: the
+  spike before the main peak is visible on its extracted-ion trace down to 0.01 %, and the
+  elution test moved its detection from 0.5 % to 0.1 %.
+- The sample-type section was read from the repository's benchmark documents, method files and
+  the record of 2026-12-11. Peptides, proteins and polymers have had no spike test; proteins and
+  polymers have synthetic data only. Whether the generator treats noise rightly on full-spectrum
+  ToF data was not checked.
+- The intensity-over-local-noise test for full spectra is a proposal; the repository has none.
+- Phase 4's structure, steps and acceptance are judgements without experiments behind them;
+  whether learned features beat the hand-written evidence is not known. The transformer design
+  in the repository is not built, and its measurements predate the input fixes.
+- Phase 4's starting size, the self-supervised task and the order of extension are judgements.
+  Whether digital spikes are detected like physical spikes of the same level has not been
+  compared, as the generator's notes state.
+- Whether self-supervised pre-training closes the gap between synthetic and real data is not
+  verified; 4 public oligonucleotide runs cannot show whether learned features generalise to
+  new samples.
+- That phase 4 needs a GPU is inferred. The present training flow and labels serve the charge
+  network; the patch data tool and the training code are new.
+
+## Notes from this branch (2026-12-14)
+
+The notes above in one list, for the user's review:
+
+1. **A stated composition checks and breaks ties only** (README, "Planned: in-source losses of
+   peptides and the NH4 type", item 4; applies to phase 2's target list).
+2. **Peptide confusions measured**: the 17.03 Da ladder on the public peptide runs is in-source
+   loss of NH3; `shared_evidence_own_columns` does not resolve it (no target changed on 36 runs);
+   the adduct bound is being measured; the planned mend is in the README.
+3. **A co-eluting +0.98 Da form** is not a species of its own but is marked on the main species'
+   row for a person to decide, not dropped.
+4. **Peptide spikes at -17.03 / -18.01 Da co-eluting** with the main species are claimed by the
+   in-source rule by design: written apart, or scored as such.
+5. **Overlaps with open points**: the mass-trace chromatogram's floor; the gate's try one
+   isotope spacing either side; the per-scan component limit.
+6. **Data placement and layers**: confidential data local only, public data on Colab; single
+   charge state listed apart, per the user's rule; zero true species lost stays a hard gate.

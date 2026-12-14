@@ -19,6 +19,7 @@ longer applies to this branch.
 | `reports/item8_screen_unreviewed.md` | item 8, step 1: the two runs that hold the lost species, with the fold/split prototypes | not reviewed |
 | `reports/rda_score/`, `reports/*.md` | scores and summary tables behind the report | as the report |
 | `reports/logs/` | which jobs ran and with which settings | 58 of item 8's 63 queued jobs finished; their raw outputs are not kept here |
+| `detection_plan.md` | a four-phase plan for detecting more (benchmark, trace test, calibrated score, trained judge), with the phase 1 baseline of 2026-12-14 and notes from this branch | a plan; phase 1 measured outside this branch, nothing else built |
 | `diagnosis/` | why the v5 networks report more than the comb: the diagnosis, its independent check, the classification of the reports, and a training recipe that was designed and found wanting | checked independently once |
 
 ## The prototypes in `prototype.diff`
@@ -1345,3 +1346,42 @@ presets, oligonucleotide sets):
    last and only where the adduct itself is evidenced on species that elute apart.
 3. **Scoring.** Rows that are in-source losses or fragments of a reported species are counted
    as such, not as explained impurities.
+4. **A stated composition of the main component checks and breaks ties; it decides nothing
+   else.** The user (2026-12-14, verbatim): "要能正确判断主峰的类型，我认为这种情况下给出期望中主成分的组成可能会有帮助。但这对于主峰质量不正确的情况（比如我们遇到过某些payload-linker由于linker非常活泼，在分析中完全水解或者与流动相中的组分反应了），可能构成误导（还好我们这些样品发生了预期外的反应后，质量显著地改变了）"
+   (a stated composition can help to judge the main peak's type, but where the main peak's
+   mass is not the expected one, as with payload-linkers whose linker hydrolysed completely or
+   reacted with the mobile phase, it can mislead). Notes for a later build, not implemented:
+   - It never moves a measured result: not a mass, a monoisotopic pick, a charge, a fold or a
+     split. It chooses only between readings that explain the same ions equally well (-NH3
+     with +NH4 above, run 023's -2NH3 with +2NH4), and only where the reading it favours has
+     a species measured on its own within the mass tolerance of the expected one. In the NH4
+     cases above the traces decide without it (item 2); the composition adds a check that
+     the expected species is the main peak.
+   - Where no species lies at the expected mass, the report says "expected main component not
+     found", lists the strongest species' differences from it with the explanations the
+     modification table offers (hydrolysis +18.011 Da and so on), and renames nothing.
+   - A difference near a whole number of isotope spacings is not used: hydrolysis (+18.011)
+     and +NH4 (+17.027) differ by 0.984 Da, oxidation (+15.995) and +NH4 by 1.03 Da, and
+     deamidation is +0.984 Da itself; where isotopes are not resolved (RDa oligonucleotides,
+     ToF proteins) an average mass or a monoisotopic pick may be off by about 1 Da. Such a
+     case is marked "isotope pick or chemical change, not told apart".
+   - Series derived from the composition (the target list of `detection_plan.md`, phase 2:
+     n-1, n+1, PO, depurination, adducts; missing residues, protecting groups, oxidation for
+     peptides) are offsets from the main species as measured. The stated composition checks
+     the main species and does not move the series; where the main species is not at its
+     expected mass the series follow the measured one and the report says so.
+
+   `quant.main_species: mass:<value>` already names the main species for quantitation; a
+   sequence or formula field would extend it under these rules. This keeps the earlier
+   decision that the theoretical reference is recorded and not built for now.
+
+## Planned: detecting more, in four phases (proposed 2026-12-14)
+
+A plan made in a separate working session and passed on by the user on 2026-12-14, with the
+first phase's baseline measured there the same day: `detection_plan.md`. Phase 1 turns the
+recall test of `dev/digital-spike/` into a standing benchmark (measured: the two defaults of
+2026-12-11 take the recorded spikes from 21 to 25 of 41 with the comb and from 24 to 28 of 41
+with the window-view v6 network, the gain all theirs; no literature species lost); phase 2
+tests candidates on per-scan traces; phase 3 replaces the fixed gates by a score calibrated
+with decoys; phase 4, optional, trains a judge. Notes from this branch are in that file,
+marked as such.
