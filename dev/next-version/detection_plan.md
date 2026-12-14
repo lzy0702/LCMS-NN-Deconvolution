@@ -121,6 +121,18 @@ put into a region. Whether the generator gets an option to write adduct forms at
 component's measured ratios is the user's decision, as the generator is the user's tool. (The
 same item is in the README's spike-in section, "For the generator", item 4.)
 
+**Note (this branch, 2026-12-15): the option exists.** The user passed on the code of spikegen
+0.2.0 and 0.3.0 (0.1.0 and 0.1.2 are lost; 0.2.0 is byte for byte the copy in
+`dev/digital-spike/`). 0.3.0, dated 2026-12-13 and used for the baseline below, writes adduct
+forms when a configuration asks for them: scheme `synthetic` (forms and ratios to the spike's
+base form given; each form copies the spike's elution and charges) or `measured` (the main
+species' own forms measured on the base file, per scan and charge, and copied only where they
+pass its checks: at least 0.3 % of the main's base form, trace r >= 0.8 with the main's, 60 %
+of the isotope peaks found with cosine >= 0.9, m/z within 5 ppm). Each species has its own
+random stream, so a file with adducts and one without, same seed, differ only by the adduct
+signal. The sentence above was written against 0.2.0. Whether adduct forms become the
+benchmark's default stays the user's decision.
+
 **Scoring spikes written with adduct forms (agreed by the user 2026-12-14).** Where the
 generator writes a spike's adduct forms, some forms will be too weak to be measured. A form
 that cannot be measured and is not found is the acquisition's limit, not a miss; a form of any
@@ -151,11 +163,30 @@ strength that is read wrongly is an error. Five rules:
 5. **A base-form-only arm stays** as a control, so that results remain comparable with the
    phase 1 baseline below.
 
-Where a benchmark already scores "required forms" (the adduct table of the baseline below),
-its definition of "required" is to be checked against rule 2 before its missed counts are read
-as the software's: spikebench 0.1.0 and spikegen 0.3.0 are not in this repository, and if
-"required" does not follow the recorded share, part of the missed forms may be unmeasurable
-ones.
+**How spikegen 0.3.0 marks the forms that must be found (read from its code, 2026-12-15).**
+Every form has a truth row (`kind` adduct). `detect_required` is true where the form's
+strongest expected isotope peak (no counting noise) at its apex reaches the stored threshold on
+its second charge state (`detect_rule: two_charges`, the default, "as a deconvolution needs
+two"; `one_charge` uses the strongest), and the form is not "confounded" (the base file
+already has signal at its position above 0.3 of its level). A form not required is scored for
+interference only. That is rules 2 and 3 in kind, with two differences:
+
+- **The limit.** 0.3.0 asks one point, the top of one isotope peak at the apex, to reach the
+  threshold; rule 2 asks half the form's signal to be recorded. A form just past 0.3.0's limit
+  keeps far less than half (the other isotope peaks, the flanks and the other scans fall
+  below the threshold), so it is required there and unmeasurable here; part of the baseline's
+  missed forms (comb meas 56 of 76, v6w meas 53 of 76) may be such. The truth row carries
+  both measures (`apex_over_threshold_2nd_charge`; `level_area_kept` against
+  `level_area_injected`, and `height_kept_fraction`), so the adduct table can be scored both
+  ways from the same files.
+- **Forms on signal already there.** 0.3.0's "confounded" class is a third case rule 2 did not
+  name: a form whose position holds signal of the base file cannot be judged found or missed.
+  Taken into rule 2: such forms are counted apart, and scored for interference only.
+
+Its second-charge-state condition agrees with the user's rule for species seen in one charge
+state; for a form linked to its species it matters less, since the fit gives the form the
+species' charge states. The scorer, spikebench 0.1.0, was not passed on; that it counts
+`detect_required` forms only is read from the generator's notes, not checked.
 
 **Note (this branch).** For peptide spikes: a spike at -17.03 or -18.01 Da (or their sum) from
 the main species that co-elutes with it is what the planned in-source rule claims as the main
