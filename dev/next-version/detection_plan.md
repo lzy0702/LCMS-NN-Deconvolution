@@ -142,7 +142,8 @@ strength that is read wrongly is an error. Five rules:
    group (recorded or not, item 1) stays set by its base form's recorded share, since the
    species is reported at its mass through its base form.
 2. **Forms are scored apart, each by whether it can be measured.** The truth table gives each
-   written form its own recorded share; a form with less than half its signal recorded is
+   written form its own recorded share (`height_kept_fraction`, the field spikebench groups
+   spikes by); a form with less than half its signal recorded is
    counted as "not measurable" and apart, not as missed, and a form with half or more that is
    not linked to its species is a miss. On full spectra with no stored threshold (Q-TOF) the
    limit is the form's expected peak height over the local noise, as the generator computes
@@ -187,8 +188,45 @@ interference only. That is rules 2 and 3 in kind, with two differences:
 
 Its second-charge-state condition agrees with the user's rule for species seen in one charge
 state; for a form linked to its species it matters less, since the fit gives the form the
-species' charge states. The scorer, spikebench 0.1.0, was not passed on; that it counts
-`detect_required` forms only is read from the generator's notes, not checked.
+species' charge states.
+
+**How spikebench 0.1.0 scores them (read from its code, passed on by the user 2026-12-15).**
+Spikes are grouped as "recorded" (`height_kept_fraction` >= 0.5), "not recorded", and "on base
+signal" (`base_signal_at_position_rel_level` > 0.3), the last scored apart. An injected adduct
+form is "linked" when its parent spike was found and the parent species carries the form (any
+adduct fraction above zero under the form's label, an entry in `adduct_forms`, or a species
+marked as the parent's form), "separate" when an unaccounted new species lies at the form's
+mass and the parent's time, else "missed". The adduct table of the baseline counts every
+`detect_required` form; forms not required count only when found. Its scoreboard also splits
+the required forms by whether the parent was found and by the form's ratio to the parent
+(< 3 %, 3-10 %, >= 10 %), and pairs each adduct file with the same file without adducts
+(spikes lost or gained, base species lost, new reports, literature species, split by whether
+a form sits on base signal). Against rules 1-5:
+
+- **A form of a missed parent is counted as a missed form.** Nothing can link to a parent that
+  was not reported, and a parent may be "not recorded" while its forms are `detect_required`
+  (one point at the threshold suffices for the form, half the height for the parent). Rule 1
+  scores such forms under "parent not found", apart from the form misses. The scoreboard's
+  split by parent gives this count directly.
+- **One measure for spikes and forms.** spikebench groups spikes by `height_kept_fraction`;
+  rule 2 uses the same field for each form (it is in every truth row), so that a form and its
+  spike are judged alike.
+- **"Linked" asks only for a fraction above zero.** The fit gives every species columns for
+  the run's adduct types, so a form can count as linked with a fraction far from the one
+  written. Rule 3 in amounts: the fitted fraction is compared with `adduct_rel_realised` and the
+  ratio is reported; a form linked at a fraction several times off is counted apart.
+- **"Separate" is counted as found.** Under rule 3 a form read as a species of its own, not
+  marked as its parent's form, is an error (the report names a species that is not there),
+  though better than a silent miss; it is counted apart from both found and missed.
+- **What rule 3 adds to the pairing.** The pairing counts spikes and base species lost and new
+  reports; rule 3 also asks for the spike's mass (and monoisotopic pick) in the file with
+  adducts against the file without, so a move like the 4.4 Da one above is seen.
+- **Recovery.** spikebench's recovery is the base form's, as rule 4's main line; the second
+  line with the forms is to be added.
+
+The scorer imports a `literature.py` that was not passed on. Re-scoring needs only the
+results directory of a run (`runs/<arm>/<dataset>/*.json.gz` and `truth/<dataset>/*.truth.csv`),
+no spiked files.
 
 **Note (this branch).** For peptide spikes: a spike at -17.03 or -18.01 Da (or their sum) from
 the main species that co-elutes with it is what the planned in-source rule claims as the main
