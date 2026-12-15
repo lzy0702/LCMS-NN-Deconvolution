@@ -116,6 +116,7 @@ Chromium saves a download with a Chinese name as `download`), with Playwright's 
     node --test web/app/tests/theme.spec.mjs     # light and dark: tokens, contrast, plots, printing
     node --test web/app/tests/plots.spec.mjs     # review plots and free viewer (plots_harness.html)
     node --test web/app/tests/heatmap.spec.mjs   # the 2D map (heatmap_harness.html) and its page tab
+    node --test web/app/tests/tic_ui.spec.mjs    # background ions left out of the TIC: settings editor, viewer, TIC switch
     node --test web/app/tests/boot.spec.mjs      # the built folder: Pyodide end to end (build first)
     node web/app/tests/heatmap_core.test.mjs     # 2D map computation, plain Node
     node web/app/tests/tic_core.test.mjs         # TIC exclusion, plain Node, compared with the Python side

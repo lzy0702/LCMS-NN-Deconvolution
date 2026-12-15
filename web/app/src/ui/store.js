@@ -412,35 +412,59 @@
 
   // results:dropped {reason: 'E_MEM' | 'fatal', code, op, message_zh}: the engine was restarted
   // after running out of memory (or a failure of Pyodide itself); the result it held is gone.
-  S.dropped = null;   // {reason, code, op, message_zh, at} of the last such restart
+  // restarting stays true until the fresh engine is up (boot:ready / boot:error) or has answered
+  // (run:opened, process:done), so that a run:closed of the same restart can say why the engine
+  // was restarted.
+  S.dropped = null;   // {reason: 'E_MEM'|'fatal', code, op, message_zh, at, restarting} of the last such restart
   bus.on('results:dropped', function (p) {
     p = p || {};
-    S.dropped = {reason: p.reason || null, code: p.code || null, op: p.op || null,
-                 message_zh: p.message_zh || '', at: new Date()};
-    var why = p.code === 'E_MEM' || p.reason === 'E_MEM'
+    var mem = p.code === 'E_MEM' || p.reason === 'E_MEM';
+    S.dropped = {reason: mem ? 'E_MEM' : 'fatal', code: p.code || null, op: p.op || null,
+                 message_zh: p.message_zh || '', at: new Date(), restarting: true};
+    var why = mem
       ? '内存不足，处理引擎已重新启动：原处理结果已清除，请重新处理。'
       : '处理引擎发生严重错误并已重新启动：原处理结果已清除，请重新处理。';
     S.dropResults(why + S.KEPT_ZH);
+  });
+  ['boot:ready', 'boot:error', 'run:opened', 'process:done'].forEach(function (n) {
+    bus.on(n, function () { if (S.dropped) S.dropped.restarting = false; });
   });
 
   // run:closed {reason: 'reopen_failed', after, message_zh, detail}: the restarted engine could not
   // open the run again (it holds no run and no result). The run's information, its fingerprint
   // and the review stay in the page, so that choosing the same file again continues the review;
   // the free viewer and the 2D map still show the run (the View worker keeps its data).
-  S.runClosed = null;  // {reason, after, message_zh, detail, at} until a run is opened again
+  // cause: 'E_MEM' | 'fatal' when the engine was restarted for running out of memory or a failure
+  // of Pyodide (after says so, or a results:dropped came first in the same restart), else null.
+  S.runClosed = null;  // {reason, after, cause, message_zh, detail, at} until a run is opened again
   bus.on('run:closed', function (p) {
     p = p || {};
-    S.runClosed = {reason: p.reason || 'reopen_failed', after: p.after || null,
+    var after = p.after || null;
+    var cause = after === 'E_MEM' || after === 'fatal' ? after
+      : S.dropped && S.dropped.restarting ? S.dropped.reason : null;
+    S.runClosed = {reason: p.reason || 'reopen_failed', after: after, cause: cause,
                    message_zh: p.message_zh || '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。',
                    detail: p.detail || '', at: new Date()};
-    var why = '处理引擎已重新启动，但数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理。' + S.KEPT_ZH;
+    var why = (cause === 'E_MEM' ? '内存不足，处理引擎已重新启动，但数据文件未能重新打开：'
+      : cause === 'fatal' ? '处理引擎发生严重错误并已重新启动，但数据文件未能重新打开：'
+      : '处理引擎已重新启动，但数据文件未能重新打开：') +
+      '原处理结果已清除，请重新读入数据文件后再处理。' + S.KEPT_ZH;
     if (!S.dropResults(why) && S.stale) {
       // the result went just before (results:dropped, a cancel): the pages now say what to do next
       S.stale = {reason_zh: why, at: new Date()};
       bus.emit('results:cleared', {reason_zh: why});
     }
   });
-  bus.on('run:opened', function () { S.runClosed = null; });
+  // (registered after the run:opened listener above, which keeps the review of the same run)
+  bus.on('run:opened', function () {
+    var was = S.runClosed;
+    S.runClosed = null;
+    if (was && S.stale && !S.bundle) {
+      // the same run read in again: the pages no longer ask for the file, only for processing
+      S.stale = {reason_zh: '数据文件已重新读入：原处理结果已清除，请重新处理。' + S.KEPT_ZH, at: new Date()};
+      bus.emit('results:cleared', {reason_zh: S.stale.reason_zh});
+    }
+  });
 
   // -------------------------------------------------- ions left out of the TIC
   // S.ticExclude: the valid regions.tic_exclude entries the settings now hold (a list; [] = none),

@@ -1120,6 +1120,7 @@
       // switch draws from (the series of all ions, the caller's tools and subtitle)
       var tx = plot._tic && !plot._tic.applying && patch ? plot._tic : null;
       if (tx) ["series", "tools", "subtitle"].forEach(function (k) { if (k in patch) tx.base[k] = patch[k] || (k === "subtitle" ? "" : []); });
+      Object.assign(spec, patch || {});
       renderTitle();
       renderTools();
       renderLegend();

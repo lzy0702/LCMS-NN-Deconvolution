@@ -433,7 +433,8 @@
   /** What the empty result pages say: nothing processed yet, or the result was cleared. */
   function emptyNote(cls) {
     if (S.stale) {
-      var go = h('button', {type: 'button', class: 'small primary'}, '去「处理」页重新处理');
+      // after run:closed the run has to be read in again before it can be processed
+      var go = h('button', {type: 'button', class: 'small primary'}, S.runClosed ? '去「处理」页重新读入数据' : '去「处理」页重新处理');
       go.addEventListener('click', function () { LCMS.ui.shell.show('process'); });
       return h('div', {class: 'notice warn stale-note ' + (cls || '')}, S.stale.reason_zh, ' ', go);
     }

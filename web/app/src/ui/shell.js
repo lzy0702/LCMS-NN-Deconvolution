@@ -80,11 +80,25 @@
   bus.on('tab:show', function (p) { if (p && p.name === 'heatmap') mountHeatmap(); });
   // 「在二维图中查看」 (review panel) and other callers: the tab, zoomed to the species. A map made
   // just now has not heard this event (it listens from its mount on), so it is told here.
+  // Keyboard focus follows into the map (the plot area, else its first control, else the tab):
+  // the button that asked for it is in a pane that is hidden now.
   bus.on('heatmap:show', function (p) {
     var fresh = !heatmap.inst;
+    var pane = document.getElementById('pane-heatmap');
+    var ae = document.activeElement;
+    var dlg = document.getElementById('error-dialog');
+    var outside = !(dlg && dlg.open) && (!ae || ae === document.body || !(pane && pane.contains(ae)));
     if (shell.current !== 'heatmap') shell.show('heatmap'); else mountHeatmap();
     if (fresh && heatmap.inst && typeof heatmap.inst.focus === 'function') heatmap.inst.focus(p || {});
+    if (outside && shell.current === 'heatmap') focusMap();
   });
+  function focusMap() {
+    var root = document.getElementById('heatmap-root');
+    var t = root && (root.querySelector('.hm-plot[tabindex]') ||
+                     root.querySelector('select, button:not([disabled]), input:not([disabled]), [tabindex="0"]'));
+    if (!t) t = document.getElementById('tab-heatmap');
+    if (t) t.focus({preventScroll: true});
+  }
 
   function buildTabs() {
     var nav = document.getElementById('tabs');
@@ -259,10 +273,20 @@
       actions: [{label: '去「处理」页', id: 'notice-dropped-process', onClick: function () { shell.show('process'); }}]
     });
   });
-  // run:closed: the restarted engine could not open the run again
+  // run:closed: the restarted engine could not open the run again. When the same restart came
+  // from running out of memory (or a failure of Pyodide), this notice replaces the results:dropped
+  // one and keeps its reason and its documentation link first (S.runClosed.cause, set by the store).
   bus.on('run:closed', function (p) {
     p = p || {};
     shell.clearNotice('dropped');
+    var cause = S.runClosed && S.runClosed.cause;
+    var lead = '';
+    if (cause) {
+      var d = S.dropped || {};
+      lead = (d.message_zh || (cause === 'E_MEM' ? '内存不足，处理引擎已重新启动。之前的处理结果已清除。'
+                                                  : '处理引擎发生严重错误，已重新启动。之前的处理结果已清除。')) +
+             ' 重新启动后数据文件也未能重新打开，请重新选择文件。';
+    }
     var P = LCMS.ui.process;
     var file = P && P.state && P.state.file;
     var acts = [];
@@ -278,12 +302,14 @@
     acts.push({label: '去「处理」页', id: 'notice-closed-process', onClick: function () { shell.show('process'); }});
     shell.notice('closed', {
       kind: 'warn',
-      text: (p.message_zh || '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。') +
+      text: (lead || p.message_zh || '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。') +
             '「自由浏览」和「二维图」仍可查看已读入的数据；处理需要先重新读入文件。' + (S.KEPT_ZH || ''),
       detail: p.detail ? String(p.detail) : '',
+      doc: cause === 'E_MEM' ? {href: 'troubleshooting#e_mem', label: '内存不足时怎么办'}
+        : cause === 'fatal' ? {href: 'troubleshooting#e_py', label: '关于内部错误'} : null,
       actions: acts
     });
-    setStatus('st-run', '数据：需重新读入', 'warn', '处理引擎中已没有打开的数据文件（' + (p.after || 'restart') + '）');
+    setStatus('st-run', '数据：需重新读入', 'warn', '处理引擎中已没有打开的数据文件（' + (cause || p.after || 'restart') + '）');
     updateRunChip();
   });
   bus.on('run:opened', function () { shell.clearNotice('closed'); shell.clearNotice('dropped'); });

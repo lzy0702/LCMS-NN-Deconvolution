@@ -962,6 +962,8 @@ uiTest('「在二维图中查看」 zooms the 二维图 to the species; a specie
   await page.click('#review-heatmap');
   assert.deepEqual(await eventsOf(page, 'heatmap:show'), [{ species_id: sid, kind: 'neutral' }]);
   await page.waitForFunction(() => LCMS.ui.shell.current === 'heatmap');
+  // the focus goes with the user into the map (no ring after a mouse click)
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.matches('#heatmap-root .hm-plot'), document.activeElement.matches(':focus-visible')]), [true, false]);
   await settleMap(page, 'neutral');
   let v = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.getView());
   let sp = await page.evaluate((id) => LCMS.ui.shell.heatmap.inst.state.species.find((s) => String(s.id) === String(id)), sid);
@@ -976,8 +978,15 @@ uiTest('「在二维图中查看」 zooms the 二维图 to the species; a specie
   await page.waitForFunction((id) => String(LCMS.store.selected) === String(id), sid2);
   assert.equal(await page.$eval('#review-heatmap-kind', (s) => s.value), 'neutral', 'the kind chosen stays');
   await page.selectOption('#review-heatmap-kind', 'mz');
-  await page.click('#review-heatmap');
+  // by keyboard this time: Enter on the button; the focus lands on the map area, with its ring
+  await page.focus('#review-heatmap');
+  await page.keyboard.press('Enter');
   await page.waitForFunction(() => LCMS.ui.shell.current === 'heatmap');
+  const kbd = await page.evaluate(() => {
+    const a = document.activeElement;
+    return { plot: a.matches('#heatmap-root .hm-plot'), ring: a.matches(':focus-visible') && getComputedStyle(a).outlineStyle };
+  });
+  assert.deepEqual(kbd, { plot: true, ring: 'solid' });
   await settleMap(page, 'mz');
   v = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.getView());
   sp = await page.evaluate((id) => LCMS.ui.shell.heatmap.inst.state.species.find((s) => String(s.id) === String(id)), sid2);
@@ -1151,18 +1160,92 @@ uiTest('results dropped (out of memory) and a run not opened again: the result g
   assert.match(await page.textContent('#run-chip'), /需重新读入/);
   assert.ok(!(await toasts(page)).some((t) => /未能重新打开/.test(t.text)), 'the warning before run:closed is not a toast as well');
   await page.click('#tab-results');
-  assert.match(await page.textContent('#results-empty'), /数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理/);
+  assert.match(await page.textContent('#results-empty'), /数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理[\s\S]*去「处理」页重新读入数据/);
   await shot(page, '20_run_closed');
   // 重新读入数据文件: the same file again; the notice goes, the review is the same
   await page.click('#notice-closed-reopen');
   await page.waitForFunction(() => !document.getElementById('notice-closed') && !LCMS.store.runClosed, null, { timeout: 10000 });
   assert.doesNotMatch(await page.textContent('#st-run'), /需重新读入/);
   assert.deepEqual(await review(), kept);
+  // the pages now ask for processing only, no longer for the file
+  const again = await page.textContent('#results-empty');
+  assert.match(again, /数据文件已重新读入：原处理结果已清除，请重新处理。[\s\S]*审阅结论、备注和标注已保留[\s\S]*去「处理」页重新处理/);
+  assert.doesNotMatch(again, /未能重新打开/);
+  assert.match(await page.getAttribute('#st-progress', 'title'), /数据文件已重新读入/);
+  assert.match(await page.textContent('#run-chip'), /需重新处理/);
   await page.click('#tab-process');
   await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
   await page.click('#btn-process');
   await page.waitForFunction(() => LCMS.store.bundle && LCMS.ui.shell.current === 'results', null, { timeout: 20000 });
   assert.deepEqual(await review(), kept);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('out of memory, and the restarted engine cannot open the run again: the notice keeps the memory reason and its link', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_noreopen.mzML');
+  const ids = await page.evaluate(() => LCMS.ui.results.reviewIds());
+  await page.evaluate((i) => LCMS.store.setDecision(i[0], 'confirmed'), ids);
+  const review = () => page.evaluate(() => Object.fromEntries(Object.entries(LCMS.store.review.decisions).map(([k, d]) => [k, d.verdict])));
+  const kept = await review();
+  const RUN_CLOSED = '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。';
+  // the events in the order bridge.js sends them after E_MEM when the fresh engine cannot open the run
+  await page.evaluate((zh) => {
+    LCMS.bus.emit('results:dropped', { reason: 'E_MEM', code: 'E_MEM', op: 'export',
+      message_zh: '内存不足，处理引擎已重新启动。之前的处理结果已清除，请关闭其他标签页或设置分析时间窗后重新处理。' });
+    LCMS.bus.emit('boot:warning', { message_zh: zh, detail: 'FileNotFoundError' });
+    LCMS.bus.emit('run:closed', { reason: 'reopen_failed', after: 'E_MEM', message_zh: zh, detail: 'FileNotFoundError' });
+    LCMS.bus.emit('boot:ready', { versions: { mock: true } });
+  }, RUN_CLOSED);
+  assert.equal(await page.isVisible('#notice-dropped'), false, 'one notice: the closed one');
+  assert.match(await page.textContent('#notice-closed .en-text'), /^内存不足，处理引擎已重新启动。[\s\S]*数据文件也未能重新打开[\s\S]*「自由浏览」和「二维图」仍可查看[\s\S]*审阅结论、备注和标注已保留/);
+  assert.equal(await page.$eval('#notice-closed a[data-doc]', (a) => a.dataset.doc), 'troubleshooting#e_mem');
+  assert.equal(await page.textContent('#notice-closed a[data-doc]'), '内存不足时怎么办');
+  assert.deepEqual(await page.evaluate(() => [LCMS.store.runClosed.after, LCMS.store.runClosed.cause]), ['E_MEM', 'E_MEM']);
+  await page.click('#tab-results');
+  assert.match(await page.textContent('#results-empty'), /^内存不足，处理引擎已重新启动，但数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理。/);
+  assert.deepEqual(await review(), kept);
+  await shot(page, '21_mem_run_closed');
+  // a later restart (a cancel) that cannot open the run again says nothing about memory
+  await page.evaluate((zh) => LCMS.bus.emit('run:closed', { reason: 'reopen_failed', after: 'cancel', message_zh: zh }), RUN_CLOSED);
+  assert.equal(await page.evaluate(() => LCMS.store.runClosed.cause), null);
+  assert.match(await page.textContent('#notice-closed .en-text'), /^处理引擎已重新启动，但数据文件未能重新打开/);
+  assert.equal(await page.$('#notice-closed a[data-doc]'), null);
+  // the stand-in engine's own sequence: out of memory while processing, then the run is not opened
+  // again (its run:closed says after: 'cancel'; the results:dropped of the same restart gives the cause)
+  await page.click('#notice-closed-reopen');
+  await page.waitForFunction(() => !document.getElementById('notice-closed'), null, { timeout: 10000 });
+  await page.click('#tab-process');
+  await page.setInputFiles('#file-run', { name: 'demo_oom_noreopen.mzML', mimeType: 'application/xml', buffer: Buffer.from('<mzML/> stand-in') });
+  await page.waitForFunction(() => /oom/.test((LCMS.store.runInfo && (LCMS.store.runInfo.name || LCMS.store.runInfo.file)) || ''));
+  await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  await page.click('#btn-process');
+  await page.waitForSelector('#notice-closed', { timeout: 20000 });
+  assert.deepEqual(await page.evaluate(() => [LCMS.store.runClosed.after, LCMS.store.runClosed.cause]), ['cancel', 'E_MEM']);
+  assert.match(await page.textContent('#notice-closed .en-text'), /^内存不足[\s\S]*数据文件也未能重新打开/);
+  assert.equal(await page.$eval('#notice-closed a[data-doc]', (a) => a.dataset.doc), 'troubleshooting#e_mem');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('the top bar keeps the seven tabs, the run chip and 外观 in view on narrower windows', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_protein_with_a_long_file_name.mzML');
+  for (const width of [1366, 1280, 1100, 1024, 900]) {
+    await page.setViewportSize({ width, height: 768 });
+    await page.waitForTimeout(100);
+    const m = await page.evaluate(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const tabs = [...document.querySelectorAll('#tabs [role=tab]')].map((t) => t.getBoundingClientRect());
+      return { sw: document.scrollingElement.scrollWidth, vw: innerWidth, chip: r('#run-chip').width,
+               theme: r('#theme-select').right, tabsRight: Math.max(...tabs.map((b) => b.right)), tabs: tabs.length };
+    });
+    assert.equal(m.sw, m.vw, width + ' px: no sideways scroll');
+    assert.ok(m.chip >= 85, width + ' px: run chip readable (' + m.chip + ' px)');
+    assert.ok(m.theme <= m.vw && m.tabsRight <= m.vw, width + ' px: 外观 and the tabs in view');
+    assert.equal(m.tabs, 7);
+  }
   assert.deepEqual(errors, []);
   await ctx.close();
 });

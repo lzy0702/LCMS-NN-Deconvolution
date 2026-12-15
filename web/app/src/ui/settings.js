@@ -954,8 +954,8 @@
         var r = addTic(p.entries && p.entries.length ? p.entries : [p.entry], {});
         if (r.added && LCMS.ui.toast) LCMS.ui.toast('已加入 ' + (p.label || '') + '（' + r.added + ' 条）', 'ok');
         if (!r.ok && r.reason_zh && LCMS.ui.toast) LCMS.ui.toast(r.reason_zh, 'warn');
-        var nb = wrapEl() && wrapEl().querySelector('.tx-panel [data-preset="' + CSS.escape(p.key || p.label) + '"]');
-        if (nb) { var nx = nb.closest('tr').nextSibling; var f = nx && nx.querySelector('button:not([disabled])'); (f || nb).focus(); }
+        // the row is drawn again (its panel next): keep the focus in the list of presets
+        setTimeout(function () { focusAfter('[data-preset="' + CSS.escape(p.key || p.label) + '"]'); }, 0);
       });
       var peaks = (p.entries || []).map(function (e) {
         return typeof e.mz === 'number' ? e.mz.toFixed(4) : e.mz_min + '–' + e.mz_max;
@@ -983,9 +983,14 @@
     if (!pols.length) pols = [null];
     var row = ticRow(), presets = (row && row.presets) || [];
     var bundle = LCMS.store && LCMS.store.bundle;
-    var useBundle = !!(bundle && Array.isArray(bundle.species) && bundle.species.length);
+    // the result's species ({"<id>": {...}} in a bundle; a list is accepted too): their charge
+    // states' m/z windows are left out of the suggestions
+    var sp = bundle && bundle.species;
+    var useBundle = !!(sp && typeof sp === 'object' && (Array.isArray(sp) ? sp.length : Object.keys(sp).length));
+    // the button that started the search is drawn again: give it the focus back when it had it
+    var refocus = isActive('tx-suggest-run');
     var mine = tx.suggest = {busy: true, list: null, error: '', withStates: useBundle};
-    paintPanel();
+    paintSuggest(refocus);
     var t0 = Date.now();
     return Promise.all(pols.map(function (p) {
       var opts = {presets: presets, minPresence: 0.9, maxCv: 0.5};
@@ -998,22 +1003,45 @@
       mine.busy = false;
       mine.list = [].concat.apply([], lists).sort(function (a, b) { return (b.share || 0) - (a.share || 0); });
       mine.ms = Date.now() - t0;
-      paintPanel();
+      paintSuggest(refocus);
       return mine;
     }, function (err) {
       if (tx.suggest !== mine) return mine;
       mine.busy = false;
       mine.error = U.errorText(err);
       mine.error_en = err && err.message && err.message !== err.message_zh ? String(err.message) : '';
-      paintPanel();
+      paintSuggest(refocus);
       return mine;
     });
+  }
+  function isActive(id) { var a = document.activeElement; return !!(a && a.id === id); }
+  // the panel drawn again; with refocus, 查找 / 重新查找 gets the focus back unless the user has
+  // moved it elsewhere in the meantime
+  function paintSuggest(refocus) {
+    var a = document.activeElement;
+    var keep = refocus && (!a || a === document.body || a.id === 'tx-suggest-run' || !a.isConnected);
+    paintPanel();
+    if (!keep) return;
+    var b = document.getElementById('tx-suggest-run');
+    if (b) b.focus();
+  }
+  // the next 加入 still open after the one just used (else that one), in the open panel
+  function focusAfter(sel) {
+    var w = wrapEl(), nb = w && w.querySelector('.tx-panel ' + sel);
+    if (!nb) return;
+    var f = null;
+    for (var tr = nb.closest('tr').nextSibling; tr && !f; tr = tr.nextSibling) f = tr.querySelector('button:not([disabled])');
+    (f || nb).focus();
   }
   function pct(x, d) { return x == null || !isFinite(x) ? '—' : (100 * x).toFixed(d) + ' %'; }
   function suggestPanel(box) {
     var s = tx.suggest;
-    var again = h('button', {type: 'button', class: 'small', id: 'tx-suggest-run', disabled: !!(s && s.busy)}, s && (s.list || s.error) ? '重新查找' : '查找');
-    again.addEventListener('click', function () { runSuggest(); });
+    // aria-disabled (not disabled) while searching, so that the button keeps the keyboard focus
+    var busy = !!(s && s.busy);
+    var again = h('button', {type: 'button', class: 'small', id: 'tx-suggest-run', 'aria-disabled': busy ? 'true' : null,
+                             style: busy ? {opacity: '.5', cursor: 'default'} : null},
+                  s && (s.list || s.error) ? '重新查找' : '查找');
+    again.addEventListener('click', function () { if (!(tx.suggest && tx.suggest.busy)) runSuggest(); });
     box.appendChild(h('div', {class: 'tx-ph'}, h('strong', null, '背景离子建议'),
       h('span', {class: 'hint'}, '在打开的数据中，列出在至少 90 % 的扫描中出现、强度变异系数不超过 0.5 的 m/z 通道（按占 TIC 的比例排列）' +
         (s && s.withStates ? '；已除去处理结果中各物种电荷态的 m/z 窗口' : '') + '。与预设离子相符的给出名称；“加入”加入该离子的全部条目。是否排除须由使用者判断。'),
@@ -1036,8 +1064,7 @@
         var r = addTic(entries, {});
         if (r.added && LCMS.ui.toast) LCMS.ui.toast('已加入 m/z ' + Number(x.mz).toFixed(4) + (x.label ? '（' + x.label + '）' : ''), 'ok');
         if (!r.ok && r.reason_zh && LCMS.ui.toast) LCMS.ui.toast(r.reason_zh, 'warn');
-        var nb = wrapEl() && wrapEl().querySelector('.tx-panel [data-suggest="' + k + '"]');
-        if (nb) { var nx = nb.closest('tr').nextSibling; var f = nx && nx.querySelector('button:not([disabled])'); (f || nb).focus(); }
+        setTimeout(function () { focusAfter('[data-suggest="' + k + '"]'); }, 0);
       });
       var first = entries[0] || {};
       tb.appendChild(h('tr', {class: done ? 'muted' : null},
@@ -1075,6 +1102,8 @@
       if (!Array.isArray(val)) { tx.jsonText = ta.value; tx.jsonErr = '须为条目列表：[ {…}, {…} ]'; paintPanel(); return; }
       tx.jsonText = null; tx.jsonErr = '';
       setTicList(val, false);
+      // the row (and this panel, a moment later) is drawn again: give 应用 the focus back
+      setTimeout(function () { var b = document.getElementById('tx-json-apply'); if (b && !isActive('tx-json-apply')) b.focus(); }, 0);
     });
     var revert = h('button', {type: 'button', class: 'small'}, '还原为表中的列表');
     revert.addEventListener('click', function () { tx.jsonText = null; tx.jsonErr = ''; paintPanel(); });
