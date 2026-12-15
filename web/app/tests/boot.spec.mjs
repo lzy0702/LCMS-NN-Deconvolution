@@ -12,11 +12,17 @@
 //      file://; every request outside file:, blob: and data: is recorded and refused;
 //   3. boots Pyodide from the packed assets, opens the run (a File made in the page from the
 //      file's bytes), processes it with the same bundled method and compares the result with the
-//      native run: the species count, the species masses (1e-6 relative) and results.json's text
-//      (timings left out);
+//      native run: the species count, the species masses and the identified adduct forms (the
+//      same forms, amounts within 1e-6 relative) must agree; results.json (timings left out,
+//      adduct forms in one order) is compared field by field and its differences listed
+//      (Pyodide forms the fit's Gram matrix in another summation order than native BLAS, so
+//      numbers may differ in their last digits);
 //   4. checks the View worker's chromatograms, EIC, spectrum and scan queries, the results.json
-//      export, and cancel (terminate and reboot);
-//   5. prints the folder size, the asset load, boot and processing times and the memory used.
+//      export, the download fallback of LCMS.saveFile (a Chinese file name), and cancel
+//      (terminate and reboot);
+//   5. prints the folder size, the asset load, boot and processing times and the memory used
+//      (wasm heap, page JS heap, and the resident memory of the browser's processes, sampled
+//      every second while processing).
 //
 // Environment:
 //   APP_DIST           built folder (default: web/app/dist)
@@ -72,8 +78,10 @@ function folderSize(dir) {
   return { n, size };
 }
 
-// resident memory of the browser and all its child processes (Linux /proc)
-function treeRssMb(pid) {
+// resident memory of the browser: every process below this test's own (the browser Playwright
+// started and its children; ps on Linux and macOS). Shared pages count once per process, so
+// this is an upper bound.
+function browserRssMb() {
   try {
     const rows = execFileSync('ps', ['-eo', 'pid=,ppid=,rss='], { encoding: 'utf8' })
       .trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
@@ -81,22 +89,31 @@ function treeRssMb(pid) {
     for (const [p, pp] of rows) { if (!kids.has(pp)) kids.set(pp, []); kids.get(pp).push(p); }
     const rss = new Map(rows.map(([p, , r]) => [p, r]));
     let total = 0;
-    const todo = [pid];
+    const todo = [...(kids.get(process.pid) || [])];
     while (todo.length) { const p = todo.pop(); total += rss.get(p) || 0; todo.push(...(kids.get(p) || [])); }
     return Math.round(total / 1024);
   } catch (e) { return null; }
 }
 
-// results.json as compared: LF line ends, timings (and an engine block) left out
+// results.json as compared: timings (and an engine block) left out, and the identified adduct
+// forms in one order (parent mass, adduct): they are listed in the order the fit met them, which
+// the last digits of the fit can change (natively too, with another BLAS summation order)
 function normaliseResults(text) {
   const d = JSON.parse(text);
   delete d.timings;
   delete d.engine;
+  const forms = d.adduct_forms && d.adduct_forms.forms;
+  if (Array.isArray(forms)) forms.sort((a, b) => formKey(a).localeCompare(formKey(b)));
   return JSON.stringify(d, null, 2);
 }
 
+function formKey(f) {
+  return `${Number(f.parent_mass).toFixed(3).padStart(12, '0')} ${f.adduct} ${f.how}`;
+}
+
+// every difference between two parsed JSON values: numbers as {where, a, b, rel}, anything
+// else as a text line
 function jsonDiff(a, b, where = '', out = []) {
-  if (out.length >= 40) return out;
   if (typeof a !== typeof b || Array.isArray(a) !== Array.isArray(b) || (a === null) !== (b === null)) {
     out.push(`${where || '/'}: ${JSON.stringify(a)?.slice(0, 120)} != ${JSON.stringify(b)?.slice(0, 120)}`);
     return out;
@@ -109,7 +126,7 @@ function jsonDiff(a, b, where = '', out = []) {
   if (typeof a === 'number' && typeof b === 'number') {
     if (a !== b && !(Number.isNaN(a) && Number.isNaN(b))) {
       const rel = Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-300);
-      out.push(`${where}: ${a} != ${b} (rel ${rel.toExponential(2)})`);
+      out.push({ where, a, b, rel });
     }
     return out;
   }
@@ -139,7 +156,11 @@ test('the built page boots Pyodide from file://, processes the run as the native
   const size = folderSize(DIST);
   summary.folder = { files: size.n, mb: mb(size.size) };
   fs.writeFileSync(path.join(DIST, '_harness.html'), HARNESS);
-  const browser = await chromium.launch();
+  // a UTF-8 locale: under the C locale Chromium on Linux saves a download with a Chinese
+  // name as "download" (Windows and macOS keep the name)
+  const env = { ...process.env };
+  if (!/utf-?8/i.test(env.LC_ALL || env.LANG || '')) env.LC_ALL = env.LANG = 'C.UTF-8';
+  const browser = await chromium.launch({ env });
   const context = await browser.newContext({ acceptDownloads: true });
   const outside = [];
   const protocols = new Set();
@@ -208,6 +229,8 @@ test('the built page boots Pyodide from file://, processes the run as the native
     log('open', opened.ms, 'ms', JSON.stringify({ n_scans: opened.info.n_scans, rt: opened.info.rt_range, mz: opened.info.mz_range }));
     assert.ok(opened.info.n_scans > 0);
 
+    let peakRss = 0;
+    const rssTimer = setInterval(() => { peakRss = Math.max(peakRss, browserRssMb() || 0); }, 1000);
     const res = await page.evaluate(async (name) => {
       const m = (await window.LCMS.api.methods()).find((x) => x.name === name);
       const progress = [];
@@ -227,9 +250,9 @@ test('the built page boots Pyodide from file://, processes the run as the native
         stats: window.LCMS.api.stats(),
         js_heap: performance.memory ? performance.memory.usedJSHeapSize : null
       };
-    }, METHOD);
+    }, METHOD).finally(() => clearInterval(rssTimer));
     summary.process = { ms: res.ms, progress_events: res.progress.length, n_species: res.n_species, files: res.files };
-    summary.memory = { wasm_heap_mb: mb(res.stats.heap_bytes || 0), main_js_heap_mb: mb(res.js_heap || 0), browser_rss_mb: treeRssMb(browser.process ? browser.process()?.pid : null) };
+    summary.memory = { wasm_heap_mb: mb(res.stats.heap_bytes || 0), main_js_heap_mb: mb(res.js_heap || 0), browser_rss_mb: browserRssMb(), browser_rss_peak_mb: peakRss };
     log('process', JSON.stringify(summary.process));
     log('memory', JSON.stringify(summary.memory));
     assert.equal(res.schema, 'lcmsdeconv.web.bundle/1');
@@ -249,9 +272,27 @@ test('the built page boots Pyodide from file://, processes the run as the native
     const worst = nm.reduce((w, m, i) => Math.max(w, Math.abs(m - wm[i]) / m), 0);
     summary.compare.max_mass_rel_diff = worst;
     assert.ok(worst <= 1e-6, `species masses within 1e-6 relative (worst ${worst})`);
+    // the same adduct forms, with the same amounts
+    const forms = (r) => new Map(((r.adduct_forms || {}).forms || []).map((f) => [formKey(f), f.amount]));
+    const nf = forms(native), wf = forms(web);
+    assert.deepEqual([...wf.keys()].sort(), [...nf.keys()].sort(), 'the same adduct forms');
+    const worstForm = [...nf].reduce((w, [k, v]) => Math.max(w, Math.abs(v - wf.get(k)) / Math.max(Math.abs(v), 1e-300)), 0);
+    summary.compare.adduct_forms = nf.size;
+    summary.compare.max_form_amount_rel_diff = worstForm;
+    assert.ok(worstForm <= 1e-6, `adduct form amounts within 1e-6 relative (worst ${worstForm})`);
     const a = normaliseResults(nativeText), b = normaliseResults(res.results);
     summary.compare.results_json_identical = a === b;
-    if (a !== b) summary.compare.results_json_differences = jsonDiff(JSON.parse(a), JSON.parse(b));
+    if (a !== b) {
+      // Pyodide forms the fit's Gram matrix in another order than native BLAS: numbers then
+      // differ in the last digits; anything else (a form kept or not) is listed for a person
+      const diffs = jsonDiff(JSON.parse(a), JSON.parse(b));
+      const nums = diffs.filter((d) => typeof d === 'object');
+      const big = nums.filter((d) => d.rel > 1e-9);
+      summary.compare.numbers_differing = nums.length;
+      summary.compare.max_number_rel_diff = nums.reduce((w, d) => Math.max(w, d.rel), 0);
+      summary.compare.other_differences = big.map((d) => `${d.where}: ${d.a} != ${d.b} (rel ${d.rel.toExponential(2)})`)
+        .concat(diffs.filter((d) => typeof d !== 'object')).slice(0, 40);
+    }
     log('compare', JSON.stringify(summary.compare));
 
     // View worker

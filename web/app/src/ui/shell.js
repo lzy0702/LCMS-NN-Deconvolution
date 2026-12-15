@@ -266,8 +266,15 @@
   });
 
   // saved plot images (the plot code writes the file; this only reports it)
-  LCMS.bus.on('plot:exported', function (p) { shell.toast('已保存图片：' + ((p && p.filename) || ''), 'ok'); });
-  LCMS.bus.on('plot:export-error', function (p) { shell.toast((p && p.message_zh) || '图片导出失败', 'error', 8000); });
+  // (kind "svg"/"png" = a picture, "csv" = the plotted data; saved_as = the name the save dialog gave)
+  LCMS.bus.on('plot:exported', function (p) {
+    p = p || {};
+    shell.toast((p.kind === 'csv' ? '已导出数据：' : '已保存图片：') + (p.saved_as || p.filename || ''), 'ok');
+  });
+  LCMS.bus.on('plot:export-error', function (p) {
+    p = p || {};
+    shell.toast(p.message_zh || (p.kind === 'csv' ? '数据导出失败' : '图片导出失败'), 'error', 8000);
+  });
 
   // ------------------------------------------------------------------ start
   function start() {

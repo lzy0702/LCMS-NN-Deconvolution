@@ -990,6 +990,12 @@ _WARNINGS: list[tuple[re.Pattern, Any]] = [
      lambda m: (f"方法要处理{'两种极性' if m['every'] == 'both polarities' else '运行中的所有极性'}"
                 f"（acquisition.polarity: {m['p']}），但 Waters 数据只读取了一个功能（function）。"
                 f"（原文：{m['rest']}）")),
+    (re.compile(r"regions\.tic_exclude leaves out (?P<pct>\S+) % of the (?P<pol>positive|negative) "
+                r"ion current: the regions, the TIC peaks and the UV purity's ion excess are read "
+                r"on what remains; check that no window covers the sample's own ions"),
+     lambda m: (f"regions.tic_exclude 去除了{'正' if m['pol'] == 'positive' else '负'}离子总离子流的 "
+                f"{m['pct']} %：区域、TIC 峰和 UV 纯度的离子过量都按剩余部分读取；请确认没有窗口覆盖"
+                "样品自身的离子。")),
 ]
 
 

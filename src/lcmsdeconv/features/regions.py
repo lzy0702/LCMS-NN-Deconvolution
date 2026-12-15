@@ -49,6 +49,7 @@ def find_regions(
     min_snr: float = 10.0,
     noise: float | None = None,
     mass_traces: int = 0,
+    tic_exclude: list[tuple[float, float]] | None = None,
 ) -> list[Region]:
     """Split a run into regions around detected chromatographic peaks.
 
@@ -83,16 +84,28 @@ def find_regions(
     They pass the same two floors, on that chromatogram's tallest peak and noise, reach two
     widths at half height either side of the apex, and no further than the regions beside
     them.
+
+    ``tic_exclude`` (m/z windows, :func:`lcmsdeconv.chrom.tic.windows`; the method's
+    ``regions.tic_exclude``) leaves those ions out of the trace the regions are found on (the
+    TIC, the base peak, the TIC a run without UV falls back to), out of the regions' share of
+    the ion current and out of the mass-trace chromatogram (a constant background adds nothing
+    to it either way; one that drifts or wobbles with the spray opened empty mass-trace regions
+    on a synthetic run where the windows were read).
     """
     frames = run.frames(polarity)
     if not frames:
         return []
     times = np.array([f.rt for f in frames])
+    excluded = None
+    if tic_exclude:
+        from ..chrom.tic import excluded_traces
+
+        excluded = excluded_traces(frames, tic_exclude, polarity, bpc=source == "bpc")
 
     windows: list[tuple[float, float]] = []
     extra: list[tuple[float, float]] = []
     if source in ("tic", "uv", "bpc"):
-        chrom = _source_chromatogram(run, source, polarity)
+        chrom = _source_chromatogram(run, source, polarity, excluded)
         if chrom is not None and chrom.time.size > 3 and integration is not None:
             from ..chrom.integrate import integrate_chromatogram
 
@@ -109,7 +122,8 @@ def find_regions(
             windows = _peak_windows(peaks, margin_min)
             if mass_traces > 0 and windows:
                 extra = _mass_trace_windows(frames, windows, integration, margin_min,
-                                            min_rel_height, min_snr, mass_traces)
+                                            min_rel_height, min_snr, mass_traces,
+                                            tic_exclude=tic_exclude)
     fixed = not windows
     if not windows:
         t0, t1 = float(times.min()), float(times.max())
@@ -129,7 +143,11 @@ def find_regions(
     # Deconvolving a stretch of baseline only produces envelopes fitted to noise, so regions
     # that carry a negligible share of the run's ion current are dropped.
     if regions and min_rel_tic > 0:
-        totals = np.array([sum(f.tic for f in r.frames) for r in regions], dtype=float)
+        if excluded is None:
+            totals = np.array([sum(f.tic for f in r.frames) for r in regions], dtype=float)
+        else:  # the share of what the ion current holds without the windows
+            totals = np.array([sum(excluded.by_scan[id(f)] for f in r.frames) for r in regions],
+                              dtype=float)
         if totals.max() > 0:
             keep = totals >= min_rel_tic * totals.max()
             regions = [r for r, k in zip(regions, keep) if k]
@@ -148,7 +166,9 @@ MASS_TRACE_SIGMAS = 5.0
 
 def mass_trace_chromatogram(frames: list[Spectrum], bin_mz: float = MASS_TRACE_BIN,
                             block_min: float = MASS_TRACE_BLOCK_MIN,
-                            sigmas: float = MASS_TRACE_SIGMAS) -> Chromatogram | None:
+                            sigmas: float = MASS_TRACE_SIGMAS,
+                            tic_exclude: list[tuple[float, float]] | None = None
+                            ) -> Chromatogram | None:
     """What rises above each mass channel's own background, summed over the channels.
 
     The scans are binned into channels ``bin_mz`` wide. A channel's background is the median of
@@ -159,7 +179,8 @@ def mass_trace_chromatogram(frames: list[Spectrum], bin_mz: float = MASS_TRACE_B
     and the scan after stand there too (the lowest of the three), which leaves out single-scan
     spikes. A background ion that is there throughout the run contributes nothing, however
     strong; a species eluting as a band contributes its whole band. None for fewer than four
-    scans or no data.
+    scans or no data. Points within the ``tic_exclude`` windows (m/z, both ends included) are
+    left out; the channels stay where every point puts them.
     """
     frames = [f for f in frames]
     spans = [(float(f.mz[0]), float(f.mz[-1])) for f in frames if len(f.mz)]
@@ -168,11 +189,18 @@ def mass_trace_chromatogram(frames: list[Spectrum], bin_mz: float = MASS_TRACE_B
     lo, hi = min(a for a, _b in spans), max(b for _a, b in spans)
     nbin = int(np.floor((hi - lo) / bin_mz)) + 1
     x = np.zeros((len(frames), nbin))
+    ex_lo = np.array([w[0] for w in tic_exclude or ()], dtype=float)
+    ex_hi = np.array([w[1] for w in tic_exclude or ()], dtype=float)
     for i, f in enumerate(frames):
         if len(f.mz):
             idx = ((np.asarray(f.mz, dtype=float) - lo) / bin_mz).astype(np.int64)
-            x[i] = np.bincount(idx, weights=np.clip(np.asarray(f.intensity, dtype=float), 0.0,
-                                                    None), minlength=nbin)[:nbin]
+            w = np.clip(np.asarray(f.intensity, dtype=float), 0.0, None)
+            if ex_lo.size:
+                a = np.searchsorted(f.mz, ex_lo, side="left")
+                b = np.searchsorted(f.mz, ex_hi, side="right")
+                for j in np.flatnonzero(b > a):
+                    w[a[j]:b[j]] = 0.0
+            x[i] = np.bincount(idx, weights=w, minlength=nbin)[:nbin]
     rt = np.array([f.rt for f in frames], dtype=float)
     step = float(np.median(np.diff(rt))) if rt.size > 1 else 0.0
     per_block = max(8, int(round(block_min / step))) if step > 0 else len(frames)
@@ -192,13 +220,14 @@ def mass_trace_chromatogram(frames: list[Spectrum], bin_mz: float = MASS_TRACE_B
 
 
 def _mass_trace_windows(frames, windows, integration, margin_min, min_rel_height, min_snr,
-                        limit) -> list[tuple[float, float]]:
+                        limit, tic_exclude=None) -> list[tuple[float, float]]:
     """Windows of the mass-trace chromatogram's peaks whose apex lies in none of ``windows``:
     the ``limit`` tallest that pass the floors, each clipped to the windows beside it; those
-    that overlap one another are one window."""
+    that overlap one another are one window. ``tic_exclude``: m/z windows the chromatogram
+    leaves out."""
     from ..chrom.integrate import integrate_chromatogram
 
-    chrom = mass_trace_chromatogram(frames)
+    chrom = mass_trace_chromatogram(frames, tic_exclude=tic_exclude)
     if chrom is None:
         return []
     peaks = integrate_chromatogram(chrom, integration).peaks
@@ -222,10 +251,18 @@ def _mass_trace_windows(frames, windows, integration, margin_min, min_rel_height
     return _merge_windows(out)
 
 
-def source_noise(run: Run, source: str = "tic", polarity: int | None = None) -> float | None:
+def source_noise(run: Run, source: str = "tic", polarity: int | None = None,
+                 tic_exclude: list[tuple[float, float]] | None = None) -> float | None:
     """The noise of the trace :func:`find_regions` reads for ``source`` on ``run``
-    (:func:`_trace_noise`); None where there is no such trace."""
-    chrom = _source_chromatogram(run, source, polarity)
+    (:func:`_trace_noise`; with the ``tic_exclude`` windows left out of the ion current, as
+    there); None where there is no such trace."""
+    excluded = None
+    if tic_exclude and source in ("tic", "bpc", "uv"):
+        from ..chrom.tic import excluded_traces
+
+        excluded = excluded_traces(run.frames(polarity), tic_exclude, polarity,
+                                   bpc=source == "bpc")
+    chrom = _source_chromatogram(run, source, polarity, excluded)
     return None if chrom is None else _trace_noise(chrom.intensity)
 
 
@@ -281,12 +318,18 @@ def _merge_windows(windows: list[tuple[float, float]]) -> list[tuple[float, floa
     return [(a, b) for a, b in out]
 
 
-def _source_chromatogram(run: Run, source: str, polarity: int | None) -> Chromatogram | None:
+def _source_chromatogram(run: Run, source: str, polarity: int | None,
+                         excluded=None) -> Chromatogram | None:
+    """The trace regions are found on; with ``excluded``
+    (:class:`lcmsdeconv.chrom.tic.ExcludedTraces` of the same scans) the ion current's traces
+    with its windows left out."""
     if source == "tic":
-        return run.tic(polarity)
+        return run.tic(polarity) if excluded is None else excluded.chromatogram("tic")
     if source == "bpc":
-        return run.bpc(polarity)
+        return run.bpc(polarity) if excluded is None else excluded.chromatogram("bpc")
     if source == "uv":
         uv = run.uv_traces()
-        return uv[0] if uv else run.tic(polarity)
+        if uv:
+            return uv[0]
+        return run.tic(polarity) if excluded is None else excluded.chromatogram("tic")
     return None

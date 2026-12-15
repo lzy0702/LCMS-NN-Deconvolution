@@ -11,6 +11,17 @@ import numpy as np
 
 from .chem.adducts import AdductLibrary
 from .chrom.integrate import integrate_chromatogram, integration_warnings
+from .chrom.tic import (
+    WARN_SHARE,
+    TicRun,
+    all_ions_key,
+    excluded_traces,
+    method_entries,
+    method_windows,
+    range_trace,
+    removed_warning,
+)
+from .chrom.tic import record as tic_exclude_record
 from .core.method import (
     MASS_TYPES,
     Method,
@@ -153,6 +164,11 @@ class ProcessResult:
     #: :func:`lcmsdeconv.features.isobaric.trim_untracked_forms`): columns tested, columns
     #: trimmed and one record each; None where that is off
     form_trim: dict | None = None
+    #: the ions left out of the total ion current (``regions.tic_exclude``,
+    #: :func:`lcmsdeconv.chrom.tic.record`): the entries used and, per polarity, the windows
+    #: applied and the share of the run's ion current they left out; None where the method lists
+    #: none, and then left out of the summary
+    tic_exclude: dict | None = None
 
     def species_eic(self, species: Species) -> Chromatogram:
         return Chromatogram(species.time, species.intensity,
@@ -169,7 +185,8 @@ class ProcessResult:
             "n_regions": len(self.regions),
             "rt_window": self.rt_window,
             "lock_mass": self.lock_mass,
-        } | ({"polarity": self.polarity} if self.polarity is not None else {}) | {
+        } | ({"polarity": self.polarity} if self.polarity is not None else {}) | (
+            {"tic_exclude": self.tic_exclude} if self.tic_exclude is not None else {}) | {
             "species": [s.to_dict() for s in self.species],
             "impurities": self.impurities,
             "adduct_forms": self.adduct_forms_block(),
@@ -811,13 +828,27 @@ def process_run(
     walks: list[dict] = []
     steps: dict[int, float] = {}
     sid = 0
+    # the ions the method leaves out of the ion current, by polarity (none: every ion counts)
+    tic_entries = method_entries(method)
+    tic_windows = {pol: method_windows(method, pol) for pol in polarities}
+    tic_traces = {}
     for pol in polarities:
         key = f"TIC{'+' if pol > 0 else '-'}"
-        result.chromatograms[key] = run.tic(pol)
-        tics_in[key] = result.chromatograms[key] if window is None else view.tic(pol)
+        exclude = tic_windows[pol]
+        if tic_entries:
+            # the TIC with the windows left out, and beside it the TIC of every ion
+            tic_traces[pol] = excluded_traces(run.frames(pol), exclude, pol)
+            result.chromatograms[key] = tic_traces[pol].chromatogram("tic")
+            result.chromatograms[all_ions_key(key)] = tic_traces[pol].all_ions()
+            tics_in[key] = (result.chromatograms[key] if window is None
+                            else result.chromatograms[key].sliced(*window))
+        else:
+            result.chromatograms[key] = run.tic(pol)
+            tics_in[key] = result.chromatograms[key] if window is None else view.tic(pol)
         # within a window the relative floors are the window's, but the noise is the whole run's:
         # a window crowded with peaks reads a higher noise on its own trace
-        noise = None if window is None else source_noise(run, method.regions.source, pol)
+        noise = (None if window is None else
+                 source_noise(run, method.regions.source, pol, tic_exclude=exclude or None))
         regions = find_regions(view, method.regions.source, pol, method.regions.window_min,
                                method.regions.margin_min, method.regions.min_frames,
                                integration=method.integration_for("tic"),
@@ -827,7 +858,8 @@ def process_run(
                                mass_traces=(int(getattr(method.regions,
                                                         "max_mass_trace_regions", 10))
                                             if getattr(method.regions, "mass_traces", False)
-                                            else 0))
+                                            else 0),
+                               tic_exclude=exclude or None)
         if window is not None:
             # a region's scans lie within the window; its margin may not
             for r in regions:
@@ -1017,6 +1049,12 @@ def process_run(
     accounts = merged_amount_guards(all_species)
     result.form_accounts = accounts
 
+    if tic_entries:  # what the windows left out, and a warning where it is most of the signal
+        result.tic_exclude = tic_exclude_record(tic_entries, tic_traces)
+        for pol, tr in tic_traces.items():
+            if tr.removed_share > WARN_SHARE:
+                result.warnings.append(removed_warning(tr.removed_share, pol))
+
     # deconvolved EICs and their integration
     deic_settings = method.integration_for("deic")
     for s in all_species[: method.report.max_species_plots * 4]:
@@ -1047,7 +1085,7 @@ def process_run(
         if w not in result.warnings:
             result.warnings.append(w)
     if scoped:
-        result.ion_traces = _ion_traces(run, method, polarities, result)
+        result.ion_traces = _ion_traces(run, method, polarities, result, tic_windows)
 
     # area-% purity and potency from the purity signal's peak table
     _purity_and_potency(result, method)
@@ -1105,7 +1143,9 @@ def process_run(
         # the delay the instrument's plumbing gives, where the method states the volume
         sat_settings = dataclasses.replace(sat_settings,
                                            uv_delay_min=result.uv_delay["delay_min"])
-    result.saturation = analyze_saturation(view, peaks_for_sat, sat_settings,
+    # the MS/UV response ratio read on the ion current the TIC peaks were integrated on
+    sat_run = view if not tic_entries else TicRun(view, tic_windows)
+    result.saturation = analyze_saturation(sat_run, peaks_for_sat, sat_settings,
                                            polarities[0] if len(polarities) == 1 else None, uv_in)
     if result.saturation and result.saturation.messages:
         result.warnings.extend(result.saturation.messages)
@@ -1380,10 +1420,12 @@ def uv_delay_setting(method: Method, run: Run, uv, species, window=None,
     return out
 
 
-def _ion_traces(run: Run, method: Method, polarities, result: ProcessResult) -> list:
+def _ion_traces(run: Run, method: Method, polarities, result: ProcessResult,
+                tic_windows: dict | None = None) -> list:
     """The ion traces the UV purity's scope reads the ion excess on: per polarity processed,
     the TIC of the method's m/z range (``deconvolution.mz_range``) over the whole run (the TIC
-    itself where the range is open)."""
+    itself where the range is open), with the ions of ``regions.tic_exclude`` left out
+    (``tic_windows``, by polarity)."""
     lo, hi = (list(getattr(method.deconvolution, "mz_range", None) or [None, None]) + [None,
                                                                                     None])[:2]
     out = []
@@ -1391,6 +1433,9 @@ def _ion_traces(run: Run, method: Method, polarities, result: ProcessResult) -> 
         if lo is None and hi is None:
             key = f"TIC{'+' if pol > 0 else '-'}"
             out.append(result.chromatograms.get(key) or run.tic(pol))
+        elif (tic_windows or {}).get(pol):
+            out.append(range_trace(run.frames(pol), -np.inf if lo is None else float(lo),
+                                   np.inf if hi is None else float(hi), tic_windows[pol]))
         else:
             out.append(run.eic(-np.inf if lo is None else float(lo),
                                np.inf if hi is None else float(hi), pol))

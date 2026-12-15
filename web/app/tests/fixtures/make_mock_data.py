@@ -1,8 +1,17 @@
-"""Write mock_data.js, the development data of the page's ?mock=1 mode, from sample files made by
-``lcmsdeconv.web.api.Session`` on synthetic runs (bundle_<name>.json, runinfo_<name>.json,
-viewstore_<name>.json).
+"""Write mock_data.js, the development data of the page's ?mock=1 mode, from two small synthetic
+runs processed by ``lcmsdeconv.web.api.Session`` (bundle_<name>.json, runinfo_<name>.json,
+viewstore_<name>.json in SAMPLE_DIR).
 
     python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR [--out web/app/tests/fixtures/mock_data.js]
+
+Where SAMPLE_DIR holds no bundle_*.json (or with --remake), the sample files are made first:
+
+    lcmsdeconv synth --preset protein --peaks 3 --minutes 3 --rate 1 --seed 3 --out SAMPLE_DIR/protein
+    lcmsdeconv synth --preset oligo   --peaks 3 --minutes 3 --rate 1 --seed 3 --out SAMPLE_DIR/oligo
+
+each opened and processed with the bundled method (rplc_pos_protein, iprp_neg_oligo; no overrides),
+as ``lcmsdeconv process run.mzML --method <name>`` does; the view store is taken after processing.
+This takes about a minute. SAMPLE_DIR is any scratch folder outside the repository.
 
 The raw scans are thinned to keep the file small: in each scan the points above a fraction of the
 scan's highest point and their direct neighbours are kept, m/z rounded to 4 decimals, intensity
@@ -15,10 +24,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+# the synthetic runs of the development data: (name, synth preset, bundled method)
+SAMPLES = (("protein", "protein", "rplc_pos_protein"), ("oligo", "oligo", "iprp_neg_oligo"))
+SYNTH_ARGS = ("--peaks", "3", "--minutes", "3", "--rate", "1", "--seed", "3")
 
 # the common switches, for when the package has no settings registry yet
 COMMON = [
@@ -206,9 +220,52 @@ def thin(vs: dict, frac: float) -> dict:
             "inten": nin, "kind": vs.get("kind"), "chrom": chrom, "thinned": frac}
 
 
+def _plain(value):
+    """``value`` with numpy arrays and numbers made plain lists and numbers (for json)."""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    return value
+
+
+def make_samples(sample_dir: Path) -> None:
+    """Make the two synthetic runs in ``sample_dir`` (``lcmsdeconv synth``), open and process each
+    with its bundled method (``Session``) and write bundle_, runinfo_ and viewstore_<name>.json."""
+    from lcmsdeconv.web.api import Session
+
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    session = Session()
+    yaml_of = {m["name"]: m["yaml"] for m in session.methods()}
+    for name, preset, method in SAMPLES:
+        run_dir = sample_dir / name
+        mzml = run_dir / "run.mzML"
+        if not mzml.is_file():
+            subprocess.run([sys.executable, "-c", "from lcmsdeconv.cli import main; main()",
+                            "synth", "--preset", preset, *SYNTH_ARGS, "--out", str(run_dir)],
+                           check=True)
+        print(f"processing {name} with {method}")
+        info = session.open_run(str(mzml))
+        bundle = session.process(yaml_of[method])
+        vs = session.viewstore()
+        store = {"rt": vs["rt"].tolist(), "pol": vs["pol"].tolist(), "off": vs["off"].tolist(),
+                 "mz": [round(x, 5) for x in vs["mz"].tolist()],
+                 "inten": [round(x, 1) for x in vs["inten"].tolist()],
+                 "kind": vs["kind"], "source": vs.get("source"), "chrom": _plain(vs["chrom"])}
+        for stem, data in (("bundle", bundle), ("runinfo", info), ("viewstore", store)):
+            (sample_dir / f"{stem}_{name}.json").write_text(
+                json.dumps(_plain(data), ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("sample_dir", type=Path)
+    ap.add_argument("sample_dir", type=Path,
+                    help="folder of the sample files; they are made there when it holds none")
+    ap.add_argument("--remake", action="store_true",
+                    help="make the sample files again even where SAMPLE_DIR holds them")
     ap.add_argument("--out", type=Path, default=HERE / "mock_data.js")
     ap.add_argument("--frac", type=float, default=0.015,
                     help="keep the points above this fraction of each scan's highest point")
@@ -216,6 +273,8 @@ def main(argv=None):
                     help="write the small stand-in documentation instead of the built pages")
     args = ap.parse_args(argv)
 
+    if args.remake or not any(args.sample_dir.glob("bundle_*.json")):
+        make_samples(args.sample_dir)
     runs = {}
     for b in sorted(args.sample_dir.glob("bundle_*.json")):
         name = b.stem[len("bundle_"):]

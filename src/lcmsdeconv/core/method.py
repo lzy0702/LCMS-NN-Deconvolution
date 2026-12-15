@@ -326,6 +326,16 @@ class RegionSettings:
     #: the TIC and UV traces are integrated, and purity and content computed, only within it: the
     #: way to leave out an injection front and a column wash (e.g. [2, 30])
     rt_window: list[float | None] | None = None
+    #: ions left out of the total ion current: m/z windows, each {mz, tol, tol_unit (ppm|Da),
+    #: polarity (both|positive|negative), charge, isotopes (0-3), label} or {mz_min, mz_max,
+    #: polarity, label} (lcmsdeconv.chrom.tic). A mobile phase's additives (ion-pairing amines,
+    #: HFIP clusters, TFA, formate) and contaminants (siloxanes) are there in every scan and lift
+    #: the TIC's baseline and noise; left out, small peaks stand clear. Regions on the TIC (and
+    #: the BPC), the TIC peak tables and the UV purity's ion trace read what remains; the
+    #: spectra the deconvolution reads are not changed. Empty (the default): every ion counts,
+    #: as before. Unlike every other setting, the method file leaves it out while it is empty
+    #: (Method.to_dict, to_yaml), so that the bundled methods and every output stay as they were
+    tic_exclude: list[dict] = field(default_factory=list, metadata={"omit_empty": True})
 
 
 def rt_window_setting(value: Any) -> list[float | None] | None:
@@ -980,8 +990,10 @@ def _to_plain(obj: Any) -> Any:
     if isinstance(obj, InstrumentModel):
         return obj.to_dict()
     if is_dataclass(obj) and not isinstance(obj, type):
+        # a setting marked omit_empty (regions.tic_exclude) is left out while it is empty
         return {f.name: _to_plain(getattr(obj, f.name)) for f in fields(obj)
-                if f.metadata.get("setting", True)}
+                if f.metadata.get("setting", True)
+                and not (f.metadata.get("omit_empty") and not getattr(obj, f.name))}
     if isinstance(obj, dict):
         return {k: _to_plain(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -1024,6 +1036,10 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             return {k: _from_plain(IntegrationSettings, sv) for k, sv in (v or {}).items()}
     if cls is RegionSettings and name == "rt_window":
         return rt_window_setting(v)
+    if cls is RegionSettings and name == "tic_exclude":
+        from ..chrom.tic import tic_exclude_setting
+
+        return tic_exclude_setting(v)
     if cls is RegionSettings and name == "mass_traces":
         if not isinstance(v, bool):
             raise ValueError(f"regions.mass_traces must be true or false, not {v!r}")

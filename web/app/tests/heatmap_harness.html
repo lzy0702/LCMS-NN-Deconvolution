@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- The page's policy, plus 'unsafe-inline' for scripts so that this test page can keep its set-up inline. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: data: 'unsafe-inline' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob: data:; connect-src blob: data:; img-src blob: data:; font-src blob: data:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lcmsdeconv 二维图测试页</title>
+<script>
+  // theme before first paint (?theme=dark)
+  (function () {
+    var m = /[?&]theme=(light|dark)/.exec(location.search);
+    document.documentElement.setAttribute("data-theme", m ? m[1] : "light");
+  })();
+</script>
+<style>
+  html, body { margin: 0; height: 100%; font: 13px/1.5 "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  html[data-theme="light"] body { background: #ffffff; color: #1d2329; }
+  html[data-theme="dark"] body { background: #17191c; color: #e6e8eb; }
+  .bar { display: flex; gap: 10px; align-items: center; padding: 4px 10px; border-bottom: 1px solid #8884; height: 30px; box-sizing: border-box; }
+  .bar .t { font-weight: 600; }
+  #heatmap-root { height: calc(100% - 30px); }
+</style>
+<script src="fixtures/heatmap_fixture.js"></script>
+<script src="../src/heatmap_core.js"></script>
+<script src="../src/ui/heatmap.js"></script>
+</head>
+<body>
+<div class="bar"><span class="t">二维图测试页</span><span id="mode"></span><span id="status"></span></div>
+<div id="heatmap-root"></div>
+<script>
+"use strict";
+// Set-up of the test page. Query: ?norun=1 (no run open) · ?nobundle=1 (run without a result) ·
+// ?exclude=1 (the page passes background-ion windows) · ?theme=dark · ?nofixture=1 (a store made here).
+window.HARNESS = { ready: false, errors: [], events: [], saved: [] };
+window.addEventListener("error", function (e) { HARNESS.errors.push(String(e.message || e)); });
+(function () {
+  var q = new URLSearchParams(location.search);
+  var LCMS = window.LCMS = window.LCMS || {};
+  // the page's bus (same tiny implementation as store.js), recording every event
+  var map = new Map();
+  LCMS.bus = {
+    on: function (n, f) { if (!map.has(n)) map.set(n, new Set()); map.get(n).add(f); return f; },
+    off: function (n, f) { if (map.has(n)) map.get(n).delete(f); },
+    emit: function (n, p) {
+      HARNESS.events.push({ name: n, payload: JSON.parse(JSON.stringify(p == null ? null : p)) });
+      if (map.has(n)) Array.from(map.get(n)).forEach(function (f) { f(p); });
+    },
+    has: function (n) { return !!(map.get(n) && map.get(n).size); }
+  };
+  // saving: keep what would be written
+  LCMS.saveFile = function (data, name, mime) {
+    var rec = { name: name, mime: mime };
+    HARNESS.saved.push(rec);
+    if (typeof data === "string") { rec.text = data; rec.size = data.length; return Promise.resolve({ saved: true, method: "download", name: name }); }
+    return data.arrayBuffer().then(function (buf) {
+      var b = new Uint8Array(buf), s = "";
+      for (var i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+      rec.base64 = btoa(s);
+      rec.size = b.length;
+      return { saved: true, method: "download", name: name };
+    });
+  };
+  function decode(b64, T) {
+    var bin = atob(b64), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new T(u.buffer);
+  }
+  var F = window.HEATMAP_FIXTURE;
+  var store = null;
+  if (F && !q.get("nofixture")) {
+    var s = F.store;
+    store = {
+      rt: decode(s.rt, Float64Array), pol: decode(s.pol, Int8Array), off: decode(s.off, Uint32Array),
+      mz: Float64Array.from(decode(s.mz, Float32Array)), inten: decode(s.inten, Float32Array), kind: s.kind
+    };
+  }
+  var runInfo = F ? F.run_info : null, bundle = F ? F.bundle : null;
+  if (q.get("norun")) { store = null; runInfo = null; bundle = null; }
+  if (q.get("nobundle")) bundle = null;
+  LCMS.heatmapStore = store;
+  LCMS.store = { runInfo: runInfo, bundle: bundle, review: { notes: [] } };
+  if (q.get("exclude")) LCMS.store.ticExcludeWindows = [{ lo: 1000.0, hi: 1010.0 }, { lo: 1500.0, hi: 1520.0 }];
+  document.getElementById("mode").textContent = [q.get("norun") ? "无运行" : "", q.get("nobundle") ? "无结果" : "", q.get("exclude") ? "有排除离子" : ""].join(" ");
+  try {
+    HARNESS.inst = LCMS.ui.heatmap.mountPage(document.getElementById("heatmap-root"));
+  } catch (e) { HARNESS.errors.push(String(e && e.stack || e)); }
+  HARNESS.store = store;
+  HARNESS.ready = true;
+})();
+</script>
+</body>
+</html>

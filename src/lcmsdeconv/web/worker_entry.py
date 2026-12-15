@@ -12,7 +12,13 @@ the same functions return the Python values, so the dispatch can be exercised na
 
 Progress of a long call reaches the page while Python runs: the progress callback calls the
 worker's ``lcmsEvent(kind, json)`` synchronously, which posts a message to the main thread.
-Nothing here changes how lcmsdeconv processes a run.
+
+Pyodide's numpy has no BLAS, so a product such as ``A.T @ A`` of the fit's template matrix
+(about 30 000 × 450) takes some 100 s there against 0.1 s natively. In Pyodide, :func:`boot`
+therefore swaps the two Gram-matrix steps of :mod:`lcmsdeconv.deconv.nnls_solve` for versions
+that form the same matrix as a sparse product (the templates are under 5 % filled) or with
+scipy's BLAS (:func:`install_speedups`); the fit is otherwise the same code. Natively nothing is
+swapped and nothing here changes how lcmsdeconv processes a run.
 """
 
 from __future__ import annotations
@@ -108,6 +114,8 @@ def boot(options_json: str | None = None) -> Any:
     (and ``api_error`` when lcmsdeconv.web.api cannot be imported)."""
     global _session_error
     opts = json.loads(options_json) if options_json else {}
+    speedups = opts.get("speedups", IN_PYODIDE)
+    installed = install_speedups() if speedups else []
     font = opts.get("font_path")
     if font and Path(font).is_file():
         import os
@@ -120,7 +128,129 @@ def boot(options_json: str | None = None) -> Any:
         _session_error = traceback.format_exc()
         v["api_error"] = _session_error[-4000:]
     v["font"] = font if font and Path(font).is_file() else None
+    v["speedups"] = installed
+    if speedups and _SPEEDUP_SKIPPED:
+        v["speedups_skipped"] = list(_SPEEDUP_SKIPPED)
     return _out(v)
+
+
+# ------------------------------------------------------------------ WebAssembly speed-ups
+#: SHA-256 (first 16 hex digits) of the source of each function :func:`install_speedups`
+#: replaces, as the replacement was written against. A changed original is left in place.
+_SPEEDUP_SOURCES = {
+    "weighted_nnls": "1c7659f389f306c3",
+    "_weighted_nnls": "7c38d51493de7d2f",
+}
+_SPEEDUP_SKIPPED: list[str] = []
+#: templates filled below this fraction are multiplied as sparse matrices
+SPARSE_FILL = 0.05
+
+
+def gram(Aw):
+    """``(Aw.T @ Aw, S)``: the Gram matrix without numpy's matmul, and the sparse copy of
+    ``Aw`` it was formed from (None when ``Aw`` was dense enough for scipy's BLAS)."""
+    import numpy as np
+
+    if Aw.ndim != 2 or Aw.dtype != np.float64 or Aw.size == 0:
+        return Aw.T @ Aw, None
+    if np.count_nonzero(Aw) <= SPARSE_FILL * Aw.size:
+        from scipy import sparse
+
+        S = sparse.csc_matrix(Aw)
+        return np.asarray((S.T @ S).toarray()), S
+    from scipy.linalg import blas
+
+    g = np.triu(blas.dsyrk(1.0, Aw, trans=1, lower=0))
+    return g + np.triu(g, 1).T, None
+
+
+def _source_key(fn) -> str | None:
+    import hashlib
+    import inspect
+
+    try:
+        return hashlib.sha256(inspect.getsource(fn).encode()).hexdigest()[:16]
+    except (OSError, TypeError):
+        return None
+
+
+def install_speedups() -> list[str]:
+    """Replace :func:`lcmsdeconv.deconv.nnls_solve.weighted_nnls` and its helper by copies
+    that form the Gram matrix with :func:`gram` (and rebind modules that imported the public
+    one). A function whose source no longer matches :data:`_SPEEDUP_SOURCES` is kept as it is
+    and listed in ``_SPEEDUP_SKIPPED``. Returns the names replaced; calling it again is a no-op."""
+    import numpy as np
+
+    from ..deconv import nnls_solve as ns
+
+    if getattr(ns, "_web_speedups", None) is not None:
+        return list(ns._web_speedups)
+    _SPEEDUP_SKIPPED.clear()
+    orig_public, orig_helper = ns.weighted_nnls, ns._weighted_nnls
+    for name, fn in (("weighted_nnls", orig_public), ("_weighted_nnls", orig_helper)):
+        if _source_key(fn) != _SPEEDUP_SOURCES[name]:
+            _SPEEDUP_SKIPPED.append(name)
+    done: list[str] = []
+
+    if "_weighted_nnls" not in _SPEEDUP_SKIPPED:
+        def _weighted_nnls(A, b, w, ridge, maxiter_factor):
+            if w is not None:
+                Aw = A * w[:, None]
+                bw = b * w
+            else:
+                Aw, bw = A, b
+            n = Aw.shape[1]
+            if Aw.shape[0] <= 2 * n:  # already small; solve directly
+                try:
+                    x, _ = ns.nnls(Aw, bw, maxiter=maxiter_factor * n)
+                    return x, None
+                except Exception:  # noqa: BLE001 - as the original
+                    return np.zeros(n), None
+            g, S = gram(Aw)
+            rhs = np.asarray(S.T @ bw) if S is not None else Aw.T @ bw
+            scale = float(np.trace(g)) / max(n, 1)
+            if not np.isfinite(scale) or scale <= 0:
+                return np.zeros(n), g
+            for extra in (ridge, 1e-8, 1e-6, 1e-4):
+                try:
+                    lower = ns.cholesky(g + extra * scale * np.eye(n), lower=True)
+                    d = ns.solve_triangular(lower, rhs, lower=True)
+                    x, _ = ns.nnls(lower.T, d, maxiter=maxiter_factor * n)
+                    return x, g
+                except (ns.LinAlgError, ValueError):
+                    continue
+            try:
+                x, _ = ns.nnls(Aw, bw, maxiter=maxiter_factor * n)
+                return x, g
+            except Exception:  # noqa: BLE001 - as the original
+                return np.zeros(n), g
+
+        _weighted_nnls.__doc__ = orig_helper.__doc__
+        ns._weighted_nnls = _weighted_nnls
+        done.append("_weighted_nnls")
+
+    if "weighted_nnls" not in _SPEEDUP_SKIPPED:
+        def weighted_nnls(A, b, w=None, ridge: float = 1e-10, maxiter_factor: int = 10,
+                          return_gram: bool = False):
+            if A.size == 0:
+                x = np.zeros(A.shape[1] if A.ndim == 2 else 0)
+                return (x, np.zeros((x.size, x.size))) if return_gram else x
+            x, g = ns._weighted_nnls(A, b, w, ridge, maxiter_factor)
+            if not return_gram:
+                return x
+            if g is None:
+                g, _ = gram(A * w[:, None] if w is not None else A)
+            return x, g
+
+        weighted_nnls.__doc__ = orig_public.__doc__
+        weighted_nnls.__wrapped__ = orig_public  # type: ignore[attr-defined]
+        for mod in list(sys.modules.values()):
+            if getattr(mod, "__name__", "").startswith("lcmsdeconv") and \
+                    getattr(mod, "weighted_nnls", None) is orig_public:
+                mod.weighted_nnls = weighted_nnls
+        done.append("weighted_nnls")
+    ns._web_speedups = tuple(done)
+    return done
 
 
 # ------------------------------------------------------------------ errors

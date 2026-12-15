@@ -46,15 +46,37 @@ give the same bytes.
 The psims wheel is repacked without `gno.obo.gz` and `go.obo.gz` (22 MB of vocabularies
 lcmsdeconv does not read); the change is noted in the wheel (`SLIMMED.txt`).
 
+## Speed in Pyodide
+
+Pyodide's numpy has no BLAS: `A.T @ A` of the fit's template matrix (about 30 000 × 450) takes
+some 100 s there against 0.1 s natively, and a small synthetic run did not finish in 25
+minutes. In Pyodide, `worker_entry.boot` therefore replaces
+`lcmsdeconv.deconv.nnls_solve.weighted_nnls` and `_weighted_nnls` by copies that form the
+Gram matrix as a sparse product (the templates are under 5 % filled) or with scipy's BLAS
+(`worker_entry.install_speedups`); everything else is the native code. A copy is installed
+only while the original's source still matches the hash it was written against (otherwise
+`boot` reports it under `speedups_skipped` and the page is slow but correct). Natively nothing
+is replaced. The numbers then differ from the native program's in their last digits (another
+summation order; 1e-10 relative or less on the test run), and forms the fit meets in another
+order are listed in that order.
+
+Measured on the test run (synthetic oligonucleotide, 120 scans, 13.4 MB mzML; 4-core Linux
+VM, headless Chromium): the folder is 68 MB in 71 files; the assets load and are checked in
+0.5 s; Pyodide and lcmsdeconv start in 12–13 s; opening the run takes 1.1 s; processing 31–40 s
+(native: 19–23 s); the wasm heap is 196 MB, the browser's processes peak at 1.9 GB resident.
+
 ## Test
 
     PLAYWRIGHT_MODULE=<path to playwright/index.mjs> node --test web/app/tests/boot.spec.mjs
 
 The test makes a synthetic run (`lcmsdeconv synth`), processes it natively and in the page
 (from file://, through a small harness page with the page's CSP, `boot.js` and `bridge.js`),
-compares the results (species count, masses, `results.json` text without timings), checks the
-View worker's queries, the export and cancel, refuses and reports every request outside
-`file:`, `blob:` and `data:`, and prints the folder size, boot time, processing time and memory.
+compares the results (species count, masses and adduct forms must agree; `results.json`
+without timings is compared field by field and its differences listed), checks the View
+worker's queries, the export, `LCMS.saveFile`'s download fallback and cancel, refuses and
+reports every request outside `file:`, `blob:` and `data:`, and prints the folder size, boot
+time, processing time and memory. On Linux it starts Chromium with a UTF-8 locale (under the C locale Chromium saves
+a download with a Chinese name as `download`).
 
 ## API (for the user interface)
 

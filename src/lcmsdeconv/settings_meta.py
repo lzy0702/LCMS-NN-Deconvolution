@@ -373,6 +373,12 @@ _s("regions.rt_window", "分析时间窗",
    "[起点, 终点]（分钟，任一端可空表示从运行开始 / 到运行结束）；空：分析整个运行。只在窗内划分区域、"
    "反卷积、积分 TIC 和 UV、计算纯度与含量：用于去掉进样前沿和柱冲洗（例如 [2, 30]）。“运行开关”中的"
    "分析时间窗优先于此项。", unit="min", doc="rt-window")
+_s("regions.tic_exclude", "从 TIC 中排除的离子",
+   "这些 m/z 窗口内的离子强度不计入总离子流（TIC）：流动相添加剂（离子对胺、HFIP 及其簇离子、TFA、"
+   "甲酸、乙酸）和污染物（硅氧烷、增塑剂）的背景离子每张扫描都有，会抬高 TIC 的基线和噪声、掩盖小峰。"
+   "每条为 m/z、容差（ppm 或 Da）、极性、电荷、同位素峰数和名称，或一个 m/z 范围。按 TIC（及 BPC）划分"
+   "区域、TIC 峰表和 UV 纯度的离子曲线都读取排除后的 TIC；反卷积读取的谱图不变。空：所有离子都计入"
+   "（与以前相同）。离子列表须由使用者决定，内置方法不带任何条目。", doc="regions")
 
 # --- linking
 _s("linking.mass_tolerance_ppm", "关联的质量容差（ppm）", "跨扫描、跨区域把读数关联为同一物种的容差。",
@@ -726,9 +732,11 @@ def rows(method=None) -> list[dict[str, Any]]:
             try:
                 value = _get(d, key)
             except KeyError:
-                continue
-            out.append(_row(key, key, cls, f, value, _default_of(cls, f),
-                            group=section.split(".")[0]))
+                if not f.metadata.get("omit_empty"):
+                    continue
+                value = _default_of(cls, f)  # left out of the method file while empty
+            row = _row(key, key, cls, f, value, _default_of(cls, f), group=section.split(".")[0])
+            out.append(_tic_exclude_row(row) if key == TIC_EXCLUDE_KEY else row)
     integ = d.get("integration") or {}
     order = [s for s in SIGNALS if s in integ] + [s for s in integ if s not in SIGNALS]
     for signal in order:
@@ -744,6 +752,58 @@ def rows(method=None) -> list[dict[str, Any]]:
     rank = {g: i for i, (g, _, _) in enumerate(GROUPS)}
     out.sort(key=lambda r: rank.get(r["group"], len(rank)))  # stable: field order within groups
     return out
+
+
+#: the setting of the ions left out of the TIC (:mod:`lcmsdeconv.chrom.tic`)
+TIC_EXCLUDE_KEY = "regions.tic_exclude"
+#: settings the method file leaves out while they are empty (:meth:`Method.to_dict`)
+OMIT_EMPTY_KEYS = {f"regions.{f.name}" for f in dataclasses.fields(M.RegionSettings)
+                   if f.metadata.get("omit_empty")}
+
+
+def _tic_exclude_row(row: dict[str, Any]) -> dict[str, Any]:
+    """The row of ``regions.tic_exclude`` (type ``json``: a list of mappings) with what a table
+    editor needs: ``editor`` "tic_exclude", the columns of a point entry (``item_fields``) and of
+    a range entry (``range_fields``), each {key, label_zh, type, default?, min?, max?,
+    choices?}, ``max_items``, and ``presets``: common background ions of LC-MS mobile phases
+    with their m/z computed from their formulas (:func:`lcmsdeconv.chrom.tic.additive_ions`),
+    offered as suggestions only."""
+    from .chrom import tic as T
+
+    pol = _c(("both", "两种极性"), ("positive", "正离子"), ("negative", "负离子"))
+    row.update({
+        "editor": "tic_exclude",
+        "item_fields": [
+            {"key": "mz", "label_zh": "m/z", "type": "float", "min": 0.0},
+            {"key": "tol", "label_zh": "容差", "type": "float", "min": 0.0,
+             "default": T.POINT_DEFAULTS["tol"]},
+            {"key": "tol_unit", "label_zh": "单位", "type": "choice",
+             "choices": _c(("ppm", "ppm"), ("Da", "Da")), "default": T.POINT_DEFAULTS["tol_unit"]},
+            {"key": "polarity", "label_zh": "极性", "type": "choice", "choices": pol,
+             "default": "both"},
+            {"key": "charge", "label_zh": "电荷", "type": "int", "min": 1, "max": T.MAX_CHARGE,
+             "default": T.POINT_DEFAULTS["charge"]},
+            {"key": "isotopes", "label_zh": "同位素峰数", "type": "int", "min": 0,
+             "max": T.MAX_ISOTOPES, "default": T.POINT_DEFAULTS["isotopes"]},
+            {"key": "label", "label_zh": "名称", "type": "str"}],
+        "range_fields": [
+            {"key": "mz_min", "label_zh": "m/z 下限", "type": "float", "min": 0.0},
+            {"key": "mz_max", "label_zh": "m/z 上限", "type": "float", "min": 0.0},
+            {"key": "polarity", "label_zh": "极性", "type": "choice", "choices": pol,
+             "default": "both"},
+            {"key": "label", "label_zh": "名称", "type": "str"}],
+        "max_items": T.MAX_ENTRIES,
+        "tol_max": dict(T.MAX_TOL),
+        "presets": T.additive_ions()})
+    return row
+
+
+def _check_tic_exclude(key: str, value, errors: list) -> None:
+    """The entries of ``regions.tic_exclude`` (:func:`lcmsdeconv.chrom.tic.entry_errors`)."""
+    from .chrom.tic import entry_errors
+
+    for _i, en, zh in entry_errors(value):
+        errors.append(_err(key, zh, en))
 
 
 def row_keys(method=None) -> list[str]:
@@ -1055,6 +1115,8 @@ def check_content(key: str, value, errors: list) -> None:
         _check_events(key, value, errors)
     elif key == "quant.calibration.levels":
         _check_levels(key, value, errors)
+    elif key == TIC_EXCLUDE_KEY:
+        _check_tic_exclude(key, value, errors)
 
 
 def _follow_kind(base: dict, overrides: dict) -> None:
@@ -1115,7 +1177,10 @@ def apply_overrides(method_dict, overrides: dict | None, strict: bool = True) ->
         parts = key.split(".")
         for part in parts[:-1]:
             node = node.setdefault(part, {})
-        node[parts[-1]] = v
+        if key in OMIT_EMPTY_KEYS and not v:
+            node.pop(parts[-1], None)  # left out while empty, as Method.to_dict writes it
+        else:
+            node[parts[-1]] = v
     _follow_kind(base, {str(k): v for k, v in overrides.items()})
     if errors:
         raise SettingsError(errors)

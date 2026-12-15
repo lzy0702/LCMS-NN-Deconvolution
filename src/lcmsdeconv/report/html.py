@@ -147,6 +147,8 @@ def build_report(result, path: str | Path, title: str | None = None, plots: bool
         parts.append("<h2>Chromatograms</h2>")
         with _plot_fonts(result):
             parts.append(_plot_chromatograms(result))
+    if getattr(result, "tic_exclude", None):
+        parts.append(_tic_exclude_note(result))
 
     # peak tables
     for name, table in result.peak_tables.items():
@@ -581,13 +583,24 @@ def _plot_chromatograms(result) -> str:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    chroms = [(k, v) for k, v in result.chromatograms.items() if v.kind in ("tic", "uv", "bpc")]
+    chroms = [(k, v) for k, v in result.chromatograms.items() if v.kind in ("tic", "uv", "bpc")
+              and not v.meta.get("all_ions")]
     if not chroms:
         return ""
+    # the TIC of every ion, where the method leaves ions out (regions.tic_exclude): drawn grey
+    # under the TIC it belongs to
+    every = {k[:-len(" (all ions)")]: v for k, v in result.chromatograms.items()
+             if v.meta.get("all_ions") and k.endswith(" (all ions)")}
     window = getattr(result, "rt_window", None)
     fig, axes = plt.subplots(len(chroms), 1, figsize=(9, 2.3 * len(chroms)), sharex=True, squeeze=False)
     for ax, (name, ch) in zip(axes[:, 0], chroms):
+        if name in every:
+            ax.plot(every[name].time, every[name].intensity, lw=0.7, color="#9ca3af",
+                    label="all ions")
         ax.plot(ch.time, ch.intensity, lw=0.9, color="#1b6ec2")
+        if name in every:
+            ax.plot([], [], lw=0.9, color="#1b6ec2", label="background ions left out")
+            ax.legend(fontsize=7, frameon=False, loc="upper right")
         if window and ch.time.size:
             # the parts of the run left out of the analysis
             t0, t1 = float(np.min(ch.time)), float(np.max(ch.time))
@@ -610,6 +623,26 @@ def _plot_chromatograms(result) -> str:
         ax.tick_params(labelsize=8)
     axes[-1, 0].set_xlabel("Retention time (min)", fontsize=9)
     return f'<img src="{_fig_to_uri(fig)}" alt="chromatograms">'
+
+
+def _tic_exclude_note(result) -> str:
+    """The statement under the chromatograms where the method leaves ions out of the TIC
+    (``regions.tic_exclude``): how many entries, per polarity the share of the ion current they
+    left out, and what reads the trace without them."""
+    rec = result.tic_exclude or {}
+    entries = rec.get("entries") or []
+    labels = [str(e.get("label")) for e in entries if e.get("label")]
+    shares = "; ".join(f"TIC{pol}: {v.get('windows', 0)} m/z windows, "
+                       f"{100.0 * float(v.get('removed_share') or 0.0):.1f} % of the ion current"
+                       for pol, v in (rec.get("polarities") or {}).items())
+    named = f" ({', '.join(labels[:12])}{', ...' if len(labels) > 12 else ''})" if labels else ""
+    return ('<p class="note"><b>Background ions left out of the TIC.</b> '
+            + _e(f"The method lists {len(entries)} ion{'s' if len(entries) != 1 else ''}"
+                 f"{named} whose intensity is not counted in the total ion current "
+                 f"(regions.tic_exclude); {shares}. The TIC drawn, its peak table, the regions "
+                 "found on it and the UV purity's ion trace read what remains; the grey trace is "
+                 "the TIC of every ion. The spectra the deconvolution reads are unchanged.")
+            + "</p>")
 
 
 def _plot_species(result) -> str:

@@ -3,9 +3,19 @@
 //
 //   node --test web/app/tests/ui.spec.mjs
 //
+// tests/fixtures/mock_data.js (about 11 MB, not kept in the repository) is written by
+//
+//   python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR
+//
+// which makes two small synthetic runs in SAMPLE_DIR (any scratch folder) and processes them with
+// the package (about a minute). Without it every test here is skipped and says so.
+//
 // The page's scripts are referenced as the built folder lays them out (src/..., vendor/...,
 // docs.js), so the test assembles that layout in a temporary folder: index.html and app.css
 // copied, src/, vendor/ and tests/ linked, docs.js from tests/fixtures/docs_fixture.js.
+//
+// Run it under a UTF-8 locale (LANG=C.UTF-8): without one, headless Chromium names a download
+// whose name holds Chinese text just "download".
 //
 // Environment:
 //   PLAYWRIGHT_MODULE  path or name of the playwright module (default: "playwright")
@@ -25,8 +35,17 @@ const APP = path.resolve(HERE, '..');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const SHOTS = process.env.UI_SHOTS || '';
 const VIEW = { width: 1366, height: 768 };
+const FIXTURE = path.join(APP, 'tests', 'fixtures', 'mock_data.js');
+const NO_FIXTURE = fs.existsSync(FIXTURE) ? '' :
+  'tests/fixtures/mock_data.js is missing: write it with python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR';
 
 function log(...a) { console.log('#', ...a); }
+
+/** test(), skipped with the reason when the development data is missing. */
+function uiTest(name, opts, fn) {
+  if (typeof opts === 'function') { fn = opts; opts = {}; }
+  return test(name, NO_FIXTURE ? { ...opts, skip: NO_FIXTURE } : opts, fn);
+}
 
 /** The built folder's layout, assembled from the sources. Returns the folder. */
 export function makeSite(workDir = process.env.UI_WORK_DIR || os.tmpdir()) {
@@ -60,6 +79,7 @@ export function makeSite(workDir = process.env.UI_WORK_DIR || os.tmpdir()) {
 let browser, site, url, downloads;
 
 before(async () => {
+  if (NO_FIXTURE) { log(NO_FIXTURE); return; }
   site = makeSite();
   url = pathToFileURL(path.join(site, 'index.html')).href;
   downloads = path.join(site, '_downloads');
@@ -118,7 +138,7 @@ async function saveDownload(page, trigger) {
 }
 
 // ---------------------------------------------------------------------------------- tests
-test('the page loads without errors, with its tabs, status bar and no outside request', async () => {
+uiTest('the page loads without errors, with its tabs, status bar and no outside request', async () => {
   const { page, ctx, errors, outside } = await openPage();
   const tabs = await page.$$eval('#tabs [role=tab]', (els) => els.map((e) => e.textContent));
   assert.deepEqual(tabs, ['处理', '结果', '审阅', '自由浏览', '报告与导出', '说明']);
@@ -136,7 +156,7 @@ test('the page loads without errors, with its tabs, status bar and no outside re
   await ctx.close();
 });
 
-test('process flow: file, method, settings, progress, results', async () => {
+uiTest('process flow: file, method, settings, progress, results', async () => {
   const { page, ctx, errors } = await openPage('?mock=1');   // normal speed: the progress can be seen
   await waitReady(page);
   await page.setInputFiles('#file-run', { name: 'demo_oligo.mzML', mimeType: 'application/xml', buffer: Buffer.from('x') });
@@ -175,7 +195,7 @@ test('process flow: file, method, settings, progress, results', async () => {
   await ctx.close();
 });
 
-test('settings: typed controls, checks, overrides', async () => {
+uiTest('settings: typed controls, checks, overrides', async () => {
   const { page, ctx, errors } = await openPage();
   await waitReady(page);
   await page.selectOption('#method-select', 'iprp_neg_oligo');
@@ -233,7 +253,7 @@ test('settings: typed controls, checks, overrides', async () => {
   await ctx.close();
 });
 
-test('a cancelled run says so and the page stays usable', async () => {
+uiTest('a cancelled run says so and the page stays usable', async () => {
   const { page, ctx, errors } = await openPage('?mock=1');
   await waitReady(page);
   await page.setInputFiles('#file-run', { name: 'demo_oligo.mzML', mimeType: 'application/xml', buffer: Buffer.from('x') });
@@ -251,7 +271,7 @@ test('a cancelled run says so and the page stays usable', async () => {
   await ctx.close();
 });
 
-test('species table: filters change the counts, sorting orders the rows', async () => {
+uiTest('species table: filters change the counts, sorting orders the rows', async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_protein.mzML');
   const count = () => page.$$eval('#species-table tbody tr[data-sid]:not(.form-row)', (r) => r.length);
@@ -304,7 +324,7 @@ test('species table: filters change the counts, sorting orders the rows', async 
   await ctx.close();
 });
 
-test('review keyboard flow changes the store and survives a reload (autosave)', async () => {
+uiTest('review keyboard flow changes the store and survives a reload (autosave)', async () => {
   const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true });
   let { page, errors } = await openPage('?mock=1&fast=1', ctx);
   await processRun(page, 'demo_oligo.mzML');
@@ -392,7 +412,7 @@ test('review keyboard flow changes the store and survives a reload (autosave)', 
   await ctx.close();
 });
 
-test('review file: save, clear, load back', async () => {
+uiTest('review file: save, clear, load back', async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_oligo.mzML');
   const ids = await page.evaluate(() => LCMS.ui.results.reviewIds());
@@ -445,7 +465,7 @@ test('review file: save, clear, load back', async () => {
   await ctx.close();
 });
 
-test('sample information computes through the engine and matches the species', async () => {
+uiTest('sample information computes through the engine and matches the species', async () => {
   const { page, ctx, errors } = await openPage();
   await waitReady(page);
   await page.selectOption('#sample-kind', 'formula');
@@ -483,7 +503,7 @@ test('sample information computes through the engine and matches the species', a
   await ctx.close();
 });
 
-test('documentation: contents, search and deep links', async () => {
+uiTest('documentation: contents, search and deep links', async () => {
   const { page, ctx, errors } = await openPage();
   await waitReady(page);
   await page.click('#tab-docs');
@@ -540,7 +560,7 @@ test('documentation: contents, search and deep links', async () => {
   await ctx.close();
 });
 
-test('reports and exports: preview and every download', async () => {
+uiTest('reports and exports: preview and every download', async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_oligo.mzML');
   const ids = await page.evaluate(() => LCMS.ui.results.reviewIds());
@@ -577,7 +597,192 @@ test('reports and exports: preview and every download', async () => {
   await ctx.close();
 });
 
-test('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
+uiTest('review keys leave focused buttons and the plot menus alone', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page);
+  await page.click('#tab-review');
+  await page.waitForFunction(() => LCMS.store.selected !== null);
+  const sel = () => page.evaluate(() => LCMS.store.selected);
+  const active = () => page.evaluate(() => document.activeElement && document.activeElement.id);
+  // Enter on 「下一个」 goes to the next species once and keeps the focus there
+  const ids = await page.evaluate(() => LCMS.ui.results.reviewIds());
+  const s0 = await sel();
+  await page.focus('#review-next');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  assert.equal(await sel(), ids[ids.indexOf(s0) + 1]);
+  assert.equal(await active(), 'review-next');
+  // Enter on 「确认」 records the verdict, not a note
+  const s1 = await sel();
+  await page.focus('#verdict-confirmed');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate((id) => (LCMS.store.decision(id) || {}).verdict, s1), 'confirmed');
+  assert.equal(await active(), 'verdict-confirmed');
+  // arrows on a focused button do not change the species (confirming went on to the next); letters still do
+  const s2 = await sel();
+  await page.focus('#include-true');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await sel(), s2);
+  await page.keyboard.press('j');
+  assert.notEqual(await sel(), s2);
+  // the plots' 「保存图片 ▾」 opens its menu with Enter, and an item downloads with Enter
+  const save = page.locator('#review-plots button', { hasText: '保存图片' }).first();
+  if (await save.count()) {
+    await save.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => Array.from(document.querySelectorAll('#review-plots [role=menu]'))
+      .filter((m) => m.offsetParent !== null).length), 1);
+    // (the menu does not take the focus itself: focus its first item, then Enter)
+    await page.locator('#review-plots [role=menu] button:visible', { hasText: 'SVG' }).first().focus();
+    const svg = await saveDownload(page, () => page.keyboard.press('Enter'));
+    assert.match(fs.readFileSync(svg, 'utf8').slice(0, 200), /<svg|<\?xml/);
+    await page.waitForFunction(() => /已保存图片/.test(document.getElementById('toasts').textContent));
+    // and as PNG from the same menu
+    await save.click();
+    const png = await saveDownload(page, () => page.locator('#review-plots [role=menu] button:visible', { hasText: 'PNG' }).first().click());
+    assert.deepEqual([...fs.readFileSync(png).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  } else log('no 保存图片 button in the review plots: menu keys not checked');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('Chinese input (IME): the note and the settings search keep their box while composing', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page);
+  await page.click('#tab-review');
+  await page.waitForFunction(() => LCMS.store.selected !== null);
+  const cdp = await ctx.newCDPSession(page);
+  await page.focus('#review-comment');
+  await page.evaluate(() => { window.__box = document.getElementById('review-comment'); });
+  await cdp.send('Input.imeSetComposition', { text: 'shen', selectionStart: 4, selectionEnd: 4 });
+  await page.waitForTimeout(700);   // past the note's save delay
+  assert.deepEqual(await page.evaluate(() => ({ same: window.__box === document.getElementById('review-comment'),
+    stored: (LCMS.store.decision(LCMS.store.selected) || {}).comment || '' })), { same: true, stored: '' });
+  await cdp.send('Input.insertText', { text: '肩峰' });
+  await page.waitForTimeout(700);
+  await cdp.send('Input.imeSetComposition', { text: 'qing', selectionStart: 4, selectionEnd: 4 });
+  await page.waitForTimeout(700);
+  await cdp.send('Input.insertText', { text: '清楚' });
+  await page.waitForTimeout(700);
+  assert.deepEqual(await page.evaluate(() => ({ same: window.__box === document.getElementById('review-comment'),
+    value: document.getElementById('review-comment').value,
+    stored: (LCMS.store.decision(LCMS.store.selected) || {}).comment })), { same: true, value: '肩峰清楚', stored: '肩峰清楚' });
+  await page.click('#tab-process');
+  await page.focus('#set-search');
+  await page.evaluate(() => { window.__box = document.getElementById('set-search'); });
+  await cdp.send('Input.imeSetComposition', { text: 'dian', selectionStart: 4, selectionEnd: 4 });
+  await page.waitForTimeout(500);
+  await cdp.send('Input.insertText', { text: '电荷' });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => ({ same: window.__box === document.getElementById('set-search'),
+    value: document.getElementById('set-search').value,
+    focused: document.activeElement === document.getElementById('set-search') })), { same: true, value: '电荷', focused: true });
+  assert.ok(await page.$$eval('#settings-root .set-row', (r) => r.length) > 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('sample sequences go to the engine as typed, with PS count and extra formula', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  const spec = () => page.evaluate(() => LCMS.store.sample);
+  await page.selectOption('#sample-kind', 'peptide_sequence');
+  for (const seq of ['H-Asp-Arg-Val-OH', 'Ac-DRVYIHPF-NH2', '1 DRVYIHPF 8']) {
+    await page.fill('#sample-sequence', seq);
+    await page.waitForFunction((v) => LCMS.store.sample && LCMS.store.sample.sequence === v, seq);
+  }
+  await page.fill('#sample-extra', 'C2H4O');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.extra_formula === 'C2H4O');
+  await page.waitForFunction(() => /Da/.test(document.getElementById('sample-result').textContent));
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.fill('#sample-sequence', 'acgt-acgt');
+  await page.fill('#sample-ps', '3');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.ps_count === 3);
+  const s = await spec();
+  assert.equal(s.sequence, 'acgt-acgt');
+  assert.equal(s.kind, 'oligo_sequence');
+  await page.waitForFunction(() => /PS 3/.test(document.getElementById('sample-seqinfo').textContent));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('reading the data again drops the shown results and keeps the review; inputs wait while processing', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page);
+  await page.evaluate(() => LCMS.store.setDecision(LCMS.ui.results.reviewIds()[0], 'confirmed'));
+  await page.click('#tab-process');
+  await page.setInputFiles('#file-uv', { name: 'uv.csv', mimeType: 'text/csv', buffer: Buffer.from('time,abs\n0.5,1\n1.0,2\n') });
+  await page.waitForFunction(() => !LCMS.store.bundle && LCMS.store.stale);
+  assert.equal(await page.evaluate(() => Object.keys(LCMS.store.review.decisions).length), 1);
+  assert.match(await page.textContent('#run-chip'), /需重新处理/);
+  await page.click('#tab-results');
+  assert.match(await page.textContent('#results-empty'), /原处理结果已清除/);
+  await page.click('#tab-export');
+  await page.waitForFunction(() => /原处理结果已清除/.test(document.getElementById('export-preview').textContent));
+  assert.equal(await page.evaluate(() => Array.from(document.querySelectorAll('#export-buttons button'))
+    .filter((b) => !b.disabled).map((b) => b.textContent).join('|')), '');
+  // process again: results back, the note gone; every input waits while it runs
+  await page.click('#tab-process');
+  await page.evaluate(() => { window.__opens = 0; const o = LCMS.api.openRun; LCMS.api.openRun = function () { window.__opens++; return o.apply(this, arguments); }; });
+  await page.click('#btn-process');
+  await page.waitForFunction(() => LCMS.ui.process.busy);
+  assert.deepEqual(await page.evaluate(() => ['assume-polarity', 'file-run', 'btn-choose-run', 'file-uv', 'file-alias']
+    .filter((id) => !document.getElementById(id).disabled)), []);
+  await page.evaluate(() => { const s = document.getElementById('assume-polarity'); s.disabled = false; s.value = 'negative'; s.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => LCMS.store.bundle && LCMS.ui.shell.current === 'results', null, { timeout: 20000 });
+  assert.equal(await page.evaluate(() => window.__opens), 0);
+  assert.equal(await page.evaluate(() => LCMS.store.stale), null);
+  assert.equal(await page.evaluate(() => document.getElementById('assume-polarity').disabled), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('one species count everywhere; 判别意见 in view; Ctrl+S right after typing keeps the note', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_protein.mzML');
+  const listed = await page.$$eval('#species-table tbody tr[data-sid]:not(.form-row)', (r) => r.length);
+  const text = await page.textContent('#results-count');
+  assert.match(text, new RegExp('^' + listed + ' 个物种'));
+  assert.match(await page.textContent('#st-progress'), new RegExp(listed + ' 个物种'));
+  assert.match(await page.textContent('#run-chip'), new RegExp(listed + ' 个物种'));
+  const r = await page.evaluate(() => document.querySelector('#species-table th[data-key="_judge"]').getBoundingClientRect().right);
+  assert.ok(r <= 1366, '判别意见 header ends at ' + r);
+  await page.click('#tab-review');
+  await page.waitForFunction(() => LCMS.store.selected !== null);
+  await page.focus('#review-comment');
+  await page.keyboard.type('峰形正常');
+  const file = await saveDownload(page, () => page.keyboard.press('Control+s'));
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.ok(Object.values(saved.decisions).some((d) => d.comment === '峰形正常'), JSON.stringify(saved.decisions));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('a review file that is not JSON gets a Chinese message; a result with no species says so', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page);
+  await page.click('#tab-export');
+  await page.setInputFiles('#file-review', { name: 'bad.review.json', mimeType: 'application/json', buffer: Buffer.from('{"decisions": {') });
+  await page.waitForFunction(() => document.getElementById('error-dialog').open);
+  assert.match(await page.textContent('#error-dialog'), /不是有效的审阅文件（JSON 格式错误/);
+  await page.click('#error-dialog a[data-doc]');
+  assert.equal(await page.evaluate(() => document.getElementById('error-dialog').open), false);
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'docs');
+  await page.evaluate(() => {
+    const b = JSON.parse(JSON.stringify(LCMS.store.bundle));
+    b.species = {}; b.rows = []; b.rows_by_basis = { base: [], merged: [] }; b.species_order = [];
+    LCMS.store.setBundle(b);
+    LCMS.bus.emit('process:done', { bundle: b });
+  });
+  await page.click('#tab-export');
+  await page.waitForFunction(() => /本次处理未报告任何物种/.test(document.getElementById('export-unreviewed').textContent));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_oligo.mzML');
   await page.evaluate(() => {
@@ -599,6 +804,15 @@ test('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   await shot(page, '14_docs');
   await page.click('#tab-process');
   await shot(page, '15_process_after');
+  await page.click('#tab-results');
+  await page.click('#col-picker summary');
+  await shot(page, '16_results_columns');
+  await page.click('#col-picker summary');
+  await page.click('#tab-process');
+  await page.setInputFiles('#file-uv', { name: 'uv.csv', mimeType: 'text/csv', buffer: Buffer.from('time,abs\n0.5,1\n1.0,2\n') });
+  await page.waitForFunction(() => LCMS.store.stale);
+  await page.click('#tab-results');
+  await shot(page, '17_results_stale');
   if (errors.length) log('errors:', errors);
   assert.deepEqual(errors, []);
   await ctx.close();
