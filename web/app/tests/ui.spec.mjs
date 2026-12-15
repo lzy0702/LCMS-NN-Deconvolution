@@ -780,6 +780,62 @@ uiTest('a review file that is not JSON gets a Chinese message; a result with no 
   await ctx.close();
 });
 
+uiTest('the stand-in engine answers as the real one: processed view, 2D map, TIC, saveFile, E_MEM, stall, a run not opened again', async () => {
+  const { page, ctx, errors, outside } = await openPage();
+  await waitReady(page);
+  const r = await page.evaluate(async () => {
+    const L = window.LCMS, V = L.view, out = {}, ev = [];
+    ['process:done', 'process:error', 'results:dropped', 'engine:stalled', 'engine:resumed', 'boot:warning', 'run:closed']
+      .forEach((n) => L.bus.on(n, () => ev.push(n)));
+    const file = (name) => new File([new Uint8Array(8)], name);
+    const yaml = (await L.api.methods())[0].yaml;
+    await L.api.openRun(file('demo_protein.mzML'));
+    out.opened = (await V.whenLoaded()).source;
+    let atDone = null;
+    L.bus.on('process:done', () => { if (!atDone) atDone = V.whenLoaded().then((i) => i.source); });
+    await L.api.process({ methodYaml: yaml });
+    out.at_done = await atDone;
+    const info = await V.whenLoaded();
+    const map = await V.heatmap({ id: 4, kind: 'mz', polarity: null, t0: info.rt_range[0], t1: info.rt_range[1], y0: 400, y1: 3000,
+      nx: 200, ny: 100, yscale: 'linear', agg: 'sum' });
+    out.map = { id: map.id, grid: map.grid.constructor.name, signal: map.nonzero > 0 };
+    const sug = await V.tic({ op: 'suggest', polarity: null, opts: { bundle: L.store.bundle } });
+    out.suggest = Array.isArray(sug) && typeof sug.ms === 'number';
+    out.bad = await V.tic({ op: 'trace', polarity: null, entries: [{ mz: -1 }] }).then(() => 'accepted', (e) => e.code);
+    out.save = await L.saveFile('x', '说明.txt', 'text/plain');
+    ev.length = 0;
+    await L.api.openRun(file('demo_oom.mzML'));
+    out.mem = await L.api.process({ methodYaml: yaml }).then(() => null, (e) => e.code);
+    await new Promise((res) => setTimeout(res, 400));
+    out.mem_events = ev.splice(0);
+    await L.api.openRun(file('demo_stall.mzML'));
+    await L.api.process({ methodYaml: yaml });
+    out.stall_events = ev.splice(0);
+    await L.api.openRun(file('demo_noreopen.mzML'));
+    await L.api.cancel();
+    out.after_closed = await L.api.process({ methodYaml: yaml }).then(() => 'processed', (e) => e.code);
+    out.closed_events = ev.splice(0);
+    out.health = L.api.health().busy;
+    return out;
+  });
+  log('stand-in engine', JSON.stringify(r));
+  assert.equal(r.opened, 'opened');
+  assert.equal(r.at_done, 'processed', 'the processed run is in the view at process:done');
+  assert.deepEqual(r.map, { id: 4, grid: 'Float32Array', signal: true });
+  assert.ok(r.suggest, 'TIC suggestions: an array with .ms');
+  assert.equal(r.bad, 'E_INPUT');
+  assert.deepEqual(r.save, { saved: true, method: 'download', name: '说明.txt' });
+  assert.equal(r.mem, 'E_MEM');
+  assert.deepEqual(r.mem_events, ['results:dropped', 'process:error']);
+  assert.deepEqual(r.stall_events, ['engine:stalled', 'engine:resumed', 'process:done']);
+  assert.deepEqual(r.closed_events, ['boot:warning', 'run:closed', 'process:error']);
+  assert.equal(r.after_closed, 'E_INPUT', 'no run in the engine after run:closed');
+  assert.equal(r.health, false);
+  assert.deepEqual(outside, []);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_oligo.mzML');
