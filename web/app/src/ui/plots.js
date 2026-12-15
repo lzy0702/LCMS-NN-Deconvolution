@@ -834,6 +834,7 @@
       empty.style.display = n ? "none" : "";
       if (keepRange) plot.setXRange(keepRange[0], keepRange[1], { group: false });
       else if (spec.home) plot.setXRange(spec.home[0], spec.home[1], { group: false });
+      else if (n === 1) { var fr = plot.fullXRange(); plot.setXRange(fr[0], fr[1], { group: false }); }
     }
 
     // -------- public methods

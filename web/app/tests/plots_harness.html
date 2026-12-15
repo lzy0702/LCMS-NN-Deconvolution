@@ -288,6 +288,15 @@ var MOCK = Q.get("mock") === "1";
 var STORE = MOCK || Q.get("store") === "1";
 var pre = ["../vendor/uplot/uPlot.iife.min.js"];
 if (STORE) pre.push("../src/ui/store.js");
+// ?mock=1: open one of the page's example runs (?mockrun=oligo|protein) through the page's
+// development stand-in for the engine, process it, and hand the result over as the page does.
+HARNESS.mockStart = function () {
+  var name = (Q.get("mockrun") || "oligo") + ".mzML";
+  return LCMS.api.openRun({ name: name, size: 1000 }).then(function () {
+    return LCMS.api.process({});
+  }).then(function (b) { return HARNESS.loadBundle(b); })
+    .catch(function (e) { HARNESS.errors.push("example data: " + (e && (e.message_zh || e.message) || e)); });
+};
 loadScripts(pre, function () {
   window.LCMS = window.LCMS || {};
   var after = function () {
@@ -311,7 +320,7 @@ loadScripts(pre, function () {
       });
     });
   };
-  if (MOCK) loadScripts(["../src/mock_api.js"], after); else after();
+  if (MOCK) loadScripts(["fixtures/mock_data.js", "../src/mock_api.js"], after); else after();
 });
 </script>
 </body>

@@ -180,8 +180,8 @@ def write_pdf(doc: Document, font=None) -> bytes:
     :class:`~lcmsdeconv.report.fonts.CJKFont`; default: the first TrueType CJK font found)
     embedded."""
     from reportlab.lib import colors
-    from reportlab.platypus import KeepTogether, SimpleDocTemplate, Spacer
     from reportlab.platypus import PageBreak as RLPageBreak
+    from reportlab.platypus import SimpleDocTemplate, Spacer
 
     from .fonts import reportlab_font
 
@@ -202,10 +202,13 @@ def write_pdf(doc: Document, font=None) -> bytes:
         elif isinstance(b, KeyValue):
             story += [_kv(b, name), Spacer(1, 6)]
         elif isinstance(b, Figure):
-            parts = [_image(b)]
+            # the image keeps its caption (and a heading before it keeps the image) on one
+            # page; a KeepTogether wrapper here would stop a heading from joining them
+            img = _image(b)
+            story.append(img)
             if b.caption:
-                parts.append(_p(b.caption, st["caption"]))
-            story.append(KeepTogether(parts))
+                img.keepWithNext = 1
+                story.append(_p(b.caption, st["caption"]))
         elif isinstance(b, PageBreak):
             story.append(RLPageBreak())
     missing = missing_characters(doc, name)

@@ -376,12 +376,39 @@ for (const kind of ['oligo', 'protein']) {
   });
 }
 
-test('the page\'s example data (?mock=1) draws in the review and the viewer', { skip: !fs.existsSync(MOCK_API) && 'web/app/src/mock_api.js not there' }, async () => {
-  const t = await open('review', '&mock=1');
-  const { page } = t;
-  const ids = await page.evaluate(() => Object.keys((LCMS.store && LCMS.store.bundle && LCMS.store.bundle.species) || {}));
-  assert.ok(ids.length > 0, 'mock bundle loaded');
-  await selectSpecies(page, ids[0]);
-  await noProblems(t);
-  await t.close();
-});
+for (const run of ['oligo', 'protein']) {
+  test(`the page's example data (?mock=1, ${run}) draws in the review and the viewer`, { skip: !fs.existsSync(MOCK_API) && 'web/app/src/mock_api.js not there' }, async () => {
+    const t = await open('review', `&mock=1&fast=1&mockrun=${run}`);
+    const { page } = t;
+    const ids = await page.evaluate(() => {
+      const b = LCMS.store && LCMS.store.bundle;
+      return b ? (b.species_order || Object.keys(b.species)).map(String) : [];
+    });
+    assert.ok(ids.length > 0, 'example bundle loaded');
+    for (const id of ids) {
+      await selectSpecies(page, id);
+      const info = await page.evaluate(() => Object.fromEntries(Object.entries(LCMS.ui.review.plots()).map(([k, p]) => [k, p.table[0].length])));
+      assert.ok(info.tic > 0 && info.eic > 0 && info.spectrum > 0, `species ${id} draws: ${JSON.stringify(info)}`);
+    }
+    await selectSpecies(page, ids[0]);
+    // the theoretical envelope from the stand-in engine's target calculation
+    const main = await page.evaluate((id) => LCMS.store.bundle.species[id], ids[0]);
+    await page.evaluate((m) => LCMS.store.setSample({ kind: 'mass', mass: m, mass_kind: 'average', name: '主成分' }), main.mass_average || main.mass);
+    await page.waitForFunction(() => LCMS.ui.review.envelope() !== null, null, { timeout: 5000 });
+    const svg = await exportFrom(page, '#review-plots .lp-plot[data-plot="spectrum"]', 'svg');
+    assert.ok(svg.text.includes('class="envelope"'), 'envelope in the saved SVG');
+    if (SHOTS) {
+      fs.mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: path.join(SHOTS, `review_example_${run}.png`) });
+    }
+    await noProblems(t);
+    await t.close();
+    const v = await open('viewer', `&mock=1&fast=1&mockrun=${run}`);
+    await v.page.waitForFunction(() => /扫描 #/.test((document.querySelector('#viewer-root .lp-plot[data-plot="spectrum"] .lp-t') || {}).textContent || ''), null, { timeout: 10000 });
+    const n = await v.page.evaluate(() => LCMS.ui.viewer.plots().chrom.table[0].length);
+    assert.ok(n > 0, 'chromatogram drawn');
+    if (SHOTS) await v.page.screenshot({ path: path.join(SHOTS, `viewer_example_${run}.png`) });
+    await noProblems(v);
+    await v.close();
+  });
+}
