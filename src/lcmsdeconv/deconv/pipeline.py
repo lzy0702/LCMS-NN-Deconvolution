@@ -110,8 +110,9 @@ class DeconvParams:
     # another lies on its comb peak for peak: the adduct walk takes no landing that far from the
     # lighter envelope's centre (refine.ISOTOPE_WALK_OFFSET; deconvolution.isotope_offset_walk),
     # and a stronger species' adduct column that far from where a component's envelopes are
-    # centred holds none of its evidence (refine.ISOTOPE_SHARED_OFFSET;
-    # deconvolution.isotope_offset_shared)
+    # centred holds none of its base columns at its resolved measured charges
+    # (refine.ISOTOPE_SHARED_OFFSET; deconvolution.isotope_offset_shared). Both off here; a
+    # Method turns the first on by default (process._deconv_params)
     isotope_offset_walk: bool = False
     isotope_offset_shared: bool = False
     # an adduct state's columns of a component hold at most this many times the ratio the

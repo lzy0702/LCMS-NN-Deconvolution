@@ -260,7 +260,7 @@ def test_results_json_names_the_version_and_the_effective_new_settings(run):
                      "isobaric_min_form_percent": 10.0,
                      "isobaric_decoder_evidence": False, "restrain_network_votes": False,
                      "shared_evidence_own_columns": False,
-                     "shared_evidence_elution": True, "isotope_offset_walk": False,
+                     "shared_evidence_elution": True, "isotope_offset_walk": True,
                      "isotope_offset_shared": False,
                      "regions_mass_traces": False,
                      "coelution_subset": False,

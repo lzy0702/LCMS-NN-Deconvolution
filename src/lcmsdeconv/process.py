@@ -538,7 +538,7 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "shared_evidence_own_columns": bool(getattr(
                     d, "shared_evidence_own_columns", False)),
                 "shared_evidence_elution": bool(getattr(d, "shared_evidence_elution", False)),
-                "isotope_offset_walk": bool(getattr(d, "isotope_offset_walk", False)),
+                "isotope_offset_walk": bool(getattr(d, "isotope_offset_walk", True)),
                 "isotope_offset_shared": bool(getattr(d, "isotope_offset_shared", False)),
                 "regions_mass_traces": bool(getattr(method.regions, "mass_traces", False)),
                 "coelution_subset": bool(getattr(d, "coelution_subset", False)),
@@ -611,7 +611,7 @@ def _deconv_params(method: Method) -> DeconvParams:
         shared_evidence_own_states=2 if getattr(d, "shared_evidence_own_columns", False) else 0,
         shared_evidence_own_elution=(0.5 if getattr(d, "shared_evidence_elution", False)
                                      else 0.0),
-        isotope_offset_walk=bool(getattr(d, "isotope_offset_walk", False)),
+        isotope_offset_walk=bool(getattr(d, "isotope_offset_walk", True)),
         isotope_offset_shared=bool(getattr(d, "isotope_offset_shared", False)),
         adduct_ratio_bound=float(getattr(d, "adduct_ratio_bound", 0.0)),
         adduct_ratio_floor=float(getattr(d, "adduct_ratio_floor", 1.0)),

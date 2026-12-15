@@ -224,12 +224,16 @@ class DeconvSettings:
     #: another lies on its isotope comb peak for peak, and only where each is centred tells the
     #: two apart. With this on, the adduct walk does not move a candidate onto a lighter species
     #: whose envelope is centred four fifths of a spacing or more from where the walk lands
-    #: (refine._recenter_base)
-    isotope_offset_walk: bool = False
+    #: (refine._recenter_base). On by default: on every data set measured it takes no species
+    #: away and takes false reports away on the synthetic oligonucleotide runs
+    #: (docs/isotope_offset_guards.md)
+    isotope_offset_walk: bool = True
     #: with this on, a stronger species' adduct column at the same charge whose form lies half a
     #: spacing to one and a half spacings from where a weaker species' resolved envelopes are
-    #: centred does not hold the weaker one's evidence (refine.drop_shared_evidence). Meant for a
-    #: weak species one isotope off an adduct form of a co-eluting neighbour
+    #: centred does not hold the weaker one's base columns at its resolved measured charges
+    #: (refine.drop_shared_evidence). Meant for a weak species one isotope off an adduct form of
+    #: a co-eluting neighbour; off by default, as it also lets forms of stronger species through
+    #: (docs/isotope_offset_guards.md)
     isotope_offset_shared: bool = False
     #: the charge states of a candidate must co-elute with its strongest one (``coelution_r``).
     #: With this on, when that leaves too few states, a group of states that co-elute with

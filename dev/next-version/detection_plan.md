@@ -507,8 +507,9 @@ expected chance matches).
 ### Where the two weak species go with TBA (2026-12-15, this branch)
 
 Traced on the unspiked IP-RPLC conjugate run (the spiked set's RGA base), the method as is
-against TBA in `include` (63 species against 66; lost: 6672.93, 6979.79 and 7324.51 Da, the
-last the right merge above). Both weak species are candidates and are fitted in region 11
+against TBA in `include` (63 entries against 66, 62 and 64 species, the rest forms reported
+apart; lost: 6672.93, 6979.79 and 7324.51 Da, the last the right merge above; 6979.79 Da is
+listed as a form reported apart). Both weak species are candidates and are fitted in region 11
 (17.75-18.89 min); they are lost before the per-scan fit, to species that peak in the same scan:
 
 - 6979.72 Da (decoder mass) walks one DIPEA step down (`_recenter_base`) onto 6851.36 Da
@@ -525,7 +526,7 @@ last the right merge above). Both weak species are candidates and are fitted in 
   and only the envelope's shape (its centre) tells them apart.
 
 Probe (scratch copy, not in the package): the walk's landing held to 0.5 Da. Without TBA the run
-is unchanged (66 species, the same). With TBA 6979.79 Da comes back (64 species); 6672.93 Da is
+is unchanged (66 entries, the same). With TBA 6979.79 Da comes back (64 entries); 6672.93 Da is
 then accepted at 6673.03 Da and dropped by `drop_shared_evidence`, its envelopes attributed to
 6448.71 Da's +TBA+K column (again about one isotope off), 6547.43 and 6752.34 Da.
 
@@ -538,8 +539,9 @@ in the spiked file read before); 6851.36 Da gains 0.011 % of the run and 6448.71
 
 From the trace above: where the instrument resolves the isotopes an envelope one isotope spacing
 from another lies on its isotope comb peak for peak, and only where each is centred tells them
-apart. Two settings, off in every bundled method (usage.md, "`isotope_offset_walk` and
-`isotope_offset_shared`"):
+apart. Two settings (docs/isotope_offset_guards.md describes both in full); measured below with
+both off by default, then W turned on by default and S kept off by the user's decision
+(2026-12-15, at the end of this section):
 
 - W, `deconvolution.isotope_offset_walk`: the adduct walk takes no landing 0.8 spacings or more
   from the lighter envelope's measured centre. The two walks traced above land 0.90 Da off.
@@ -590,10 +592,13 @@ and G, and in T0, WT and GT (run on the first three presets).
   as on the public run, and in 7 as a species) is listed as a species in 3 more; 5185.8,
   5526.9 and 6547.6 Da appear once each, 5164.4 and 7181.1 Da go once each.
 - S, on top of W: 6 false reports more on four synthetic presets (2 on `oligo_iprp`, 2 on
-  `oligo_iprp_centroid`, 1 each on the two Orbitrap presets; none on `oligo_rda`), each a form
-  or a blend of forms of a stronger rendered species about one isotope from it
+  `oligo_iprp_centroid`, 1 each on the two Orbitrap presets; none on `oligo_rda`). Five lie
+  0.5 to 1.8 Da from a stronger rendered species' form or between two such forms
   (`oligo_orbitrap_lowres` seed 1000: 6291.45 Da between 6087.64 Da's +2TEA at 6290.02 and
-  +HFIP+K at 6293.77). On real data: 3749.72 Da at 15.2 min (0.003-0.004 %, one charge state,
+  +HFIP+K at 6293.77); the sixth (`oligo_iprp_centroid` seed 1003, 11382.37 Da) lies 2.63 Da
+  above 11211.55 Da's +HFIP form and is freed from the +HFIP column of the decoder's reading of
+  that species 1.38 Da heavy (11212.93 Da, itself an unmatched report), 1.24 spacings off.
+  On real data: 3749.72 Da at 15.2 min (0.003-0.004 %, one charge state,
   so listed apart; its extracted-ion trace peaks there, the literature does not list it) in the
   public IP-RP GalNAc run and in all 21 RGA spiked files, and nothing in the other three public
   runs, the HGA and HNC files or Confidential sample 1. In two RGA files one entry more: in
@@ -609,12 +614,13 @@ and G, and in T0, WT and GT (run on the first three presets).
   0.18 to 0.81 min from 18.71 min); RGA entries T0 1364, WT 1379, GT 1406 against C 1415,
   W 1420, G 1443 without TBA; spikes 81 as without TBA. 6673 Da (C, W and G: 17 of 21 RGA
   files) is in none with T0 or WT and in 2 with GT (off and syn 0.2 %, 6673.05 Da; none at
-  0.01 %). On the public IP-RP GalNAc run (the spiked set's base; re-run with every entry
+  0.01 %). On the public IP-RP GalNAc run (the RGA base of the spiked set; re-run with every entry
   listed) TBA loses 6672.93 Da, 7324.51 Da (the right merge) and 6979.79 Da, which C, W and G
   list as the +2TEA form of 6777.31 Da reported apart; WT lists it again as that form
   (6979.83 Da); GT does too and reports 6673.03 Da (0.023 %, no extracted-ion confirmation;
   0.04 Da from 6448.71 Da's +2TEA+Na form, which that region does not fit, so it may be that
-  form). Traced on the spiked set's unspiked base (an mzML copy of that run) with TBA and W:
+  form). Traced on the unspiked RGA base of the spiked set (an mzML copy of that run) with TBA
+  and W:
   both walks are refused (6979.72 onto 6851.36 Da, landing 0.90 Da off; 6673.05 onto
   6448.71 Da, 0.90 Da off), 6979.83 Da is listed, and 6673.03 Da is then dropped by
   `drop_shared_evidence`, its evidence given to 8 other candidates (6 of them reported
@@ -628,6 +634,20 @@ the other oligonucleotide runs; it links one more spike form, reports one as a s
 own and lists one identified form apart, adds 6 synthetic false reports and drops one of a
 pair of co-eluting peptide species, so it is proposed to stay off. The defaults are the user's
 decision.
+
+Decided (2026-12-15): W on by default in every method, S off. Before the switch W was also run
+on the synthetic `protein_tof`, `peptide_qtof` and `polymer` presets (6 runs each, the bundled
+methods of each): the same species on all 18 runs. On `polymer` seed 1002 one walk is refused:
+candidate 7829.61 Da (a reading of the main species' +2K form, 0.85 Da light) walked two
+potassium steps to 7753.43 Da, 0.83 Da below the main species' centre (7754.26 Da). Without W
+the walk is taken and the fit accepts the main species from it; with W the candidate is fitted
+at its own mass and dropped by `drop_shared_evidence`, and the main species is accepted from
+another candidate (7754.2761 against 7754.2753 Da; the run's median mass error 0.66 to 0.72 ppm,
+matches, precision and recall the same). So W also refuses a right walk where the candidate's
+own reading is about one isotope off its form; here nothing is lost. A method file that does
+not name the setting takes it on; one saved with `Method.to_yaml` before the switch names
+`isotope_offset_walk: false` and keeps it off. `DeconvParams` keeps both off (the lower-level
+`deconvolve_spectrum`); `process_run` sets them from the method.
 
 ## Phase 2: testing candidates on the 2D traces
 

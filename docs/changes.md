@@ -178,6 +178,15 @@ the method sets none.
   main species or less (17 of them of 25 kDa and more, the comb's high-mass readings of
   lighter ions, under the impurity table's 0.1 % floor). Run time for the 11 runs: 30 to
   34 min with the network, 3.0 to 3.3 min with the comb.
+- **Default moved (2026-12-15)**: `deconvolution.isotope_offset_walk` is on by default, in
+  every method; `deconvolution.isotope_offset_shared` stays off. Where the isotopes are
+  resolved, the adduct walk no longer moves a weak species onto a stronger species whose
+  envelope is centred about one isotope from where the walk lands. What a user sees: on the
+  synthetic oligonucleotide sets 8 false reports fewer and none more; on the public runs, the
+  peptide files, the synthetic protein, peptide and polymer sets and Confidential sample 1 the
+  same species (numbers in the entry below and in
+  [isotope_offset_guards.md](isotope_offset_guards.md)). `isotope_offset_walk: false` in a
+  method restores the earlier behaviour.
 - **Three settings for species that are in the data and were not reported**, each off by
   default and in every bundled method (see "Finding more of what is there" in
   [usage.md](usage.md)); measured with the window-view v6 network unless said otherwise.
@@ -449,9 +458,10 @@ the method sets none.
     per-scan fit. Tributylamine is not in the bundled list. Not yet measured on the public
     peptide runs.
 - **Guards against reading a species one isotope off another's adduct form as that form**
-  (`deconvolution.isotope_offset_walk` and `deconvolution.isotope_offset_shared`, both off in
-  every bundled method; see "`isotope_offset_walk` and `isotope_offset_shared`" in
-  [usage.md](usage.md)). Where the isotopes are resolved, a weak species about
+  (`deconvolution.isotope_offset_walk`, **on by default**, and
+  `deconvolution.isotope_offset_shared`, off; described in full in
+  [isotope_offset_guards.md](isotope_offset_guards.md)). Where the isotopes are resolved, a weak
+  species about
   one isotope spacing from a stronger species' adduct form has its isotope peaks on that
   form's, and two steps of the decoding read it as the form: the adduct walk moves it onto the
   stronger species, and the shared-evidence rule gives its evidence to that species' form
@@ -461,25 +471,31 @@ the method sets none.
   those envelopes are centred.
   - `isotope_offset_walk`: 8 false reports fewer over five synthetic oligonucleotide presets
     (6 runs each; 2, 5 and 1 on three of them; recall the same in every band), none more. The
-    four public Orbitrap runs and the 37 public peptide Q-TOF files report what they report
-    without, species for species; with the bundled method every walk taken on the public runs
+    synthetic protein, peptide and polymer presets (6 runs each) report the same species (on one
+    polymer run the guard refuses a walk of a candidate read 0.85 Da off the main species' +2K
+    form; the main species is found all the same, its mass 0.0008 Da apart). The four public
+    Orbitrap runs and the 37 public peptide Q-TOF files report what they report without,
+    species for species; with the bundled method every walk taken on the public runs
     lands within 0.72 Da of the lighter envelope's centre. On the 63 spiked files (three public
     runs as base) two spikes more are found (81 against 79: a 6488.0 Da spike at 0.05 % in two
     spiked files of the IP-RPLC conjugate run) and a weak species of that run (6979.8 Da,
     0.013 %, which the run lists as the +2TEA form of 6777.31 Da reported apart) is listed as
     a species in 3 more of its spiked files; three other species appear once each and two go
     once each. Confidential sample 1: the same reviewed rows found, reports and F1; one
-    species' share moves from 0.079 to 0.082 % of its run.
+    species' share moves from 0.079 to 0.082 % of its run. On by default for these
+    measurements: a method file that does not name it takes it on; a copy saved before names
+    `isotope_offset_walk: false` and keeps it off.
   - `isotope_offset_shared`, with the first: 6 false reports more on four synthetic presets
-    (1 or 2 each), each a form or a blend of forms of a stronger rendered species about one
-    isotope from it; one weak species more in the public IP-RPLC conjugate run and in each of
+    (1 or 2 each), five of them 0.5 to 1.8 Da from a stronger rendered species' form (the
+    sixth one isotope off such a form as placed from a misread mass of its species); one weak
+    species more in the public IP-RPLC conjugate run and in each of
     its 21 spiked files (3749.72 Da, 0.003-0.004 %, with one charge state and so listed apart,
     which its extracted-ion trace confirms and the literature does not list). In one of those
     files the 6488.0 Da spike's +Na form is reported as a species of its own, in another it is
     linked, and in a third 6432.55 Da's +TBAO form is listed apart where the first setting
     alone counts it with that species; nothing more on the other runs. In one peptide file one
     of two co-eluting species 1.28 Da apart is no longer reported. Confidential sample 1:
-    nothing more.
+    nothing more. Off by default.
   - With `+TBA` in `adducts.include`: the first lists 6979.8 Da again on the public IP-RPLC
     conjugate run (as the +2TEA form of 6777.31 Da) and in 18 of its 21 spiked files, 16 more
     than tributylamine alone. 6672.93 Da, which

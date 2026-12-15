@@ -220,6 +220,7 @@ three-month effort at the same problem, what went wrong there, and what that cha
 | `docs/lessons.md` | lessons from a parallel neural-network effort and the fixes they led to here |
 | `docs/architecture.md` | the logarithmic m/z transform, the network, decoding, refinement, the across-time pipeline |
 | `docs/usage.md` | methods, settings, adducts, reading the output, provenance, saturation warnings, name aliases |
+| `docs/isotope_offset_guards.md` | the two guards that keep a weak species one isotope from a stronger species' adduct form from being read as that form: how each works, where it acts, what it changes, the trace records |
 | `docs/integration_events.md` | every integration event, baseline codes, how valley clusters are integrated |
 | `docs/synthetic_data.md` | what is simulated and why labels cannot drift from features |
 | `docs/training.md` | GPU training, model sizes, ONNX deployment, offline installation |

@@ -169,7 +169,8 @@ ISOTOPE_DA = 1.0033548
 ISOTOPE_WALK_OFFSET = 0.8
 #: and with the second a stronger species' adduct column at the same charge, placed at its
 #: average mass, between these many spacings from where a weaker species' envelopes are centred
-#: (one is the nearest whole number) holds none of its evidence (:func:`drop_shared_evidence`)
+#: (one is the nearest whole number) holds none of its base columns at its resolved measured
+#: charges (:func:`drop_shared_evidence`)
 ISOTOPE_SHARED_OFFSET = (0.5, 1.5)
 
 

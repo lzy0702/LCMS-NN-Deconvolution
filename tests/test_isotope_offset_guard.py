@@ -4,7 +4,7 @@ isotope spacing from another lies on its isotope comb peak for peak, and only wh
 centred tells them apart. With the first the adduct walk takes no landing that far from the
 lighter envelope's centre (refine._recenter_base); with the second a stronger species' adduct
 column at the same charge that far from where a weaker species' envelopes are centred holds
-none of its evidence (refine.drop_shared_evidence). Synthetic phosphorothioate RNA envelopes
+none of its base columns at its resolved measured charges (refine.drop_shared_evidence). Synthetic phosphorothioate RNA envelopes
 near 6.6 kDa at charges
 4 and 5, on an Orbitrap axis (isotopes six peak widths apart) and a time-of-flight one (one
 peak width apart)."""
@@ -17,7 +17,7 @@ import pytest
 from lcmsdeconv.chem.adducts import AdductLibrary, carrier_mass
 from lcmsdeconv.chem.classes import class_isotope_pattern
 from lcmsdeconv.chem.instrument import InstrumentModel
-from lcmsdeconv.core.method import Method
+from lcmsdeconv.core.method import Method, bundled_methods
 from lcmsdeconv.core.model import Component
 from lcmsdeconv.deconv import refine
 from lcmsdeconv.deconv.decode import Candidate
@@ -259,25 +259,40 @@ def test_the_walk_guard_abstains_where_isotopes_are_not_resolved(refit):
 # --- the setting ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["isotope_offset_walk", "isotope_offset_shared"])
-def test_each_guard_is_a_method_setting_off_by_default(name):
+@pytest.mark.parametrize("name,default", [("isotope_offset_walk", True),
+                                          ("isotope_offset_shared", False)])
+def test_each_guard_is_a_method_setting_walk_on_and_shared_off_by_default(name, default):
     from lcmsdeconv.process import _deconv_params
 
     other = ({"isotope_offset_walk", "isotope_offset_shared"} - {name}).pop()
     m = Method()
-    assert getattr(m.deconvolution, name) is False
-    assert getattr(_deconv_params(m), name) is False
-    setattr(m.deconvolution, name, True)
-    assert getattr(_deconv_params(m), name) is True
+    assert getattr(m.deconvolution, name) is default
+    assert getattr(_deconv_params(m), name) is default
+    setattr(m.deconvolution, other, False)
+    setattr(m.deconvolution, name, not default)
+    assert getattr(_deconv_params(m), name) is (not default)
     assert getattr(_deconv_params(m), other) is False
-    assert getattr(Method.from_dict(m.to_dict()).deconvolution, name) is True
+    assert getattr(Method.from_dict(m.to_dict()).deconvolution, name) is (not default)
     with pytest.raises(ValueError, match=name):
         Method.from_dict({"deconvolution": {name: "yes"}})
 
 
-def test_a_single_guard_name_turns_neither_guard_on():
-    d = Method.from_dict({"deconvolution": {"isotope_offset_guard": True}}).deconvolution
+@pytest.mark.parametrize("name", bundled_methods())
+def test_every_bundled_method_walks_guarded_and_shares_unguarded(name):
+    d = Method.load(name).deconvolution
+    assert d.isotope_offset_walk is True and d.isotope_offset_shared is False
+
+
+def test_a_method_file_can_turn_the_walk_guard_off():
+    d = Method.from_dict({"deconvolution": {"isotope_offset_walk": False}}).deconvolution
     assert d.isotope_offset_walk is False and d.isotope_offset_shared is False
+
+
+def test_a_single_guard_name_changes_neither_guard():
+    d = Method.from_dict({"deconvolution": {"isotope_offset_guard": False}}).deconvolution
+    assert d.isotope_offset_walk is True and d.isotope_offset_shared is False
+    d = Method.from_dict({"deconvolution": {"isotope_offset_guard": True}}).deconvolution
+    assert d.isotope_offset_walk is True and d.isotope_offset_shared is False
 
 
 @pytest.mark.parametrize("walk,shared", [(True, False), (False, True)])

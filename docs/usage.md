@@ -142,7 +142,7 @@ deconvolution:
                                       # charge states (see "Finding more of what is there")
   shared_evidence_elution: true   # keep a species whose envelopes lie on a stronger species'
                                   # when its ions elute apart from every stronger species
-  isotope_offset_walk: false     # resolved isotopes: the adduct walk takes no landing about
+  isotope_offset_walk: true      # resolved isotopes: the adduct walk takes no landing about
                                  # one isotope spacing off the lighter envelope's centre
   isotope_offset_shared: false   # resolved isotopes: a stronger species' adduct form about one
                                  # spacing off a weaker species' envelope does not hold it
@@ -739,47 +739,44 @@ does not list it among the dropped. The test can only keep what the rule would d
 a species that elutes alone: on data with a broad main peak and a heavy adduct load it finds
 little to keep (see dev/next-version for the measurements).
 
-**`isotope_offset_walk` and `isotope_offset_shared`.** Where the instrument resolves the
-isotopes, an envelope one isotope spacing (1.003 Da) from another lies on its isotope comb peak
-for peak; only where each envelope is centred tells the two apart. Two steps of the region's
-decoding compare masses with windows wider than that, and a weak species one spacing from a
-stronger species' adduct form is read as that form in both. Each step has its own guard, off in
-every bundled method (numbers in [changes.md](changes.md)):
+**`isotope_offset_walk` (on by default) and `isotope_offset_shared` (off).** Where the
+instrument resolves the isotopes, an envelope one isotope spacing (1.003 Da) from another lies on
+its isotope comb peak for peak; only where each envelope is centred tells the two apart. Two
+steps of the region's decoding compare masses with windows wider than that, and a weak species
+one spacing from a stronger species' adduct form is read as that form in both. Each step has
+its own guard; [isotope_offset_guards.md](isotope_offset_guards.md) describes both in full, with
+a figure, the measurements and the trace records:
 
 - `isotope_offset_walk`: the adduct walk (a candidate whose envelopes are another species'
   adduct form moves down the adduct ladder to that species) accepts a landing up to half an
-  envelope sigma from the lighter envelope's measured centre, 1.3 Da at 6.8 kDa. With this
-  guard, where the isotopes are resolved (isotope spacing at least two peak widths) at half or
-  more of the candidate's charge states, a landing 0.8 spacings or more from that centre is not
-  taken: the candidate is fitted at its own mass. With the bundled method every walk taken on
-  the four public runs lands within 0.72 Da of the centre (18 walks); the two wrong walks
-  traced, with tributylamine added to the IP-RPLC conjugate run's adducts, landed 0.9 Da off;
+  envelope sigma from the lighter envelope's measured centre, 1.3 Da at 6.8 kDa. With the guard,
+  where the isotopes are resolved (isotope spacing at least two peak widths) at half or more of
+  the charge states the walk reads (at most the candidate's 12 lowest), a landing 0.8 spacings
+  or more from that centre is not taken: the candidate is fitted at its own mass. With the
+  bundled method every walk taken on the four public runs lands within 0.72 Da of the centre
+  (18 walks); the two wrong walks traced, with tributylamine added to the IP-RPLC conjugate
+  run's adducts, landed 0.9 Da off. On by default: on every data set measured it takes no
+  species away and takes 8 false reports away on the synthetic oligonucleotide runs. A method
+  file saved before it was the default names `isotope_offset_walk: false` and keeps it off;
 - `isotope_offset_shared`: the shared-evidence rule (above) counts a component's envelope as
   explained by a stronger component's column anywhere within two envelope sigmas, about 5 Da at
-  6.5 kDa. With this guard, a base envelope of the component at one of its measured, resolved
+  6.5 kDa. With the guard, a base envelope of the component at one of its measured, resolved
   charge states is not held by a stronger species' adduct column at the same charge whose form,
   placed at its average mass, lies 0.5 to 1.5 spacings from where the component's envelopes are
-  measured to be centred (the nearest whole isotope is one). The guard abstains for a component
-  whose envelopes are not centred within half a spacing of its mass: a reading of a stronger
-  species' form has its envelopes on that form, and stays dropped. Base columns of a stronger
-  species (its own measured envelopes), columns at another charge (charge misreadings) and the
-  component's own adduct columns are judged as before.
+  measured to be centred. It abstains for a component whose envelopes are not centred within
+  half a spacing of its mass. Off: what it frees is as often a stronger species' form as a
+  species of its own (6 false reports more on the synthetic oligonucleotide runs).
 
-Where the isotopes are not resolved (spacing less than two peak widths, the monoisotopic
-reading's default; fixed in both guards, whatever `mono_min_spacing_fwhm` is) neither guard
-does anything. On a time-of-flight instrument, whose peak width grows with m/z, that is a mass
-limit whatever the charge, about half the resolving power in daltons: switched on, both guards
-act up to 15 kDa with `iprp_neg_oligo` (30 000) and up to 7.5 kDa with `rda_iprp_neg_oligo`
-(15 000). With `orbitrap_iprp_neg_oligo` (140 000 at m/z 200) a charge state is resolved where
-the mass times the square root of its m/z is under about 993 000: every charge state up to
-about 20 kDa in a scan to m/z 2500 (16 kDa to m/z 4000), only the higher ones above that.
-In the decoding trace (`process_run(..., trace=[])`) each walk the first refuses that the refit
-would have taken is recorded (stage `walk`, outcome `isotope_offset`, with the landing and the
-centre), and so is each component whose outcome the second changes (outcome `isotope_offset`:
-`kept` is `whole`, or `flagged` where `shared_evidence_own_columns` keeps it without the adduct
-columns held, and `otherwise` is what the rule would have made of it with the freed columns
-held, `flagged` or `dropped`; with the measured centre, the columns freed and, for each, the
-stronger species, form and offset in spacings that no longer holds it).
+Neither guard does anything where the isotopes are not resolved (fixed at two peak widths in both,
+whatever `mono_min_spacing_fwhm` is): on a time-of-flight instrument above about half the
+resolving power in daltons (15 kDa with `iprp_neg_oligo`, 7.5 kDa with `rda_iprp_neg_oligo`);
+with `orbitrap_iprp_neg_oligo` every charge state is resolved up to about 20 kDa in a scan to
+m/z 2500 (16 kDa to m/z 4000), only the higher ones above that, and the walk guard, which reads
+the 12 lowest, stops from about 26 kDa (23 kDa). In the decoding trace
+(`process_run(..., trace=[])`) each walk the first refuses that the refit would have taken is
+recorded (stage `walk`, outcome `isotope_offset`), and so is each component whose outcome the
+second changes (outcome `isotope_offset`, with what the rule would have made of it otherwise,
+the elution test as it came out, not run again on the freed columns).
 
 **Regions from mass traces (`regions.mass_traces`).** On in the bundled oligonucleotide
 methods (`iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`), off elsewhere and
