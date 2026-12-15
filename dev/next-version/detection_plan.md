@@ -491,18 +491,45 @@ Arms: C1 = the setting; T0 = TBA in `include`; T1 = both. Window-view v6 network
   +TBA links of RGA D1 corrected, 6.36 to 1.06 at 0.2 % (spike 6488.80 Da at 18.01 min, its
   +TBA column 83 % trimmed at 18.52-18.89 min) and 2.82 to 0.77 at 0.5 %. Species lost in the
   RGA files against C1 are lost in T1 as in T0 (about 3 per file): 7324.5 Da at 20.34 min is a
-  right merge (the TBA form of 7139.30 Da); 6673.28 Da (0.03 %) and 6979.83 Da (0.013 %), both
-  at 18.71 min, are taken by +TBA columns of species 0.2 to 0.7 min away (6979.83 Da into
-  6792.93 Da at 18.89 min, +TBA 0.315 of it, not trimmed: the elutions are too close); at 0.5 %
-  also 7299.63 and 6509.23 Da. HNC: one more species in two files with TBA.
+  right merge (the TBA form of 7139.30 Da); 6672.93 Da (0.03 %) and 6979.79 Da (0.013 %), both
+  at 18.71 min, are lost in the region's decoding (traced below; an earlier reading here, that
+  +TBA columns of species 0.2 to 0.7 min away take them, was wrong); at 0.5 % also 7299.63 and
+  6509.23 Da. HNC: one more species in two files with TBA.
 - Public runs with T1: lit. found and reports as T; trimmed 14/215, 13/126, 1/125, 0/49.
 
 Conclusion: C1 alone changes no detection and moves amounts slightly towards the reviewed
-table; with TBA it fixes the TBA forms' amounts but cannot give back the species the TBA
-columns took, because trimming happens after the fit. TBA alone stays out of the list. Options
-for the user: (a) put the bound inside the fit (a second, bounded per-scan fit, so the signal
-held back goes to the other candidates, or to a re-detection of what is left), then measure TBA
-again; (b) leave TBA identify-only. Public peptide runs (36) not yet measured with C1.
+table; with TBA it fixes the TBA forms' amounts but does not give back the two weak species TBA
+removes. TBA alone stays out of the list. Public peptide runs (36) not yet measured with C1.
+
+### Where the two weak species go with TBA (2026-12-15, this branch)
+
+Traced on the unspiked IP-RPLC conjugate run (the spiked set's RGA base), the method as is
+against TBA in `include` (63 species against 66; lost: 6672.93, 6979.79 and 7324.51 Da, the
+last the right merge above). Both weak species are candidates and are fitted in region 11
+(17.75-18.89 min); they are lost before the per-scan fit, to species that peak in the same scan:
+
+- 6979.72 Da (decoder mass) walks one DIPEA step down (`_recenter_base`) onto 6851.36 Da
+  (18.71 min) and merges with it. The step lands 0.9 Da from the lighter envelope's centre
+  (allowed: half the envelope's sigma, 1.3 Da here); the re-fit at the lighter centre explains
+  0.97 of the candidate's fit without TBA (refused) and 1.22 with it (taken): TBA's
+  combinations at the lighter centre fit more of the region's residual. Without TBA the species
+  is reported but marked as the +2TEA form of 6777.31 Da.
+- 6673.05 Da walks by TBA + K onto 6448.71 Da (18.71 min), landing 0.9 Da off (re-fit 4.9 to 5.7
+  times the candidate's). Without TBA no such step exists.
+- The walks that are right land 0.08 to 0.12 Da from the lighter centre (3625.92 to 3527.75 Da,
+  6923.26 to 6794.02 Da).
+- 1 Da is one isotope spacing: the walked template's isotope peaks fall on the candidate's own,
+  and only the envelope's shape (its centre) tells them apart.
+
+Probe (scratch copy, not in the package): the walk's landing held to 0.5 Da. Without TBA the run
+is unchanged (66 species, the same). With TBA 6979.79 Da comes back (64 species); 6672.93 Da is
+then accepted at 6673.03 Da and dropped by `drop_shared_evidence`, its envelopes attributed to
+6448.71 Da's +TBA+K column (again about one isotope off), 6547.43 and 6752.34 Da.
+
+So no bound on elution, in the fit or after it, can keep these two: they peak with the species
+that take them. What separates them is the mass offset of about one isotope between a weak
+species' envelope centre and a form column's. In base 6792.99 Da's +TBA share is 0.124 (0.315
+in the spiked file read before); 6851.36 Da gains 0.011 % of the run and 6448.71 Da 0.055 %.
 
 ## Phase 2: testing candidates on the 2D traces
 

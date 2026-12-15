@@ -1390,10 +1390,12 @@ towards its written amount (fitted over written 2.08 to 1.32, a +Na+K form at 0.
 away from it (1.02 to 0.74, a +DIPEA form at 2 % of a spike eluting with the main product, 28 %
 taken out of its late tail). With tributylamine fitted (`+TBA` in `adducts.include`) the
 setting corrects the two false +TBA links in one base run's spiked files (fitted over written
-6.36 to 1.06 at 0.2 % and 2.82 to 0.77 at 0.5 %), but the sample species those +TBA columns
-take stay unreported (6673.28 Da, 0.03 %, and 6979.83 Da, 0.013 %, 0.2 to 0.7 min from the
-species whose columns take them): the signal taken out goes to no species. Tributylamine is not
-in the bundled list. The public peptide runs are not yet measured.
+6.36 to 1.06 at 0.2 % and 2.82 to 0.77 at 0.5 %), but two weak species of that base run that
+tributylamine's forms remove stay unreported (6672.93 Da, 0.03 %, and 6979.79 Da, 0.013 %, which
+without tributylamine is marked as the +2TEA form of another species). They are lost in the
+region's decoding, before the per-scan fit, to species that peak in the same scan, so no bound
+on elution can keep them (dev/next-version/detection_plan.md). Tributylamine is not in the
+bundled list. The public peptide runs are not yet measured.
 
 ### Monoisotopic and average masses
 

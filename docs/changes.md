@@ -442,10 +442,11 @@ the method sets none.
     species' amount moving by more than 5 %. Spiked files: of the spikes' linked forms one moves
     towards its written amount (fitted over written 2.08 to 1.32) and one away (1.02 to 0.74).
   - With `+TBA` in `adducts.include` the setting corrects two false +TBA links in one base
-    run's spiked files (6.36 to 1.06, 2.82 to 0.77), but the two sample species those columns
-    take (6673.28 and 6979.83 Da, 0.03 % and 0.013 %) stay unreported, since the signal taken
-    out goes to no species; tributylamine is not in the bundled list. Not yet measured on the
-    public peptide runs.
+    run's spiked files (6.36 to 1.06, 2.82 to 0.77), but two weak species of that base run that
+    tributylamine's forms remove (6672.93 and 6979.79 Da, 0.03 % and 0.013 %) stay unreported:
+    they are lost in the region's decoding, to species peaking in the same scan, before the
+    per-scan fit. Tributylamine is not in the bundled list. Not yet measured on the public
+    peptide runs.
 - **The per-scan fit's species limit is a method value** (`deconvolution.quantify_max_components`,
   20 as before). The fit of each scan builds columns for the 20 strongest species of a region
   and the others get no amount, so a region with more (the main peak of a crude peptide: 32)
