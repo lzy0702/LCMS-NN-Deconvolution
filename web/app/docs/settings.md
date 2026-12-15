@@ -62,10 +62,10 @@ UV 检测器与离子源串联时，同一物质到达两者的时间不同。�
 
 | 设置 | 键 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| 质量分析器类型 | `instrument.kind` | `tof` | 决定分辨率随 m/z 变化的方式（ToF 不变，Orbitrap 按 m/z 的 -0.5 次方，FT-ICR 按 -1 次方），以及“由同位素间距读电荷”自动时是否开启（Orbitrap、FT-ICR 开，ToF 关）。 可选：飞行时间（ToF、Q-TOF）（`tof`）；Orbitrap（`orbitrap`）；FT-ICR（`fticr`）。 |
+| 质量分析器类型 | `instrument.kind` | `tof` | 决定分辨率随 m/z 变化的方式（ToF 不变，Orbitrap 按 m/z 的 -0.5 次方，FT-ICR 按 -1 次方），以及“由同位素间距读电荷”自动时是否开启（Orbitrap、FT-ICR 开，ToF 关）。在设置表中改变分析器类型、而未同时改“分辨率随 m/z 变化的指数”和“分辨率的参考 m/z”时，指数按新类型取值；参考 m/z 若是原类型的常用值（ToF 1000、Orbitrap 200、FT-ICR 400），也换成新类型的常用值。分辨率不随之改变，请按新仪器填写。 可选：飞行时间（ToF、Q-TOF）（`tof`）；Orbitrap（`orbitrap`）；FT-ICR（`fticr`）。 |
 | 分辨率（半峰宽） | `instrument.resolution` | `30000.0` | 仪器在参考 m/z 处的分辨率（FWHM 定义）。它决定同位素峰是否算分开、能否读单同位素质量、谐波检验和电荷态检验的窗口。设得比实际高时，软件会警告“同位素峰宽是仪器模型的 N 倍”并不报告单同位素质量。 |
-| 分辨率的参考 m/z | `instrument.mz_ref` | `1000.0` | 上面的分辨率所对应的 m/z。Orbitrap 未改时按 200，FT-ICR 按 400。 |
-| 分辨率随 m/z 变化的指数（高级） | `instrument.mz_exponent` | 空 | R(m/z) = 分辨率 × (m/z / 参考 m/z)^指数。空：按分析器类型（ToF 0，Orbitrap -0.5，FT-ICR -1）。 |
+| 分辨率的参考 m/z | `instrument.mz_ref` | `1000.0` | 上面的分辨率所对应的 m/z。方法文件不写此项（或写 1000）时，Orbitrap 按 200，FT-ICR 按 400。只改分析器类型时，原类型的常用值会换成新类型的常用值，其他值保留。 |
+| 分辨率随 m/z 变化的指数（高级） | `instrument.mz_exponent` | 空 | R(m/z) = 分辨率 × (m/z / 参考 m/z)^指数。空：按分析器类型（ToF 0，Orbitrap -0.5，FT-ICR -1）。内置方法都写明了指数，表中显示的是方法的值；只改分析器类型时，指数随之按新类型取值，如需别的值请同时填写此项。 |
 | 峰形（高级） | `instrument.shape` | `gaussian` | 仪器模型的峰形。 可选：高斯（`gaussian`）；洛伦兹（`lorentzian`）；高斯与洛伦兹混合（`mixed`）。 |
 | 洛伦兹成分比例（高级） | `instrument.eta` | `0.0` | 峰形为“混合”时洛伦兹成分所占比例（0-1）。 |
 | 检测器饱和电平（模型）（高级） | `instrument.saturation_level` | 空 | 仪器模型的检测器饱和电平，用于生成合成数据；处理时检测器饱和由“饱和”组的设置判断。空：不设。 |

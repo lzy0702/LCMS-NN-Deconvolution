@@ -179,3 +179,89 @@ def test_every_row_has_a_documentation_anchor():
     for key in S.row_keys():
         if not key.startswith("integration."):
             assert f"`{key}`" in text, key
+
+
+# ------------------------------------------------------------------ content checks
+@pytest.mark.parametrize("key, value", [
+    ("deconvolution.charge_range", [50, 2]),           # reversed
+    ("deconvolution.mass_range", [60000.0, 1000.0]),   # reversed
+    ("deconvolution.mass_range", [1000.0, 1000.0]),    # empty
+    ("deconvolution.mz_range", [2000.0, 500.0]),       # reversed
+    ("deconvolution.adducts.include", ["Zz"]),         # no adduct, no formula
+    ("deconvolution.adducts.exclude", ["H-2"]),        # a formula that takes mass away
+    ("integration.uv.timed_events", [{"t": 1}]),       # no time, no event
+    ("integration.tic.timed_events", [{"time": 1.0, "event": "no_such_event"}]),
+    ("integration.uv.timed_events", [{"time": 1.0, "event": "peak_width", "value": "x"}]),
+    ("integration.uv.timed_events", ["integration_off"]),
+    ("quant.calibration.levels", [[1.0, 100.0], [2.0]]),
+    ("name", ""),                                      # a method needs a name
+])
+def test_refused_content_says_why_in_chinese(key, value):
+    with pytest.raises(S.SettingsError) as info:
+        S.apply_overrides(M.Method.load("iprp_neg_oligo"), {key: value})
+    err = info.value
+    assert all(e["key"] == key for e in err.errors)
+    assert all(CJK.search(e["message_zh"]) and e["message_en"] for e in err.errors)
+    json.dumps(err.errors, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("deconvolution.charge_range", [3, 3]),
+    ("deconvolution.mz_range", [None, 1500.0]),
+    ("deconvolution.adducts.include", ["Na", "C7H17N"]),
+    ("integration.uv.timed_events", [{"time": 1.5, "event": "Integration Off", "value": None},
+                                     [2.0, "slope_sensitivity", 3.0]]),
+    ("quant.calibration.levels", [[1, 100], [2, 210.5]]),
+])
+def test_accepted_content(key, value):
+    out = S.apply_overrides(M.Method.load("iprp_neg_oligo"), {key: value})
+    M.Method.from_dict(out)
+
+
+def test_empty_text_of_an_optional_setting_is_not_set():
+    out = S.apply_overrides(M.Method.load("iprp_neg_oligo"),
+                            {"acquisition.uv_channel": "", "report.title": "  ",
+                             "description": ""})
+    assert out["acquisition"]["uv_channel"] is None
+    assert out["report"]["title"] is None
+    assert out["description"] == ""
+
+
+def test_changing_the_analyser_type_moves_its_dependants():
+    m = M.Method.load("rplc_pos_protein")
+    assert (m.instrument.kind, m.instrument.mz_exponent) == ("tof", 0.0)
+    orbi = S.method_with_overrides(m, {"instrument.kind": "orbitrap"}).instrument
+    assert (orbi.kind, orbi.mz_exponent, orbi.mz_ref) == ("orbitrap", -0.5, 200.0)
+    assert orbi.resolution == m.instrument.resolution  # the resolution is the user's to set
+    own = S.method_with_overrides(m, {"instrument.kind": "orbitrap",
+                                      "instrument.mz_exponent": -0.4,
+                                      "instrument.mz_ref": 400.0}).instrument
+    assert (own.mz_exponent, own.mz_ref) == (-0.4, 400.0)
+    fticr = S.method_with_overrides(m, {"instrument.kind": "fticr"}).instrument
+    assert (fticr.mz_exponent, fticr.mz_ref) == (-1.0, 400.0)
+    back = S.method_with_overrides(S.method_with_overrides(m, {"instrument.kind": "orbitrap"}),
+                                   {"instrument.kind": "tof"}).instrument
+    assert (back.mz_exponent, back.mz_ref) == (0.0, 1000.0)
+    # the same type sent again changes nothing; a reference m/z set by hand stays
+    same = S.apply_overrides(m, {"instrument.kind": "tof"})
+    assert same == m.to_dict()
+    hand = S.method_with_overrides(m, {"instrument.mz_ref": 600.0})
+    kept = S.method_with_overrides(hand, {"instrument.kind": "orbitrap"}).instrument
+    assert (kept.mz_ref, kept.mz_exponent) == (600.0, -0.5)
+    assert "_kind_before" not in S.apply_overrides(m, {"instrument.resolution": 20000.0})[
+        "instrument"]
+
+
+def test_run_arguments_are_process_run_keywords():
+    import inspect
+
+    from lcmsdeconv.process import process_run
+
+    opts = S.cli_options({"cli.merge_adduct_forms": True, "cli.rt_window": [1.0, None],
+                          "cli.assume_polarity": "negative"})
+    args = S.run_arguments(opts)
+    assert "rt_window" not in args
+    params = inspect.signature(process_run).parameters
+    assert set(args) <= set(params)
+    assert args == {"merge_adduct_forms": True, "split_isobaric_forms": None,
+                    "assume_polarity": "negative"}

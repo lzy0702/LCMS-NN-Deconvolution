@@ -2,7 +2,7 @@
 
 ## 需要安装什么吗？ {#install}
 
-不需要。解压文件夹，双击 `index.html` 即可，用 Chrome、Edge 或 Firefox。程序完全离线运行，不需要网络，也不需要 Python。
+不需要。解压文件夹，双击 `index.html` 即可，用 Chrome 或 Edge（较新版本）打开；其他浏览器（如 Firefox）未经测试。程序完全离线运行，不需要网络，也不需要 Python。
 
 ## 数据会上传吗？ {#upload}
 

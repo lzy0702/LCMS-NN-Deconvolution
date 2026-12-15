@@ -392,8 +392,8 @@ def _kept_item(i: dict) -> str:
         return (f"{a}（物种 #{i.get('other_id', '-')}，{_mass(i.get('other_mass'))}，相距 "
                 f"{_f(i.get('sigmas'), 1)} 个包络标准差）")
     if kind == "ambiguous" and i.get("modification"):
-        off = "，错一个同位素读出" if i.get("read_off") else ""
-        return f"{a}（或为{mod_zh(i['modification'])}杂质{off}）"
+        off = "，按错一个同位素读出" if i.get("read_off") else ""
+        return f"{a}（也可能是 {mod_zh(i['modification'])} 杂质{off}）"
     return a
 
 

@@ -380,3 +380,119 @@ def test_every_code_has_a_documentation_anchor():
     anchors = set(re.findall(r"\{#([A-Za-z0-9_.:-]+)\}", text))
     for code in J.CODES:
         assert code.lower().replace("_", "-") in anchors, code
+
+
+# ------------------------------------------------------------------ forms kept out, region edges
+def _kept_out_result() -> tuple[dict, dict]:
+    """A species whose merged amount leaves out three forms, one for each recorded reason."""
+    from lcmsdeconv.features.annotate import KEPT_OUT_FLAG
+
+    sp = {"id": 5, "name": "25403.4 Da", "mass": 25403.4, "charges": {"20": 1.0},
+          "annotations": [], "rt": 9.0, "polarity": -1,
+          "flags": [KEPT_OUT_FLAG + "+2Na (contested), +Na (contested), +NH4 (ambiguous)"]}
+    forms = [
+        {"parent": 5, "adduct": "+2Na", "how": "fitted",
+         "kept_out": "contested: beyond its ladder (+2Na 32.9 x what +Na predict)"},
+        {"parent": 5, "adduct": "+Na", "how": "fitted",
+         "kept_out": "contested: on the envelope of 4 (25427.85 Da, 2.5 envelope sigmas)"},
+        {"parent": 5, "adduct": "+NH4", "how": "fitted",
+         "kept_out": "ambiguous: +NH4 form or oxidation impurity read one isotope off"},
+        {"parent": 7, "adduct": "+2Na", "how": "fitted",
+         "kept_out": "contested: beyond its ladder (+2Na+K without a +K column)"},
+    ]
+    return sp, {"species": [sp], "impurities": [],
+                "adduct_forms": {"merged": False, "forms": forms}}
+
+
+def test_kept_out_reason_reads_every_recorded_form():
+    r = J.kept_out_reason("contested: beyond its ladder (+2TEA+K 138642970.0 x what +K and +TEA "
+                          "predict)")
+    assert r["kind"] == "ladder" and r["ratio"] == 138642970.0 and r["steps"] == ["+K", "+TEA"]
+    r = J.kept_out_reason("contested: beyond its ladder (+2Na+K without a +K column)")
+    assert r == {"kind": "ladder", "missing": "+K",
+                 "reason": "beyond its ladder (+2Na+K without a +K column)"}
+    r = J.kept_out_reason("contested: on the envelope of 4 (25427.85 Da, 2.5 envelope sigmas)")
+    assert (r["kind"], r["other_id"], r["other_mass"], r["sigmas"]) == ("envelope", 4, 25427.85,
+                                                                       2.5)
+    r = J.kept_out_reason("ambiguous: +NH4 form or oxidation impurity")
+    assert r["kind"] == "ambiguous" and r["modification"] == "oxidation" and not r["read_off"]
+    assert J.kept_out_reason("contested: something new")["kind"] == ""
+    # the texts these read are the ones the guards write
+    src = (SRC / "features" / "annotate.py").read_text(encoding="utf-8")
+    for part in ('f"beyond its ladder ({r.adduct} without a "', 'f"+{missing[0]} column)"',
+                 'f"beyond its ladder ({r.adduct} {r.amount / pred:.1f} x "',
+                 'f"what {steps} predict)"', 'f"on the envelope of {p.id} ({_average(p):.2f} Da, "',
+                 'f"{dist:.1f} envelope sigmas)"'):
+        assert part in src, part
+
+
+def test_forms_kept_out_say_their_own_reason():
+    sp, result = _kept_out_result()
+    j = next(x for x in J.species_judgements(sp, result) if x["code"] == "FORMS_KEPT_OUT")
+    kinds = {i["adduct"]: i.get("kind") for i in j["params"]["items"]}
+    assert kinds == {"+2Na": "ladder", "+Na": "envelope", "+NH4": "ambiguous"}
+    text = j["text_zh"]
+    assert "阶梯" in text and "32.9 倍" in text
+    assert "#4" in text and "包络" in text
+    assert "氧化" in text
+    assert "拖尾" not in text
+    json.dumps(j, ensure_ascii=False, allow_nan=False)
+    # without the run's form records: a neutral reason, not one of the two
+    alone = next(x for x in J.species_judgements(sp) if x["code"] == "FORMS_KEPT_OUT")
+    assert "阶梯" in alone["text_zh"] and "包络" in alone["text_zh"]
+    assert "拖尾" not in alone["text_zh"]
+    # the species' own record of them, as the Species object holds it
+    own = dict(sp, kept_out={"fitted +2Na": "contested: beyond its ladder (+2Na 32.9 x what +Na "
+                                            "predict)"})
+    j = next(x for x in J.species_judgements(own) if x["code"] == "FORMS_KEPT_OUT")
+    assert j["params"]["items"][0]["kind"] == "ladder"
+
+
+def test_large_ladder_ratios_read_as_powers_of_ten():
+    j = J.make("FORMS_KEPT_OUT", {"items": [{"adduct": "+2TEA", "why": "contested",
+                                             "kind": "ladder", "ratio": 59894910.8,
+                                             "steps": ["+TEA"]}]})
+    assert "5.99×10^7 倍" in j["text_zh"]
+
+
+def test_region_edge_from_the_result_or_from_added_region_records():
+    from types import SimpleNamespace
+
+    frames = [SimpleNamespace(rt=12.1 + 0.01 * i) for i in range(81)]  # 12.10 .. 12.90
+    region = SimpleNamespace(id=3, polarity=-1, start=12.1, end=12.9, frames=frames)
+    sp = {"id": 9, "name": "6000 Da", "mass": 6000.0, "rt_apex": 12.895, "region_id": 3,
+          "polarity": -1, "charges": {"5": 1.0}, "annotations": [], "flags": []}
+    obj = SimpleNamespace(regions=[region], species=[], impurities=[])
+    assert "REGION_EDGE" in J.codes_of(J.species_judgements(sp, obj))
+    summary = {"species": [sp], "impurities": []}
+    assert "REGION_EDGE" not in J.codes_of(J.species_judgements(sp, summary))
+    records = J.region_records(obj)
+    assert records == [{"id": 3, "polarity": -1, "start": 12.1, "end": 12.9,
+                        "step": pytest.approx(0.01)}]
+    json.dumps(records)
+    summary["regions"] = records
+    j = next(x for x in J.species_judgements(sp, summary) if x["code"] == "REGION_EDGE")
+    assert j["params"]["edge"] == "end"
+    inner = dict(sp, rt_apex=12.5)
+    assert "REGION_EDGE" not in J.codes_of(J.species_judgements(inner, summary))
+
+
+def test_no_mass_floor_is_not_named():
+    for code in ("NO_SECOND_CHARGE_STATE", "RUN_NO_SECOND"):
+        zero = J.make(code, {"confirmed": 1, "species": 2, "share_pct": 1.0, "min_mass": 0.0})
+        assert "0 Da" not in zero["text_zh"], zero["text_zh"]
+        floor = J.make(code, {"confirmed": 1, "species": 2, "share_pct": 1.0,
+                              "min_mass": 2000.0})
+        assert "2000 Da" in floor["text_zh"]
+    assert "小分子" in J.make("NO_SECOND_CHARGE_STATE", {"min_mass": 0.0})["text_zh"]
+
+
+def test_peak_table_columns_have_their_own_names():
+    assert zh.column_zh("id", "#", table="peaks") == "峰号"
+    assert zh.column_zh("area", "Area", table="peaks") == "峰面积"
+    assert zh.column_zh("area", "Area", table="peaks", area_unit="mAU*s") == "峰面积 (mAU*s)"
+    assert zh.column_zh("rt", "RT (min)", table="peaks").startswith("保留时间")
+    assert zh.column_zh("height", "Height", table="peaks") == zh.COLUMN_ZH["height"]
+    # the species table keeps its own
+    assert zh.column_zh("area", "Area (base form)") == zh.COLUMN_ZH["area"]
+    assert zh.column_zh("id") == zh.COLUMN_ZH["id"]
