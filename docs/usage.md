@@ -751,8 +751,9 @@ every bundled method (numbers in [changes.md](changes.md)):
   envelope sigma from the lighter envelope's measured centre, 1.3 Da at 6.8 kDa. With this
   guard, where the isotopes are resolved (isotope spacing at least two peak widths) at half or
   more of the candidate's charge states, a landing 0.8 spacings or more from that centre is not
-  taken: the candidate is fitted at its own mass. Every walk taken on the four public runs
-  lands within 0.72 Da of the centre (20 walks); the two wrong walks traced landed 0.9 Da off;
+  taken: the candidate is fitted at its own mass. With the bundled method every walk taken on
+  the four public runs lands within 0.72 Da of the centre (18 walks); the two wrong walks
+  traced, with tributylamine added to the IP-RPLC conjugate run's adducts, landed 0.9 Da off;
 - `isotope_offset_shared`: the shared-evidence rule (above) counts a component's envelope as
   explained by a stronger component's column anywhere within two envelope sigmas, about 5 Da at
   6.5 kDa. With this guard, a base envelope of the component at one of its measured, resolved
@@ -769,15 +770,16 @@ reading's default; fixed in both guards, whatever `mono_min_spacing_fwhm` is) ne
 does anything. On a time-of-flight instrument, whose peak width grows with m/z, that is a mass
 limit whatever the charge, about half the resolving power in daltons: switched on, both guards
 act up to 15 kDa with `iprp_neg_oligo` (30 000) and up to 7.5 kDa with `rda_iprp_neg_oligo`
-(15 000). With `orbitrap_iprp_neg_oligo` every charge state is resolved up to about 15 kDa and
-only the higher ones above that. In the decoding trace
-(`process_run(..., trace=[])`) each walk the first refuses that the refit would have taken is
-recorded (stage `walk`, outcome `isotope_offset`, with the landing and the centre), and so is
-each component whose outcome the second changes (outcome `isotope_offset`: `kept` is `whole`, or
-`flagged` where `shared_evidence_own_columns` keeps it without the adduct columns held, and
-`otherwise` is what the rule would have made of it with the freed columns held, `flagged` or
-`dropped`; with the measured centre, the columns freed and, for each, the stronger species,
-form and offset in spacings that no longer holds it).
+(15 000). With `orbitrap_iprp_neg_oligo` (140 000 at m/z 200) a charge state is resolved where
+the mass times the square root of its m/z is under about 993 000: every charge state up to
+about 20 kDa in a scan to m/z 2500 (16 kDa to m/z 4000), only the higher ones above that.
+In the decoding trace (`process_run(..., trace=[])`) each walk the first refuses that the refit
+would have taken is recorded (stage `walk`, outcome `isotope_offset`, with the landing and the
+centre), and so is each component whose outcome the second changes (outcome `isotope_offset`:
+`kept` is `whole`, or `flagged` where `shared_evidence_own_columns` keeps it without the adduct
+columns held, and `otherwise` is what the rule would have made of it with the freed columns
+held, `flagged` or `dropped`; with the measured centre, the columns freed and, for each, the
+stronger species, form and offset in spacings that no longer holds it).
 
 **Regions from mass traces (`regions.mass_traces`).** On in the bundled oligonucleotide
 methods (`iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`), off elsewhere and

@@ -462,23 +462,27 @@ the method sets none.
   - `isotope_offset_walk`: 8 false reports fewer over five synthetic oligonucleotide presets
     (6 runs each; 2, 5 and 1 on three of them; recall the same in every band), none more. The
     four public Orbitrap runs and the 37 public peptide Q-TOF files report what they report
-    without, species for species; every walk taken on the public runs lands within 0.72 Da of
-    the lighter envelope's centre. On the 63 spiked files (three public runs as base) two
-    spikes more are found (81 against 79: a 6488.0 Da spike at 0.05 % in two spiked files of
-    the IP-RPLC conjugate run) and a weak species of that run's spiked files (6979.8 Da,
-    0.013 %; not reported from the public raw file) comes back in 3 of them; three other
-    species appear once each and two go once each. Confidential sample 1: the same reviewed
-    rows found, reports and F1; one species' share moves from 0.079 to 0.082 % of its run.
+    without, species for species; with the bundled method every walk taken on the public runs
+    lands within 0.72 Da of the lighter envelope's centre. On the 63 spiked files (three public
+    runs as base) two spikes more are found (81 against 79: a 6488.0 Da spike at 0.05 % in two
+    spiked files of the IP-RPLC conjugate run) and a weak species of that run (6979.8 Da,
+    0.013 %, which the run lists as the +2TEA form of 6777.31 Da reported apart) is listed as
+    a species in 3 more of its spiked files; three other species appear once each and two go
+    once each. Confidential sample 1: the same reviewed rows found, reports and F1; one
+    species' share moves from 0.079 to 0.082 % of its run.
   - `isotope_offset_shared`, with the first: 6 false reports more on four synthetic presets
     (1 or 2 each), each a form or a blend of forms of a stronger rendered species about one
     isotope from it; one weak species more in the public IP-RPLC conjugate run and in each of
-    its 21 spiked files (3749.72 Da, 0.003-0.004 %, which its extracted-ion trace confirms and
-    the literature does not list), and in two of those files a second (6633.99 Da, and the
-    6488.0 Da spike's +Na form reported apart; in a third that form is linked); nothing more on
-    the other runs. In one peptide file one of two co-eluting species 1.28 Da apart is no
-    longer reported. Confidential sample 1: nothing more.
-  - With `+TBA` in `adducts.include`: the first reports 6979.8 Da in 18 of the IP-RPLC
-    conjugate run's 21 spiked files, 16 more than tributylamine alone. 6672.93 Da, which
+    its 21 spiked files (3749.72 Da, 0.003-0.004 %, with one charge state and so listed apart,
+    which its extracted-ion trace confirms and the literature does not list). In one of those
+    files the 6488.0 Da spike's +Na form is reported as a species of its own, in another it is
+    linked, and in a third 6432.55 Da's +TBAO form is listed apart where the first setting
+    alone counts it with that species; nothing more on the other runs. In one peptide file one
+    of two co-eluting species 1.28 Da apart is no longer reported. Confidential sample 1:
+    nothing more.
+  - With `+TBA` in `adducts.include`: the first lists 6979.8 Da again on the public IP-RPLC
+    conjugate run (as the +2TEA form of 6777.31 Da) and in 18 of its 21 spiked files, 16 more
+    than tributylamine alone. 6672.93 Da, which
     tributylamine's forms also remove, comes back with the second as well only on the public
     run (at 6673.03 Da, 0.023 %, without extracted-ion confirmation: it lies 0.04 Da from
     6448.71 Da's +2TEA+Na form and may be that form) and in 2 of the 21 spiked files.

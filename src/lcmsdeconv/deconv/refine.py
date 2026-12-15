@@ -163,8 +163,9 @@ ISOTOPE_DA = 1.0033548
 #: resolves the isotopes, an envelope about one isotope spacing from another lies on its isotope
 #: comb peak for peak and only where each is centred tells them apart. With the first, the
 #: adduct walk takes no landing this many spacings or more from the lighter envelope's measured
-#: centre (:func:`_recenter_base`): every walk taken on the four public runs lands within
-#: 0.72 Da of it, a walk onto a lighter species' form one isotope off lands 0.9 Da from it
+#: centre (:func:`_recenter_base`): with the bundled method every walk taken on the four public
+#: runs lands within 0.72 Da of it, a walk onto a lighter species' form one isotope off (with
+#: tributylamine added to the adducts) lands 0.9 Da from it
 ISOTOPE_WALK_OFFSET = 0.8
 #: and with the second a stronger species' adduct column at the same charge, placed at its
 #: average mass, between these many spacings from where a weaker species' envelopes are centred
@@ -848,8 +849,9 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
     walk's charge states, a landing four fifths of an isotope spacing or more from the lighter
     envelope's measured centre is not taken: the candidate's envelopes then lie on a lighter
     species' adduct form one isotope off, peak for peak, and the refit at the landing takes
-    their ions for that form (6979.72 Da walked one DIPEA step onto 6851.36 Da, landing 0.9 Da
-    off its centre, where every walk taken on the public runs lands within 0.72 Da of it).
+    their ions for that form (6979.72 Da walked one DIPEA step onto 6851.36 Da with
+    tributylamine among the adducts, landing 0.9 Da off its centre; with the bundled method
+    every walk taken on the public runs lands within 0.72 Da of it).
     ``guarded``, when a list is passed, receives a record of each landing the guard refuses
     that the refit would have taken.
     """
