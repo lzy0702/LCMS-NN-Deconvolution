@@ -185,7 +185,8 @@ the method sets none.
   synthetic oligonucleotide sets 8 false reports fewer and none more; on the public runs, the
   peptide files, the synthetic protein, peptide and polymer sets and Confidential sample 1 the
   same species (numbers in the entry below and in
-  [isotope_offset_guards.md](isotope_offset_guards.md)). `isotope_offset_walk: false` in a
+  [isotope_offset_guards.md](isotope_offset_guards.md), in Chinese
+  [isotope_offset_guards.zh.md](isotope_offset_guards.zh.md)). `isotope_offset_walk: false` in a
   method restores the earlier behaviour.
 - **Three settings for species that are in the data and were not reported**, each off by
   default and in every bundled method (see "Finding more of what is there" in

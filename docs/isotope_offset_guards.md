@@ -1,5 +1,7 @@
 # Isotope offset guards
 
+[中文](isotope_offset_guards.zh.md)
+
 Two settings of a method's `deconvolution` block keep a weak species that lies about one isotope
 spacing (1.0034 Da) from a stronger species' adduct form from being read as that form:
 
