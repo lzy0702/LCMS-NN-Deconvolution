@@ -261,13 +261,23 @@ def write_xlsx(bundle: dict, review: dict | None, final: dict, options: dict | N
         rows.append(["标注" if n.get("scope") == "species" else "自由浏览标注", n.get("species_id"),
                      sp.get("name") or "", n.get("plot") or "", pos, "", "", "",
                      n.get("text") or "", n.get("created_at") or ""])
+    for u in final["summary"].get("unmatched") or ():
+        mass = f"{u['mass']:,.2f} Da" if u.get("mass") is not None else ""
+        rows.append(["未对应到物种", f"原 #{u.get('former_id')}", (u.get("name") or mass).strip(),
+                     "", "" if u.get("rt_apex") is None else f"RT {u['rt_apex']:.2f}",
+                     u.get("verdict_zh") or "", "", "",
+                     "；".join(x for x in (u.get("comment") or "",
+                                          f"标注 {u['n_notes']} 条" if u.get("n_notes") else "",
+                                          u.get("reason_zh") or "") if x), ""])
+    sheet_notes = [f"审阅人：{final['summary']['reviewer'] or '—'}；审阅更新时间："
+                   f"{final['summary']['review_updated_at'] or '—'}"]
+    if final["summary"].get("unmatched_zh"):
+        sheet_notes.append(final["summary"]["unmatched_zh"])
     _sheet(wb, taken, "标注",
            ["类型", "物种编号", "物种", "图", "位置", "审阅结论", "电荷态结论", "计入总量",
             "内容 / 备注", "时间"],
            ["kind", "species_id", "name", "plot", "pos", "verdict", "zv", "inc", "text", "at"],
-           rows, widths={"name": 24, "text": 50, "zv": 24, "at": 22},
-           notes=[f"审阅人：{final['summary']['reviewer'] or '—'}；审阅更新时间："
-                  f"{final['summary']['review_updated_at'] or '—'}"])
+           rows, widths={"name": 24, "text": 50, "zv": 24, "at": 22}, notes=sheet_notes)
 
     # 设置与版本
     run = bundle.get("run") or {}

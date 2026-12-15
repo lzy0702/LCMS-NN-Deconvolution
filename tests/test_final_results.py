@@ -417,3 +417,120 @@ def test_text_helpers():
     assert F.utf8("峰\ud800") == "峰�".encode()
     assert F.text_cell("+K 加合物") == "'+K 加合物" and F.text_cell("+5.2 ppm") == "+5.2 ppm"
     assert F.text_cell("") == "" and F.text_cell("正常") == "正常"
+
+
+# ------------------------------------------------------------------ review entries and species
+def _anchor_of(bundle, sid):
+    return F.species_anchor(bundle["species"][str(sid)])
+
+
+def test_a_decision_recorded_on_another_species_is_not_applied():
+    """Processing again can give a species another id and the id to another species: a decision
+    whose recorded species is not the species of its id goes to ``unmatched``, not to it."""
+    b = make_bundle()
+    rv = make_review()
+    # made on species 7 (-128 Da, RT 4.6), now under id 2 (+0.98 Da, RT 5.3)
+    rv["decisions"]["2"]["species"] = _anchor_of(b, 7)
+    rv["notes"].append({"id": "n4", "scope": "species", "species_id": 2, "plot": "eic", "x": 5.3,
+                        "text": "看这里", "species": _anchor_of(b, 7)})
+    fin = F.final_results(b, rv)
+    assert _row(fin, 2)["verdict"] is None and _row(fin, 2)["comment"] == ""
+    s = fin["summary"]
+    assert s["n_unmatched"] == 1
+    u = s["unmatched"][0]
+    assert u["former_id"] == "2" and u["verdict"] == "uncertain" and u["n_notes"] == 1
+    assert u["mass"] == pytest.approx(MAIN_MONO - 128.0950)
+    assert u["reason_zh"] == F.NOT_THAT_SPECIES_ZH
+    assert "1 项结论或标注未能对应到本次结果中的物种" in s["unmatched_zh"]
+    # the review given is not changed
+    assert "species" in rv["decisions"]["2"] and "unmatched" not in rv
+
+
+def test_a_decision_recorded_on_its_own_species_stays():
+    b = make_bundle()
+    rv = make_review()
+    for sid in ("4", "7", "2", "11"):
+        sp = copy.deepcopy(_anchor_of(b, sid))
+        sp["mass"] += 0.02          # within 30 ppm / 0.05 Da
+        sp["mass_mono"] += 0.02
+        sp["rt_apex"] += 0.1        # within 0.25 min
+        rv["decisions"][sid]["species"] = sp
+    fin = F.final_results(b, rv)
+    assert fin["summary"]["n_unmatched"] == 0
+    assert _row(fin, 2)["verdict"] == "uncertain" and _row(fin, 7)["verdict"] == "rejected"
+
+
+def test_anchor_score_tolerances():
+    b = make_bundle()
+    sp = b["species"]["4"]
+    a = F.species_anchor(sp)
+    assert F.anchor_score(a, sp) == pytest.approx(0.0)
+    far = dict(a, mass=a["mass"] + 0.2, mass_mono=a["mass_mono"] + 0.2,
+               mass_average=a["mass_average"] + 0.2)
+    assert F.anchor_score(far, sp) is None                      # 90 ppm away
+    late = dict(a, rt_apex=a["rt_apex"] + 0.4, rt_start=a["rt_apex"] + 0.3,
+                rt_end=a["rt_apex"] + 0.5)
+    assert F.anchor_score(late, sp) is None                     # apexes 0.4 min apart, disjoint
+    inside = dict(a, rt_apex=a["rt_apex"] + 0.14)
+    assert F.anchor_score(inside, sp) is not None
+    assert F.anchor_score(dict(a, polarity=-1), sp) is None     # other polarity
+    avg = dict(a, mass_type="average", mass=a["mass_average"])  # main mass of another type
+    assert F.anchor_score(avg, sp) == pytest.approx(0.0)        # matched by mono and average
+
+
+def test_a_decision_on_an_id_the_result_lacks_goes_to_unmatched():
+    b = make_bundle()
+    rv = make_review()
+    rv["decisions"]["99"] = {"verdict": "confirmed", "charges": {}, "comment": "x",
+                             "include_in_total": None, "species": _anchor_of(b, 9)}
+    fin = F.final_results(b, rv)
+    assert fin["summary"]["n_unmatched"] == 1
+    assert fin["summary"]["unmatched"][0]["reason_zh"] == F.NO_SUCH_SPECIES_ZH
+
+
+def test_unmatched_entries_kept_by_the_page_are_listed_in_every_export():
+    b = make_bundle()
+    rv = make_review()
+    rv["unmatched"] = [{"former_id": 0, "species": dict(_anchor_of(b, 9), mass=12582.19),
+                        "decision": {"verdict": "uncertain", "charges": {"11": "uncertain"},
+                                     "comment": "待查"},
+                        "notes": [{"id": "n9", "text": "旧标注"}],
+                        "reason_zh": "本次结果中没有质量和保留时间与之相符的物种"}]
+    fin = F.final_results(b, rv)
+    assert fin["summary"]["n_unmatched"] == 1
+    assert fin["summary"]["unmatched"][0]["comment"] == "待查"
+    html = F.export("html", b, rv, {"figures": False, "species_pages": "none"})[2].decode()
+    assert "未能对应到本次结果中的物种" in html and 'class="warn"' in html
+    openpyxl = pytest.importorskip("openpyxl")
+    wb = openpyxl.load_workbook(io.BytesIO(F.export("xlsx", b, rv, {"figures": False})[2]))
+    cells = [str(c) for ws in wb.worksheets for row in ws.iter_rows(values_only=True)
+             for c in row if c is not None]
+    row = next(c for c in cells if c == "未对应到物种")
+    assert row and "原 #0" in cells and any("待查" in c for c in cells)
+    assert any("未能对应到本次结果中的物种" in c for c in cells)
+    # the review file keeps them as they are
+    back = json.loads(F.export("review_json", b, rv)[2])
+    assert back["unmatched"][0]["former_id"] == 0
+
+
+def test_needs_attention_on_the_other_basis_reads_the_row_levels():
+    """On the basis the judgements were made on, a species' own levels; on the other basis the
+    row's ``judgement_levels`` (the same judgements read on that basis)."""
+    b = make_bundle()
+    merged = make_bundle(merged=True)
+    for rows in (b["rows"], merged["rows"]):
+        for r in rows:
+            if r.get("form_row"):
+                continue
+            r["judgement_levels"] = {j: "info" for j in r["judgement_codes"]}
+    # on the merged basis species 2 carries a warning its own judgements do not
+    next(r for r in merged["rows"] if r["species_id"] == 2)["judgement_levels"]["X"] = "warn"
+    b["rows_by_basis"] = {"base": b["rows"], "merged": merged["rows"]}
+    b["columns_by_basis"] = {"base": b["columns"], "merged": merged["columns"]}
+    b["judgements_basis"] = "base"
+    own = F.final_results(b, None, {"basis": "base"})
+    assert _row(own, 9)["needs_attention"] and not _row(own, 2)["needs_attention"]
+    other = F.final_results(b, None, {"basis": "merged"})
+    assert _row(other, 2)["needs_attention"] and not _row(other, 9)["needs_attention"]
+    assert F.needs_attention(b["species"]["9"]) is True
+    assert F.needs_attention(b["species"]["9"], {"ONE_CHARGE_STATE": "info"}) is False

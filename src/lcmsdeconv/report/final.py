@@ -8,6 +8,15 @@ and gains the verdict, the comment, whether the species counts toward the total,
 「按审阅结果重算」 wherever shown). :func:`export` writes the review file, the final results
 (JSON, CSV), the spreadsheet, the Word and PDF reports, and single figures (PNG, SVG).
 
+Species ids are given by processing, in the order the species were found: processing the run
+again with other settings can give the same species another id, and the id to another species.
+A review entry made on a species (a decision, a note on its plots) therefore records which
+species it was made on (its ``species`` record: polarity, masses, retention time;
+:func:`species_anchor`), and an entry is applied to the result's species of its id only where
+that species agrees with the record (:func:`checked_review`); the others are listed as not
+matched (``summary.unmatched``) and never applied to another species. The page matches the
+entries to each new result by the same rule before anything is exported.
+
 The rule of the recomputed percent (:data:`PERCENT_RULE_ZH`): the species' area on the run's
 primary basis (the base form's area, or with the adduct forms merged the all-forms area the
 merged percent is computed from) divided by the sum of those areas over the species counted,
@@ -209,9 +218,185 @@ def decision_of(review: dict | None, sid) -> dict:
     return decisions.get(str(sid)) or decisions.get(sid) or {}
 
 
-def needs_attention(sp: dict) -> bool:
-    """Whether a species carries a judgement of the warn or problem level."""
+def needs_attention(sp: dict, levels: dict | None = None) -> bool:
+    """Whether a species carries a judgement of the warn or problem level: one of its own
+    judgements, or where ``levels`` is given ({code: level}, a table row's ``judgement_levels``
+    on the other amount basis than the one processed) one of those."""
+    if levels is not None:
+        return any(v in ("warn", "problem") for v in levels.values())
     return any(j.get("level") in ("warn", "problem") for j in sp.get("judgements") or ())
+
+
+# ------------------------------------------------------------------ review entries and species
+#: How closely the species a review entry was made on must agree with a species of the result to
+#: be taken as the same species (:func:`anchor_score`): the same polarity; a mass of the same
+#: kind (monoisotopic, average, or the main mass of the same type) within ANCHOR_PPM of it, at
+#: least ANCHOR_DA; and the apexes within ANCHOR_RT_MIN, or one apex inside the other's elution
+#: bounds (ANCHOR_RT_EDGE outside them still counts). The page uses the same numbers (store.js).
+ANCHOR_PPM = 30.0
+ANCHOR_DA = 0.05
+ANCHOR_RT_MIN = 0.25
+ANCHOR_RT_EDGE = 0.02
+ANCHOR_KEYS = ("mass", "mass_type", "mass_mono", "mass_average", "rt_apex", "rt_start", "rt_end",
+               "polarity", "name")
+
+
+def species_anchor(sp: dict) -> dict:
+    """What identifies a species apart from its id: ``{mass, mass_type, mass_mono, mass_average,
+    rt_apex, rt_start, rt_end, polarity, name}`` (the record a review entry keeps as
+    ``species``)."""
+    out = {k: sp.get(k) for k in ANCHOR_KEYS}
+    out["name"] = str(out["name"] or "").strip()
+    return out
+
+
+def anchor_score(anchor: dict | None, sp: dict | None) -> float | None:
+    """How far the species ``sp`` is from the species a review entry recorded (``anchor``), in
+    tolerances (0: the same values); None where it is not that species (see
+    :data:`ANCHOR_PPM`)."""
+    if not anchor or not sp:
+        return None
+    pa, ps = _num(anchor.get("polarity")), _num(sp.get("polarity"))
+    if pa and ps and (pa > 0) != (ps > 0):
+        return None
+    best = None
+    pairs = [("mass_mono", "mass_mono"), ("mass_average", "mass_average")]
+    if (anchor.get("mass_type") or None) == (sp.get("mass_type") or None):
+        pairs.append(("mass", "mass"))
+    for ka, ks in pairs:
+        x, y = _num(anchor.get(ka)), _num(sp.get(ks))
+        if x is None or y is None:
+            continue
+        d = abs(x - y) / max(ANCHOR_DA, ANCHOR_PPM * 1e-6 * abs(x))
+        if d <= 1.0 and (best is None or d < best):
+            best = d
+    if best is None:
+        return None
+    ra, rs = _num(anchor.get("rt_apex")), _num(sp.get("rt_apex"))
+    if ra is not None and rs is not None:
+        dr = abs(ra - rs)
+
+        def inside(t, lo, hi):
+            lo, hi = _num(lo), _num(hi)
+            return (lo is not None and hi is not None
+                    and lo - ANCHOR_RT_EDGE <= t <= hi + ANCHOR_RT_EDGE)
+
+        if dr > ANCHOR_RT_MIN and not (inside(ra, sp.get("rt_start"), sp.get("rt_end"))
+                                       or inside(rs, anchor.get("rt_start"),
+                                                 anchor.get("rt_end"))):
+            return None
+        best += dr / ANCHOR_RT_MIN
+    return best
+
+
+#: why a review entry is not applied to the species of its id
+NOT_THAT_SPECIES_ZH = "本次结果中该编号的物种与审阅时的物种（质量、保留时间或极性）不符"
+NO_SUCH_SPECIES_ZH = "本次结果中没有该编号的物种"
+
+
+def _has_content(d: dict | None) -> bool:
+    return bool(d) and bool(d.get("verdict") or d.get("charges") or d.get("comment")
+                            or isinstance(d.get("include_in_total"), bool))
+
+
+def checked_review(bundle: dict, review: dict | None) -> dict:
+    """``review`` as it holds for ``bundle``: a decision, or a note on a species, that records
+    the species it was made on (``species``, :func:`species_anchor`) stays on the bundle's
+    species of its id only where that species agrees with the record (:func:`anchor_score`);
+    one whose species is not there or not the same moves to ``unmatched``, the list the page
+    keeps such entries in (``{former_id, species, decision, notes, reason_zh}``), and is not
+    applied to any species. Entries without a record (a review written before records were
+    kept) stay by id. ``review`` itself is not changed."""
+    review = dict(review or {})
+    decisions = dict(review.get("decisions") or {})
+    notes = list(review.get("notes") or [])
+    species = bundle.get("species") or {}
+    moved: dict[str, dict] = {}
+
+    def entry(sid, anchor, reason):
+        key = str(sid)
+        if key not in moved:
+            moved[key] = {"former_id": sid, "species": anchor, "decision": None, "notes": [],
+                          "reason_zh": reason}
+        return moved[key]
+
+    def verdict_on(key, anchor):
+        sp = species.get(str(key))
+        if anchor is None:
+            return None
+        if not sp:
+            return NO_SUCH_SPECIES_ZH
+        return None if anchor_score(anchor, sp) is not None else NOT_THAT_SPECIES_ZH
+
+    for key in list(decisions):
+        d = decisions[key]
+        if not isinstance(d, dict):
+            continue
+        reason = verdict_on(key, d.get("species"))
+        if reason:
+            entry(key, d.get("species"), reason)["decision"] = d
+            del decisions[key]
+    kept = []
+    for n in notes:
+        sid = n.get("species_id") if isinstance(n, dict) else None
+        if sid is None or n.get("scope") == "viewer":
+            kept.append(n)
+            continue
+        anchor = n.get("species") or (moved.get(str(sid)) or {}).get("species")
+        reason = verdict_on(sid, anchor) if anchor is not None else (
+            moved[str(sid)]["reason_zh"] if str(sid) in moved else None)
+        if reason:
+            entry(sid, anchor, reason)["notes"].append(n)
+        else:
+            kept.append(n)
+    if not moved:
+        return review
+    review["decisions"] = decisions
+    review["notes"] = kept
+    review["unmatched"] = list(review.get("unmatched") or []) + [
+        e for e in moved.values() if _has_content(e["decision"]) or e["notes"]]
+    return review
+
+
+def unmatched_summary(review: dict | None) -> list[dict]:
+    """The review entries not applied to any species of the result (``review["unmatched"]``)
+    as the documents list them: ``{former_id, mass, rt_apex, verdict, verdict_zh, comment,
+    n_notes, reason_zh}``."""
+    out = []
+    for u in (review or {}).get("unmatched") or ():
+        if not isinstance(u, dict):
+            continue
+        a = u.get("species") or {}
+        d = u.get("decision") or {}
+        v = d.get("verdict") if d.get("verdict") in VERDICT_ZH else None
+        out.append({"former_id": u.get("former_id"), "mass": _num(a.get("mass")),
+                    "rt_apex": _num(a.get("rt_apex")), "name": a.get("name") or "",
+                    "verdict": v, "verdict_zh": VERDICT_ZH[v] if d else "",
+                    "comment": d.get("comment") or "", "n_notes": len(u.get("notes") or ()),
+                    "reason_zh": u.get("reason_zh") or ""})
+    return out
+
+
+def unmatched_text(items: list[dict]) -> str:
+    """One Chinese sentence on the review entries not applied to any species ('' for none)."""
+    if not items:
+        return ""
+    parts = []
+    for u in items[:12]:
+        bits = [f"原编号 #{u['former_id']}"]
+        if u["mass"] is not None:
+            bits.append(f"{u['mass']:,.2f} Da")
+        if u["rt_apex"] is not None:
+            bits.append(f"RT {u['rt_apex']:.2f} min")
+        if u["verdict_zh"]:
+            bits.append(u["verdict_zh"])
+        if u["n_notes"]:
+            bits.append(f"标注 {u['n_notes']} 条")
+        parts.append("（" + "，".join(bits) + "）")
+    more = f"等 {len(items)} 项" if len(items) > 12 else ""
+    return (f"审阅文件中有 {len(items)} 项结论或标注未能对应到本次结果中的物种"
+            f"（重新处理后物种的编号、质量或保留时间有变化）：{''.join(parts)}{more}。"
+            "它们没有计入任何物种，也没有计入「最终 %」；请在网页中把它们对应到正确的物种后重新导出。")
 
 
 def charge_verdicts_text(charges: dict | None) -> str:
@@ -330,8 +515,10 @@ def final_results(bundle: dict, review: dict | None = None, options: dict | None
     ("base" or "merged": the other basis, where the bundle holds its rows), ``target``,
     ``match``, ``tol_da``, ``tol_ppm``."""
     options = dict(options or {})
-    review = review or {}
+    review = checked_review(bundle, review)
     basis = primary_basis(bundle, options.get("basis"))
+    own_basis = ("merged" if basis["merged"] else "base") == (
+        bundle.get("judgements_basis") or ("merged" if bundle.get("merged") else "base"))
     target, match = target_and_match(bundle, review, options)
     by_species = _match_by_species(match)
     rows: list[dict] = []
@@ -367,7 +554,9 @@ def final_results(bundle: dict, review: dict | None = None, options: dict | None
             "area_basis": None if form else _area(row, basis),
             "percent_software": None if form else _percent_software(row, basis),
             "percent_final": None,
-            "needs_attention": needs_attention(sp),
+            "needs_attention": needs_attention(
+                sp, None if own_basis or not isinstance(src.get("judgement_levels"), dict)
+                else src["judgement_levels"]),
             "judgements_zh": "；".join(j.get("text_zh") or "" for j in judg if j.get("text_zh")),
             "judgements_en": "; ".join(j.get("text_en") or "" for j in judg if j.get("text_en")),
         })
@@ -408,6 +597,10 @@ def final_results(bundle: dict, review: dict | None = None, options: dict | None
         "review_updated_at": review.get("updated_at") or "",
         "generated_at": options.get("now") or now_iso(),
     }
+    unmatched = unmatched_summary(review)
+    summary["n_unmatched"] = len(unmatched)
+    summary["unmatched"] = unmatched
+    summary["unmatched_zh"] = unmatched_text(unmatched)
     run = bundle.get("run") or {}
     columns = bundle_columns(basis_table(bundle, basis)[0])
     final_cols = [{"key": k, "en": k, "zh": COLUMN_ZH[k]} for k in
@@ -545,6 +738,9 @@ def export(kind: str, bundle: dict, review: dict | None = None,
     ``match``, ``tol_da``, ``tol_ppm``, ``dpi``."""
     options = dict(options or {})
     stem = run_stem(bundle)
+    if kind != "review_json":
+        # the writers read the decisions and notes only where they hold for this result
+        review = checked_review(bundle, review)
     if kind == "review_json":
         doc = review_document(review, bundle, options.get("now"))
         data = utf8(json.dumps(doc, ensure_ascii=False, indent=2))

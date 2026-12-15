@@ -1,7 +1,9 @@
 /* lcmsdeconv web page: event bus, shared helpers and the page state (run, result bundle, review,
  * sample information, display filters). Loaded first of the page scripts; classic script, no
  * modules. The review is saved to the browser's storage after every change (per run
- * fingerprint) and restored when the same run is opened again. */
+ * fingerprint) and restored when the same run is opened again. Review entries on a species
+ * (decisions, notes on its plots) record the species they were made on and are matched to each
+ * new result by mass and retention time, not by species id (S.reconcile). */
 (function () {
   'use strict';
 
@@ -294,8 +296,70 @@
   function newReview() {
     var now = U.nowIso();
     return {schema: REVIEW_SCHEMA, run: {name: '', file: '', fingerprint: null}, method: {name: ''},
-            reviewer: '', created_at: now, updated_at: now, sample: null, decisions: {}, notes: []};
+            reviewer: '', created_at: now, updated_at: now, sample: null, decisions: {}, notes: [],
+            unmatched: [], result: null};
   }
+
+  // ------------------------------------------------------------------ review entries and species
+  // Species ids are given by processing, in the order the species were found: processing the run
+  // again with other settings can give the same species another id, and the id to another
+  // species. Each decision and each note on a species therefore records the species it was made
+  // on (its anchor: polarity, masses, retention time; U.speciesAnchor), and after every
+  // processing, and when a review file is loaded against a result, S.reconcile() matches the
+  // entries to the result's species by anchor (U.anchorScore), not by id. An entry that no
+  // species matches goes to review.unmatched: shown with a warning, kept in the review file, and
+  // never applied to (nor exported with) another species. report/final.py checks the same rule
+  // before every export (checked_review) with the same tolerances.
+  var ANCHOR = U.ANCHOR = {ppm: 30, da: 0.05, rt_min: 0.25, rt_edge: 0.02};
+  var ANCHOR_KEYS = ['mass', 'mass_type', 'mass_mono', 'mass_average', 'rt_apex', 'rt_start', 'rt_end', 'polarity', 'name'];
+  function finite(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+  /** What identifies a species apart from its id (kept with each review entry as 'species'). */
+  U.speciesAnchor = function (sp) {
+    if (!sp) return null;
+    var out = {};
+    ANCHOR_KEYS.forEach(function (k) {
+      var v = sp[k];
+      out[k] = v === undefined ? null : v;
+    });
+    out.name = String(out.name || '').trim();
+    return out;
+  };
+  /** How far species sp is from the species a review entry recorded, in tolerances (0: the same
+   *  values); null where it is not that species: another polarity, no mass of the same kind
+   *  (monoisotopic, average, or the main mass of the same type) within 30 ppm (at least
+   *  0.05 Da), or apexes more than 0.25 min apart with neither apex inside the other's elution
+   *  bounds. */
+  U.anchorScore = function (a, sp) {
+    if (!a || !sp) return null;
+    var pa = finite(a.polarity), ps = finite(sp.polarity);
+    if (pa && ps && (pa > 0) !== (ps > 0)) return null;
+    var best = null;
+    var pairs = [['mass_mono', 'mass_mono'], ['mass_average', 'mass_average']];
+    if ((a.mass_type || null) === (sp.mass_type || null)) pairs.push(['mass', 'mass']);
+    pairs.forEach(function (k) {
+      var x = finite(a[k[0]]), y = finite(sp[k[1]]);
+      if (x === null || y === null) return;
+      var d = Math.abs(x - y) / Math.max(ANCHOR.da, ANCHOR.ppm * 1e-6 * Math.abs(x));
+      if (d <= 1 && (best === null || d < best)) best = d;
+    });
+    if (best === null) return null;
+    var ra = finite(a.rt_apex), rs = finite(sp.rt_apex);
+    if (ra !== null && rs !== null) {
+      var dr = Math.abs(ra - rs);
+      var inside = function (t, lo, hi) {
+        lo = finite(lo); hi = finite(hi);
+        return lo !== null && hi !== null && t >= lo - ANCHOR.rt_edge && t <= hi + ANCHOR.rt_edge;
+      };
+      if (dr > ANCHOR.rt_min && !inside(ra, sp.rt_start, sp.rt_end) && !inside(rs, a.rt_start, a.rt_end)) return null;
+      best += dr / ANCHOR.rt_min;
+    }
+    return best;
+  };
+  function hasContent(d) {
+    return !!d && !!(d.verdict || Object.keys(d.charges || {}).length || d.comment ||
+                     d.include_in_total === true || d.include_in_total === false);
+  }
+  U.hasDecision = hasContent;
 
   var S = LCMS.store = {
     stale: null,          // {reason_zh, at} when the result shown before was cleared (input changed)
@@ -312,6 +376,7 @@
     dirty: false,         // changes since the review was last saved to a file
     savedAt: null,        // Date of the last save to a file
     restored: null,       // {count, at} when a draft was restored from the browser
+    rematch: null,        // what the last S.reconcile() did (see there); not saved
     autosave: true
   };
 
@@ -352,6 +417,7 @@
     S.stale = null;
     S.match = null;
     S.selected = null;
+    S.rematch = null;
     var review = newReview();
     review.run = {name: runInfo.name || '', file: runInfo.file || '', fingerprint: fp};
     var restored = restoreDraft(fp);
@@ -385,6 +451,182 @@
     if (!S.runInfo && bundle.run) S.setRun(bundle.run);
     S.selected = null;
     S.match = null;
+    S.reconcile();
+    return true;
+  };
+
+  /** The processing a result comes from, as a short key: the effective method (settings
+   *  changed included), the run switches, the run and the software version. */
+  var keyCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+  S.resultKey = function (bundle) {
+    var b = bundle || S.bundle;
+    if (!b) return null;
+    if (keyCache && keyCache.has(b)) return keyCache.get(b);
+    var cli = b.cli || {};
+    var sw = b.software || {};
+    var key = 'r1:' + U.hash([(b.method && b.method.yaml) || '', JSON.stringify([cli.merge_adduct_forms, cli.split_isobaric_forms,
+      cli.rt_window, cli.assume_polarity]), sw.lcmsdeconv || sw.version || '', S.fingerprint || ''].join('|'));
+    if (keyCache) keyCache.set(b, key);
+    return key;
+  };
+
+  /** Match the review's entries on species (decisions, notes on a species, entries left over
+   *  from before) to the species of the result shown, by what each entry recorded of its
+   *  species (U.anchorScore; an entry recorded without it, by a page before this rule, by its
+   *  id), one decision per species, the closest pairs first. Entries are moved to their
+   *  species' ids; entries no species matches go to review.unmatched. Sets S.rematch {at,
+   *  moved:[{from, to, mass}], restored, unmatched, byId, total} and emits 'review:rematched'
+   *  (and 'review:changed' {rematched:true} when anything moved). */
+  S.reconcile = function () {
+    var b = S.bundle;
+    if (!b) return null;
+    var r = S.review;
+    var species = b.species || {};
+    var ids = Object.keys(species);
+    var key = S.resultKey(b);
+    var items = [], byKey = {};
+    var itemFor = function (k) {
+      k = String(k);
+      if (!byKey[k]) { byKey[k] = {former: k, anchor: null, decision: null, notes: [], from: 'review'}; items.push(byKey[k]); }
+      return byKey[k];
+    };
+    Object.keys(r.decisions || {}).forEach(function (k) {
+      var it = itemFor(k);
+      it.decision = r.decisions[k];
+      it.anchor = r.decisions[k].species || null;
+    });
+    var noteItem = new Map();
+    (r.notes || []).forEach(function (n) {
+      if (!n || n.scope === 'viewer' || n.species_id === null || n.species_id === undefined) return;
+      var it = itemFor(n.species_id);
+      it.notes.push(n);
+      noteItem.set(n, it);
+      if (!it.anchor && n.species) it.anchor = n.species;
+    });
+    (r.unmatched || []).forEach(function (u) {
+      if (!u) return;
+      items.push({former: String(u.former_id), anchor: u.species || null, decision: u.decision || null,
+                  notes: Array.isArray(u.notes) ? u.notes.slice() : [], from: 'unmatched', entry: u});
+    });
+    if (!items.length) {
+      r.result = {key: key, method: (b.method && b.method.name) || ''};
+      S.rematch = {at: new Date(), moved: [], restored: 0, unmatched: 0, byId: 0, total: 0};
+      bus.emit('review:rematched', S.rematch);
+      return S.rematch;
+    }
+    var pairs = [];
+    items.forEach(function (it, i) {
+      if (it.anchor) {
+        ids.forEach(function (sid) {
+          var sc = U.anchorScore(it.anchor, species[sid]);
+          if (sc !== null) pairs.push({i: i, sid: sid, s: sc});
+        });
+      } else if (species[it.former] && it.from === 'review') {
+        it.byId = true;   // recorded without its species: by its id, after every recorded entry
+        pairs.push({i: i, sid: it.former, s: 1e9});
+      }
+    });
+    pairs.sort(function (x, y) { return x.s - y.s || x.i - y.i; });
+    var target = {}, holder = {};
+    pairs.forEach(function (p) {
+      if (target[p.i] !== undefined) return;
+      var it = items[p.i];
+      if (hasContent(it.decision)) {
+        if (holder[p.sid] !== undefined) return;
+        holder[p.sid] = p.i;
+      }
+      target[p.i] = p.sid;
+    });
+    var decisions = {}, unmatched = [], moved = [], nById = 0, nRestored = 0;
+    var newNotes = new Map();   // note -> its updated copy (or null: unmatched)
+    var now = U.nowIso();
+    items.forEach(function (it, i) {
+      var sid = target[i];
+      if (sid === undefined) {
+        if (!hasContent(it.decision) && !it.notes.length) return;
+        var wanted = pairs.some(function (p) { return p.i === i; });
+        var reason = it.entry && it.entry.reason_zh && it.from === 'unmatched' ? it.entry.reason_zh
+          : wanted ? '与之相符的物种已有另一条审阅结论'
+          : !it.anchor ? '审阅记录没有保存物种的质量和保留时间，本次结果中也没有编号为 ' + it.former + ' 的物种'
+          : '本次结果中没有质量和保留时间与之相符的物种';
+        unmatched.push({former_id: cleanId(it.former), species: it.anchor, decision: hasContent(it.decision) ? it.decision : null,
+                        notes: it.notes.map(function (n) { return n; }), reason_zh: reason,
+                        since: (it.entry && it.entry.since) || now, result: (it.entry && it.entry.result) || (r.result && r.result.key) || null});
+        it.notes.forEach(function (n) { newNotes.set(n, null); });
+        return;
+      }
+      var anchor = U.speciesAnchor(species[sid]);
+      if (it.byId) nById++;
+      if (it.from === 'unmatched') nRestored++;
+      if (it.decision) {
+        var d = Object.assign({}, it.decision, {species: anchor});
+        if (hasContent(d)) decisions[sid] = d;
+      }
+      it.notes.forEach(function (n) {
+        newNotes.set(n, Object.assign({}, n, {species_id: cleanId(sid), species: anchor}));
+      });
+      if (String(sid) !== it.former || it.from === 'unmatched') {
+        moved.push({from: cleanId(it.former), to: cleanId(sid), mass: anchor.mass, restored: it.from === 'unmatched'});
+      }
+    });
+    var notes = [];
+    (r.notes || []).forEach(function (n) {
+      if (!newNotes.has(n)) { notes.push(n); return; }
+      var x = newNotes.get(n);
+      if (x) notes.push(x);
+    });
+    items.forEach(function (it, i) {
+      if (it.from !== 'unmatched' || target[i] === undefined) return;
+      it.notes.forEach(function (n) { var x = newNotes.get(n); if (x) notes.push(x); });
+    });
+    var before = JSON.stringify([Object.keys(r.decisions || {}).sort(), (r.unmatched || []).length,
+      (r.notes || []).map(function (n) { return n && n.species_id; })]);
+    r.decisions = decisions;
+    r.notes = notes;
+    r.unmatched = unmatched;
+    var prev = r.result && r.result.key;
+    r.result = {key: key, method: (b.method && b.method.name) || ''};
+    var after = JSON.stringify([Object.keys(decisions).sort(), unmatched.length,
+      notes.map(function (n) { return n && n.species_id; })]);
+    var changed = before !== after || moved.length > 0;
+    S.rematch = {at: new Date(), moved: moved, restored: nRestored, unmatched: unmatched.length, byId: nById,
+                 total: items.length, other_result: !!(prev && prev !== key), seen: false};
+    if (changed) {
+      S.review.updated_at = now;
+      S.dirty = true;
+      saveDraftNow();
+    }
+    bus.emit('review:rematched', S.rematch);
+    if (changed) bus.emit('review:changed', {rematched: true});
+    return S.rematch;
+  };
+
+  /** Give an entry of review.unmatched (by its index) to species id: its decision becomes the
+   *  species' decision (replacing one it has) and its notes go to the species. */
+  S.assignUnmatched = function (index, id) {
+    var u = (S.review.unmatched || [])[index];
+    var sp = S.species(id);
+    if (!u || !sp) return false;
+    var anchor = U.speciesAnchor(sp);
+    var key = String(id);
+    if (u.decision && hasContent(u.decision)) {
+      S.review.decisions[key] = Object.assign({}, u.decision, {species: anchor, result: S.resultKey(),
+                                                              decided_at: U.nowIso()});
+    }
+    (u.notes || []).forEach(function (n) {
+      S.review.notes.push(Object.assign({}, n, {species_id: cleanId(id), species: anchor}));
+    });
+    S.review.unmatched.splice(index, 1);
+    touch(cleanId(id));
+    bus.emit('note:changed', {op: 'assign'});
+    return true;
+  };
+  /** Delete an entry of review.unmatched (by its index). */
+  S.dropUnmatched = function (index) {
+    var list = S.review.unmatched || [];
+    if (index < 0 || index >= list.length) return false;
+    list.splice(index, 1);
+    touch();
     return true;
   };
   bus.on('process:done', function (p) { if (p && p.bundle) S.setBundle(p.bundle); });
@@ -549,6 +791,9 @@
       d = {verdict: null, charges: {}, comment: '', include_in_total: null, decided_at: null};
       S.review.decisions[key] = d;
     }
+    // the species it is made on, and the result: matched again by these after a new processing
+    var sp = S.species(id);
+    if (sp) { d.species = U.speciesAnchor(sp); d.result = S.resultKey(); }
     return d;
   }
   function pruneDecision(id) {
@@ -611,6 +856,9 @@
       do { noteSeq += 1; n.id = 'n' + noteSeq; } while (used[n.id]);
     }
     n.scope = n.scope || (n.species_id !== undefined && n.species_id !== null ? 'species' : 'viewer');
+    if (n.species_id !== undefined && n.species_id !== null && !n.species && S.species(n.species_id)) {
+      n.species = U.speciesAnchor(S.species(n.species_id));
+    }
     n.text = String(n.text || '');
     n.created_at = n.created_at || U.nowIso();
     S.review.notes.push(n);
@@ -661,13 +909,23 @@
       decisions: {},
       notes: r.notes.slice()
     };
-    Object.keys(r.decisions).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (k) {
-      var d = r.decisions[k];
+    var one = function (d) {
       var o = {charges: Object.assign({}, d.charges || {}), comment: d.comment || '',
                include_in_total: d.include_in_total === undefined ? null : d.include_in_total,
                decided_at: d.decided_at || null};
       if (d.verdict) o = Object.assign({verdict: d.verdict}, o);
-      out.decisions[k] = o;
+      if (d.species) o.species = d.species;      // the species it was made on
+      if (d.result) o.result = d.result;         // the processing it was made on
+      return o;
+    };
+    Object.keys(r.decisions).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (k) {
+      out.decisions[k] = one(r.decisions[k]);
+    });
+    if (r.result) out.result = r.result;
+    // entries no species of the result matches: kept, never applied to a species
+    out.unmatched = (r.unmatched || []).map(function (u) {
+      return {former_id: u.former_id, species: u.species || null, decision: u.decision ? one(u.decision) : null,
+              notes: (u.notes || []).slice(), reason_zh: u.reason_zh || '', since: u.since || null, result: u.result || null};
     });
     return JSON.stringify(out, null, 2);
   };
@@ -692,21 +950,48 @@
   function normaliseDecisions(src) {
     var out = {};
     Object.keys(src || {}).forEach(function (k) {
-      var d = src[k] || {};
-      var v = U.VERDICTS.indexOf(d.verdict) >= 0 ? d.verdict : null;
-      var charges = {};
-      Object.keys(d.charges || {}).forEach(function (z) {
-        if (U.VERDICTS.indexOf(d.charges[z]) >= 0) charges[z] = d.charges[z];
-      });
-      out[k] = {verdict: v, charges: charges, comment: String(d.comment || ''),
-                include_in_total: d.include_in_total === true || d.include_in_total === false ? d.include_in_total : null,
-                decided_at: d.decided_at || null};
+      out[k] = normaliseDecision(src[k]);
     });
     return out;
   }
+  function normaliseDecision(d) {
+    d = d || {};
+    var charges = {};
+    Object.keys(d.charges || {}).forEach(function (z) {
+      if (U.VERDICTS.indexOf(d.charges[z]) >= 0) charges[z] = d.charges[z];
+    });
+    var o = {verdict: U.VERDICTS.indexOf(d.verdict) >= 0 ? d.verdict : null, charges: charges,
+             comment: String(d.comment || ''),
+             include_in_total: d.include_in_total === true || d.include_in_total === false ? d.include_in_total : null,
+             decided_at: d.decided_at || null};
+    if (d.species && typeof d.species === 'object') o.species = normaliseAnchor(d.species);
+    if (typeof d.result === 'string') o.result = d.result;
+    return o;
+  }
+  function normaliseAnchor(a) {
+    if (!a || typeof a !== 'object') return null;
+    var o = {};
+    ANCHOR_KEYS.forEach(function (k) {
+      var v = a[k];
+      o[k] = k === 'name' || k === 'mass_type' ? (v === null || v === undefined ? (k === 'name' ? '' : null) : String(v))
+        : finite(typeof v === 'string' ? Number(v) : v);
+    });
+    return o;
+  }
+  function normaliseUnmatched(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(function (u) { return u && typeof u === 'object'; }).map(function (u) {
+      return {former_id: u.former_id === undefined ? null : u.former_id, species: normaliseAnchor(u.species),
+              decision: u.decision ? normaliseDecision(u.decision) : null,
+              notes: Array.isArray(u.notes) ? u.notes.filter(function (n) { return n && typeof n === 'object'; }) : [],
+              reason_zh: String(u.reason_zh || ''), since: u.since || null, result: u.result || null};
+    }).filter(function (u) { return hasContent(u.decision) || u.notes.length; });
+  }
 
-  /** Load a review file (text or object). Returns {ok, warnings_zh:[..], decisions, notes}. A file
-   *  of another run (other fingerprint) is still loaded, by species id, with a warning. */
+  /** Load a review file (text or object). Returns {ok, warnings_zh:[..], decisions, notes,
+   *  rematch}. With a result shown, the file's entries are matched to its species by mass and
+   *  retention time (S.reconcile); a file of another run (other fingerprint) is still loaded,
+   *  with a warning. */
   S.loadReview = function (json) {
     var obj = typeof json === 'string' ? JSON.parse(json) : json;
     validate(obj);
@@ -715,18 +1000,11 @@
     var fileFpText = fileFp && typeof fileFp === 'object' ? (fileFp.sha256 ? 'sha256:' + fileFp.sha256 : JSON.stringify(fileFp)) : fileFp;
     if (S.fingerprint && fileFpText && fileFpText !== S.fingerprint) {
       warnings.push('审阅文件的数据指纹与当前打开的运行不同（文件：' + ((obj.run && obj.run.name) || '未命名') +
-                    '）。已按物种编号载入，请核对每条结论。');
+                    '）。已按物种的质量和保留时间对应载入，请核对每条结论。');
     } else if (S.fingerprint && !fileFpText) {
-      warnings.push('审阅文件没有数据指纹，无法确认它属于当前运行。已按物种编号载入。');
+      warnings.push('审阅文件没有数据指纹，无法确认它属于当前运行。已按物种的质量和保留时间对应载入。');
     }
     var decisions = normaliseDecisions(obj.decisions);
-    if (S.bundle) {
-      var missing = Object.keys(decisions).filter(function (k) { return !S.species(k); });
-      if (missing.length) {
-        warnings.push(missing.length + ' 条结论对应的物种编号（' + missing.slice(0, 8).join('、') +
-                      (missing.length > 8 ? '…' : '') + '）在当前结果中不存在，已保留在审阅文件中。');
-      }
-    }
     var r = newReview();
     r.run = {name: (S.runInfo && S.runInfo.name) || (obj.run && obj.run.name) || '',
              file: (S.runInfo && S.runInfo.file) || (obj.run && obj.run.file) || '',
@@ -740,15 +1018,33 @@
     r.notes = (obj.notes || []).filter(function (n) { return n && typeof n === 'object'; }).map(function (n, i) {
       return Object.assign({}, n, {id: n.id || ('n' + (i + 1)), text: String(n.text || '')});
     });
+    r.unmatched = normaliseUnmatched(obj.unmatched);
+    r.result = obj.result && typeof obj.result === 'object' ? obj.result : null;
     S.review = r;
     S.sample = r.sample;
     S.match = null;
+    S.rematch = null;
+    var rm = null;
+    if (S.bundle) {
+      rm = S.reconcile();
+      if (rm && rm.byId) {
+        warnings.push(rm.byId + ' 条结论或标注在审阅文件中没有记录物种的质量和保留时间（较早的审阅文件），已按物种编号对应，请核对。');
+      }
+      if (rm && rm.unmatched) {
+        warnings.push(rm.unmatched + ' 项结论或标注在当前结果中找不到质量和保留时间相符的物种，已保留在审阅文件中，' +
+                      '不会计入任何物种；可在“审阅结论”中把它们对应到正确的物种。');
+      }
+      if (rm && rm.moved.length) {
+        warnings.push(rm.moved.length + ' 项结论或标注的物种编号与审阅文件中不同，已按质量和保留时间对应到当前编号。');
+      }
+    }
     saveDraftNow();
     S.dirty = false;
     S.savedAt = null;
     bus.emit('review:changed', {loaded: true});
     bus.emit('sample:changed', {target: S.sample});
-    return {ok: true, warnings_zh: warnings, decisions: Object.keys(decisions).length, notes: r.notes.length};
+    return {ok: true, warnings_zh: warnings, decisions: Object.keys(S.review.decisions).length, notes: S.review.notes.length,
+            unmatched: S.review.unmatched.length, rematch: rm};
   };
 
   /** Start a new, empty review for the open run (the browser's draft is replaced too). */
@@ -759,7 +1055,9 @@
     r.reviewer = S.review.reviewer;
     r.sample = S.review.sample;
     S.review = r;
+    S.rematch = null;
     touch();
+    bus.emit('review:rematched', null);
   };
 
   function draftKey(fp) { return DRAFT_PREFIX + fp; }
@@ -774,6 +1072,8 @@
       Object.assign(r, obj);
       r.decisions = normaliseDecisions(obj.decisions);
       r.notes = Array.isArray(obj.notes) ? obj.notes : [];
+      r.unmatched = normaliseUnmatched(obj.unmatched);
+      r.result = obj.result && typeof obj.result === 'object' ? obj.result : null;
       return r;
     } catch (err) {
       return null;

@@ -36,6 +36,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import quiet_psims
+
 #: the size of the buffer the mzML document is read through; None: Python's own
 #: (``io.DEFAULT_BUFFER_SIZE``: 8 KiB up to Python 3.13, 128 KiB from 3.14 and in Pyodide)
 XML_BUFFER_SIZE: int | None = None
@@ -47,6 +49,7 @@ STREAM_FIX = "HDF5ByteBuffer._read"
 @cache
 def stream_class():
     """pyteomics' ``HDF5ByteBuffer`` whose reads move the offset by the bytes they return."""
+    quiet_psims()
     from pyteomics.mzmlb import HDF5ByteBuffer
 
     class XMLByteStream(HDF5ByteBuffer):
@@ -67,6 +70,7 @@ def stream_class():
 def reader_class():
     """pyteomics' ``MzMLb`` reading its document through :func:`stream_class` (buffered by
     :data:`XML_BUFFER_SIZE`) and tolerating a missing offset index (see the module text)."""
+    quiet_psims()
     from pyteomics.auxiliary.file_helpers import HierarchicalOffsetIndex
     from pyteomics.mzmlb import MzMLb
 
@@ -103,6 +107,7 @@ def pyteomics_stream_overshoots() -> bool | None:
     """Whether pyteomics' own ``HDF5ByteBuffer`` moves its offset past the bytes a read returned
     (the fault :func:`stream_class` repairs), tried on a 16-byte array; None without pyteomics."""
     try:
+        quiet_psims()
         from pyteomics.mzmlb import HDF5ByteBuffer
     except Exception:  # noqa: BLE001 - no mzMLb support at all
         return None

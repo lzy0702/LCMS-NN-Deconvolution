@@ -323,7 +323,7 @@
     var name = uv.name || "UV";
     return {
       id: "uv", title: /^uv/i.test(name) ? name : "UV " + name, subtitle: sub,
-      x: { label: "保留时间", unit: "min", hideTitle: true }, y: { label: "吸光度", unit: unit, min0: false },
+      x: { label: "保留时间", unit: "min", hideTitle: true }, y: { label: P().uvAxisLabel(unit), unit: unit, min0: false },
       height: hts.uv,
       series: [{ label: name, x: t, y: uv.y || [], color: P().COLORS.trace, width: 1.25 }],
       windows: band ? [{ x0: band[0] + off, x1: band[1] + off, color: P().COLORS.window, alpha: 0.10 }] : [],

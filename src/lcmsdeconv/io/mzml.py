@@ -175,6 +175,9 @@ def _open_reader(path: Path):
         _check_mzmlb_xml(path)
         # MzMLb passes cv on to the mzML parser it reads the document with
         return open_reader(path, decode_binary=False, cv=reader_vocabulary())
+    from . import quiet_psims
+
+    quiet_psims()
     from pyteomics import mzml
 
     # what mzml.read(path) makes, with the vocabulary: read() takes a cv but does not pass it on

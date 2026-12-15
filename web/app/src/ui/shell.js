@@ -433,6 +433,16 @@
       shell.toast('已恢复本机保存的审阅草稿：' + S.restored.count + ' 条结论、' + S.restored.notes + ' 条标注', 'ok', 6000);
     }
   });
+  // after a new processing: review entries follow their species by mass and retention time
+  bus.on('review:rematched', function (rm) {
+    if (!rm || rm.seen) return;
+    rm.seen = true;
+    if (rm.unmatched) {
+      shell.toast(rm.unmatched + ' 项审阅结论或标注未能对应到本次结果中的物种，已单独保留（见「结果」页）', 'warn', 8000);
+    } else if (rm.moved && rm.moved.length) {
+      shell.toast(rm.moved.length + ' 项审阅结论或标注已按质量和保留时间对应到新的物种编号', 'ok', 6000);
+    }
+  });
 
   // ------------------------------------------------------------------ deep links
   function routeHash() {

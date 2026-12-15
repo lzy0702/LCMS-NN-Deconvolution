@@ -22,6 +22,8 @@ import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import quiet_psims
+
 PSI_MS = "http://purl.obolibrary.org/obo/ms/psi-ms.obo"
 UO = "http://purl.obolibrary.org/obo/uo.obo"
 #: the saved copy of each vocabulary, by the URI mzML files and psims name it by
@@ -48,6 +50,7 @@ def _path(uri: str) -> Path:
 
 
 def _parse(uri: str):
+    quiet_psims()
     from psims.controlled_vocabulary.controlled_vocabulary import ControlledVocabulary
 
     path = _path(uri)
@@ -164,6 +167,7 @@ def make_mzml_writer(fh, **kwargs):
     nothing a later writer sees). psims warns that the writer's own entries replace its
     defaults; that warning is not shown.
     """
+    quiet_psims()
     from psims.mzml import MzMLWriter
     from psims.mzml.components import default_cv_list
     from psims.xml import CV

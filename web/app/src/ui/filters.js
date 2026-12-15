@@ -20,6 +20,8 @@
     apply: apply,
     primaryPct: primaryPct,
     levelOf: levelOf,
+    rowLevels: rowLevels,
+    ownBasis: ownBasis,
     codeLevels: codeLevels,
     counts: function () { return apply().counts; },
     draw: draw
@@ -35,7 +37,8 @@
   }
 
   var levelCache = {bundle: null, map: {}};
-  /** code -> level, from every judgement the bundle carries. */
+  /** code -> the highest level it has anywhere in the bundle (a summary of the run; a row's own
+   *  level comes from rowLevels). */
   function codeLevels() {
     var b = S.bundle;
     if (levelCache.bundle === b) return levelCache.map;
@@ -51,19 +54,41 @@
     levelCache = {bundle: b, map: map};
     return map;
   }
+  /** Whether the table shown is the one the result was processed on (its species' judgements
+   *  were read on it). */
+  function ownBasis() {
+    var b = S.bundle;
+    if (!b || !S.basis) return true;
+    return S.basis === (b.judgements_basis || (b.merged ? 'merged' : 'base'));
+  }
+  /** {code: level} of a row's own species, as the reports read them: on the basis processed the
+   *  species' judgements (as report/final.py needs_attention), on the other basis the levels
+   *  the row carries (judgement_levels, read on that basis). Never the level a code has on
+   *  another species. */
+  function rowLevels(row) {
+    var out = {};
+    if (!row) return out;
+    var id = row.species_id;
+    var sp = id !== null && id !== undefined ? S.species(id) : null;
+    var own = row.judgement_levels && typeof row.judgement_levels === 'object' ? row.judgement_levels : null;
+    if (own && (row.form_row || !ownBasis() || !sp)) {
+      Object.keys(own).forEach(function (c) { out[c] = own[c]; });
+      return out;
+    }
+    if (row.form_row && !own) return out;   // a bundle without the row levels: no level of its own
+    (sp && sp.judgements || []).forEach(function (j) {
+      if (!j || !j.code) return;
+      if (!out[j.code] || (U.LEVEL_RANK[j.level] || 0) > (U.LEVEL_RANK[out[j.code]] || 0)) out[j.code] = j.level;
+    });
+    return out;
+  }
   /** Highest judgement level of a row: 'problem', 'warn', 'info' or ''. */
   function levelOf(row) {
     var best = '', rank = 0;
-    var sp = row && row.species_id !== null && row.species_id !== undefined ? S.species(row.species_id) : null;
-    var js = sp && !row.form_row ? (sp.judgements || []) : [];
-    var map = codeLevels();
-    js.forEach(function (j) {
-      var r = U.LEVEL_RANK[j.level] || 0;
-      if (r > rank) { rank = r; best = j.level; }
-    });
-    (row && row.judgement_codes || []).forEach(function (c) {
-      var l = map[c], r = U.LEVEL_RANK[l] || 0;
-      if (r > rank) { rank = r; best = l; }
+    var lv = rowLevels(row);
+    Object.keys(lv).forEach(function (c) {
+      var r = U.LEVEL_RANK[lv[c]] || 0;
+      if (r > rank) { rank = r; best = lv[c]; }
     });
     return best;
   }

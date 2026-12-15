@@ -87,6 +87,105 @@
     return code;
   }
   R.codeTitle = codeTitle;
+  /** The judgements of a row's cell, at the row's own levels (filters.rowLevels): the species'
+   *  notes on the basis processed; on the other basis and on an adduct-form row one per code the
+   *  row carries, with its species' text of that code where it has one. */
+  function rowJudgements(row, sp) {
+    var F = LCMS.ui.filters;
+    if (!row.form_row && sp && (F.ownBasis() || !row.judgement_levels)) return sp.judgements || [];
+    var lv = F.rowLevels(row);
+    var src = sp || (row.species_id !== null && row.species_id !== undefined ? S.species(row.species_id) : null);
+    var own = (src && src.judgements) || [];
+    return Object.keys(lv).map(function (code) {
+      var j = own.find(function (x) { return x.code === code; });
+      return j ? Object.assign({}, j, {level: lv[code]}) : {code: code, level: lv[code] || 'info', text_zh: codeTitle(code)};
+    });
+  }
+  R.rowJudgements = rowJudgements;
+
+  // -------------------------------------------------------------- review entries and species
+  /** One line describing a review entry no species matches (review.unmatched[i]). */
+  function unmatchedText(u) {
+    var a = u.species || {};
+    var d = u.decision || {};
+    var parts = ['原 #' + u.former_id];
+    if (a.mass !== null && a.mass !== undefined) parts.push(U.fmt(a.mass, ',.2f') + ' Da');
+    if (a.rt_apex !== null && a.rt_apex !== undefined) parts.push('RT ' + U.fmt(a.rt_apex, '.2f'));
+    var nm = String(a.name || '').trim();
+    if (nm && !/^[\d.,\s]+$/.test(nm)) parts.push(nm);
+    var what = [];
+    if (d.verdict) what.push('结论「' + U.VERDICT_ZH[d.verdict] + '」');
+    if (Object.keys(d.charges || {}).length) what.push(Object.keys(d.charges).length + ' 个电荷态结论');
+    if (d.comment) what.push('备注「' + (d.comment.length > 24 ? d.comment.slice(0, 24) + '…' : d.comment) + '」');
+    if (d.include_in_total === true || d.include_in_total === false) what.push(d.include_in_total ? '计入总量' : '不计入总量');
+    if ((u.notes || []).length) what.push(u.notes.length + ' 条标注');
+    return parts.join(' · ') + '：' + (what.join('、') || '—');
+  }
+  /** Give review.unmatched[i] to species sid, after asking (it replaces the species' own decision). */
+  function assignUnmatched(i, sid) {
+    var u = (S.review.unmatched || [])[i];
+    var sp = S.species(sid);
+    if (!u || !sp) return;
+    var cur = S.decision(sid);
+    var msg = '把「' + unmatchedText(u) + '」对应到 #' + sid + '（' + U.fmt(sp.mass, ',.2f') + ' Da，RT ' + U.fmt(sp.rt_apex, '.2f') + '）？' +
+      (cur && U.hasDecision(cur) && u.decision ? '该物种已有的结论会被替换。' : '');
+    LCMS.ui.shell.ask('对应到物种', msg, '对应', '取消').then(function (yes) {
+      if (yes) S.assignUnmatched(i, sid);
+    });
+  }
+  function dropUnmatched(i) {
+    var u = (S.review.unmatched || [])[i];
+    if (!u) return;
+    LCMS.ui.shell.ask('删除审阅记录', '删除「' + unmatchedText(u) + '」？删除后不能恢复（已保存的审阅文件不受影响）。', '删除', '取消').then(function (yes) {
+      if (yes) S.dropUnmatched(i);
+    });
+  }
+  /** The notices on how the review's entries were matched to this result's species: the
+   *  entries no species matches (each with 「对应到 #id」 for the species selected, or for
+   *  forId, and 「删除」), entries matched by id only, and entries whose species id changed
+   *  since they were made. Null where there is nothing to say. */
+  function reviewMatchNotice(opts) {
+    opts = opts || {};
+    if (!S.bundle) return null;
+    var un = S.review.unmatched || [];
+    var rm = S.rematch;
+    var box = h('div', {class: 'review-match', id: opts.id || null});
+    var target = opts.forId !== undefined && opts.forId !== null ? opts.forId : S.selected;
+    if (!S.species(target)) target = null;
+    if (un.length) {
+      var list = h('ul', {class: 'um-list'});
+      un.forEach(function (u, i) {
+        var go = null;
+        if (target !== null) {
+          go = h('button', {type: 'button', class: 'small', dataset: {um: String(i)}}, '对应到 #' + target);
+          go.addEventListener('click', function () { assignUnmatched(i, target); });
+        }
+        var del = h('button', {type: 'button', class: 'small link'}, '删除');
+        del.addEventListener('click', function () { dropUnmatched(i); });
+        list.appendChild(h('li', null, h('span', null, unmatchedText(u)), ' ',
+          u.reason_zh ? h('span', {class: 'small'}, '（' + u.reason_zh + '）') : null, ' ', go, del));
+      });
+      box.appendChild(h('div', {class: 'notice warn', id: (opts.id || 'review-match') + '-unmatched'},
+        h('strong', null, un.length + ' 项审阅结论或标注未能对应到本次结果中的物种'),
+        '：结果中没有质量和保留时间与审阅时相符的物种。它们保留在审阅文件中，不计入任何物种，导出的报告会单独列出。' +
+          (target !== null ? '可把它们对应到当前选中的物种 #' + target + '，或删除。' : '在「审阅」页选中正确的物种后，可把它们对应过去。'),
+        list));
+    }
+    if (rm && rm.byId) {
+      box.appendChild(h('div', {class: 'notice warn small'}, rm.byId + ' 项结论或标注没有记录审阅时物种的质量和保留时间（较早的审阅文件），已按物种编号对应，请核对。'));
+    }
+    if (rm && rm.moved && rm.moved.length && !opts.compact) {
+      var shown = rm.moved.slice(0, 8).map(function (m) {
+        return '#' + m.from + ' → #' + m.to + (m.mass !== null && m.mass !== undefined ? '（' + U.fmt(m.mass, ',.2f') + ' Da）' : '');
+      }).join('，');
+      box.appendChild(h('div', {class: 'notice info small'},
+        rm.moved.length + ' 项审阅结论或标注所属物种的编号与审阅时不同，已按质量和保留时间对应到当前编号：' + shown +
+        (rm.moved.length > 8 ? ' 等' : '') + '。物种编号按检出顺序给出，重新处理后可能改变。'));
+    }
+    return box.childNodes.length ? box : null;
+  }
+  R.reviewMatchNotice = reviewMatchNotice;
+  R.unmatchedText = unmatchedText;
   function vmark(verdict) {
     return h('span', {class: 'vmark' + (verdict ? ' v-' + verdict : ''), title: verdict ? U.VERDICT_ZH[verdict] : '未审阅',
                       'aria-label': verdict ? U.VERDICT_ZH[verdict] : '未审阅'}, verdict ? U.VERDICT_ICON[verdict] : '');
@@ -175,6 +274,8 @@
       sw.version || sw.lcmsdeconv ? h('span', {class: 'muted'}, 'lcmsdeconv ' + (sw.version || sw.lcmsdeconv)) : null,
       b._elapsed_ms ? h('span', {class: 'muted'}, '处理用时 ' + U.fmtTime(b._elapsed_ms)) : null,
       columnPicker()));
+    box.appendChild(h('div', {id: 'results-review-match-wrap'}));
+    drawMatch();
     var rj = b.run_judgements || [];
     if (rj.length) {
       // what needs attention stays open; the plain notices fold into one line (remembered)
@@ -208,6 +309,15 @@
       }
       box.appendChild(h('details', {class: 'warnings'}, h('summary', null, '运行警告 ' + nw + ' 条（点击展开）'), list));
     }
+  }
+
+  /** The review-match notices on the 结果 page (reviewMatchNotice), redrawn on review changes. */
+  function drawMatch() {
+    var wrap = document.getElementById('results-review-match-wrap');
+    if (!wrap) return;
+    U.clear(wrap);
+    var n = reviewMatchNotice({id: 'results-review-match'});
+    if (n) wrap.appendChild(n);
   }
 
   /** 含量基准: the switch between the base-form and the all-forms (merged) table, where the
@@ -335,11 +445,7 @@
         else if (c.key === '_id') td = h('td', {class: 'num'}, row.form_row ? (row.species_id !== null && row.species_id !== undefined ? '(' + row.species_id + ')' : '') : String(row.species_id === null || row.species_id === undefined ? '' : row.species_id));
         else if (c.key === '_judge') {
           td = h('td', {class: 'c-judge'});
-          var js = sp ? sp.judgements || [] : [];
-          if (row.form_row) {
-            var map = LCMS.ui.filters.codeLevels();
-            js = (row.judgement_codes || []).map(function (code) { return {code: code, level: map[code] || 'info', text_zh: codeTitle(code)}; });
-          }
+          var js = rowJudgements(row, sp);
           // one line per row: the most serious judgement, then "+N" (all of them in its tooltip)
           var sorted = js.slice().sort(function (a, b2) { return (U.LEVEL_RANK[b2.level] || 0) - (U.LEVEL_RANK[a.level] || 0); });
           if (sorted.length) td.appendChild(badge(sorted[0], true));
@@ -480,7 +586,9 @@
         h('label', {class: 'switch small', title: '只列出尚未给出结论的物种'}, unrev, h('span', {class: 'track'}), '只看未审')),
       h('div', {class: 'small muted', id: 'rl-progress-text'}, '已审 ' + c.reviewed + '/' + c.species + ' · 需关注已审 ' + c.warnReviewed + '/' + c.warn),
       h('div', {class: 'rl-progress'}, h('div', {style: {width: pct + '%'}})),
-      h('div', {class: 'small faint'}, '列表跟随「结果」页的筛选与排序')));
+      h('div', {class: 'small faint'}, '列表跟随「结果」页的筛选与排序'),
+      (S.review.unmatched || []).length ? h('div', {class: 'notice warn small', id: 'rl-unmatched'},
+        S.review.unmatched.length + ' 项审阅记录未对应到物种：选中正确的物种后在右侧对应，或在「结果」页删除。') : null));
     var list = h('div', {class: 'rl-items', id: 'rl-items', role: 'listbox', tabindex: '0', 'aria-label': '物种'});
     var pk = primaryKey();
     var rowById = {};
@@ -647,6 +755,12 @@
     if (row.delta_vs_main !== undefined && row.delta_vs_main !== null) others.push('Δ主峰 ' + U.fmt(row.delta_vs_main, '+.3f'));
     others.push('极性 ' + (sp.polarity > 0 ? '正' : sp.polarity < 0 ? '负' : '—'));
     add(h('div', {class: 'sp-sub num'}, others.join(' · ')));
+    if (d && d.result && d.result !== S.resultKey()) {
+      add(h('div', {class: 'notice info small', id: 'review-other-result'},
+        '这条结论是在另一次处理的结果上作出的，已按质量和保留时间对应到本物种；如设置已改变，请核对。'));
+    }
+    var um = (S.review.unmatched || []).length ? reviewMatchNotice({id: 'review-panel-match', forId: id, compact: true}) : null;
+    if (um) add(um);
     var mt = matchFor(id);
     if (mt) add(h('div', {class: 'notice info small'}, '与样品信息相符：' + (mt.label_zh || '') + '，Δ ' + U.fmt(mt.delta_da, '+.3f') + ' Da（' + U.fmt(mt.delta_ppm, '+.1f') + ' ppm，' + (mt.basis === 'mono' ? '单同位素' : '平均质量') + '）'));
 
@@ -811,6 +925,7 @@
 
   // -------------------------------------------------------------- wiring
   var redrawSoon = U.debounce(function () { drawTable(); drawList(); drawPanel(); }, 30);
+  var drawMatchSoon = U.debounce(drawMatch, 30);
   function init() {
     bus.on('process:done', function () { drawResults(); drawList(); drawPanel(); });
     bus.on('run:opened', function () { drawResults(); drawList(); drawPanel(); });
@@ -818,6 +933,9 @@
     bus.on('results:sorted', function () { drawTable(); drawList(); });
     bus.on('basis:changed', function () { drawResults(); drawList(); drawPanel(); });
     bus.on('review:changed', redrawSoon);
+    bus.on('review:changed', function () { drawMatchSoon(); });
+    bus.on('review:rematched', function () { drawMatchSoon(); });
+    bus.on('species:select', function () { drawMatchSoon(); });
     bus.on('target:match', function () { drawResults(); drawList(); drawPanel(); });
     bus.on('note:changed', function () { drawPanel(); });
     bus.on('review:flush', flushComment);

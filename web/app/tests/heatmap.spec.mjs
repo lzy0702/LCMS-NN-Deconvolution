@@ -349,17 +349,18 @@ fxTest('display and saturation thresholds (slider, number box, 自动) change th
   await t.close();
 });
 
-fxTest('neutral map: automatic display threshold at the 90th percentile; the display threshold stays below saturation, with a hint', async () => {
+fxTest('neutral map: automatic display threshold at the 90th percentile, at most a thousandth of the strongest cell; the display threshold stays below saturation, with a hint', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
   await page.selectOption('[data-ctl=kind]', 'neutral');
   await settle(page);
-  const m = await page.evaluate(() => { const x = window.HARNESS.inst.getMap(); return { p50: x.p50, p75: x.p75, p90: x.p90, p995: x.p995 }; });
+  const m = await page.evaluate(() => { const x = window.HARNESS.inst.getMap(); return { p50: x.p50, p75: x.p75, p90: x.p90, p995: x.p995, max: x.max }; });
   assert.ok(m.p50 < m.p90 && m.p90 < m.p995);
+  m.auto = Math.min(m.p90, 1e-3 * m.max);   // the 90th percentile, capped at a thousandth of the strongest cell
   const thr = () => page.evaluate(() => window.HARNESS.inst.thresholds());
   let v = await thr();
-  close(v.floor, m.p90, m.p90 * 1e-6, 'neutral display threshold = 90th percentile of the non-zero cells');
+  close(v.floor, m.auto, m.auto * 1e-6, 'neutral display threshold = min(90th percentile of the non-zero cells, max / 1000)');
   close(v.ceiling, m.p995, m.p995 * 1e-6, 'saturation threshold = 99.5th percentile');
   const hint = page.locator('[data-role=threshold-hint]');
   assert.equal(await hint.isVisible(), false, 'no hint at first');
@@ -393,7 +394,7 @@ fxTest('neutral map: automatic display threshold at the 90th percentile; the dis
   // 自动: both back, hint gone
   await page.click('[data-ctl=auto]');
   v = await thr();
-  close(v.floor, m.p90, m.p90 * 1e-6, '自动'); close(v.ceiling, m.p995, m.p995 * 1e-6, '自动');
+  close(v.floor, m.auto, m.auto * 1e-6, '自动'); close(v.ceiling, m.p995, m.p995 * 1e-6, '自动');
   assert.equal(await hint.isVisible(), false, 'hint cleared');
   await noProblems(t);
   await t.close();
@@ -430,6 +431,20 @@ fxTest('every species has its own colour, in the order of the result table; hidi
     assert.equal(w.bg, rgbOf(info.light[w.id]), `swatch colour of ${w.id}`);
   }
   assert.equal(await page.locator('.hm-lmsg, button.hm-slot').count(), 0, 'no colour slots to give or take');
+  // species of the result table first, counted as the table counts them; the species it does not
+  // list on their own (in_table false) under a heading of their own
+  const split = await page.evaluate(() => {
+    const sp = window.HARNESS.inst.state.species;
+    const ids = (sel) => Array.from(document.querySelectorAll(sel)).map((li) => li.getAttribute('data-species'));
+    return { heads: Array.from(document.querySelectorAll('.hm-legend h4')).map((e) => e.textContent),
+      listed: sp.filter((s) => s.in_table !== false).map((s) => String(s.id)),
+      apart: sp.filter((s) => s.in_table === false).map((s) => String(s.id)),
+      first: ids('.hm-legend ul:not(.hm-apart-list) li[data-species]'), second: ids('.hm-legend ul.hm-apart-list li[data-species]') };
+  });
+  assert.ok(split.apart.length > 0, 'the fixture has species the table does not list');
+  assert.deepEqual(split.heads, [`物种（${split.listed.length}）`, `未单独列出（${split.apart.length}）`]);
+  assert.deepEqual(split.first.slice().sort(), split.listed.slice().sort());
+  assert.deepEqual(split.second.slice().sort(), split.apart.slice().sort());
   const main = String(info.order[0]);
   assert.equal(info.light[main], LIGHT_1, 'the first species of the table has the first colour');
   let px = await pixels(page, [LIGHT_1]);
@@ -648,6 +663,45 @@ fxTest('labels: the pointed or selected species first, then by amount (the main 
   // the export places the same labels
   const svg = await page.evaluate(() => window.HARNESS.inst.toSVG());
   assert.ok(svg.includes('main · 28113.8 Da'), 'main label in the SVG');
+  await noProblems(t);
+  await t.close();
+});
+
+fxTest('neutral map: a label is not put on or inside another species\' box; one with no clear place is left out', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await page.mouse.move(5, 5);
+  await settle(page);
+  const res = await page.evaluate(() => {
+    const sc = window.HARNESS.inst.state.scene;
+    const boxes = sc.items.filter((i) => i.type === 'box' && !i.adduct);
+    return { labels: sc.labels.map((l) => ({ id: String(l.id), text: l.text, box: l.box })),
+      boxes: boxes.map((b) => ({ id: String(b.id), x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1 })),
+      n: window.HARNESS.inst.state.species.length };
+  });
+  assert.ok(res.labels.length >= 3, `labels placed (${res.labels.length})`);
+  for (const l of res.labels.slice(1)) {   // the first (largest) keeps its first free place
+    const b = { x0: l.box.x, x1: l.box.x + l.box.w, y0: l.box.y, y1: l.box.y + l.box.h };
+    for (const o of res.boxes) {
+      if (o.id === l.id) continue;
+      const hit = b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0;
+      assert.ok(!hit, `label "${l.text}" on the box of species ${o.id}`);
+    }
+  }
+  // pointing at a species shows its label
+  const unlabelled = await page.evaluate(() => {
+    const st = window.HARNESS.inst.state, have = new Set(st.scene.labels.map((l) => String(l.id)));
+    const s = st.species.find((x) => !have.has(String(x.id)) && st.scene.items.some((i) => String(i.id) === String(x.id)));
+    return s ? String(s.id) : null;
+  });
+  if (unlabelled) {
+    await page.hover(`li[data-species="${unlabelled}"] .hm-name`);
+    await page.waitForTimeout(150);
+    assert.ok(await page.evaluate((id) => window.HARNESS.inst.state.scene.labels.some((l) => String(l.id) === id), unlabelled),
+      'the pointed species gets its label');
+  }
   await noProblems(t);
   await t.close();
 });
@@ -916,7 +970,7 @@ fxTest('light and dark themes (screenshots at 1366x768); theme switch redraws', 
     return n;
   });
   assert.ok(bright > 50, 'strong cells are light on the dark surface');
-  const fg = await d.page.locator('.hm-legend h4').evaluate((e) => getComputedStyle(e).color);
+  const fg = await d.page.locator('.hm-legend h4:not(.hm-apart)').evaluate((e) => getComputedStyle(e).color);
   assert.equal(fg, 'rgb(230, 232, 235)', 'legend text in the dark text colour');
   await shot(d.page, 'heatmap_dark_mz.png');
   await d.page.selectOption('[data-ctl=kind]', 'neutral');

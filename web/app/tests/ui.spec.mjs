@@ -504,6 +504,81 @@ uiTest('review file: save, clear, load back', async () => {
   await ctx.close();
 });
 
+uiTest('processing again: review entries follow their species by mass and RT, not by id; one with no species is kept apart', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_oligo.mzML');
+  const before = await page.evaluate(() => {
+    const S = LCMS.store;
+    const ids = Object.keys(S.bundle.species).sort((a, b) => a - b);
+    const [a, c] = [ids[0], ids[1]];
+    S.setDecision(a, 'confirmed');
+    S.setComment(a, '主成分');
+    S.setDecision(c, 'rejected');
+    S.addNote({ scope: 'species', species_id: Number(a), plot: 'eic', x: 1.0, text: '峰顶' });
+    return { ids, a, c, mass: S.bundle.species[a].mass, anchored: !!S.decision(a).species, key: S.decision(a).result };
+  });
+  assert.ok(before.ids.length >= 3, 'three species at least');
+  assert.ok(before.anchored, 'a decision records the species it was made on');
+  // the "same run processed again" with other settings: ids in reverse order, species c gone
+  const after = await page.evaluate(({ ids, c }) => {
+    const S = LCMS.store;
+    const nb = JSON.parse(JSON.stringify(S.bundle));
+    const perm = {};
+    ids.forEach((k, i) => { perm[k] = ids[ids.length - 1 - i]; });
+    const map = (k) => (k === null || k === undefined ? k : Number(perm[String(k)]));
+    nb.species = {};
+    ids.filter((k) => k !== c).forEach((k) => { nb.species[perm[k]] = Object.assign({}, S.bundle.species[k], { id: Number(perm[k]) }); });
+    const fix = (rows) => rows.filter((r) => String(r.species_id) !== c && String(r.parent_id) !== c)
+      .map((r) => Object.assign({}, r, r.form_row ? { parent_id: map(r.parent_id) } : { id: map(r.id), species_id: map(r.species_id) }));
+    nb.rows = fix(nb.rows || []);
+    if (nb.rows_by_basis) Object.keys(nb.rows_by_basis).forEach((k) => { nb.rows_by_basis[k] = fix(nb.rows_by_basis[k]); });
+    nb.species_order = (nb.species_order || []).filter((k) => String(k) !== c).map(map);
+    nb.method = Object.assign({}, nb.method, { yaml: (nb.method.yaml || '') + '\n# another setting\n' });
+    window.__rematch = [];
+    LCMS.bus.on('review:rematched', (r) => window.__rematch.push(r && { moved: r.moved.length, unmatched: r.unmatched }));
+    S.setBundle(nb);
+    LCMS.bus.emit('process:done', { bundle: nb });
+    return { perm, rm: window.__rematch.slice(), dec: S.review.decisions, notes: S.review.notes, unmatched: S.review.unmatched,
+             key: S.resultKey() };
+  }, before);
+  const na = after.perm[before.a];
+  assert.notEqual(na, before.a, 'the species got another id');
+  assert.equal(after.dec[na].verdict, 'confirmed', 'the verdict followed its species');
+  assert.equal(after.dec[na].comment, '主成分');
+  assert.equal(after.dec[na].species.mass, before.mass);
+  assert.equal(after.dec[na].result, before.key, 'it still says which processing it was made on');
+  assert.notEqual(after.key, before.key);
+  for (const [k, d] of Object.entries(after.dec)) if (k !== na) assert.ok(!d.verdict, `no verdict moved to #${k}`);
+  assert.equal(after.notes.filter((n) => n.scope === 'species').length, 1);
+  assert.equal(String(after.notes.find((n) => n.scope === 'species').species_id), na, 'the note followed too');
+  assert.equal(after.unmatched.length, 1, 'the decision on the species now missing is kept apart');
+  assert.equal(after.unmatched[0].decision.verdict, 'rejected');
+  assert.equal(String(after.unmatched[0].former_id), before.c);
+  assert.deepEqual(after.rm.at(-1), { moved: 1, unmatched: 1 });
+  // the 结果 page says so, with the entry and its buttons
+  await page.waitForSelector('#results-review-match-unmatched');
+  assert.match(await page.textContent('#results-review-match-unmatched'), /1 项审阅结论或标注未能对应到本次结果中的物种/);
+  assert.match(await page.textContent('#results-review-match'), /#\d+ → #\d+/);
+  // the 需关注 / 已审 counts and the export summary agree with the store: one reviewed species
+  const counts = await page.evaluate(() => LCMS.ui.filters.apply(null, LCMS.store.defaultFilters()).counts);
+  assert.equal(counts.reviewed, 1);
+  // give it to a species picked in 审阅 (the page asks first)
+  const target = String(after.perm[before.ids[2]]);
+  await page.evaluate((t) => LCMS.bus.emit('species:select', { species_id: Number(t) }), target);
+  await page.waitForSelector(`#results-review-match-unmatched button[data-um="0"]`);
+  assert.match(await page.textContent('#results-review-match-unmatched button[data-um="0"]'), new RegExp('#' + target));
+  await page.click('#results-review-match-unmatched button[data-um="0"]', { force: true });
+  await page.click('#error-dialog button.primary');
+  await page.waitForFunction(() => LCMS.store.review.unmatched.length === 0);
+  assert.equal(await page.evaluate((t) => LCMS.store.decision(t).verdict, target), 'rejected');
+  await page.waitForFunction(() => !document.getElementById('results-review-match-unmatched'));
+  // the review file keeps the records; loaded into the original result, the entries go back
+  const saved = JSON.parse(await page.evaluate(() => LCMS.store.serialise()));
+  assert.ok(saved.decisions[na].species && saved.result && Array.isArray(saved.unmatched));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('sample information computes through the engine and matches the species', async () => {
   const { page, ctx, errors } = await openPage();
   await waitReady(page);

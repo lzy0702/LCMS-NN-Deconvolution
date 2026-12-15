@@ -1547,8 +1547,16 @@
     });
   }
 
+  // the y-axis name of a UV trace: 吸光度 only where its unit is an absorbance unit (AU, mAU,
+  // µAU, absorbance unit); a trace in counts or of no stated unit is a 信号 (signal)
+  var ABSORBANCE_UNIT = /(^|[^a-z])(m|\u00b5|\u03bc|u)?au($|[^a-z])|absorb/i;
+  function uvAxisLabel(unit) {
+    return ABSORBANCE_UNIT.test(String(unit || "")) ? "吸光度" : "信号";
+  }
+
   LCMS.ui.plots = {
     create: create,
+    uvAxisLabel: uvAxisLabel,
     /** The TIC switch: mode(), setMode(m), refresh(), excludedTrace(polarity), core() (LCMSTic). */
     tic: {
       mode: function () { return TICX.mode; },

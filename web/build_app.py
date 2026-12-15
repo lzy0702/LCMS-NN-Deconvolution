@@ -651,6 +651,30 @@ def worker_source(name: str) -> bytes:
     return ";\n".join(parts).encode("utf-8")
 
 
+# Pages taken from the repository's docs/ folder link to files the page does not carry (the
+# English original, the change log, development notes): those links are replaced here, by page,
+# with what the page does carry. A replacement whose text is no longer in the source is reported.
+_USAGE_FINDING_MORE = "（见 [usage.md](usage.md) 中“Finding more of what is there”一节）"
+DOC_REWRITES = {
+    "isotope_offset_guards": [
+        ("[English](isotope_offset_guards.md)\n", ""),
+        ("；变更条目见 [changes.md](changes.md)（英文），完整记录见 "
+         "[dev/next-version/detection_plan.md](../dev/next-version/detection_plan.md)（英文）。", "。"),
+        (_USAGE_FINDING_MORE, "（见[设置：反卷积](settings.md#deconvolution)中的“共享证据”两行）"),
+    ],
+}
+
+
+def rewrite_doc(pid: str, text: str) -> str:
+    """``text`` of page ``pid`` with its DOC_REWRITES applied (every occurrence of each)."""
+    for old, new in DOC_REWRITES.get(pid, ()):
+        if old not in text:
+            warn(f"documentation page {pid}: text to replace not found: {old[:60]!r}")
+            continue
+        text = text.replace(old, new)
+    return text
+
+
 def build_docs() -> tuple[bytes, list[dict]]:
     docs = sorted((APP / "docs").glob("*.md")) if (APP / "docs").is_dir() else []
     extra = REPO / "docs" / "isotope_offset_guards.zh.md"
@@ -664,7 +688,8 @@ def build_docs() -> tuple[bytes, list[dict]]:
     ids = {pid for pid, _ in files}
     pages = []
     for pid, p in files:
-        title, body, heads = markdown_to_html(p.read_text(encoding="utf-8-sig"), ids)
+        text = rewrite_doc(pid, p.read_text(encoding="utf-8-sig"))
+        title, body, heads = markdown_to_html(text, ids)
         body = embed_images(body, p.parent)
         pages.append({"id": pid, "title": title or pid, "html": body, "headings": heads,
                       "source": p.relative_to(REPO).as_posix()})

@@ -211,6 +211,8 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
     status = (f"已审 {s['n_reviewed']} / 共 {s['n_species']}；未审 "
               f"{s['n_species'] - s['n_reviewed']}（其中需关注 "
               f"{s['n_needs_attention'] - s['n_needs_attention_reviewed']}）")
+    if s.get("n_unmatched"):
+        status += f"；另有 {s['n_unmatched']} 项审阅结论或标注未能对应到本次结果中的物种（见第五节）"
     doc.add(Heading(0, title), KeyValue([
         ("运行", run.get("name") or "—"),
         ("文件", run.get("file") or "—"),
@@ -332,6 +334,8 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
                       align=["r", "l", "r", "l", "l", "l", "l", "l"]))
     else:
         doc.add(Para("尚无审阅结论。所有物种按「未审」列出，并按默认规则计入总量。", "note"))
+    if s.get("unmatched_zh"):
+        doc.add(Para(s["unmatched_zh"], "warn"))
 
     # ---- 6 judgement notes per species
     doc.add(Heading(1, "六、软件判别意见（逐物种）"))

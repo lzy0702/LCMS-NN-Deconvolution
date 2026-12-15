@@ -9,10 +9,11 @@ them (``results.json`` byte for byte), so the page can save them as the command 
 Its keys (``schema`` "lcmsdeconv.web.bundle/1"): ``run`` (RunInfo), ``method`` ({name, yaml}),
 ``software`` (results.json's software block), ``merged`` (whether the primary percent is the
 all-forms one), ``columns`` and ``rows`` (the species table, :mod:`lcmsdeconv.tables`, with each
-row's ``species_id``, ``form_row`` and ``judgement_codes``), ``rows_by_basis`` and
-``columns_by_basis`` (the table on the base-form and on the all-forms basis, ``base`` and
-``merged``: the page switches between them without Python; each row's ``judgement_codes`` read
-on its own basis), ``species`` (by id: values, judgements on the basis processed
+row's ``species_id``, ``form_row``, ``judgement_codes`` and ``judgement_levels``),
+``rows_by_basis`` and ``columns_by_basis`` (the table on the base-form and on the all-forms
+basis, ``base`` and ``merged``: the page switches between them without Python; each row's
+``judgement_codes`` and ``judgement_levels`` ({code: level}, the highest level the code has on
+that species) read on its own basis), ``species`` (by id: values, judgements on the basis processed
 (``judgements_basis``), where it elutes (:func:`lcmsdeconv.views.species_bounds`) and the view
 data of :func:`lcmsdeconv.views.species_views`), ``chromatograms``
 (decimated; :func:`bundle_chromatograms`), ``peak_tables`` (UV and TIC), ``run_judgements``,
@@ -273,27 +274,54 @@ class _OnBasis:
         return getattr(self._result, name)
 
 
-def basis_codes(module, result, merged: bool, rows: list[dict],
-                processed: dict[int, list[str]]) -> dict[int, list[str]]:
-    """The judgement codes of each species on one amount basis (``merged``): those of the
-    processed basis (``processed``) where it is that basis, else the judgements read again with
-    the result seen on that basis (:class:`_OnBasis`), so a code that depends on the basis
-    (FORMS_NOT_MERGED) holds for it."""
+def code_levels(judgements: list[dict]) -> dict[str, str]:
+    """``{code: level}`` of a species' judgements: each code once, in the order of its first
+    judgement, at the highest level any of its judgements has."""
+    rank = {lv: i for i, lv in enumerate(LEVELS)}
+    out: dict[str, str] = {}
+    for j in judgements:
+        code, level = j["code"], _level(j.get("level"))
+        if code not in out or rank[level] > rank[out[code]]:
+            out[code] = level
+    return out
+
+
+def basis_levels(module, result, merged: bool, rows: list[dict],
+                 processed: dict[int, dict[str, str]]) -> dict[int, dict[str, str]]:
+    """The judgement codes of each species on one amount basis (``merged``) with their levels
+    (:func:`code_levels`): those of the processed basis (``processed``) where it is that basis,
+    else the judgements read again with the result seen on that basis (:class:`_OnBasis`), so a
+    code that depends on the basis (FORMS_NOT_MERGED) holds for it, at the level it has there."""
     if module is None or bool(merged) == bool(getattr(result, "adduct_forms_merged", False)):
         return processed
     view = _OnBasis(result, merged, rows)
-    out: dict[int, list[str]] = {}
+    out: dict[int, dict[str, str]] = {}
     for sp in result.species:
         try:
             js = species_judgements(module, sp, view)
         except Exception:  # as the processed basis read it
-            out[int(sp.id)] = list(processed.get(int(sp.id), []))
+            out[int(sp.id)] = dict(processed.get(int(sp.id), {}))
             continue
-        out[int(sp.id)] = list(dict.fromkeys(j["code"] for j in js))
+        out[int(sp.id)] = code_levels(js)
     return out
 
 
-def _table_rows(rows: list[dict], codes: dict[int, list[str]]) -> list[dict]:
+def basis_codes(module, result, merged: bool, rows: list[dict],
+                processed: dict[int, list[str]]) -> dict[int, list[str]]:
+    """The judgement codes of each species on one amount basis (``merged``): those of the
+    processed basis (``processed``) where it is that basis, else the codes of
+    :func:`basis_levels`."""
+    if module is None or bool(merged) == bool(getattr(result, "adduct_forms_merged", False)):
+        return processed
+    known = {sid: dict.fromkeys(codes, "info") for sid, codes in processed.items()}
+    return {sid: list(levels)
+            for sid, levels in basis_levels(module, result, merged, rows, known).items()}
+
+
+def _table_rows(rows: list[dict], levels: dict[int, dict[str, str]]) -> list[dict]:
+    """The table rows as the bundle holds them: each with its ``species_id``, ``form_row``
+    (``parent_id`` on a form row), and its species' ``judgement_codes`` and
+    ``judgement_levels`` ({code: level}) on the rows' basis."""
     out = []
     parent = None
     for r in rows:
@@ -306,7 +334,9 @@ def _table_rows(rows: list[dict], codes: dict[int, list[str]]) -> list[dict]:
         r["form_row"] = form
         if form:
             r["parent_id"] = parent
-        r["judgement_codes"] = list(codes.get(sid, [])) if isinstance(sid, int) else []
+        own = dict(levels.get(sid, {})) if isinstance(sid, int) else {}
+        r["judgement_codes"] = list(own)
+        r["judgement_levels"] = own
         out.append(r)
     return out
 
@@ -482,7 +512,7 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
     except Exception as exc:
         run_level = [_failed(exc)]
     clock["bundle_judgements_s"] = time.perf_counter() - t0
-    codes = {sid: list(dict.fromkeys(j["code"] for j in js)) for sid, js in judged.items()}
+    levels = {sid: code_levels(js) for sid, js in judged.items()}
 
     t0 = time.perf_counter()
     uv_delay = uv_delay if uv_delay is not None else display_uv_delay(result, run)
@@ -496,7 +526,7 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
     for name, flag in (("base", False), ("merged", True)):
         rows = basis_rows(result, flag)
         t1 = time.perf_counter()
-        on_basis = basis_codes(module, result, flag, rows, codes)
+        on_basis = basis_levels(module, result, flag, rows, levels)
         clock["bundle_judgements_s"] += time.perf_counter() - t1
         rows_by_basis[name] = _table_rows(rows, on_basis)
         columns_by_basis[name] = _columns(species_columns(result.impurities, flag))
@@ -531,7 +561,7 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
         "lock_mass": plain(getattr(result, "lock_mass", None)),
         "judgements_available": module is not None,
         # species[id].judgements and run_judgements: read on the basis processed; each
-        # rows_by_basis row's judgement_codes: on its own basis
+        # rows_by_basis row's judgement_codes and judgement_levels: on its own basis
         "judgements_basis": primary,
         "files": files,
         "timings": plain({**(result.timings or {}), **(timings or {}), **clock}),

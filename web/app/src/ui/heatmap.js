@@ -214,8 +214,10 @@
     ".hm-tip .hm-v{font-variant-numeric:tabular-nums}",
     ".hm-legend{flex:0 0 250px;width:250px;display:flex;flex-direction:column;border-left:1px solid var(--hm-line);padding-left:8px;min-height:0;font-size:12px}",
     ".hm-legend h4{margin:2px 0 2px 0;font-size:12px;font-weight:600;color:var(--hm-fg)}",
+    ".hm-legend h4.hm-apart{margin-top:8px;color:var(--hm-muted);font-weight:500}",
+    ".hm-legend ul.hm-apart-list{flex:0 1 auto;max-height:35%}",
     ".hm-legend .hm-lhint{color:var(--hm-muted);margin:0 0 4px 0;line-height:1.4}",
-    ".hm-legend ul{list-style:none;margin:0;padding:0;overflow:auto;flex:1 1 auto;min-height:0}",
+    ".hm-legend ul{list-style:none;margin:0;padding:0;overflow:auto;flex:0 1 auto;min-height:0}",
     ".hm-legend li{display:flex;align-items:center;gap:5px;padding:2px 3px;border-radius:4px;line-height:1.35}",
     ".hm-legend li:hover,.hm-legend li.hm-hl{background:var(--hm-hover)}",
     ".hm-legend li.hm-selrow{box-shadow:inset 0 0 0 1px var(--hm-sel-line)}",
@@ -470,7 +472,7 @@
     }
     bar2.appendChild(thrGroup("floor", "显示阈值", "强度不高于此值的格子不画（绝对强度，缩放后保持不变）"));
     bar2.appendChild(thrGroup("ceiling", "饱和阈值", "强度不低于此值的格子画成最深的颜色（绝对强度）"));
-    E.auto = button("自动", "auto", "按当前视图重算：显示阈值 ≈ 非零格子的中位数（中性质量图取第 90 百分位），饱和阈值 ≈ 第 99.5 百分位", function () { autoThresholds(); });
+    E.auto = button("自动", "auto", "按当前视图重算：显示阈值 ≈ 非零格子的中位数（中性质量图取第 90 百分位，但不高于最强格子的千分之一），饱和阈值 ≈ 第 99.5 百分位", function () { autoThresholds(); });
     bar2.appendChild(E.auto);
     var cb = h("span", "hm-cbar");
     cb.title = "色标：横轴为当前图中非零格子的强度范围（对数刻度）；两条竖线为显示阈值与饱和阈值";
@@ -683,16 +685,32 @@
     }
 
     // ---------------------------------------------------------------- legend
+    // the legend lists the species of the results table (heading count = the table's), then, under
+    // their own heading, the species the table does not list on their own (in_table false: adduct
+    // forms marked apart, species below the listing limit), which the map marks all the same
     function renderLegend() {
       var L = E.legend;
       L.innerHTML = "";
-      var sp = polSpecies();
+      var all = polSpecies();
+      var sp = all.filter(function (s) { return s.in_table !== false; });
+      var apart = all.filter(function (s) { return s.in_table === false; });
       L.appendChild(h("h4", null, "物种（" + sp.length + "）"));
-      if (!sp.length) {
+      if (!all.length) {
         L.appendChild(h("div", "hm-empty", S.bundle ? "该极性没有物种结果。" : "没有物种结果。处理后，这里列出各物种并在图上用颜色标注。"));
         return;
       }
       L.appendChild(h("div", "hm-lhint", "每个物种一种颜色（按结果表的顺序，缩放、隐藏其他物种、切换主题时不变）。勾选 = 显示/隐藏；单击名称 = 选中；双击 = 放大到该物种"));
+      L.appendChild(legendList(sp));
+      if (apart.length) {
+        var hd = h("h4", "hm-apart", "未单独列出（" + apart.length + "）");
+        hd.title = "结果表不单独列出的物种（单独标出的加合物形式或低于列表下限的物种），图上照样标出";
+        L.appendChild(hd);
+        var ua = legendList(apart);
+        ua.className = "hm-apart-list";
+        L.appendChild(ua);
+      }
+    }
+    function legendList(sp) {
       var ul = h("ul");
       sp.forEach(function (s) {
         var li = h("li");
@@ -726,7 +744,7 @@
         li.addEventListener("mouseleave", function () { setHover(null); });
         ul.appendChild(li);
       });
-      L.appendChild(ul);
+      return ul;
     }
     function selectSpecies(id, emit) {
       var changed = S.selected !== id;
@@ -885,9 +903,16 @@
     function thr() { return S.thr[thrKey()] || (S.thr[thrKey()] = { floor: null, ceiling: null }); }
     // automatic thresholds of a map: display threshold = median of the non-zero cells (m/z map) or
     // their 90th percentile (neutral map: most of its weak cells are noise peaks given some charge,
-    // scattered over masses where nothing elutes); saturation threshold = 99.5th percentile
+    // scattered over masses where nothing elutes), there at most a thousandth of the strongest
+    // cell: where one species is far stronger than the rest, the 90th percentile lies above the
+    // minor species' cells and would hide them; saturation threshold = 99.5th percentile
+    var NEUTRAL_FLOOR_OF_MAX = 1e-3;
     function autoValues(map) {
-      var floor = (map.kind === "neutral" ? (map.p90 || map.p75 || map.p50) : map.p50) || 0;
+      var floor = map.p50 || 0;
+      if (map.kind === "neutral") {
+        floor = map.p90 || map.p75 || map.p50 || 0;
+        if (map.max > 0 && floor > NEUTRAL_FLOOR_OF_MAX * map.max) floor = NEUTRAL_FLOOR_OF_MAX * map.max;
+      }
       var ceiling = map.p995 > floor ? map.p995 : (map.max > floor ? map.max : floor * 1.01 || 1);
       return { floor: floor, ceiling: ceiling };
     }
@@ -1094,16 +1119,20 @@
     }
     // label placement: true when the rectangle b crosses an edge of the rectangle o (touches it
     // without lying wholly inside it)
-    function crossesEdge(b, o) {
-      var hit = b.x < o.x1 && b.x + b.w > o.x0 && b.y < o.y1 && b.y + b.h > o.y0;
-      if (!hit) return false;
-      return !(b.x >= o.x0 && b.x + b.w <= o.x1 && b.y >= o.y0 && b.y + b.h <= o.y1);
+    // a label on another species' outline: crossing an edge of it, or inside it (where it reads as
+    // that species' label), with a margin of LABEL_GAP px
+    var LABEL_GAP = 2;
+    function onOutline(b, o) {
+      return b.x < o.x1 + LABEL_GAP && b.x + b.w > o.x0 - LABEL_GAP && b.y < o.y1 + LABEL_GAP && b.y + b.h > o.y0 - LABEL_GAP;
     }
     // Species marks as drawing instructions (screen and SVG export): items in drawing order (smaller
     // amounts first, larger on top, the pointed or selected species last) and labels, placed in order
     // of importance (pointed or selected species first, then by amount, largest first) so that the
-    // main species keeps its label; a label must not overlap another label and, where it can, does
-    // not cross another species' outline.
+    // main species keeps its label. A label never overlaps another label. On the neutral-mass map a
+    // label is not put on or inside another species' box either: where none of its places is clear
+    // of them the label is left out (pointing at the species or selecting it shows it), except for
+    // the pointed or selected species and the largest one, which keep their first free place. On the
+    // m/z map a charge label takes a place clear of other species' boxes where it can.
     function markScene(g, v, P, T) {
       var items = [], wants = [];
       var sp = visibleSpecies();
@@ -1185,8 +1214,12 @@
           if (S.labels) {
             var txt2 = (s.name || "#" + s.id) + " · " + fmtMass(s.mass) + " Da";
             var w2 = textW(txt2, 11) + 4;
-            wants.push({ s: s, size: 11, color: T.ink, dim: dim, text: txt2, w: w2, h: 14, sub: 0, clampX: true,
-              cands: [{ x: x0, y: yTop - 15 }, { x: x0, y: yBot + 2 }, { x: x1 + 3, y: (yTop + yBot) / 2 - 7 }, { x: x0 - w2 - 3, y: (yTop + yBot) / 2 - 7 }] });
+            var ymid = (yTop + yBot) / 2 - 7;
+            // above and below the box (left-aligned, right-aligned), beside it, then one line further out
+            wants.push({ s: s, size: 11, color: T.ink, dim: dim, text: txt2, w: w2, h: 14, sub: 0, clampX: true, strict: true,
+              cands: [{ x: x0, y: yTop - 15 }, { x: x0, y: yBot + 2 }, { x: x1 - w2, y: yTop - 15 }, { x: x1 - w2, y: yBot + 2 },
+                      { x: x1 + 3, y: ymid }, { x: x0 - w2 - 3, y: ymid }, { x: x0, y: yTop - 29 }, { x: x0, y: yBot + 16 },
+                      { x: x1 - w2, y: yTop - 29 }, { x: x1 - w2, y: yBot + 16 }] });
           }
         }
       });
@@ -1195,22 +1228,27 @@
         return rank(b.s) - rank(a.s) || (percentOf(b.s) || 0) - (percentOf(a.s) || 0) || colorIndex(a.s.id) - colorIndex(b.s.id) || a.sub - b.sub;
       });
       var placed = [], labels = [];
+      var first = wants.length ? wants[0].s.id : null;   // the pointed or selected, else the largest species
       wants.forEach(function (wnt) {
         var fits = [];
         wnt.cands.forEach(function (cd) {
           var b = { x: cd.x, y: cd.y, w: wnt.w, h: wnt.h };
           if (wnt.clampX && b.x + b.w > g.left + g.pw) b.x = g.left + g.pw - b.w;
+          if (wnt.clampX && b.x < g.left) b.x = g.left;
           if (b.x < g.left || b.x + b.w > g.left + g.pw || b.y < g.top || b.y + b.h > g.top + g.ph) return;
           if (overlaps(placed, b)) return;
           fits.push(b);
         });
         if (!fits.length) return;
         var clear = fits.filter(function (b) {
-          return !outlines.some(function (o) { return String(o.id) !== String(wnt.s.id) && crossesEdge(b, o); });
+          return !outlines.some(function (o) { return String(o.id) !== String(wnt.s.id) && onOutline(b, o); });
         });
+        var keep = !wnt.strict || rank(wnt.s) || String(wnt.s.id) === String(first);
+        if (!clear.length && !keep) return;
         var b = (clear.length ? clear : fits)[0];
         placed.push(b);
-        labels.push({ text: wnt.text, x: b.x + (wnt.size === 10 ? 1 : 2), y: b.y + b.h / 2, size: wnt.size, id: wnt.s.id, dim: wnt.dim, color: wnt.color });
+        labels.push({ text: wnt.text, x: b.x + (wnt.size === 10 ? 1 : 2), y: b.y + b.h / 2, size: wnt.size, id: wnt.s.id, dim: wnt.dim, color: wnt.color,
+          box: { x: b.x, y: b.y, w: b.w, h: b.h } });
       });
       return { items: items, labels: labels };
     }

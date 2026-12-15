@@ -126,7 +126,8 @@
         var box = document.getElementById('review-file-msg');
         if (box) {
           U.clear(box);
-          box.appendChild(h('div', {class: 'notice ok'}, '已载入「' + file.name + '」：' + res.decisions + ' 条结论、' + res.notes + ' 条标注。'));
+          box.appendChild(h('div', {class: 'notice ok'}, '已载入「' + file.name + '」：' + res.decisions + ' 条结论、' + res.notes + ' 条标注' +
+            (res.unmatched ? '，另有 ' + res.unmatched + ' 项未对应到物种' : '') + '。'));
           res.warnings_zh.forEach(function (w) { box.appendChild(h('div', {class: 'notice warn'}, w)); });
         }
         LCMS.ui.shell.toast('已载入审阅文件：' + res.decisions + ' 条结论', 'ok');
@@ -345,6 +346,22 @@
     unreviewedNote();
   }
 
+  /** Review entries no species of the result matches (review.unmatched): they are kept in the
+   *  review file and listed apart in the reports, never exported with a species. */
+  function matchNote() {
+    var n = (S.review.unmatched || []).length;
+    if (!S.bundle || !n) return null;
+    return h('div', {class: 'notice warn'}, n + ' 项审阅结论或标注未能对应到本次结果中的物种（结果中没有质量和保留时间与审阅时相符的物种）。' +
+      '导出的报告会单独列出它们，不计入任何物种；可在「结果」页把它们对应到正确的物种或删除。');
+  }
+  function redrawMatchNote() {
+    var el = document.getElementById('export-review-match');
+    if (!el) return;
+    U.clear(el);
+    var n = matchNote();
+    if (n) el.appendChild(n);
+  }
+
   function reviewCard() {
     var saveBtn = h('button', {type: 'button', class: 'primary', id: 'btn-save-review', title: 'Ctrl+S'}, '保存审阅文件');
     saveBtn.addEventListener('click', saveReview);
@@ -374,6 +391,7 @@
       h('div', {class: 'row'}, saveBtn, loadBtn, inp, newBtn),
       h('p', {class: 'hint'}, '文件名：' + S.reviewFilename() + '。审阅文件记录结论、电荷态结论、备注、计入总量、标注和样品信息，可在之后载入继续审阅。'),
       h('div', {id: 'review-file-msg'}),
+      h('div', {id: 'export-review-match'}, matchNote()),
       h('p', {class: 'hint'}, U.storage.ok === false ? '浏览器存储不可用：审阅不会自动保存，请记得手动保存审阅文件。'
         : '本机草稿：' + drafts.length + ' 份（约 ' + Math.max(1, Math.round(draftBytes / 1024)) + ' KB）。同一台电脑上的其他本地网页也可能读取浏览器存储。', drafts.length ? clearDrafts : null));
   }
@@ -390,6 +408,7 @@
     });
     bus.on('review:changed', function (p) {
       unreviewedNote();
+      redrawMatchNote();
       if (p && (p.loaded || p.restored)) draw();
       previewSoon();
     });

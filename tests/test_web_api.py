@@ -344,6 +344,15 @@ def test_judgements_reach_species_and_rows(processed):
         if r["species_id"] is not None and not r["form_row"]:
             sp = bundle["species"][str(r["species_id"])]
             assert r["judgement_codes"] == list(dict.fromkeys(j["code"] for j in sp["judgements"]))
+            # each code at the highest level its species' judgements give it (the page's 需关注
+            # counts and the reports' needs_attention read the same levels)
+            rank = {"info": 0, "warn": 1, "problem": 2}
+            want = {}
+            for j in sp["judgements"]:
+                if j["code"] not in want or rank[j["level"]] > rank[want[j["code"]]]:
+                    want[j["code"]] = j["level"]
+            assert r["judgement_levels"] == want
+            assert list(r["judgement_levels"]) == r["judgement_codes"]
     for sp in bundle["species"].values():
         for j in sp["judgements"]:
             assert j["level"] in ("info", "warn", "problem") and j["text_zh"] and j["code"]
@@ -474,6 +483,21 @@ def test_judgement_codes_are_read_on_each_basis(processed):
     assert bundle["judgements_basis"] == "base"
     for r in bundle["rows_by_basis"]["merged"]:
         assert "FORMS_NOT_MERGED" not in r["judgement_codes"]
+        assert set(r["judgement_levels"]) == set(r["judgement_codes"])
+    # levels: the processed basis as given; the other read again, with each judgement's level
+    from lcmsdeconv.web.bundle import basis_levels, code_levels
+
+    assert code_levels([{"code": "A", "level": "info"}, {"code": "B", "level": "warn"},
+                        {"code": "A", "level": "problem"}, {"code": "B", "level": "info"}]) \
+        == {"A": "problem", "B": "warn"}
+    levels = {int(sp.id): {"FORMS_NOT_MERGED": "info"} for sp in result.species}
+    assert basis_levels(fake, result, False, basis_rows(result, False), levels) is levels
+
+    def warned(species, result):
+        return [{"code": "ONE", "level": "warn"}, {"code": "ONE", "level": "info"}]
+
+    again = basis_levels(SimpleNamespace(species_judgements=warned), result, True, rows, levels)
+    assert all(v == {"ONE": "warn"} for v in again.values())
 
 
 def test_peak_table_headers_are_the_peak_table_names(processed):

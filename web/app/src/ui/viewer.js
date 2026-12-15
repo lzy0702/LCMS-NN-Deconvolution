@@ -572,7 +572,7 @@
       ] : [];
       st.plots.uv = plots.create(st.els.uv, Object.assign({
         id: "uv", title: "UV", subtitle: !known ? "无延迟信息，显示原始 UV 时间" : aligned ? "已按 UV→MS 延迟 " + fmt(d, 3) + " min 对齐" + (uvDelayLabel() ? "（" + uvDelayLabel() + "）" : "") : "原始 UV 时间（延迟 " + fmt(d, 3) + " min）",
-        x: { label: "保留时间", unit: "min" }, y: { label: "吸光度", unit: ser[0].unit || "mAU", min0: false },
+        x: { label: "保留时间", unit: "min" }, y: { label: plots.uvAxisLabel(ser[0].unit), unit: ser[0].unit || "", min0: false },
         // zoomed with the MS plots also in raw UV time (same numbers on the axis; the subtitle says which time)
         height: L.traces[n - 1], series: ser, syncKey: SYNC, notes: rtNotes(uvOffset()), tools: tools, home: rtRangeAll(),
         fileBase: base("uv"),
