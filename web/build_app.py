@@ -57,6 +57,7 @@ BUILD_ID_LEN = 12
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 FONT_NAME = "lcms-cjk.ttf"
 FONT_CANDIDATES = ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",)
+FONT_EPOCH = "315532800"  # 1980-01-01, the font subset's fixed time stamp
 WORKER_SOURCES = ("pyworker.js", "viewworker.js")
 PYPI_HOSTS = ("files.pythonhosted.org",)
 # files and folders the build writes into the output folder (anything else there stops it)
@@ -269,7 +270,10 @@ def cjk_font(font: Path | None, no_font: bool, work: Path) -> bytes | None:
         return None
     out = work / FONT_NAME
     cmd = [sys.executable, "-I", str(tool), str(src), str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # fontTools stamps head.modified with the current time unless SOURCE_DATE_EPOCH is set; a
+    # fixed value keeps the font, and so every chunk and the build id, the same between builds
+    env = {**os.environ, "SOURCE_DATE_EPOCH": FONT_EPOCH}
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if r.returncode != 0 or not out.is_file():
         warn("font_subset.py failed; the page is built without a CJK font:\n"
              + (r.stderr or r.stdout)[-2000:])

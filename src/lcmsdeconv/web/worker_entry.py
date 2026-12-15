@@ -116,6 +116,7 @@ def boot(options_json: str | None = None) -> Any:
     opts = json.loads(options_json) if options_json else {}
     speedups = opts.get("speedups", IN_PYODIDE)
     installed = install_speedups() if speedups else []
+    fixes = install_reader_fixes() if opts.get("reader_fixes", IN_PYODIDE) else []
     font = opts.get("font_path")
     if font and Path(font).is_file():
         import os
@@ -129,6 +130,7 @@ def boot(options_json: str | None = None) -> Any:
         v["api_error"] = _session_error[-4000:]
     v["font"] = font if font and Path(font).is_file() else None
     v["speedups"] = installed
+    v["reader_fixes"] = fixes
     if speedups and _SPEEDUP_SKIPPED:
         v["speedups_skipped"] = list(_SPEEDUP_SKIPPED)
     return _out(v)
@@ -251,6 +253,48 @@ def install_speedups() -> list[str]:
         done.append("weighted_nnls")
     ns._web_speedups = tuple(done)
     return done
+
+
+# ------------------------------------------------------------------ reader fix
+#: SHA-256 (first 16 hex digits) of pyteomics' ``mzmlb.HDF5ByteBuffer._read`` as the fix below
+#: was written against (pyteomics 5.0.2); another version is left as it is.
+_READ_SOURCE = "50edd630c3c82646"
+
+
+def install_reader_fixes() -> list[str]:
+    """Make pyteomics' mzMLb byte stream advance by the bytes it returned.
+
+    ``HDF5ByteBuffer._read`` moves its offset by the number of bytes asked for, also when the
+    mzML document ends sooner. ``io.BufferedReader`` takes the raw stream's ``tell()`` as true,
+    so once a buffered read runs past the end of the document (Python 3.14's buffer is 128 KiB,
+    and so are Pyodide's) the reader's idea of where its buffer starts is off by the overshoot,
+    and the parser, sent back to the start, reads from the middle of the document: an mzMLb file
+    whose XML is under 128 KiB then fails with "Start tag expected". With the offset moved by
+    the bytes read, the stream is the same document. Returns the names replaced (none when
+    pyteomics is missing or its function differs from the one this was written against)."""
+    try:
+        from pyteomics import mzmlb
+    except Exception:  # noqa: BLE001 - no mzMLb support to fix
+        return []
+    cls = getattr(mzmlb, "HDF5ByteBuffer", None)
+    fn = getattr(cls, "_read", None)
+    if fn is None or getattr(fn, "_web_fixed", False):
+        return ["HDF5ByteBuffer._read"] if fn is not None else []
+    if _source_key(fn) != _READ_SOURCE:
+        return []
+    import numpy as np
+
+    def _read(self, n=-1):
+        if n == -1:
+            n = self.size + 1
+        dat = bytearray(np.array(self.buffer[self.offset:self.offset + n]))
+        self.offset += len(dat)
+        return dat
+
+    _read.__doc__ = fn.__doc__
+    _read._web_fixed = True  # type: ignore[attr-defined]
+    cls._read = _read
+    return ["HDF5ByteBuffer._read"]
 
 
 # ------------------------------------------------------------------ errors

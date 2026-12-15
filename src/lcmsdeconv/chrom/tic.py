@@ -14,6 +14,10 @@ An entry is a mapping, in one of two forms::
      label: HFIP}                       # mz +/- tol, and its isotope peaks k * 1.0033548/charge
     {mz_min: 100.0, mz_max: 103.5, polarity: both, label: ...}            # an m/z range
 
+The isotope peaks sit at the 13C spacing. Ions with Si, S, Cl or Br have their M+2 and later
+peaks up to some 10 mDa lower (a siloxane's M+2 and M+3: 8 and 11 mDa), outside a window of a
+few ppm: give such ions a tolerance in Da (the suggestions use 0.05 Da).
+
 :func:`tic_exclude_setting` checks and completes a list of them (the method loader calls it),
 :func:`windows` turns them into the m/z windows of one polarity (merged; both ends included),
 and :func:`excluded_traces` computes the TIC (and the BPC) with those windows left out, together
@@ -22,6 +26,8 @@ from the same entries (a test compares the two).
 
 :data:`ADDITIVE_IONS` lists common background ions of LC-MS mobile phases as suggestions, their
 m/z computed here from their formulas (:func:`additive_ions`); no method gets them unasked.
+:func:`excluded_chromatograms` gives a result's excluded TICs in the form of the run's traces
+(:func:`lcmsdeconv.views.run_chromatograms`) for a page to show beside the TIC of every ion.
 """
 
 from __future__ import annotations
@@ -420,6 +426,42 @@ def record(entries: list[dict], traces: dict[int, ExcludedTraces]) -> dict[str, 
                 for pol, tr in sorted(traces.items(), key=lambda x: -x[0])}}
 
 
+#: the key of a polarity's TIC with the windows left out among the run's traces
+#: (:func:`excluded_chromatograms`; :func:`lcmsdeconv.views.run_chromatograms` keys the TIC of
+#: every ion ``tic:<polarity>``)
+EXCLUDED_KEY = "tic_excluded:{polarity}"
+
+
+def excluded_chromatograms(result) -> list[dict[str, Any]]:
+    """The TIC of each polarity processed with the method's windows left out, shaped as
+    :func:`lcmsdeconv.views.run_chromatograms` shapes the run's traces (``key``, ``name``,
+    ``kind`` "tic", ``unit``, ``polarity``, ``t`` and ``y`` float64 arrays) to be listed after
+    them: ``key`` ``tic_excluded:<polarity>`` (:data:`EXCLUDED_KEY`), ``name`` "TIC+ (background
+    left out)" with ``name_zh``, ``excluded`` True and ``tic_exclude`` the number of windows and
+    the share of the ion current they left out. These are the traces the result's TIC peak
+    tables were integrated on. Empty where the result left no ion out (``result.tic_exclude``
+    None)."""
+    if not getattr(result, "tic_exclude", None):
+        return []
+    out = []
+    for pol in (1, -1):
+        name = f"TIC{'+' if pol > 0 else '-'}"
+        ch = result.chromatograms.get(name)
+        info = (ch.meta or {}).get("tic_exclude") if ch is not None else None
+        if not info:
+            continue
+        out.append({"key": EXCLUDED_KEY.format(polarity=pol),
+                    "name": f"{name} (background left out)",
+                    "name_zh": f"{name}（已排除背景离子）",
+                    "kind": "tic", "unit": ch.unit, "polarity": pol,
+                    "t": np.asarray(ch.time, dtype=float),
+                    "y": np.asarray(ch.intensity, dtype=float),
+                    "excluded": True,
+                    "tic_exclude": {"windows": int(info["windows"]),
+                                    "removed_share": round(float(info["removed_share"]), 6)}})
+    return out
+
+
 def removed_warning(share: float, polarity: int) -> str:
     """The run warning where the windows leave out more than :data:`WARN_SHARE` of a polarity's
     ion current."""
@@ -469,20 +511,46 @@ class AdditiveIon:
     def polarity(self) -> str:
         return "positive" if self.charge > 0 else "negative"
 
-    def isotopes(self, floor: float = 0.01) -> int:
-        """How many isotope peaks after the monoisotopic one reach ``floor`` of it (at most
-        :data:`MAX_ISOTOPES`), from the ion's isotope pattern."""
+    def isotope_peaks(self, floor: float = 0.01) -> list[float]:
+        """The m/z offsets from the monoisotopic peak of the ion's isotope peaks 0, 1, ... up to
+        the last one that reaches ``floor`` of the monoisotopic peak, each at its own mass in the
+        ion's isotope pattern (silicon's 29Si and 30Si put a siloxane's M+2 and M+3 8-11 mDa
+        below the 13C spacing)."""
         from ..chem.isotopes import isotope_pattern
 
-        ab = np.asarray(isotope_pattern(self._ion()).abundances, dtype=float)
+        pat = isotope_pattern(self._ion())
+        ab = np.asarray(pat.abundances, dtype=float)
+        m = np.asarray(pat.masses, dtype=float)
         if not ab.size or ab[0] <= 0:
-            return 0
+            return [0.0]
         rel = ab / ab[0]
-        k = 0
-        for j in range(1, min(len(rel), MAX_ISOTOPES + 1)):
-            if rel[j] >= floor:
-                k = j
-        return k
+        last = max((j for j in range(len(rel)) if rel[j] >= floor), default=0)
+        return [float(m[j] - m[0]) / abs(self.charge) for j in range(last + 1)]
+
+    def isotopes(self, floor: float = 0.01) -> int:
+        """How many isotope peaks after the monoisotopic one its first entry leaves out: those up
+        to the last that reaches ``floor`` of it (:meth:`isotope_peaks`), at most
+        :data:`MAX_ISOTOPES`."""
+        return min(len(self.isotope_peaks(floor)) - 1, MAX_ISOTOPES)
+
+    def entries(self, tol: float = 0.05, tol_unit: str = "Da",
+                floor: float = 0.01) -> list[dict[str, Any]]:
+        """The ``regions.tic_exclude`` entries that leave the ion out with each of its isotope
+        peaks up to the last that reaches ``floor`` of the monoisotopic one: the first at the
+        monoisotopic m/z (five decimals) with up to :data:`MAX_ISOTOPES` isotope peaks; where the
+        pattern reaches further (the siloxanes: M+4, and M+5 from D7 on), one more entry per
+        further :data:`MAX_ISOTOPES` + 1 peaks, at the pattern's own mass of its first peak and
+        labelled "<label> M+k". An entry places its isotope peaks at the 13C spacing; with
+        ``tol`` 0.05 Da that holds the siloxanes' own peaks too (11 mDa off at most)."""
+        offs = self.isotope_peaks(floor)
+        mono = self.mz
+        out = []
+        for k0 in range(0, len(offs), MAX_ISOTOPES + 1):
+            out.append({"mz": round(mono + offs[k0], 5), "tol": tol, "tol_unit": tol_unit,
+                        "polarity": self.polarity, "charge": abs(self.charge),
+                        "isotopes": min(MAX_ISOTOPES, len(offs) - 1 - k0),
+                        "label": self.label if k0 == 0 else f"{self.label} M+{k0}"})
+        return out
 
 
 #: a suggestion's tolerance: +/- 0.05 Da covers a profile peak at a resolving power of about
@@ -542,17 +610,18 @@ ADDITIVE_IONS: tuple[AdditiveIon, ...] = (
 
 def additive_ions(tol: float = SUGGESTED_TOL, tol_unit: str = SUGGESTED_TOL_UNIT) -> list[dict]:
     """:data:`ADDITIVE_IONS` as JSON for the page: key, names, formulas, ion notation, charge,
-    polarity, monoisotopic m/z (full precision), the isotope peaks counted
-    (:meth:`AdditiveIon.isotopes`) and ``entry``, the ``regions.tic_exclude`` entry (m/z to five
-    decimals, the suggested tolerance) that would leave the ion and its isotope peaks out."""
+    polarity, monoisotopic m/z (full precision), ``peaks`` the isotope peaks after the
+    monoisotopic one that reach 1 % of it, ``isotopes`` those the first entry covers
+    (:meth:`AdditiveIon.isotopes`), ``entries`` the ``regions.tic_exclude`` entries (m/z to five
+    decimals, the suggested tolerance) that leave the ion and all those isotope peaks out
+    (:meth:`AdditiveIon.entries`: one entry, two for the siloxanes), and ``entry`` the first of
+    them. Adding an ion means adding all of its ``entries``."""
     out = []
     for a in ADDITIVE_IONS:
-        mz = a.mz
-        k = a.isotopes()
+        entries = a.entries(tol, tol_unit)
         out.append({"key": a.key, "label": a.label, "name": a.name, "name_zh": a.name_zh,
                     "formula": a.formula, "ion": a.ion, "ion_formula": a.ion_formula,
-                    "charge": a.charge, "polarity": a.polarity, "mz": mz, "isotopes": k,
-                    "entry": {"mz": round(mz, 5), "tol": tol, "tol_unit": tol_unit,
-                              "polarity": a.polarity, "charge": abs(a.charge), "isotopes": k,
-                              "label": a.label}})
+                    "charge": a.charge, "polarity": a.polarity, "mz": a.mz,
+                    "peaks": len(a.isotope_peaks()) - 1, "isotopes": entries[0]["isotopes"],
+                    "entries": entries, "entry": dict(entries[0])})
     return out

@@ -22,7 +22,13 @@ the machine.
 
 The worker sources are packed as assets: file:// cannot start a worker from a file, so
 `bridge.js` starts the Python worker from a `data:` URL as a module worker (or, where that is
-refused, from a `blob:` URL as a classic worker) and the View worker from a `blob:` URL.
+refused, from a `blob:` URL as a classic worker) and the View worker from a `blob:` URL. When
+the module worker starts but Pyodide fails to boot in it, the classic route is tried once more
+(not after damaged assets, error code `E_ASSETS`, nor after a cancel).
+
+`LCMS.api.cancel()` terminates the Python worker and boots a fresh one, which opens the last
+run again before it takes requests: a call made right after a cancel waits for both. A cancel
+while the engine is still starting rejects the calls waiting for it with `E_CANCELLED`.
 
 ## Build
 
@@ -41,7 +47,8 @@ network models: the prototype runs the comb engine), the CJK font for the Word/P
 subset made by `web/tools/font_subset.py` where present) and the worker sources. It copies the
 user interface, writes `docs.js` from `docs/*.md` (plus `docs/isotope_offset_guards.zh.md`),
 `README.txt`, `THIRD_PARTY.txt` and `BUILD_INFO.json`, and prints the sizes. The same inputs
-give the same bytes.
+give the same bytes (the font subset is made with `SOURCE_DATE_EPOCH` fixed, so fontTools does
+not stamp it with the time of the build).
 
 The psims wheel is repacked without `gno.obo.gz` and `go.obo.gz` (22 MB of vocabularies
 lcmsdeconv does not read); the change is noted in the wheel (`SLIMMED.txt`).
@@ -60,10 +67,23 @@ is replaced. The numbers then differ from the native program's in their last dig
 summation order; 1e-10 relative or less on the test run), and forms the fit meets in another
 order are listed in that order.
 
+## mzMLb in Pyodide
+
+pyteomics' mzMLb byte stream (`pyteomics.mzmlb.HDF5ByteBuffer._read`, 5.0.2) moves its offset
+by the bytes asked for, not by those returned. `io.BufferedReader` believes the raw stream's
+`tell()`, and Python 3.14 (Pyodide's) reads in 128 KiB blocks: when the mzML document is
+smaller than one block, the reader's idea of its buffer is off by the overshoot and the XML
+parser, sent back to the start, reads from the middle of the document ("Start tag expected").
+Python 3.13 reads 8 KiB blocks and does not meet it. In Pyodide, `worker_entry.boot` installs
+a copy that moves the offset by the bytes read (`install_reader_fixes`; only while the
+original's source matches the hash it was written against; reported as `reader_fixes` in the
+versions). Natively nothing is replaced.
+
 Measured on the test run (synthetic oligonucleotide, 120 scans, 13.4 MB mzML; 4-core Linux
-VM, headless Chromium): the folder is 68 MB in 71 files; the assets load and are checked in
-0.5 s; Pyodide and lcmsdeconv start in 12–13 s; opening the run takes 1.1 s; processing 31–40 s
-(native: 19–23 s); the wasm heap is 196 MB, the browser's processes peak at 1.9 GB resident.
+VM, headless Chromium): the folder is 68 MB in 73 files; the assets load and are checked in
+0.4–0.5 s; Pyodide and lcmsdeconv start in 12–13 s; opening the run takes 1.1 s; processing
+31–40 s (native: 17–23 s); the wasm heap is 196 MB, the browser's processes peak at 1.9 GB
+resident.
 
 ## Test
 
@@ -73,9 +93,12 @@ The test makes a synthetic run (`lcmsdeconv synth`), processes it natively and i
 (from file://, through a small harness page with the page's CSP, `boot.js` and `bridge.js`),
 compares the results (species count, masses and adduct forms must agree; `results.json`
 without timings is compared field by field and its differences listed), checks the View
-worker's queries, the export, `LCMS.saveFile`'s download fallback and cancel, refuses and
-reports every request outside `file:`, `blob:` and `data:`, and prints the folder size, boot
-time, processing time and memory. On Linux it starts Chromium with a UTF-8 locale (under the C locale Chromium saves
+worker's queries, the export, `LCMS.saveFile`'s download fallback (and the name it returns),
+cancel (and a call sent right after it), a small Waters mzMLb file against the native reader,
+and on a second page the fallback to the classic worker route and a cancel while the engine
+starts; it refuses and reports every request outside `file:`, `blob:` and `data:`, and prints
+the folder size, boot time, processing time and memory. `BOOT_SKIP_CANCEL=1` and
+`BOOT_SKIP_ROUTES=1` leave out the cancel checks and the second page. On Linux it starts Chromium with a UTF-8 locale (under the C locale Chromium saves
 a download with a Chinese name as `download`).
 
 ## API (for the user interface)
@@ -88,8 +111,15 @@ const methods = await LCMS.api.methods();      // [{name, title, title_zh, yaml}
 const info = await LCMS.api.openRun(file, {uvCsv, aliases, assumePolarity});
 const bundle = await LCMS.api.process({methodYaml, overrides}, (ev) => show(ev.text));
 const {filename, mime, bytes} = await LCMS.api.exportFile('xlsx', {review, options});
-await LCMS.saveFile(bytes, filename, mime);    // also Blob or string, e.g. an SVG or PNG of a plot
+await LCMS.saveFile(bytes, filename, mime);    // also Blob or string, e.g. an SVG or PNG of a plot;
+                                               // {saved, method, name}: name as saved (the type's
+                                               // extension added to a name without one)
 const eic = await LCMS.view.eic(mzLo, mzHi, {polarity, rtRange});
 const sp = await LCMS.view.spectrum(rtLo, rtHi, {polarity, mzRange, maxPoints});
 LCMS.api.cancel();                             // stops Python at once; a fresh worker reopens the run
 ```
+
+Errors reject with `{code, message, message_zh, detail}`; besides the contract's codes,
+`E_ASSETS` means the folder's packed files are missing, damaged or from another build. Events
+besides the contract's: `boot:warning {message_zh, detail?}` (the assets could not be checked
+because the page is not a secure context, or a run could not be reopened after a cancel).

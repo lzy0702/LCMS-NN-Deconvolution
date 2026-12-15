@@ -21,19 +21,32 @@
  *   LCMSTic.windows(entries, polarity)   -> [{lo, hi}]   polarity 1 | -1 | "positive" | "negative"
  *                                           | null (every entry)
  *   LCMSTic.trace(store, polarity, windows, kind = "tic")
- *       -> {t: Float64Array, y: Float64Array, y_all: Float64Array, removed_share, windows, ms}
+ *       -> {t: Float64Array, y: Float64Array, y_all: Float64Array, kind, polarity, removed_share,
+ *           windows, windows_by_polarity?, ms}
  *       the TIC ("tic") or base peak ("bpc", the tallest point outside the windows) of the scans
  *       of one polarity (null: every scan) with the windows left out; y_all the same trace over
- *       every ion; removed_share the share of the summed TIC the windows leave out.
+ *       every ion; removed_share the share of the summed TIC the windows leave out. windows:
+ *       [{lo, hi}] or [[lo, hi]] for every scan; entries (each scan gets the windows of its own
+ *       polarity's entries where polarity is null); or {1: windows, -1: windows} by polarity.
+ *       Where the scans' windows differ by polarity, windows_by_polarity gives them ("1", "-1")
+ *       and windows their union.
  *   LCMSTic.suggest(store, polarity, opts)
- *       -> [{mz, tol, tol_unit: "ppm", presence, cv, share, label?, key?, polarity, entry}]
+ *       -> [{mz, tol, tol_unit, presence, cv, share, label?, key?, name_zh?, polarity, entry,
+ *            entries}]   (an array, with .ms)
  *       background ions: m/z channels present in >= opts.minPresence (0.9) of the scans with a
  *       coefficient of variation <= opts.maxCv (0.5) and >= opts.minShare (0.001) of the TIC,
- *       ranked by their share of the TIC, at most opts.max (20). Channels that overlap a
- *       species' charge-state window (opts.bundle: bundle.species[*].view.states[*].mz_lo/mz_hi,
- *       or opts.states: [{lo, hi}]) or lie in opts.exclude (windows or entries) are left out;
- *       opts.presets (the settings row's presets, lcmsdeconv.chrom.tic.additive_ions()) name a
- *       channel whose m/z one of them holds. entry is the regions.tic_exclude entry to add.
+ *       each channel the ln m/z bins (opts.binPpm, 20 ppm) around an apex of the summed signal
+ *       down to opts.edge (0.02) of the apex, ranked by their share of the TIC, at most
+ *       opts.max (20). Channels that overlap a species' charge-state window (opts.bundle:
+ *       bundle.species[*].view.states[*].mz_lo/mz_hi, or opts.states: [{lo, hi}]) or lie in
+ *       opts.exclude (windows or entries) are left out. entries are the regions.tic_exclude
+ *       entries to add (entry the first): a channel one of opts.presets (the settings row's
+ *       presets, lcmsdeconv.chrom.tic.additive_ions()) holds takes that preset's label and its
+ *       own entries (the siloxanes' second entry for M+4 and M+5 among them) with a tolerance in
+ *       Da, the preset's or wider where the measured channel is wider; any other channel one
+ *       entry, tol its half width in ppm, no isotope peaks. tol and tol_unit are the first entry's.
+ *       Isotope peaks of an entry sit at the 13C spacing: ions with Si, S, Cl or Br need a
+ *       tolerance in Da.
  *   LCMSTic.handle(store, req)           -> dispatch on req.op: "windows" | "trace" | "suggest"
  *
  * store (the View worker's, CONTRACT section 3): {rt: Float64Array[n] (min), pol: Int8Array[n],
@@ -236,11 +249,15 @@
     });
     return merge(wins).map(function (w) { return { lo: w[0], hi: w[1] }; });
   }
+  // a list of regions.tic_exclude entries (not of windows)
+  function isEntryList(wins) {
+    var first = wins && wins.length ? wins[0] : null;
+    return !!(first && typeof first === 'object' && !Array.isArray(first) && !('lo' in first));
+  }
   // windows given as [{lo, hi}], [[lo, hi]] or entries -> merged [[lo, hi]]
   function asPairs(wins, polarity) {
     if (!wins || !wins.length) return [];
-    var first = wins[0];
-    if (first && typeof first === 'object' && !Array.isArray(first) && !('lo' in first)) {
+    if (isEntryList(wins)) {
       return windows(wins, polarity).map(function (w) { return [w.lo, w.hi]; });
     }
     var pairs = [];
@@ -252,6 +269,26 @@
     }
     return merge(pairs);
   }
+  // the windows the scans of each polarity get: {pos, neg, split}. A mapping by polarity
+  // ({1: .., -1: ..} or {positive: .., negative: ..}) gives each its own; so do entries traced
+  // over every scan (polarity null), each scan getting its own polarity's entries, as
+  // lcmsdeconv.chrom.tic.excluded_traces does with windows by polarity. Otherwise one list.
+  function windowSets(wins, sign) {
+    if (wins && typeof wins === 'object' && !Array.isArray(wins)) {
+      var pick = function (names) {
+        for (var i = 0; i < names.length; i++) if (wins[names[i]] != null) return wins[names[i]];
+        return [];
+      };
+      return { pos: asPairs(pick(['1', '+1', '+', 'positive']), 1),
+               neg: asPairs(pick(['-1', '-', 'negative']), -1), split: true };
+    }
+    if (sign === null && isEntryList(wins)) {
+      return { pos: asPairs(wins, 1), neg: asPairs(wins, -1), split: true };
+    }
+    var p = asPairs(wins, sign);
+    return { pos: p, neg: p, split: false };
+  }
+  function asWindows(pairs) { return pairs.map(function (p) { return { lo: p[0], hi: p[1] }; }); }
 
   // ---------------------------------------------------------------- the traces
   function lowerBound(arr, x, lo, hi) {   // first index in [lo, hi) with arr[index] >= x
@@ -287,15 +324,17 @@
     var t0 = now();
     kind = kind === 'bpc' ? 'bpc' : 'tic';
     var sign = polaritySign(polarity);
-    var pairs = asPairs(wins, polarity);
+    var sets = windowSets(wins, sign);
     var sums = scanSums(store);
     var idx = scansOf(store, sign), ns = idx.length;
-    var mz = store.mz, it = store.inten, off = store.off;
+    var mz = store.mz, it = store.inten, off = store.off, pol = store.pol;
     var t = new Float64Array(ns), y = new Float64Array(ns), yAll = new Float64Array(ns);
-    var kept = 0, every = 0, nw = pairs.length;
-    var a = new Int32Array(nw), b = new Int32Array(nw);
+    var kept = 0, every = 0, pairs, nw;
+    var a = new Int32Array(Math.max(sets.pos.length, sets.neg.length));
+    var b = new Int32Array(a.length);
     for (var q = 0; q < ns; q++) {
       var i = idx[q], s0 = off[i], s1 = off[i + 1], total = sums.tot[i];
+      pairs = pol[i] < 0 ? sets.neg : sets.pos; nw = pairs.length;
       t[q] = store.rt[i];
       var removed = 0, hit = false, from = s0;
       for (var w = 0; w < nw; w++) {
@@ -322,11 +361,14 @@
         y[q] = m;
       }
     }
-    return {
+    var out = {
       t: t, y: y, y_all: yAll, kind: kind, polarity: sign,
       removed_share: every > 0 ? Math.max(0, 1 - kept / every) : 0,
-      windows: pairs.map(function (p) { return { lo: p[0], hi: p[1] }; }), ms: now() - t0
+      windows: asWindows(sets.split ? merge(sets.pos.concat(sets.neg)) : sets.pos), ms: 0
     };
+    if (sets.split) out.windows_by_polarity = { '1': asWindows(sets.pos), '-1': asWindows(sets.neg) };
+    out.ms = now() - t0;
+    return out;
   }
 
   // ---------------------------------------------------------------- suggestions
@@ -367,7 +409,8 @@
     var minShare = opts.minShare != null ? +opts.minShare : 0.001;
     var maxN = opts.max != null ? +opts.max : 20;
     var binPpm = opts.binPpm != null ? +opts.binPpm : 20;
-    var edge = opts.edge != null ? +opts.edge : 0.1;          // a channel ends where the summed signal falls below this share of its apex
+    // a channel ends where the summed signal falls below this share of its apex, or rises again
+    var edge = opts.edge != null ? +opts.edge : 0.02;
     var sample = opts.sampleScans != null ? +opts.sampleScans : 400;
     var idx = scansOf(store, sign), ns = idx.length;
     var out = [];
@@ -405,11 +448,12 @@
         if (bin !== last) { pres[bin]++; last = bin; }
       }
     });
-    // candidate channels: apexes of the summed signal (3-bin sums), present in enough sampled scans
+    function s3At(k) { return sum[k - 1] + sum[k] + sum[k + 1]; }
+    // candidate channels: apexes of the summed signal, present in enough sampled scans
     var np = pick.length, cands = [];
     var need = Math.max(1, Math.floor(0.5 * minPresence * np));
     for (var bI = 1; bI < nb - 1; bI++) {
-      var s3 = sum[bI - 1] + sum[bI] + sum[bI + 1];
+      var s3 = s3At(bI);
       if (!(sum[bI] > 0) || sum[bI] < sum[bI - 1] || sum[bI] < sum[bI + 1]) continue;
       if (sum[bI] === sum[bI - 1] && bI > 1) continue;   // a flat top counts once
       if (pres[bI] < need) continue;
@@ -425,10 +469,12 @@
     });
     var ranked = [];
     cands.forEach(function (c) {
-      // the channel: the bins around the apex while the summed signal stays above edge x apex
-      var a = c.bin, b = c.bin, top = sum[c.bin];
-      while (a > 0 && sum[a - 1] > edge * top && c.bin - a < 50) a--;
-      while (b < nb - 1 && sum[b + 1] > edge * top && b - c.bin < 50) b++;
+      // the channel: the bins around the apex while the summed signal (3-bin sums, which bridge
+      // an empty bin between sparse profile points) falls and stays above edge x apex (at most
+      // 50 bins to each side)
+      var a = c.bin, b = c.bin, top = s3At(c.bin);
+      while (a > 1 && s3At(a - 1) > edge * top && s3At(a - 1) <= s3At(a) && c.bin - a < 50) a--;
+      while (b < nb - 2 && s3At(b + 1) > edge * top && s3At(b + 1) <= s3At(b) && b - c.bin < 50) b++;
       var wlo = Math.exp(l0 + a * step), whi = Math.exp(l0 + (b + 1) * step);
       // pass 2, every scan of the polarity: the channel's intensity per scan
       var n1 = 0, s1 = 0, s2 = 0, sw = 0, swm = 0;
@@ -462,20 +508,45 @@
         if (d <= Math.max(c.centre * c.tolPpm * 1e-6, 0.01) && d < best) { best = d; match = p; }
       });
       var polName = sign === null ? 'both' : sign > 0 ? 'positive' : 'negative';
-      var entry = { mz: mzr, tol: c.tolPpm, tol_unit: 'ppm', polarity: polName, charge: 1,
-                    isotopes: match ? ((match.entry && match.entry.isotopes) || match.isotopes || 0) : 0 };
+      var entries, tolOut, unitOut;
+      if (match) {
+        // the preset's own entries (its isotope peaks, the siloxanes' M+4 entry among them) with
+        // a tolerance in Da: the preset's, widened to hold the channel measured here. A ppm
+        // window of the channel's width would miss isotope peaks off the 13C spacing (an ion
+        // with Si: M+2, M+3 8-11 mDa lower).
+        var own = (match.entries && match.entries.length) ? match.entries
+          : [match.entry || { mz: match.mz, isotopes: match.isotopes || 0, label: match.label }];
+        var pmz = +(own[0].mz != null ? own[0].mz : match.mz);
+        var reach = c.centre * c.tolPpm * 1e-6 + Math.abs(c.centre - pmz);
+        tolOut = Math.min(MAX_TOL.Da, Math.ceil(reach * 1e4) / 1e4);
+        unitOut = 'Da';
+        entries = own.map(function (e) {
+          var u = unit(e.tol_unit || 'ppm'), et = e.tol != null ? +e.tol : 0, m = +e.mz;
+          var da = !(et > 0) ? 0 : u === 'Da' ? et : m * et * 1e-6;
+          var d = {
+            mz: Math.round(m * 1e5) / 1e5, tol: Math.max(tolOut, Math.ceil(da * 1e4) / 1e4), tol_unit: 'Da',
+            polarity: polarityName(e.polarity || '') || polName, charge: e.charge || 1, isotopes: e.isotopes || 0
+          };
+          var lab = e.label || match.label;
+          if (lab) d.label = lab;
+          return d;
+        });
+        tolOut = entries[0].tol;
+      } else {
+        tolOut = c.tolPpm; unitOut = 'ppm';
+        entries = [{ mz: mzr, tol: c.tolPpm, tol_unit: 'ppm', polarity: polName, charge: 1, isotopes: 0 }];
+      }
       var s = {
-        mz: mzr, tol: c.tolPpm, tol_unit: 'ppm', presence: Math.round(c.presence * 1e4) / 1e4,
+        mz: mzr, tol: tolOut, tol_unit: unitOut, presence: Math.round(c.presence * 1e4) / 1e4,
         cv: Math.round(c.cv * 1e4) / 1e4, share: Math.round(c.share * 1e6) / 1e6, polarity: polName,
-        entry: entry
+        entry: entries[0], entries: entries
       };
       if (match) {
         s.label = match.label || (match.entry && match.entry.label);
         if (match.key) s.key = match.key;
         if (match.name_zh) s.name_zh = match.name_zh;
-        entry.label = s.label;
       }
-      windows([entry], sign).forEach(function (w) { covered.push([w.lo, w.hi]); });
+      windows(entries, sign).forEach(function (w) { covered.push([w.lo, w.hi]); });
       out.push(s);
     }
     out.ms = now() - t0;

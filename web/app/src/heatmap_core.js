@@ -13,14 +13,21 @@
  *   LCMSHeatmap.percentiles(grid, ps)  -> number[]   ps in percent (50, 99, 99.5), over the non-zero
  *                                                    cells, read on at most 200 000 of them
  *   LCMSHeatmap.colorize(grid, nx, ny, opts) -> Uint8ClampedArray RGBA (row 0 = top = highest y)
+ *       opts = {scale: "linear" | "log" | "sqrt", floor, ceiling, theme: "light" | "dark",
+ *               ramp: "gray" | "blue" (one hue, from the surface's side) | "viridis" (蓝绿黄) |
+ *                     "inferno" (黑红黄) (several hues, lightness rising with intensity)}
+ *   LCMSHeatmap.speciesColors(n)       -> {light: [hex x n], dark: [hex x n]}   species colours by
+ *                                         index (the species' place in the result's species_order)
+ *   LCMSHeatmap.oklab(hex), deltaE(hexA, hexB), minDeltaE(list, n)   colour distances (OKLab x 100)
  *
  * req = {kind, polarity (1 | -1 | null = every scan), t0, t1, y0, y1, nx, ny,
  *        yscale: "linear" | "log", agg: "sum" | "max", exclude?: [{lo, hi}] (m/z windows left out),
  *        neutral only: zmin, zmax, carrier (default 1.00727646688 x polarity sign), step (ln grid
  *        step), evidenceFloor (default 0.05), singleCharge (bool)}
  * Map = {kind, polarity, grid: Float32Array(nx*ny) (row-major, row 0 = y0), nx, ny, t0, t1, y0, y1,
- *        yscale, agg, max, min (smallest non-zero cell), nonzero, p50, p99, p995, scans_used, ms,
- *        coarsened, ... (neutral: zmin, zmax, step, groups, carrier)}
+ *        yscale, agg, max, min (smallest non-zero cell), nonzero, p50, p75, p90, p99, p995,
+ *        scans_used, ms, coarsened, ... (neutral: zmin, zmax, step, groups, carrier,
+ *        baseline_groups)}
  *
  * Time: a scan stands for the time between the midpoints to its neighbours of the same polarity
  * (at most one typical scan spacing to each side). A column takes each scan in proportion to the
@@ -38,6 +45,10 @@
  * ch0 at the shifts to the charge states z +/- 1, 2, 3); each bin takes its best z where the evidence
  * is > 0 and >= evidenceFloor x the column's best, and its intensity is put at ln M = u + ln z. It is
  * a picture, not the software's deconvolution, and is never used for amounts.
+ * Profile data with a raised baseline (a continuous background under the peaks): where most bins of
+ * a stretch of the spectrum hold signal, the background level is taken out first and only bins
+ * clearly above it (2 x noise) are read. Otherwise the background between two charge states, read at
+ * charge 2z + 1 (its neighbours at +/-1 and +/-3 are real states), builds a ghost line at 2M.
  */
 (function (root, factory) {
   'use strict';
@@ -56,6 +67,11 @@
   var NEUTRAL_BUDGET = 2.5e8;
   var MAX_COARSE_STEP = 6e-4;
   var PROFILE_HALF_REL = 1e-4;   // a profile point spreads at most this share of its m/z to each side
+  // background under profile peaks (neutral map): blocks of BASE_BLOCK u bins; a block whose bins
+  // hold signal at BASE_DENSE or more has a background level; bins must stand BASE_GATE x noise above it
+  var BASE_BLOCK = 256;
+  var BASE_DENSE = 0.6;
+  var BASE_GATE = 2;
 
   var caches = typeof WeakMap === 'function' ? new WeakMap() : null;
   function now() {
@@ -265,7 +281,7 @@
     var m = {
       kind: r.kind, polarity: r.polarity, grid: new Float32Array(r.nx * r.ny), nx: r.nx, ny: r.ny,
       t0: r.t0, t1: r.t1, y0: r.y0, y1: r.y1, yscale: r.yscale, agg: r.agg,
-      max: 0, min: 0, nonzero: 0, p50: 0, p99: 0, p995: 0, scans_used: 0, ms: 0, coarsened: false,
+      max: 0, min: 0, nonzero: 0, p50: 0, p75: 0, p90: 0, p99: 0, p995: 0, scans_used: 0, ms: 0, coarsened: false,
       excluded_windows: r.ex ? r.ex.n : 0
     };
     if (r.id != null) m.id = r.id;
@@ -292,8 +308,8 @@
     map.max = mx;
     map.min = nz ? mn : 0;
     map.nonzero = nz;
-    var p = percentiles(grid, [50, 99, 99.5]);
-    map.p50 = p[0]; map.p99 = p[1]; map.p995 = p[2];
+    var p = percentiles(grid, [50, 75, 90, 99, 99.5]);
+    map.p50 = p[0]; map.p75 = p[1]; map.p90 = p[2]; map.p99 = p[3]; map.p995 = p[4];
     map.ms = Math.round((now() - t0ms) * 10) / 10;
     return map;
   }
@@ -475,10 +491,48 @@
         L: L, pad: pad, ny: ny, spec: new Float64Array(L), mark: new Uint8Array(L), touched: new Int32Array(L),
         ch0: new Float32Array(L + 2 * pad), chn: new Float32Array(L + 2 * pad), zOf: new Int16Array(L), best: new Float32Array(L),
         cand: new Int32Array(L), cv: new Float32Array(L),
-        gv: new Float64Array(ny), gmark: new Uint8Array(ny), gtouched: new Int32Array(ny)
+        gv: new Float64Array(ny), gmark: new Uint8Array(ny), gtouched: new Int32Array(ny),
+        lvl: new Float64Array(Math.ceil(L / BASE_BLOCK) + 2), blk: new Float64Array(BASE_BLOCK)
       };
     }
     return w;
+  }
+
+  // Takes a raised background out of a profile spectrum on the u grid (bins touched[0..nt) of spec):
+  // per block of BASE_BLOCK bins whose bins mostly hold signal, the level min(p50, p25 + 0.674 sigma)
+  // (read on every 4th value), linear between block centres; bins not BASE_GATE x sigma above it
+  // become 0, the others keep their height above it. Returns true when a background was found.
+  function takeOutBaseline(spec, touched, nt, sigma, W) {
+    if (nt < 16 || !(sigma > 0)) return false;
+    var lo = touched[0], hi = touched[0], i, b;
+    for (i = 1; i < nt; i++) { b = touched[i]; if (b < lo) lo = b; if (b > hi) hi = b; }
+    var span = hi - lo + 1;
+    if (nt < 0.5 * BASE_DENSE * span) return false;   // sparse (thresholded profile): no background
+    var nb = Math.ceil(span / BASE_BLOCK), lvl = W.lvl, buf = W.blk, any = false;
+    for (var k = 0; k < nb; k++) {
+      var b0 = lo + k * BASE_BLOCK, b1 = Math.min(hi + 1, b0 + BASE_BLOCK), n = 0, cnt = 0;
+      for (b = b0; b < b1; b++) {
+        var v = spec[b];
+        if (v > 0) { if ((cnt & 3) === 0) buf[n++] = v; cnt++; }
+      }
+      lvl[k] = 0;
+      if (cnt < BASE_DENSE * (b1 - b0) || n < 8) continue;
+      var s = buf.subarray(0, n).sort();
+      var level = Math.min(s[n >> 1], s[(n - 1) >> 2] + 0.674 * sigma);
+      if (level > sigma) { lvl[k] = level; any = true; }
+    }
+    if (!any) return false;
+    var gate = BASE_GATE * sigma, last = nb - 1;
+    for (i = 0; i < nt; i++) {
+      b = touched[i];
+      var f = (b - lo) / BASE_BLOCK - 0.5, k0 = Math.floor(f), w = f - k0;
+      var ka = k0 < 0 ? 0 : k0 > last ? last : k0, kb = k0 + 1 > last ? last : k0 + 1 < 0 ? 0 : k0 + 1;
+      var base = lvl[ka] + (lvl[kb] - lvl[ka]) * w;
+      if (!(base > 0)) continue;
+      var d = spec[b] - base;
+      spec[b] = d > gate ? d : 0;
+    }
+    return true;
   }
 
   // Charge evidence of the bins cand[0..nc) for every z (charge loop outside, so that the shifts
@@ -574,8 +628,8 @@
     var Y0 = log ? Math.log(r.y0) : r.y0, Y1 = log ? Math.log(r.y1) : r.y1, invY = ny / (Y1 - Y0);
     var col = new Float32Array(nx * ny);
     var maxAgg = r.agg === 'max';
-    var sh = comb.sh, shStart = comb.start, shCount = comb.count;
-    var used = 0, assigned = 0;
+    var profile = P.profile;
+    var used = 0, assigned = 0, baseGroups = 0;
 
     for (var gi = 0; gi < tg.groups.length; gi++) {
       var g = tg.groups[gi];
@@ -590,6 +644,7 @@
         for (i = 0; i < nt; i++) zOf[touched[i]] = 1;
       } else {
         var noise = noiseSigma(spec, touched, nt);
+        if (profile && takeOutBaseline(spec, touched, nt, noise, W)) baseGroups++;
         var inoise = 1 / Math.max(noise, 1e-12), cmax = 0;
         for (i = 0; i < nt; i++) {
           b = touched[i];
@@ -673,6 +728,7 @@
     map.groups = tg.groups.length;
     map.coarsened = coarsened;
     map.assigned_bins = assigned;
+    map.baseline_groups = baseGroups;
     return finish(r, col, map, T);
   }
   function handle(store, req) {

@@ -8,7 +8,7 @@
  * Messages in:  {t:'boot', route, build, plan, assets:{id:{blob, gz, name}}}
  *               {t:'call', id, op, args}       (File objects in args.file / args.uv_csv)
  * Messages out: {t:'hello'}  {t:'progress', stage, done, total, text_zh}
- *               {t:'ready', versions, boot_ms, route, jspi}  {t:'boot-error', message_zh, detail}
+ *               {t:'ready', versions, boot_ms, route, jspi}  {t:'boot-error', code, message_zh, detail}
  *               {t:'event', id, kind, ev}   {t:'viewstore', id, store}   {t:'heap', bytes}
  *               {t:'reply', id, ok, value | error}
  *
@@ -38,9 +38,15 @@ function gunzip(blob) {
   return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     .then(function (b) { return new Uint8Array(b); });
 }
+// an asset's bytes; a failure here is marked as damaged assets (not retried on another route)
 function rawBytes(a) {
-  if (!a) return Promise.reject(new Error('asset missing'));
-  return a.gz ? gunzip(a.blob) : a.blob.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  var p = !a ? Promise.reject(new Error('asset missing'))
+    : a.gz ? gunzip(a.blob) : a.blob.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  return p.catch(function (e) {
+    var err = e instanceof Error ? e : new Error(String(e));
+    err.assets = true;
+    throw err;
+  });
 }
 function blobUrl(u8) {
   return URL.createObjectURL(new Blob([u8], { type: 'text/javascript' }));
@@ -267,7 +273,11 @@ self.onmessage = function (e) {
   var m = e.data || {};
   if (m.t === 'boot') {
     queue = queue.then(function () { return boot(m); }).catch(function (err) {
-      post({ t: 'boot-error', message_zh: '处理引擎无法启动（浏览器策略或版本）。', detail: errText(err) });
+      if (err && err.assets) {
+        post({ t: 'boot-error', code: 'E_ASSETS', message_zh: '资源文件无法读取，请重新复制整个文件夹。', detail: errText(err) });
+      } else {
+        post({ t: 'boot-error', code: 'E_PY', message_zh: '处理引擎无法启动（浏览器策略或版本）。', detail: errText(err) });
+      }
     });
   } else if (m.t === 'call') {
     queue = queue.then(function () {

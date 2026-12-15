@@ -18,9 +18,15 @@
 //      (Pyodide forms the fit's Gram matrix in another summation order than native BLAS, so
 //      numbers may differ in their last digits);
 //   4. checks the View worker's chromatograms, EIC, spectrum and scan queries, the results.json
-//      export, the download fallback of LCMS.saveFile (a Chinese file name), and cancel
-//      (terminate and reboot);
-//   5. prints the folder size, the asset load, boot and processing times and the memory used
+//      export, the download fallback of LCMS.saveFile (a Chinese file name; the extension added
+//      to a name without one), and cancel (terminate and reboot; a request sent right after the
+//      cancel waits until the fresh worker has the run open again);
+//   5. opens a small Waters mzMLb file (written with the repository's test helper, its mzML
+//      document under 128 KiB) and compares the run with the native reader's;
+//   6. on a second page: the module worker route made to fail after it has started (its boot
+//      message spoiled), so that the classic route must take over; and a cancel while the
+//      engine boots, which must reject the request waiting for that boot;
+//   7. prints the folder size, the asset load, boot and processing times and the memory used
 //      (wasm heap, page JS heap, and the resident memory of the browser's processes, sampled
 //      every second while processing).
 //
@@ -30,7 +36,8 @@
 //   BOOT_PRESET        synth preset (default oligo) and BOOT_METHOD the bundled method
 //                      (default iprp_neg_oligo)
 //   BOOT_KEEP          keep the temporary folder (prints its path)
-//   BOOT_SKIP_CANCEL   skip the cancel test
+//   BOOT_SKIP_CANCEL   skip the cancel tests
+//   BOOT_SKIP_ROUTES   skip the second page (route fallback, cancel while booting)
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -150,6 +157,25 @@ test('native reference run', () => {
   summary.native_process_s = (Date.now() - t) / 1000;
   summary.run_mb = mb(fs.statSync(path.join(WORK, 'synth', 'run.mzML')).size);
   assert.ok(fs.existsSync(path.join(WORK, 'native', 'results.json')));
+  // a Waters mzMLb run (function 1 and a lockspray function), and the native reader's RunInfo
+  const py = `
+import json, sys, warnings
+from pathlib import Path
+warnings.simplefilter("ignore")
+sys.path.insert(0, sys.argv[1])
+from test_io_mzmlb import _scans, _write
+import h5py
+from lcmsdeconv.web.api import Session
+p = _write(Path(sys.argv[2]), _scans())
+with h5py.File(p, "r") as h5:
+    xml_bytes = int(h5["mzML"].shape[0])
+info = Session().open_run(str(p))
+keep = ("n_scans", "rt_range", "mz_range", "polarities", "ms_levels", "waters_functions")
+print(json.dumps({"xml_bytes": xml_bytes, "info": {k: info.get(k) for k in keep}}))
+`;
+  const out = execFileSync(path.join(REPO, '.venv', 'bin', 'python'), ['-c', py, path.join(REPO, 'tests'),
+    path.join(WORK, 'waters run.mzMLb')], { env, encoding: 'utf8' });
+  summary.mzmlb_native = JSON.parse(out.trim().split('\n').pop());
 });
 
 test('the built page boots Pyodide from file://, processes the run as the native program does', async () => {
@@ -360,6 +386,14 @@ test('the built page boots Pyodide from file://, processes the run as the native
     ]);
     summary.save_download = dl.suggestedFilename();
     assert.equal(dl.suggestedFilename(), '谱图.svg');
+    // a name without an extension: the returned name is the one the file is saved under
+    const [dl2, ret2] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }),
+      page.evaluate(() => window.LCMS.saveFile(new Blob(['x'], { type: 'image/png' }), '', 'image/png'))
+    ]);
+    summary.save_unnamed = { returned: ret2.name, saved: dl2.suggestedFilename() };
+    assert.equal(ret2.name, 'lcmsdeconv-export.png');
+    assert.equal(dl2.suggestedFilename(), ret2.name);
 
     if (!process.env.BOOT_SKIP_CANCEL) {
       const c = await page.evaluate(async (name) => {
@@ -379,7 +413,46 @@ test('the built page boots Pyodide from file://, processes the run as the native
       assert.equal(c.code, 'E_CANCELLED');
       assert.ok(c.methods > 0, 'a fresh worker answers after cancel');
       assert.ok(c.view_kept, 'the View worker keeps the run');
+
+      // a request sent at once after a cancel needs the run: it must wait for the reopen
+      const quick = await page.evaluate(async () => {
+        const events = [];
+        window.LCMS.bus.on('boot:ready', () => events.push('boot:ready'));
+        window.LCMS.bus.on('boot:warning', (e) => events.push('boot:warning ' + e.message_zh));
+        window.LCMS.api.cancel();
+        const t = performance.now();
+        try {
+          const vs = await window.LCMS.api.call('viewstore', {});
+          return { ok: true, scans: vs.rt.length, ms: Math.round(performance.now() - t), events };
+        } catch (e) {
+          return { ok: false, code: e.code, zh: e.message_zh, events };
+        }
+      });
+      summary.cancel_then_call = quick;
+      log('cancel then call', JSON.stringify(quick));
+      assert.ok(quick.ok, 'a call right after cancel finds the run open: ' + JSON.stringify(quick));
+      assert.equal(quick.scans, opened.info.n_scans);
+      assert.deepEqual(quick.events, ['boot:ready']);
     }
+
+    // a Waters mzMLb run whose mzML document is smaller than Python 3.14's read buffer
+    const nat = summary.mzmlb_native;
+    await page.setInputFiles('#f', { name: 'waters run.mzMLb', mimeType: 'application/octet-stream',
+      buffer: fs.readFileSync(path.join(WORK, 'waters run.mzMLb')) });
+    const mzb = await page.evaluate(async () => {
+      try {
+        const info = await window.LCMS.api.openRun(document.getElementById('f').files[0]);
+        const vi = await window.LCMS.view.whenLoaded();
+        const keep = ['n_scans', 'rt_range', 'mz_range', 'polarities', 'ms_levels', 'waters_functions'];
+        return { info: Object.fromEntries(keep.map((k) => [k, info[k] === undefined ? null : info[k]])), view_scans: vi && vi.scans };
+      } catch (e) { return { error: e }; }
+    });
+    summary.mzmlb = { xml_bytes: nat.xml_bytes, web: mzb, native: nat.info };
+    log('mzMLb', JSON.stringify(summary.mzmlb));
+    assert.ok(nat.xml_bytes < 131072, 'the mzML document is smaller than the read buffer');
+    assert.ok(!mzb.error, 'the mzMLb file opens: ' + JSON.stringify(mzb.error));
+    assert.deepEqual(mzb.info, nat.info, 'the same RunInfo as the native reader');
+    assert.equal(mzb.view_scans, nat.info.n_scans, 'the View worker holds the scans read');
 
     summary.outside_requests = outside;
     summary.protocols = [...protocols].sort();
@@ -390,7 +463,67 @@ test('the built page boots Pyodide from file://, processes the run as the native
   } finally {
     await browser.close();
     fs.rmSync(path.join(DIST, '_harness.html'), { force: true });
-    console.log('SUMMARY ' + JSON.stringify(summary, null, 1));
-    if (process.env.BOOT_KEEP) log('kept', WORK); else fs.rmSync(WORK, { recursive: true, force: true });
   }
+});
+
+test('the classic route takes over when Pyodide fails on the module route; a cancel while booting rejects the waiting call',
+  { skip: !!process.env.BOOT_SKIP_ROUTES }, async () => {
+    fs.writeFileSync(path.join(DIST, '_harness.html'), HARNESS);
+    const browser = await chromium.launch();
+    const page = await browser.newPage();
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
+    // the data: (module) worker starts and says hello, but its boot message lacks the wheel
+    // list, so Pyodide's start fails inside the worker (not an asset error)
+    await page.addInitScript(() => {
+      const W = window.Worker;
+      window.Worker = function (url, opts) {
+        const w = new W(url, opts);
+        if (String(url).startsWith('data:')) {
+          const post = w.postMessage.bind(w);
+          w.postMessage = (m, t) => post(m && m.t === 'boot' ? { ...m, plan: { ...m.plan, wheels: null } } : m, t);
+        }
+        return w;
+      };
+      window.Worker.prototype = W.prototype;
+    });
+    try {
+      await page.goto(pathToFileURL(path.join(DIST, '_harness.html')).href);
+      const r = await page.evaluate(async () => {
+        const L = window.LCMS;
+        const errors = [];
+        L.bus.on('boot:error', (e) => errors.push(e.message_zh));
+        let t = performance.now();
+        const n = (await L.api.methods()).length;
+        const fallback = { methods: n, ms: Math.round(performance.now() - t), errors: errors.slice() };
+        Object.assign(fallback, (({ route, route_errors }) => ({ route, route_errors }))(L.api.stats()));
+        // cancel during the boot that the first cancel starts: the call waiting for it settles
+        L.api.cancel();
+        t = performance.now();
+        const waiting = L.api.methods().then((m) => ({ ok: m.length }), (e) => ({ code: e.code }));
+        await new Promise((res) => setTimeout(res, 1500));
+        L.api.cancel();
+        const first = await Promise.race([waiting, new Promise((res) => setTimeout(() => res('pending'), 10000))]);
+        const firstMs = Math.round(performance.now() - t);
+        const after = await L.api.methods().then((m) => m.length, (e) => e.code);
+        return { fallback, cancel_while_booting: { first, first_ms: firstMs, after, errors } };
+      });
+      summary.routes = r;
+      log('routes', JSON.stringify(r));
+      assert.equal(r.fallback.route, 'classic', 'booted on the classic route');
+      assert.ok(r.fallback.methods > 0);
+      assert.equal(r.fallback.route_errors[0].route, 'module');
+      assert.deepEqual(r.fallback.errors, [], 'no boot:error when the second route boots');
+      assert.deepEqual(r.cancel_while_booting.first, { code: 'E_CANCELLED' }, 'the call waiting for the boot is rejected');
+      assert.ok(r.cancel_while_booting.after > 0, 'the next boot answers');
+      assert.deepEqual(pageErrors, [], 'no page errors');
+    } finally {
+      await browser.close();
+      fs.rmSync(path.join(DIST, '_harness.html'), { force: true });
+    }
+  });
+
+test('summary', () => {
+  console.log('SUMMARY ' + JSON.stringify(summary, null, 1));
+  if (process.env.BOOT_KEEP) log('kept', WORK); else fs.rmSync(WORK, { recursive: true, force: true });
 });

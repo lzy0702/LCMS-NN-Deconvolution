@@ -15,7 +15,14 @@
  * click, species:select {species_id, id} on a click on a species mark, plot:exported /
  * plot:export-cancelled / plot:export-error after 保存图片 / 导出数据. Listens (mountPage) to
  * run:opened, process:done, results:cleared, species:select, theme:changed, tab:show,
- * heatmap:show {species_id?, kind?}, tic:exclude-changed {windows}.
+ * heatmap:show {species_id?, kind?}, tic:exclude-changed {windows?}.
+ *
+ * Ions left out of the TIC (regions.tic_exclude): the option 「隐藏已排除的离子」 (off by default)
+ * shows only where exclusions exist: mount's opts.exclude ([{lo, hi}] m/z windows, or a function
+ * (polarity) -> windows); mountPage reads LCMS.store.ticExcludeWindows (windows or such a
+ * function), else LCMS.store.ticExclude or bundle.tic_exclude.entries (regions.tic_exclude
+ * entries, made windows by LCMSTic.windows from tic_core.js). With the option on, requests carry
+ * exclude: windows and the core drops those points.
  */
 (function () {
   "use strict";
@@ -41,6 +48,7 @@
   var YSCALE_ZH = { linear: "线性", log: "对数" };
   var ISCALE_ZH = { linear: "线性", log: "对数", sqrt: "平方根" };
   var RAMP_ZH = { gray: "灰度", blue: "蓝" };
+  var STATUS_ZH = { listed: "已列出", unconfirmed: "未确认", fitted: "仅拟合" };
   var NEUTRAL_NOTE = "中性质量图是显示辅助：按各时间列的电荷梳给峰赋予电荷后画出，不是解卷积结果，也不用于含量。";
   var NO_RUN = "尚未打开数据文件。在「处理」页选择 mzML / mzMLb 文件后，即可在这里查看二维图（处理前、处理后均可）。";
   var HINT = "拖动框选 = 缩放 · 滚轮 = 时间轴缩放 · Shift + 滚轮 = 质量轴缩放 · 右键拖动或按住空格拖动 = 平移 · 双击 = 全图 · 单击 = 在「自由浏览」中查看该处";
@@ -1030,17 +1038,24 @@
       }
       return false;
     }
+    // crisp outlines: edges on the pixel grid (odd widths on half pixels)
+    function snapBox(it) {
+      var odd = Math.round(it.width) % 2 === 1;
+      var f = odd ? function (x) { return Math.round(x - 0.5) + 0.5; } : Math.round;
+      it.x0 = f(it.x0); it.x1 = f(it.x1); it.y0 = f(it.y0); it.y1 = f(it.y1);
+      return it;
+    }
     function markScene(g, v, P, T) {
       var items = [], labels = [], boxes = [];
       var sp = visibleSpecies();
       var c = carrier(), sign = S.polarity === -1 ? "−" : "+";
       var inX = function (x) { return x >= g.left - 1 && x <= g.left + g.pw + 1; };
       var inY = function (y) { return y >= g.top - 1 && y <= g.top + g.ph + 1; };
-      // draw order: grey first, coloured on top, the highlighted one last
+      // draw order: grey first, coloured on top (larger amounts above smaller), the highlighted one last
       sp = sp.slice().sort(function (a, b) {
         var ra = (S.hover === a.id || S.selected === a.id) ? 2 : S.slots[a.id] != null ? 1 : 0;
         var rb = (S.hover === b.id || S.selected === b.id) ? 2 : S.slots[b.id] != null ? 1 : 0;
-        return ra - rb;
+        return ra - rb || (percentOf(a) || 0) - (percentOf(b) || 0);
       });
       // charge labels for every state only while few are in view; else for the pointed or selected species
       var labelAll = true;
@@ -1067,7 +1082,7 @@
             var yt = st.hi != null ? Math.min(P.y(st.hi), y - 1) : y - 1, yb = st.lo != null ? Math.max(P.y(st.lo), y + 1) : y + 1;
             yt -= 2.5; yb += 2.5;
             if (yb - yt < 7) { yt = y - 3.5; yb = y + 3.5; }
-            items.push({ type: "box", id: s.id, x0: x0, x1: x1, y0: yt, y1: yb, color: color, dash: dash, width: strong ? 2 : 1.25, dim: dim, z: st.z, nohalo: true });
+            items.push(snapBox({ type: "box", id: s.id, x0: x0, x1: x1, y0: yt, y1: yb, color: color, dash: dash, width: strong ? 2 : 1, dim: dim, z: st.z, status: st.status, nohalo: true }));
             if (S.labels && (labelAll || strong || S.hover === s.id)) {
               var txt = Math.abs(st.z) + sign;
               var w = textW(txt, 10) + 2;
@@ -1087,7 +1102,7 @@
           var yTop = P.y(s.mass + half), yBot = P.y(s.mass - half);
           if (yBot - yTop < 10) { var ym = (yTop + yBot) / 2; yTop = ym - 5; yBot = ym + 5; }
           if (yBot < g.top || yTop > g.top + g.ph) return;
-          items.push({ type: "box", id: s.id, x0: x0, x1: x1, y0: yTop, y1: yBot, color: color, width: strong ? 2.5 : 1.5, dim: dim });
+          items.push(snapBox({ type: "box", id: s.id, x0: x0, x1: x1, y0: yTop, y1: yBot, color: color, width: strong ? 3 : 2, dim: dim }));
           var shifts = S.adducts ? adductShifts(S.bundle, s) : null;
           if (shifts) {
             Object.keys(shifts).forEach(function (lab) {
@@ -1095,7 +1110,7 @@
               var a = P.y(m + half), bb = P.y(m - half);
               if (bb - a < 10) { var mm = (a + bb) / 2; a = mm - 5; bb = mm + 5; }
               if (bb < g.top || a > g.top + g.ph) return;
-              items.push({ type: "box", id: s.id, x0: x0, x1: x1, y0: a, y1: bb, color: color, width: 1, dash: [3, 3], dim: dim, adduct: lab });
+              items.push(snapBox({ type: "box", id: s.id, x0: x0, x1: x1, y0: a, y1: bb, color: color, width: 1, dash: [3, 3], dim: dim, adduct: lab }));
             });
           }
           if (S.labels) {
@@ -1145,7 +1160,7 @@
           ctx.lineWidth = it.width;
           ctx.setLineDash(it.dash || []);
           ctx.strokeRect(it.x0, it.y0, it.x1 - it.x0, it.y1 - it.y0);
-          if (!it.adduct) hit.push({ id: it.id, x0: it.x0 - 3, x1: it.x1 + 3, y0: it.y0 - 3, y1: it.y1 + 3, z: it.z });
+          if (!it.adduct) hit.push({ id: it.id, x0: it.x0 - 3, x1: it.x1 + 3, y0: it.y0 - 3, y1: it.y1 + 3, z: it.z, status: it.status });
         }
       });
       ctx.setLineDash([]);
@@ -1562,7 +1577,8 @@
         var sw = h("span");
         sw.style.cssText = "display:inline-block;width:10px;height:3px;margin-right:5px;vertical-align:middle;background:" + slotColor(s.id);
         d.appendChild(sw);
-        d.appendChild(document.createTextNode((s.name || "#" + s.id) + " · " + fmtMass(s.mass) + " Da" + (S.kind === "mz" && m.z != null ? " · z = " + Math.abs(m.z) : "")));
+        d.appendChild(document.createTextNode((s.name || "#" + s.id) + " · " + fmtMass(s.mass) + " Da" +
+          (S.kind === "mz" && m.z != null ? " · z = " + Math.abs(m.z) + (m.status && m.status !== "listed" && STATUS_ZH[m.status] ? "（" + STATUS_ZH[m.status] + "）" : "") : "")));
         d.setAttribute("data-tip-species", String(s.id));
         E.tip.appendChild(d);
       });
@@ -1829,7 +1845,8 @@
   }
   function pageExclude(pol) {
     var s = LCMS.store;
-    var e = s && (s.ticExcludeWindows || s.ticExclude);
+    var e = s && (s.ticExcludeWindows || s.ticExclude ||
+      (s.bundle && s.bundle.tic_exclude && s.bundle.tic_exclude.entries));
     if (typeof e === "function") return e(pol);
     if (!Array.isArray(e) || !e.length) return null;
     if (e[0] && (e[0].lo != null || e[0].hi != null)) return e;

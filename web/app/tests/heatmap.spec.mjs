@@ -139,6 +139,7 @@ test('renders the m/z map and the neutral-mass map on linear and log mass axes',
       }
     }
     await page.click('[data-ctl=yscale] button[data-value=linear]');
+    await settle(page);
   }
   const status = await page.locator('[data-role=status]').textContent();
   assert.match(status, /中性质量图 \d+ × \d+ 格/);
@@ -387,11 +388,16 @@ test('species marks use the palette in fixed slots; the legend hides species and
   // neutral map: boxes in the species' colours
   await page.locator(`li[data-species="${grey.id}"] input[type=checkbox]`).check();
   await page.selectOption('[data-ctl=kind]', 'neutral');
+  await page.mouse.move(5, 5);   // off the legend: pointing at a row dims the other species
   await settle(page);
   const second = ranked[1].id;
   const c2 = await page.evaluate(() => window.LCMS.ui.heatmap.THEME_LIGHT.palette[1]);
   px = await pixels(page, [c2]);
   assert.ok(px.near[0] > 30, `neutral-map box of the second species in colour 2 (${px.near[0]} px)`);
+  await page.hover(`li[data-species="${main}"]`);
+  const pDim = await pixels(page, [c2]);
+  assert.ok(pDim.near[0] < px.near[0] / 2, `pointing at another species' row dims this one (${pDim.near[0]} < ${px.near[0]})`);
+  await page.mouse.move(5, 5);
   const labels = await page.evaluate(() => window.HARNESS.inst.state.marksDrawn.length);
   assert.ok(labels >= 5, 'neutral boxes are hit targets');
 

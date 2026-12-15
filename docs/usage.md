@@ -308,6 +308,68 @@ application keeps to the window the result was processed with, and the area-% pu
 purity signal's new peak table. A window that holds no MS scans raises a warning, and so does one
 that holds no scans of a polarity processed, saying where that polarity's scans are.
 
+### Background ions left out of the TIC
+
+Mobile-phase additives and system contaminants give ions in every scan: protonated
+triethylamine and other ion-pairing amines, HFIP and its clusters, TFA, formate and acetate
+clusters, cyclic siloxanes, phthalates. They raise the TIC's baseline and, with the spray's
+scan-to-scan wobble, its noise, and a small chromatographic peak can drown in them.
+`regions.tic_exclude` lists m/z windows whose ions are left out of the TIC:
+
+```yaml
+regions:
+  tic_exclude:
+    - {mz: 102.12773, tol: 0.05, tol_unit: Da, polarity: positive, isotopes: 1, label: TEA}
+    - {mz: 166.99371, tol: 10, polarity: negative, isotopes: 1, label: HFIP}
+    - {mz_min: 40.0, mz_max: 60.0, label: low m/z}   # a range, both polarities
+```
+
+An entry is either a point, `mz` ± `tol` (`tol_unit` `ppm`, the default, or `Da`; `tol` at
+most 1000 ppm or 5 Da; default 10 ppm) and one window for each of its first `isotopes` (0-3)
+isotope peaks at `mz + k × 1.0033548 / charge` (`charge` 1-10, default 1), each ± the same
+tolerance; or a range, `mz_min` to `mz_max`. `polarity` (`both`, the default, `positive` or
+`negative`) says which scans an entry applies to, and `label` names it in the outputs. Windows
+include both ends; at most 200 entries. A method file is refused, with the entry and the fault
+named, where an entry has an unknown key, a non-positive m/z or tolerance, `mz_min` not below
+`mz_max`, or a charge or isotope count out of range. The list is empty in every bundled method
+and is left out of a method file while empty: such a method processes exactly as before.
+
+With entries, processing reads the TIC without the windows' ions wherever it reads the TIC: the
+TIC chromatograms of the result (`TIC+`, `TIC-`) and their peak tables, the regions found on
+the TIC (and on the BPC with `regions.source: bpc`, whose base peak is then taken outside the
+windows), the relative floors of the regions (`min_rel_tic`), the ion trace the UV purity
+compares with the UV, and the saturation check. The trace of every ion is kept beside it
+(`TIC+ (all ions)`), and the report draws it in grey under the TIC and states under the
+plots which ions were left out and how much of the ion current they held. The mass traces
+(`regions.mass_traces`) skip the windows too: on a synthetic oligonucleotide run with HFIP and
+acetate clusters, reading them changed nothing while the background stayed constant, and added
+two empty regions where it drifted threefold over the run. The spectra the deconvolution reads
+are never changed: an ion left out of the TIC is still fitted where it lies under a species.
+
+`results.json` records the list and, per polarity processed, the number of windows and the
+share of the ion current they left out (`tic_exclude`); it is absent when the list is empty.
+A run warning says when the windows leave out more than half of a polarity's ion current, since
+a window over the sample's own ions would hide them.
+
+`lcmsdeconv.chrom.tic.ADDITIVE_IONS` lists 20 common background ions (11 positive, 9 negative),
+their m/z computed from their formulas; `lcmsdeconv.chrom.tic.additive_ions()` gives them as
+JSON with a ready entry each (± 0.05 Da, which covers a profile peak at a resolving power of
+about 10 000 up to m/z 600, and the isotope peaks above 1 % of the monoisotopic one). They are
+suggestions: no method gets them unless you add them. The browser version offers them, together
+with the channels it finds present in at least 90 % of the scans with little variation, in the
+settings table.
+
+Measured on synthetic runs (`rplc_pos_protein`, two proteins, 4 min at 1 Hz; a background of
+triethylamine, siloxanes D5-D7, dibutyl and bis(2-ethylhexyl) phthalate at half the main
+peak's apex ion current with a 2 % wobble): without the list the TIC's noise was 126 075 and its
+median 4.74e6, one region was found and the impurity at 1.2 min (12 582 Da, about 1 % of the
+TIC) was missed; with the six ions' suggested entries the noise was 2 165, the median 43 400,
+86 % of the ion current was left out, two regions were found and the impurity was reported. A
+peptide run (`qtof_rplc_pos_peptide`) and an oligonucleotide run (`iprp_neg_oligo`) behaved
+alike. On the standard synthetic presets without a background (protein, peptide, oligo; five
+bundled methods), the suggested ions of the run's polarity changed no region, species, amount
+or warning; the TIC peak areas moved by at most 3e-5 of the trace's height.
+
 ### UV integration
 
 Every bundled method reads the UV trace's slope threshold from the trace's noise

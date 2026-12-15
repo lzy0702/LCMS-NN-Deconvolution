@@ -26,6 +26,9 @@ from lcmsdeconv.core.model import Run, Spectrum
 MONO = {"C": 12.0, "H": 1.00782503223, "N": 14.00307400443, "O": 15.99491461957,
         "F": 18.99840316273, "Si": 27.97692653465, "Na": 22.9897692820}
 ELECTRON = 0.000548579909
+#: the heavier isotopes that make a siloxane's M+4 peak: 30Si (the lightest step per mass unit)
+#: and 13C (the heaviest that matters)
+SI30, C13 = 29.973770136, 13.00335483507
 
 #: each suggested ion's composition (the ion, not the neutral) and charge, worked out by hand
 HAND = {
@@ -90,6 +93,33 @@ def test_suggested_ions_match_a_hand_calculation():
     # siloxanes carry their Si isotope peaks, small amines one isotope peak
     by = {a["key"]: a for a in ions}
     assert by["d5"]["isotopes"] == 3 and by["tea"]["isotopes"] == 1
+    # every ion's entries: the first is `entry`; the siloxanes' 29Si/30Si peaks reach past M+3
+    # (M+4 2-8 %, M+5 of D7 and D8 above 1 %), so they get a second entry at their M+4 peak
+    for a in ions:
+        assert a["entries"][0] == a["entry"]
+        assert len(a["entries"]) == (2 if a["key"] in ("d5", "d6", "d7", "d8") else 1), a["key"]
+        assert T.tic_exclude_setting(a["entries"]) == a["entries"]
+    assert [by[k]["peaks"] for k in ("d5", "d6", "d7", "d8")] == [4, 4, 5, 5]
+    for key in ("d5", "d6", "d7", "d8"):
+        e = by[key]["entries"][1]
+        assert e["label"] == by[key]["label"] + " M+4" and e["isotopes"] == by[key]["peaks"] - 4
+        # by hand: the M+4 peak lies between two 30Si (the lightest +4) and four 13C
+        lo = by[key]["mz"] + 2 * (SI30 - MONO["Si"])
+        hi = by[key]["mz"] + 4 * (C13 - MONO["C"])
+        assert lo <= e["mz"] <= hi, (key, e["mz"], lo, hi)
+    # each ion's isotope peaks that reach 1 % of the monoisotopic one lie inside its windows,
+    # 0.03 Da or more from their ends (the 13C spacing the entries use is off the Si peaks)
+    from lcmsdeconv.chem.isotopes import isotope_pattern
+
+    for a, ion in zip(ions, T.ADDITIVE_IONS):
+        pat = isotope_pattern(ion._ion())
+        ab = np.asarray(pat.abundances) / pat.abundances[0]
+        wins = T.windows(a["entries"])
+        for m, r in zip(pat.masses, ab):
+            if r < 0.01:
+                continue
+            x = a["mz"] + (m - pat.masses[0]) / abs(a["charge"])
+            assert any(lo + 0.03 <= x <= hi - 0.03 for lo, hi in wins), (a["key"], x, r)
     # the JSON form is plain JSON
     assert json.loads(json.dumps(ions)) == ions
 
@@ -381,10 +411,11 @@ def background_case():
     bg = _with_background(run, total=0.5 * float(run.tic(1).intensity.max()))
     m0 = Method.load("rplc_pos_protein")
     d = m0.to_dict()
-    entries = [a["entry"] for a in T.additive_ions() if a["key"] in BACKGROUND]
+    # every entry of each background ion, as adding a suggested ion adds them
+    entries = [e for a in T.additive_ions() if a["key"] in BACKGROUND for e in a["entries"]]
     d["regions"]["tic_exclude"] = entries
     m1 = Method.from_dict(d)
-    return {"run": bg, "masses": masses, "entries": entries,
+    return {"run": bg, "masses": masses, "entries": entries, "dict": d,
             "plain": process_run(bg, m0), "excluded": process_run(bg, m1)}
 
 
@@ -425,6 +456,32 @@ def test_processing_records_the_exclusion(background_case):
     assert not any(w.startswith(T.KEY) for w in plain.warnings)
     # the TIC peak table reads the excluded trace
     assert len(excl.peak_tables["TIC+"].peaks) != len(plain.peak_tables["TIC+"].peaks)
+    # the excluded TIC in the form of the run's traces, for a page to list beside them
+    ex = T.excluded_chromatograms(excl)
+    assert [c["key"] for c in ex] == ["tic_excluded:1"]
+    c = ex[0]
+    assert c["kind"] == "tic" and c["polarity"] == 1 and c["excluded"] is True
+    assert c["name"] == "TIC+ (background left out)" and c["name_zh"] == "TIC+（已排除背景离子）"
+    assert np.array_equal(c["y"], excl.chromatograms["TIC+"].intensity)
+    assert np.array_equal(c["t"], run.tic(1).time) and c["y"].dtype == np.float64
+    assert c["tic_exclude"] == rec["polarities"]["+"]
+    assert T.excluded_chromatograms(plain) == []
+
+
+def test_base_peak_regions_read_outside_the_windows(background_case):
+    """regions.source bpc: the base peak outside the windows. The siloxanes' M+4 entries matter
+    here: a base peak left in their M+4 would stand in for the background."""
+    from lcmsdeconv.process import process_run
+
+    d = json.loads(json.dumps(background_case["dict"]))
+    d["regions"]["source"] = "bpc"
+    r = process_run(background_case["run"], Method.from_dict(d))
+    small = background_case["masses"][1]
+    assert _found(r, small) and len(r.regions) == 2
+    wins = T.windows(background_case["entries"], 1)
+    tr = T.excluded_traces(background_case["run"].frames(1), wins, 1, bpc=True)
+    every = background_case["run"].bpc(1).intensity
+    assert np.median(tr.bpc) < np.median(every) / 100
 
 
 def test_report_states_the_exclusion(background_case, tmp_path):
@@ -469,6 +526,8 @@ def test_web_session_processes_with_the_setting(background_case, tmp_path):
     yaml_text = next(m for m in s.methods() if m["name"] == "rplc_pos_protein")["yaml"]
     rows = {r["key"]: r for r in s.settings(yaml_text)}
     assert rows[T.KEY]["value"] == [] and len(rows[T.KEY]["presets"]) == len(HAND)
+    assert rows[T.KEY]["nullable"] is True
+    assert all(p["entries"][0] == p["entry"] for p in rows[T.KEY]["presets"])
     entries = background_case["entries"]
     b = s.process(yaml_text, overrides={T.KEY: entries})
     res = json.loads(b["files"]["results.json"])
@@ -486,3 +545,12 @@ def test_web_session_processes_with_the_setting(background_case, tmp_path):
     assert max(tic["y"]) == pytest.approx(
         float(background_case["run"].tic(1).intensity.max()), rel=1e-6)
     assert math.isfinite(res["tic_exclude"]["polarities"]["+"]["removed_share"])
+    ex = T.excluded_chromatograms(s.result)
+    assert [c["key"] for c in ex] == ["tic_excluded:1"]
+    listed = [c for c in b["chromatograms"] if c["key"].startswith("tic_excluded:")]
+    if listed:  # where the bundle lists the excluded TIC beside the TIC of every ion
+        assert [c["key"] for c in listed] == ["tic_excluded:1"] and listed[0]["kind"] == "tic"
+    # an empty value (the field cleared) is no entry at all
+    b0 = s.process(yaml_text, overrides={T.KEY: None})
+    assert "tic_exclude" not in json.loads(b0["files"]["results.json"])
+    assert "tic_exclude" not in b0["method"]["yaml"]

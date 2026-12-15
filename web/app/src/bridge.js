@@ -7,15 +7,19 @@
  *   LCMS.view  the View worker (plain JavaScript on the run's raw arrays): chromatograms, eic,
  *              spectrum, scanAt; it answers while Python is busy.
  *   LCMS.saveFile(bytes|Blob|string, filename, mime)   "save as" dialog where the browser has
- *              one, else a download. Resolves {saved, method, name} or {saved:false, cancelled}.
+ *              one, else a download. Resolves {saved, method, name} (name as saved, with the
+ *              type's extension added to a name that has none) or {saved:false, cancelled}.
  *
  * Workers start from Blob/data URLs made from the packed worker sources (file:// cannot start a
  * worker from a file): the Python worker as a data: module worker, else as a classic blob:
- * worker; the View worker as a classic blob: worker. Cancel terminates the Python worker and
- * boots a fresh one, which opens the last run again so that processing can be repeated.
+ * worker (also when Pyodide fails to boot in the module worker); the View worker as a classic
+ * blob: worker. Cancel terminates the Python worker (or its boot) and boots a fresh one, which
+ * opens the last run again before it takes requests, so that processing can be repeated at once.
  *
- * Events on LCMS.bus: boot:progress, boot:ready, boot:error, run:opened, process:progress,
- * process:done, process:error.
+ * Error codes: those of the Python side (E_INPUT, E_POLARITY, E_METHOD, E_READ, E_MEM, E_PY),
+ * E_CANCELLED, and E_ASSETS (the packed files are missing, damaged or of another build).
+ * Events on LCMS.bus: boot:progress, boot:ready, boot:error, boot:warning, run:opened,
+ * process:progress, process:done, process:error.
  */
 (function () {
   'use strict';
@@ -82,25 +86,25 @@
 
   // ------------------------------------------------------------------ Python worker
   var PY = {
-    worker: null, route: null, booting: null, versions: null, bootMs: null, heap: null,
-    pending: new Map(), nextId: 1, lastOpen: null, generation: 0, logs: []
+    worker: null, route: null, booting: null, abortBoot: null, versions: null, bootMs: null, heap: null,
+    pending: new Map(), nextId: 1, lastOpen: null, generation: 0, logs: [], routeErrors: []
   };
 
-  function startPython() {
-    var gen = ++PY.generation;
-    var tStart = performance.now();
-    PY.booting = workerSource('python').then(function (src) {
-      var routes = (LCMS.config && LCMS.config.workerRoutes) || ['module', 'classic'];
-      var chain = Promise.resolve(null);
-      routes.forEach(function (r) {
-        chain = chain.then(function (got) { return got || tryWorker(r, src, 8000); });
-      });
-      return chain;
-    }).then(function (h) {
-      if (!h) throw apiError('E_PY', 'no worker route', '处理引擎无法启动（浏览器不允许启动后台线程）。请把诊断信息发给维护人员。');
-      if (gen !== PY.generation) { h.worker.terminate(); throw apiError('E_CANCELLED', 'superseded', '已取消'); }
-      PY.worker = h.worker;
-      PY.route = h.route;
+  function cancelledError() { return apiError('E_CANCELLED', 'cancelled', '已取消'); }
+  function log(text) {
+    PY.logs.push(text);
+    if (PY.logs.length > 200) PY.logs.shift();
+  }
+
+  // Start the worker on one route and boot Pyodide in it. Resolves the worker's 'ready'
+  // message, or null when the browser refuses this route before the worker says hello.
+  function bootOn(route, src, gen) {
+    return tryWorker(route, src, 8000).then(function (h) {
+      if (!h) return null;
+      if (gen !== PY.generation) { h.worker.terminate(); throw cancelledError(); }
+      var w = h.worker;
+      PY.worker = w;
+      PY.route = route;
       var M = LCMS.assets.manifest();
       var assets = {};
       Object.keys(M.assets).forEach(function (id) {
@@ -110,31 +114,97 @@
         assets[id] = { blob: s.blob, gz: s.gz, name: s.name, kind: s.kind };
       });
       return new Promise(function (resolve, reject) {
-        h.worker.onmessage = function (e) { onPyMessage(e.data, resolve, reject, gen); };
-        h.worker.onerror = function (e) {
+        // messages of a worker that has been replaced (cancel, route retry) are dropped
+        w.onmessage = function (e) { if (w === PY.worker) onPyMessage(e.data, resolve, reject); };
+        w.onerror = function (e) {
           if (e && e.preventDefault) e.preventDefault();
+          if (w !== PY.worker) return;
           var err = apiError('E_PY', 'worker error: ' + (e && e.message), '处理引擎发生错误并已停止。', e && e.message);
           reject(err);
           failAll(err);
         };
-        h.worker.onmessageerror = function () { reject(apiError('E_PY', 'messageerror', '处理引擎通信失败')); };
-        h.worker.postMessage({ t: 'boot', route: h.route, build: M.build, plan: M.boot, assets: assets });
+        w.onmessageerror = function () {
+          if (w === PY.worker) reject(apiError('E_PY', 'messageerror', '处理引擎通信失败'));
+        };
+        w.postMessage({ t: 'boot', route: route, build: M.build, plan: M.boot, assets: assets });
+      });
+    });
+  }
+
+  // The routes in order (module worker from a data: URL, then classic worker from a blob: URL).
+  // A route is left for the next one when the worker does not start, and also when Pyodide
+  // fails to boot in it (a policy may allow the worker but not what Pyodide does inside);
+  // damaged assets and a cancel are not retried.
+  function startWorker(src, gen) {
+    var routes = (LCMS.config && LCMS.config.workerRoutes) || ['module', 'classic'];
+    var i = 0, firstError = null;
+    PY.routeErrors = [];
+    function next() {
+      if (gen !== PY.generation) return Promise.reject(cancelledError());
+      if (i >= routes.length) {
+        return Promise.reject(firstError || apiError('E_PY', 'no worker route',
+          '处理引擎无法启动（浏览器不允许启动后台线程）。请把诊断信息发给维护人员。'));
+      }
+      var route = routes[i++];
+      return bootOn(route, src, gen).then(function (ready) {
+        if (!ready) { PY.routeErrors.push({ route: route, error: 'no hello' }); return next(); }
+        return ready;
+      }, function (e) {
+        if (gen !== PY.generation || (e && e.code === 'E_CANCELLED')) throw cancelledError();
+        if (PY.worker) { try { PY.worker.terminate(); } catch (x) { /* gone */ } }
+        PY.worker = null;
+        if (e && e.code === 'E_ASSETS') throw e;
+        firstError = firstError || e;
+        PY.routeErrors.push({ route: route, error: (e && (e.detail || e.message)) || String(e) });
+        log('boot on route ' + route + ' failed: ' + ((e && (e.detail || e.message)) || e));
+        return next();
+      });
+    }
+    return next();
+  }
+
+  // One boot: the worker, Pyodide, and the run that was open before a cancel. Callers wait for
+  // all of it, so no request reaches a fresh worker before the run is open there again.
+  function startPython() {
+    var gen = ++PY.generation;
+    var tStart = performance.now();
+    var abort;
+    var aborted = new Promise(function (resolve, reject) { abort = reject; });
+    aborted.catch(function () { /* settles the race below */ });
+    PY.abortBoot = function (err) { abort(err); };
+    var work = Promise.resolve(LCMS.assets.ready || LCMS.assets.load()).then(function () {
+      return workerSource('python');
+    }).then(function (src) {
+      return startWorker(src, gen);
+    }).then(function (ready) {
+      if (gen !== PY.generation) throw cancelledError();
+      if (!PY.lastOpen) return ready;
+      return send('open_run', Object.assign({}, PY.lastOpen, { _no_viewstore: true })).then(function () {
+        return ready;
+      }, function (e) {
+        if (e && e.code === 'E_CANCELLED') throw e;
+        emit('boot:warning', { message_zh: '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。',
+          detail: (e && (e.detail || e.message)) || String(e) });
+        return ready;
       });
     }).then(function (ready) {
+      if (gen !== PY.generation) throw cancelledError();
+      PY.abortBoot = null;
       PY.versions = ready.versions;
       PY.bootMs = Math.round(performance.now() - tStart);
       emit('boot:ready', { versions: ready.versions, boot_ms: PY.bootMs, route: PY.route });
       return { versions: ready.versions, boot_ms: PY.bootMs, route: PY.route };
     });
-    PY.booting.catch(function (e) {
+    var p = Promise.race([work, aborted]);
+    p.catch(function (e) {
       if (e && e.code === 'E_CANCELLED') return;
       emit('boot:error', { message_zh: (e && e.message_zh) || '处理引擎无法启动。', detail: (e && (e.detail || e.message)) || String(e) });
     });
-    return PY.booting;
+    return p;
   }
 
-  function onPyMessage(m, resolveBoot, rejectBoot, gen) {
-    if (!m || gen !== PY.generation) return;
+  function onPyMessage(m, resolveBoot, rejectBoot) {
+    if (!m) return;
     var p;
     switch (m.t) {
       case 'progress':
@@ -144,11 +214,10 @@
         resolveBoot(m);
         break;
       case 'boot-error':
-        rejectBoot(apiError('E_PY', 'boot failed', m.message_zh, m.detail));
+        rejectBoot(apiError(m.code || 'E_PY', 'boot failed: ' + String(m.detail || '').split('\n')[0], m.message_zh, m.detail));
         break;
       case 'log':
-        PY.logs.push(m.text);
-        if (PY.logs.length > 200) PY.logs.shift();
+        log(m.text);
         break;
       case 'heap':
         PY.heap = m.bytes;
@@ -180,42 +249,41 @@
   }
 
   function boot() {
-    if (PY.booting) return PY.booting;
-    return LCMS.assets.ready.then(function () { return PY.booting || startPython(); });
+    if (!PY.booting) PY.booting = startPython();
+    return PY.booting;
+  }
+
+  // one request to the booted worker, sent at once
+  function send(op, args, onProgress, transfer) {
+    return new Promise(function (resolve, reject) {
+      if (!PY.worker) { reject(cancelledError()); return; }
+      var id = PY.nextId++;
+      PY.pending.set(id, { resolve: resolve, reject: reject, onProgress: onProgress, op: op });
+      try {
+        PY.worker.postMessage({ t: 'call', id: id, op: op, args: args || {} }, transfer || []);
+      } catch (e) {
+        PY.pending.delete(id);
+        reject(asError(e, '无法把请求发送给处理引擎'));
+      }
+    });
   }
 
   // one request to Python; booted first if need be
   function call(op, args, onProgress, transfer) {
-    return boot().then(function () {
-      return new Promise(function (resolve, reject) {
-        var id = PY.nextId++;
-        PY.pending.set(id, { resolve: resolve, reject: reject, onProgress: onProgress, op: op });
-        try {
-          PY.worker.postMessage({ t: 'call', id: id, op: op, args: args || {} }, transfer || []);
-        } catch (e) {
-          PY.pending.delete(id);
-          reject(asError(e, '无法把请求发送给处理引擎'));
-        }
-      });
-    });
+    return boot().then(function () { return send(op, args, onProgress, transfer); });
   }
 
+  // Stops whatever Python is doing (or booting) and starts a fresh worker, which opens the last
+  // run again before it takes requests; the View worker keeps its data.
   function cancel() {
-    var err = apiError('E_CANCELLED', 'cancelled', '已取消');
+    var err = cancelledError();
     PY.generation++;
+    if (PY.abortBoot) { PY.abortBoot(err); PY.abortBoot = null; }
     if (PY.worker) { try { PY.worker.terminate(); } catch (e) { /* gone */ } }
     PY.worker = null;
     PY.booting = null;
     failAll(err);
-    // a fresh worker at once, with the last run opened again (the View worker keeps its data)
-    var p = boot();
-    if (PY.lastOpen) {
-      var o = PY.lastOpen;
-      p = p.then(function () {
-        return call('open_run', Object.assign({}, o, { _no_viewstore: true }));
-      });
-    }
-    p.catch(function () { /* reported by boot:error or the next call */ });
+    boot().catch(function () { /* reported by boot:error or the next call */ });
     return Promise.resolve({ cancelled: true });
   }
 
@@ -269,7 +337,7 @@
     call: call,
     stats: function () {
       return { route: PY.route, boot_ms: PY.bootMs, heap_bytes: PY.heap, versions: PY.versions,
-        busy: PY.pending.size, assets: LCMS.assets.stats ? LCMS.assets.stats() : null, view: VIEW.info };
+        busy: PY.pending.size, route_errors: PY.routeErrors.slice(), assets: LCMS.assets.stats ? LCMS.assets.stats() : null, view: VIEW.info };
     },
     logs: function () { return PY.logs.slice(); }
   };
@@ -381,10 +449,21 @@
     return { saved: true, method: 'download', name: filename };
   }
 
+  // The name the file is saved under: characters Windows refuses replaced, and the extension of
+  // the type added when the name has none (the browser would add it to a download anyway).
+  function fileName(filename, type) {
+    var name = String(filename || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^[\s.]+|[\s.]+$/g, '');
+    if (!name) name = 'lcmsdeconv-export';
+    var t = TYPES[type];
+    if (t && !/\.[A-Za-z0-9]{1,5}$/.test(name)) name += t[1];
+    return name;
+  }
+
   function saveFile(data, filename, mime) {
-    filename = String(filename || 'lcmsdeconv-export').replace(/[\\/:*?"<>|]+/g, '_');
-    var base = String(mime || '').split(';')[0].trim();
+    var base = String(mime || '').split(';')[0].trim().toLowerCase();
     var blob = toBlob(data, base || mime);
+    base = base || String(blob.type || '').split(';')[0].trim().toLowerCase();
+    filename = fileName(filename, base);
     if (typeof window.showSaveFilePicker !== 'function' || (LCMS.config && LCMS.config.noSavePicker)) {
       return Promise.resolve(download(blob, filename));
     }

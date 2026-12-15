@@ -6,6 +6,24 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Background ions can be left out of the TIC** (`regions.tic_exclude`, empty in every bundled
+  method and left out of a method file while empty, so such a method processes exactly as
+  before). The setting lists m/z windows (an ion's m/z with a tolerance in ppm or Da and up to
+  three isotope peaks, or an m/z range, per polarity) whose ions the TIC leaves out: mobile-phase
+  additives and contaminants that are in every scan and raise the TIC's baseline and noise.
+  Processing then reads the TIC without them for the regions, the TIC peak tables, the UV
+  purity's ion trace and the saturation check, and the mass traces skip the windows; the spectra
+  the deconvolution reads are not changed. The trace of every ion is kept as `TIC+ (all ions)`,
+  `results.json` records the entries and the share of the ion current they left out
+  (`tic_exclude`), the report states the exclusion under the TIC plot, and a run warning says
+  when more than half of a polarity's ion current is left out. `lcmsdeconv.chrom.tic` lists 20
+  common additive and contaminant ions of both polarities as suggestions, their m/z computed from
+  their formulas. On a synthetic protein run with a triethylamine, siloxane and phthalate
+  background at half the main peak's height, the TIC's noise fell from 126 075 to 2 165 and the
+  impurity at 1.2 min (about 1 % of the TIC) was found, which was missed without the list; a
+  synthetic peptide run and an oligonucleotide run with HFIP clusters behaved alike. On the
+  standard synthetic presets without a background, the suggested ions changed no region, species
+  or amount. See "Background ions left out of the TIC" in docs/usage.md.
 - **A species folded into a stronger neighbour's adduct form is reported apart**
   (`linking.isobaric_decoder_evidence`, on in `rda_iprp_neg_oligo`, off elsewhere and in method
   files that do not name it). In 0.1.3 a species at the mass of an adduct form of a much stronger

@@ -767,11 +767,13 @@ def _tic_exclude_row(row: dict[str, Any]) -> dict[str, Any]:
     a range entry (``range_fields``), each {key, label_zh, type, default?, min?, max?,
     choices?}, ``max_items``, and ``presets``: common background ions of LC-MS mobile phases
     with their m/z computed from their formulas (:func:`lcmsdeconv.chrom.tic.additive_ions`),
-    offered as suggestions only."""
+    offered as suggestions only (adding one adds all of its ``entries``). ``nullable``: an empty
+    value (null, an empty text) is the empty list, so clearing the field removes every entry."""
     from .chrom import tic as T
 
     pol = _c(("both", "两种极性"), ("positive", "正离子"), ("negative", "负离子"))
     row.update({
+        "nullable": True,
         "editor": "tic_exclude",
         "item_fields": [
             {"key": "mz", "label_zh": "m/z", "type": "float", "min": 0.0},

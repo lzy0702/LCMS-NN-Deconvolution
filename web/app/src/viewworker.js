@@ -126,6 +126,26 @@ function scanAt(args) {
   return { index: i, rt: S.rt[i], polarity: S.pol[i], mz: S.mz.slice(a, b), y: Float64Array.from(S.inten.subarray(a, b)) };
 }
 
+// The scans the point spacing is measured on: five spread over the range and the five with the
+// most points inside [lo, hi] (a few sparse scans, e.g. at the start of a run, would otherwise
+// give bins so wide that neighbouring isotope peaks of the dense scans merge).
+function stepScans(scans, lo, hi) {
+  var n = scans.length, pick = new Set(), k, top = [];
+  var spread = Math.min(n, 5);
+  for (k = 0; k < spread; k++) pick.add(scans[Math.min(n - 1, Math.floor((k + 0.5) * n / spread))]);
+  for (k = 0; k < n; k++) {
+    var s = scans[k], a = S.off[s], b = S.off[s + 1];
+    var c = lowerBound(S.mz, hi, a, b) - lowerBound(S.mz, lo, a, b);
+    if (c > 1 && (top.length < 5 || c > top[top.length - 1][0])) {
+      top.push([c, s]);
+      top.sort(function (x, y) { return y[0] - x[0]; });
+      if (top.length > 5) top.pop();
+    }
+  }
+  top.forEach(function (t) { pick.add(t[1]); });
+  return Array.from(pick).sort(function (x, y) { return x - y; });
+}
+
 // typical spacing of neighbouring points (lower decile of the positive steps) in the scans
 function typicalStep(scans, lo, hi) {
   var steps = [];
@@ -169,8 +189,10 @@ function spectrum(args) {
   if (!(hi > lo)) {
     if (hi === lo && isFinite(lo)) { hi = lo + 1e-6; } else return { mz: new Float64Array(0), y: new Float64Array(0), scans: scans.length, polarity: pol };
   }
-  var MAXBINS = 2000000;
-  var dx = Math.max(typicalStep(scans.slice(0, 5), lo, hi) * 0.999, (hi - lo) / MAXBINS);
+  var MAXBINS = 2000000, MAXSTEP = 0.5;
+  // about the data's own spacing; never wider than MAXSTEP, so that peaks of sparse centroid
+  // scans stay apart
+  var dx = Math.max(Math.min(typicalStep(stepScans(scans, lo, hi), lo, hi) * 0.999, MAXSTEP), (hi - lo) / MAXBINS);
   var nb = Math.min(MAXBINS, Math.floor((hi - lo) / dx) + 1);
   if (!work || work.n < nb) {
     work = { n: nb, acc: new Float64Array(nb), cur: new Float32Array(nb), stamp: new Int32Array(nb),
