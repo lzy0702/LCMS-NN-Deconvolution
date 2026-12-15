@@ -1,0 +1,382 @@
+"""Judgements on species and runs, and their Chinese texts (lcmsdeconv.judgements,
+lcmsdeconv.i18n.zh): every code renders in Chinese, every flag the processing writes maps to a
+code, and the results are plain JSON."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from lcmsdeconv import judgements as J
+from lcmsdeconv.i18n import zh
+
+SRC = Path(J.__file__).resolve().parent
+DOCS = SRC.parents[1] / "web" / "app" / "docs"
+CJK = re.compile(r"[一-鿿]")
+
+
+def _chinese(text: str) -> bool:
+    return bool(CJK.search(text or ""))
+
+
+# ------------------------------------------------------------------ codes and texts
+def test_every_code_has_scope_level_and_example():
+    for code, info in J.CODES.items():
+        assert info["scope"] in ("species", "run", "peak", "any"), code
+        assert info["level"] in J.LEVELS, code
+        for lv in info.get("levels") or ():
+            assert lv in J.LEVELS, code
+        assert isinstance(info.get("example"), dict), code
+
+
+def test_every_code_renders_in_chinese():
+    items = J.examples()
+    assert {j["code"] for j in items} == set(J.CODES)
+    for j in items:
+        assert set(j) >= {"code", "level", "params", "text_en", "text_zh"}, j["code"]
+        assert j["text_en"], j["code"]
+        assert _chinese(j["text_zh"]), (j["code"], j["text_zh"])
+        if j["code"] != "flag":
+            assert not j["text_zh"].startswith(zh.FLAG_PREFIX_ZH), j["code"]
+        assert zh.render(j["code"], j["params"]) == j["text_zh"]
+        assert zh.render(j) == j["text_zh"]
+        json.dumps(j, ensure_ascii=False, allow_nan=False)
+
+
+def test_every_code_has_a_short_label():
+    for code in J.CODES:
+        assert _chinese(zh.CODE_LABEL_ZH.get(code, "")), code
+
+
+def test_unknown_code_and_unknown_flag_keep_the_english():
+    text = zh.render("NO_SUCH_CODE", {"text": "some new note"})
+    assert text.startswith(zh.FLAG_PREFIX_ZH) and "some new note" in text
+    j = J.flag_judgement("a note no rule knows")
+    assert j["code"] == "flag" and j["text_en"] == "a note no rule knows"
+    assert j["text_zh"].startswith(zh.FLAG_PREFIX_ZH) and "a note no rule knows" in j["text_zh"]
+
+
+def test_render_survives_missing_parameters():
+    for code in J.CODES:
+        assert _chinese(zh.render(code, {})), code
+        assert _chinese(zh.render(code, None)), code
+
+
+# ------------------------------------------------------------------ flags of the processing
+def _module_flag_constants() -> dict[str, str]:
+    """Every module-level ``*_FLAG`` text in the package (``{module:name: text}``)."""
+    out = {}
+    for p in sorted(SRC.rglob("*.py")):
+        if p.name == "judgements.py" or "i18n" in p.parts:
+            continue
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                names, value = [t.id for t in node.targets if isinstance(t, ast.Name)], node.value
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names, value = [node.target.id], node.value
+            else:
+                continue
+            for name in names:
+                if name.endswith("_FLAG") and isinstance(value, ast.Constant) \
+                        and isinstance(value.value, str):
+                    out[f"{p.relative_to(SRC)}:{name}"] = value.value
+    return out
+
+
+def _literal_flags() -> dict[str, str]:
+    """Every plain text the package appends to a ``flags`` list or passes as ``flags=[...]``."""
+    out = {}
+    for p in sorted(SRC.rglob("*.py")):
+        if p.name == "judgements.py" or "i18n" in p.parts:
+            continue
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            texts = []
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr == "append":
+                owner = node.func.value
+                name = owner.attr if isinstance(owner, ast.Attribute) else getattr(owner, "id", "")
+                if name == "flags" and node.args and isinstance(node.args[0], ast.Constant):
+                    texts.append(node.args[0].value)
+            if isinstance(node, ast.keyword) and node.arg == "flags" \
+                    and isinstance(node.value, ast.List):
+                texts += [e.value for e in node.value.elts if isinstance(e, ast.Constant)]
+            for t in texts:
+                if isinstance(t, str):
+                    out[f"{p.relative_to(SRC)}:{node.lineno if hasattr(node, 'lineno') else 0}"] = t
+    return out
+
+
+def _filled(text: str) -> str:
+    return re.sub(r"\{[^}]*\}", "12", text)
+
+
+def test_every_flag_constant_maps_to_a_code():
+    consts = _module_flag_constants()
+    assert len(consts) >= 15  # the scan finds the package's flags
+    for where, text in consts.items():
+        code, _params = J.classify_flag(_filled(text))
+        assert code != "flag", (where, text)
+        assert _chinese(zh.render(code, _params)), where
+
+
+def test_every_literal_flag_maps_to_a_code():
+    lits = _literal_flags()
+    assert lits  # solvent, split, possible_harmonic, ...
+    for where, text in lits.items():
+        code, _params = J.classify_flag(text)
+        assert code != "flag", (where, text)
+
+
+def test_formatted_flags_map_to_codes():
+    from lcmsdeconv.deconv.mono import PIECES_FLAG, reason_text
+    from lcmsdeconv.features.identify import READ_OFF_FLAG, bound_text, read_off_text
+    from lcmsdeconv.features.isobaric import (
+        CANDIDATE_FLAG,
+        EXPLAINED_FLAG,
+        ISOBARIC_FLAG,
+        SPLIT_FLAG,
+        TRIM_FLAG,
+        UNLISTED_FLAG,
+    )
+    from lcmsdeconv.features.link import FOLD_FLAG, LATER_FLAG
+    from lcmsdeconv.process import MONO_FLAG
+
+    cases = {
+        "one charge state: charge read from isotope spacing": "ONE_STATE_ISOTOPE_CHARGE",
+        "also seen in positive mode": "OTHER_POLARITY",
+        "also seen in negative mode": "OTHER_POLARITY",
+        "adduct +Na within 0.5 Da of oxidation": "ADDUCT_NEAR_MODIFICATION",
+        "compound class dna chosen automatically": "CLASS_AUTO",
+        "possible_harmonic": "POSSIBLE_HARMONIC",
+        "flat-topped TIC over 35 % of the peak": "SATURATION_FLAT_TOP",
+        "MS response 40 % lower at the apex than on the flanks relative to UV (ESI saturation)":
+            "SATURATION_ESI_DROP",
+        "ambiguous: +K form of 7012.35 Da or oxidation impurity": "FORM_AMBIGUOUS",
+        "ambiguous: +K form of 7012.35 Da read one isotope off, or its oxidation impurity":
+            "FORM_AMBIGUOUS",
+        bound_text("+TPAO", 7012.35, 0.42): "FORM_TOO_STRONG",
+        bound_text("+TPAO", 7012.35, 0.42, ["+Na", "+K"]): "FORM_TOO_STRONG",
+        f"{READ_OFF_FLAG} ({read_off_text(1)})": "FORM_READ_OFF",
+        FOLD_FLAG + "+Na (7034.33 Da), +K (7050.31 Da)": "FORMS_FOLDED",
+        LATER_FLAG + "7012.35 Da at 14.20 min": "LATER_ELUTION",
+        MONO_FLAG + reason_text("unresolved"): "MONO_NOT_READ",
+        PIECES_FLAG.format(ppm=12.0): "MONO_PIECES",
+        ISOBARIC_FLAG + "the +TPAO form of 7012.35 Da: split from it by its elution profile "
+        "(z -6, apex 10.21 min, parent 10.05 min, 35 % of the form, 2.4 x what its share of the "
+        "parent predicts; template mass 7213.80 Da)": "ISOBARIC_SPLIT",
+        SPLIT_FLAG + "+TPAO -> 7213.80 Da at 10.21 min": "FORM_SPLIT",
+        SPLIT_FLAG + "7213.80 Da at 10.21 min": "FORM_SPLIT",
+        EXPLAINED_FLAG + "+TPAO (7213.80 Da at 10.21 min)": "FORM_EXPLAINED",
+        UNLISTED_FLAG + "+Na holds the +K form of a species at 7012.35 Da (10.10 min, 3.1 times "
+        "as tall), not reported": "FORM_OF_UNLISTED",
+        CANDIDATE_FLAG + "+TPAO form at 7213.80 Da, 10.21 min (candidate: 0.20 % of the run, "
+        "4.0 % of the form, z -6; below 0.5 % of the run)": "ISOBARIC_CANDIDATE",
+        TRIM_FLAG + "+TPAO, 12 % of it (the trailing flank)": "FORM_TRIMMED",
+    }
+    for text, want in cases.items():
+        code, params = J.classify_flag(text)
+        assert code == want, (text, code)
+        assert _chinese(zh.render(code, params)), text
+        json.dumps(params, allow_nan=False)
+
+
+def test_candidate_reasons_render_in_chinese():
+    from lcmsdeconv.features.isobaric import CANDIDATE_FLAG
+
+    code, params = J.classify_flag(
+        CANDIDATE_FLAG + "+TPAO form at 7213.80 Da, 10.21 min (candidate: 0.20 % of the run, "
+        "4.0 % of the form, z -6; its ions stand above the form on 2 charge states; "
+        "below 0.5 % of the run)")
+    assert code == "ISOBARIC_CANDIDATE"
+    text = zh.render(code, params)
+    assert "its ions" not in text and "below" not in text
+
+
+# ------------------------------------------------------------------ reasons
+def _charge_reasons() -> set[str]:
+    """The reason texts lcmsdeconv.features.charge_check writes."""
+    tree = ast.parse((SRC / "features" / "charge_check.py").read_text(encoding="utf-8"))
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "reason"
+                                                for t in node.targets):
+            if isinstance(node.value, ast.Constant):
+                out.add(node.value.value)
+        elif isinstance(node, ast.keyword) and node.arg == "reason" \
+                and isinstance(node.value, ast.Constant):
+            out.add(node.value.value)
+        elif isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                if isinstance(k, ast.Constant) and k.value == "reason" \
+                        and isinstance(v, ast.Constant):
+                    out.add(v.value)
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_untested":
+            out.update(a.value for a in node.args if isinstance(a, ast.Constant))
+    return {r for r in out if isinstance(r, str) and r}
+
+
+def test_every_charge_check_reason_has_chinese():
+    reasons = _charge_reasons()
+    assert len(reasons) >= 10
+    for r in reasons:
+        assert r in zh.CHARGE_REASON_ZH, r
+        assert _chinese(zh.charge_reason_zh(r)), r
+        assert _chinese(zh.charge_reason_zh("not tested: " + r)), r
+
+
+def test_every_mono_reason_has_chinese():
+    from lcmsdeconv.deconv import mono
+
+    tree = ast.parse(Path(mono.__file__).read_text(encoding="utf-8"))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "reason_text")
+    table = next(n for n in ast.walk(fn) if isinstance(n, ast.Dict))
+    codes = {k.value for k in table.keys if isinstance(k, ast.Constant)}
+    assert codes == set(J.MONO_REASON_CODES)
+    for code in codes:
+        text = mono.reason_text(code)
+        assert J.mono_reason_code(text) == code
+        assert _chinese(zh.MONO_REASON_ZH[code]), code
+        assert zh.mono_reason_zh(text) == zh.MONO_REASON_ZH[code]
+
+
+# ------------------------------------------------------------------ species and run dicts
+def _results() -> tuple[dict, dict]:
+    """A small results.json-like run: a main species, an impurity with one charge state and a
+    species below the impurity table's floor."""
+    from lcmsdeconv.deconv.mono import reason_text
+    from lcmsdeconv.features.charge_check import NO_SECOND_FLAG
+    from lcmsdeconv.process import MONO_FLAG
+
+    main = {"id": 1, "name": "7012.35 Da", "mass": 7012.35, "mass_type": "average",
+            "mass_average": 7012.35, "mass_mono": None,
+            "mass_mono_reason": reason_text("unresolved"),
+            "charges": {"5": 0.3, "6": 0.5, "7": 0.2}, "charges_confirmed": [5, 6],
+            "charges_unconfirmed": [7], "unconfirmed_charge_share": 0.2,
+            "annotations": ["main component"], "flags": [], "mass_spread_ppm": 8.0,
+            "rt": 10.05, "polarity": -1,
+            "charge_check": {"status": "tested", "method": "isotope peaks", "reason": "",
+                             "reference_charge": 6,
+                             "states": {"6": {"status": "reference", "reason": ""},
+                                        "5": {"status": "confirmed", "reason": ""},
+                                        "7": {"status": "not confirmed",
+                                              "reason": "no signal at the m/z its isotope "
+                                                        "peaks predict"}}}}
+    imp = {"id": 2, "name": "6708.15 Da", "mass": 6708.15, "mass_type": "average",
+           "mass_average": 6708.15, "mass_mono": None,
+           "charges": {"6": 1.0}, "charges_confirmed": [6],
+           "annotations": ["-304.20 Da vs main", "n-1 (dT)"],
+           "flags": [NO_SECOND_FLAG, MONO_FLAG + reason_text("weak"), "a note no rule knows"],
+           "mass_spread_ppm": 45.0, "rt": 9.80, "polarity": -1,
+           "charge_check": {"status": "untested", "reason": "one charge state",
+                            "reference_charge": None, "states": {}}}
+    low = {"id": 3, "name": "5000.00 Da", "mass": 5000.0, "mass_type": "average",
+           "charges": {"5": 1.0}, "annotations": [], "flags": [], "rt": 12.0, "polarity": -1}
+    result = {
+        "species": [main, imp, low],
+        "impurities": [{"id": 1, "percent": 97.0, "percent_base": 97.0, "n_adduct_forms": 0},
+                       {"id": 2, "percent": 0.05, "percent_base": 0.05, "n_adduct_forms": 0}],
+        "warnings": ["a warning no pattern knows"],
+        "software": {"settings": {"second_charge_state_min_mass": 2000.0,
+                                  "impurity_floor_pct": 0.01}},
+    }
+    return main, result
+
+
+def test_species_and_run_judgements_are_plain_json():
+    main, result = _results()
+    for sp in result["species"]:
+        items = J.species_judgements(sp, result)
+        json.dumps(items, ensure_ascii=False, allow_nan=False)
+        for j in items:
+            assert j["level"] in J.LEVELS
+            assert _chinese(j["text_zh"]), j
+    run = J.run_judgements(result)
+    json.dumps(run, ensure_ascii=False, allow_nan=False)
+    for j in run:
+        assert _chinese(j["text_zh"]), j
+
+
+def test_species_judgements_read_the_species():
+    main, result = _results()
+    codes = J.codes_of(J.species_judgements(main, result))
+    assert "MAIN_COMPONENT" in codes
+    assert "CHARGE_UNCONFIRMED" in codes
+    imp = result["species"][1]
+    items = J.species_judgements(imp, result)
+    codes = J.codes_of(items)
+    for want in ("NO_SECOND_CHARGE_STATE", "MONO_NOT_READ", "LOW_ABUNDANCE", "MASS_SPREAD",
+                 "flag"):
+        assert want in codes, (want, codes)
+    # most severe first
+    order = [J.LEVELS.index(j["level"]) for j in items]
+    assert order == sorted(order)
+    low = result["species"][2]
+    assert "BELOW_FLOOR" in J.codes_of(J.species_judgements(low, result))
+    # without the run, only what the species holds
+    alone = J.codes_of(J.species_judgements(imp))
+    assert "LOW_ABUNDANCE" not in alone and "NO_SECOND_CHARGE_STATE" in alone
+
+
+def test_unconfirmed_state_rows_carry_their_status():
+    main, result = _results()
+    j = next(x for x in J.species_judgements(main, result) if x["code"] == "CHARGE_UNCONFIRMED")
+    rows = j["params"]["states"]
+    assert rows == [{"z": 7, "status": "not confirmed",
+                     "reason": "no signal at the m/z its isotope peaks predict", "share_pct": 20.0}]
+    assert j["level"] == "warn" and j["params"]["share_pct"] == 20.0
+    assert zh.CHARGE_REASON_ZH[rows[0]["reason"]] in j["text_zh"]
+
+
+def test_peak_judgements():
+    for flag, code in (("solvent", "PEAK_SOLVENT"), ("shoulder", "PEAK_SHOULDER"),
+                       ("tangent skim (rear)", "PEAK_SKIM_REAR")):
+        items = J.peak_judgements({"id": 1, "flags": [flag]})
+        assert J.codes_of(items) == [code]
+        assert _chinese(items[0]["text_zh"])
+
+
+# ------------------------------------------------------------------ tables, warnings, titles
+def test_columns_have_chinese_labels():
+    from lcmsdeconv.tables import PEAK_COLUMNS, species_columns
+
+    rows = [{"mass_type": "mono", "isobaric_with": [1]}]
+    keys = {k for k, _ in species_columns(rows, merged=False)}
+    keys |= {k for k, _ in species_columns([], merged=True)}
+    keys |= {k for k, _ in PEAK_COLUMNS}
+    for k in keys:
+        assert _chinese(zh.COLUMN_ZH.get(k, "")) or k == "id", k
+        assert zh.column_zh(k), k
+    assert zh.column_zh("mass", "Average mass (Da)").startswith("平均质量")
+    assert "主" in zh.column_zh("percent_base", "% (base form, primary)")
+
+
+def test_warnings_translate_or_stay_english():
+    from lcmsdeconv.core.method import MONO_MIGRATION_WARNING
+
+    assert zh.warning_known(MONO_MIGRATION_WARNING)
+    assert _chinese(zh.warning_zh(MONO_MIGRATION_WARNING))
+    text = "a warning no pattern knows"
+    assert not zh.warning_known(text)
+    assert zh.warning_zh(text) == text
+
+
+def test_every_bundled_method_has_a_chinese_title():
+    configs = SRC / "configs"
+    for p in sorted(configs.glob("*.yaml")):
+        assert _chinese(zh.title_zh(p.stem)), p.stem
+    assert zh.title_zh("no_such_method", "x") == "x"
+
+
+# ------------------------------------------------------------------ documentation
+@pytest.mark.skipif(not (DOCS / "judgements.md").is_file(), reason="no web documentation")
+def test_every_code_has_a_documentation_anchor():
+    text = (DOCS / "judgements.md").read_text(encoding="utf-8")
+    anchors = set(re.findall(r"\{#([A-Za-z0-9_.:-]+)\}", text))
+    for code in J.CODES:
+        assert code.lower().replace("_", "-") in anchors, code

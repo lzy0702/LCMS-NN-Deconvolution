@@ -354,8 +354,52 @@ def level_zh(level: str) -> str:
     return LEVEL_ZH.get(str(level or ""), str(level or ""))
 
 
+def _times(x) -> str:
+    """A ratio as text: one decimal up to 10 000, else in powers of ten (5.99×10^7)."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return "-"
+    if not math.isfinite(v):
+        return "极大"
+    if abs(v) < 1e4:
+        return f"{v:.1f}"
+    mant, exp = f"{v:.2e}".split("e")
+    return f"{mant}×10^{int(exp)}"
+
+
+#: why a form is kept out of its species' merged amount, by the kind of the recorded reason
+#: (:func:`lcmsdeconv.judgements.kept_out_reason`); the second line where no reason is recorded
+KEPT_OUT_KIND_ZH = {
+    "ladder": "超出该物种自身加合物阶梯的预测（按其单加合物形式的比例、各加合物独立结合推算，"
+              "该形式的量应低得多，信号可能另有来源）",
+    "envelope": "位于更强的共洗脱物种的基础形式包络上（可能含该物种的同位素信号）",
+    "ambiguous": "不确定（质量差也符合该化合物类别的一种修饰，可能是杂质而非加合物形式）",
+    "contested": "有争议（超出该物种单加合物形式所预测的阶梯，或位于更强共洗脱物种的包络上）",
+}
+
+
+def _kept_item(i: dict) -> str:
+    """One adduct form a species' merged amount leaves out, with its recorded reason."""
+    a = str(i.get("adduct", ""))
+    kind = i.get("kind") or ""
+    if kind == "ladder" and i.get("missing"):
+        return f"{a}（缺少 {i['missing']} 单加合物形式列，无从预测）"
+    if kind == "ladder" and i.get("ratio") is not None:
+        steps = "、".join(i.get("steps") or []) or "单加合物形式"
+        return f"{a}（实测为按 {steps} 预测量的 {_times(i['ratio'])} 倍）"
+    if kind == "envelope":
+        return (f"{a}（物种 #{i.get('other_id', '-')}，{_mass(i.get('other_mass'))}，相距 "
+                f"{_f(i.get('sigmas'), 1)} 个包络标准差）")
+    if kind == "ambiguous" and i.get("modification"):
+        off = "，错一个同位素读出" if i.get("read_off") else ""
+        return f"{a}（或为{mod_zh(i['modification'])}杂质{off}）"
+    return a
+
+
 def _forms(items, text: str = "") -> str:
-    """Adduct form items ({adduct, mass, extra} or {adduct, why}) in Chinese."""
+    """Adduct form items ({adduct, mass, extra} or {adduct, why[, kind and its numbers]}) in
+    Chinese."""
     out = []
     kept: dict[str, list[str]] = {}
     for i in items or []:
@@ -363,10 +407,11 @@ def _forms(items, text: str = "") -> str:
             extra = f"，{i['extra']}" if i.get("extra") else ""
             out.append(f"{i.get('adduct', '')}（{_mass(i.get('mass'))}{extra}）")
         else:
-            kept.setdefault(i.get("why", ""), []).append(str(i.get("adduct", "")))
-    for why, adducts in kept.items():
-        label = {"contested": "有争议（可能含共洗脱物种的同位素拖尾）",
-                 "ambiguous": "不确定（也可能是杂质）"}.get(why, why)
+            why = i.get("why", "")
+            kind = i.get("kind") or ("ambiguous" if why == "ambiguous" else why)
+            kept.setdefault(kind, []).append(_kept_item(i))
+    for kind, adducts in kept.items():
+        label = KEPT_OUT_KIND_ZH.get(kind, kind)
         out.append(f"{label}：{'、'.join(adducts)}")
     if not out and text:
         return text.strip()
@@ -433,7 +478,8 @@ def _no_second(p) -> str:
     n = p.get("confirmed")
     head = ("未确认第二个电荷态" + (f"（被确认为其自身的电荷态只有 {n} 个）" if n is not None else ""))
     floor = p.get("min_mass")
-    tail = (f"质量低于 {_g(floor)} Da 的物种和小分子类别不作此标记。" if floor is not None else "")
+    tail = (f"质量低于 {_g(floor)} Da 的物种和小分子类别不作此标记。"
+            if isinstance(floor, (int, float)) and floor > 0 else "小分子类别不作此标记。")
     return (f"{head}：多电荷的分析物通常不会只以一个电荷态出现，该物种是否计入结果宜由审阅决定；"
             f"软件不删除物种、不改变含量。{tail}")
 
@@ -660,8 +706,9 @@ _RENDER: dict[str, Any] = {
     "RUN_NO_SECOND": lambda p: (
         f"有 {p.get('species', '-')} 个物种未确认第二个电荷态（占信号的 "
         f"{_f(p.get('share_pct'), 4)} %），单独列出待审阅"
-        + (f"；质量低于 {_g(p.get('min_mass'))} Da 的不作标记" if p.get("min_mass") is not None
-           else "") + "。"),
+        + (f"；质量低于 {_g(p.get('min_mass'))} Da 的不作标记"
+           if isinstance(p.get("min_mass"), (int, float)) and p["min_mass"] > 0 else "")
+        + "。"),
     "RUN_FORMS_LISTED": _forms_listed_run,
     "RUN_FORMS_MERGED": lambda p: (
         f"{p.get('n', '-')} 个加合物形式已合并入其母体物种（由{SET_BY_ZH.get(p.get('set_by'), p.get('set_by'))}"
@@ -722,8 +769,8 @@ COLUMN_ZH = {
     "mass_type": "主质量类型", "mass_mono_reason": "未读单同位素质量的原因",
     "delta_vs_main": "与主成分之差 (Da)", "delta_type": "质量差类型", "rt": "保留时间 (min)",
     "rt_apex": "峰顶保留时间 (min)", "area": "面积（基础形式）", "area_all_forms": "面积（全部形式）",
-    "area_merged": "面积（合并）", "percent": "百分比 (%)", "percent_base": "% （基础形式）",
-    "percent_merged": "% （全部形式）", "charges": "电荷态", "charges_unconfirmed": "未确认电荷态",
+    "area_merged": "面积（合并）", "percent": "含量 %", "percent_base": "含量 %（基础形式）",
+    "percent_merged": "含量 %（全部形式）", "charges": "电荷态", "charges_unconfirmed": "未确认电荷态",
     "unconfirmed_charge_share": "未确认电荷态份额", "charge_check": "电荷态检验",
     "mass_spread_ppm": "质量偏差 (ppm)", "adducts": "加合物", "isobaric_with": "同量于",
     "isobaric_with_text": "同量于", "annotation": "注释", "flags": "标记",
@@ -735,16 +782,29 @@ COLUMN_ZH = {
     # peak tables (lcmsdeconv.tables.PEAK_COLUMNS and the purity table's extra columns)
     "start": "起点 (min)", "end": "终点 (min)", "height": "峰高", "width_half": "半峰宽 (min)",
     "area_pct": "面积 %", "tailing": "拖尾因子", "symmetry": "对称因子", "code": "基线代码",
-    "reading_pct": "% （计入范围）", "counted": "计入", "note": "说明", "is_main": "主峰",
+    "reading_pct": "面积 %（计入范围）", "counted": "计入", "note": "说明", "is_main": "主峰",
 }
 
 
-def column_zh(key: str, en: str | None = None) -> str:
+#: the peak tables' columns whose key the species table also has with another meaning (a peak's
+#: number, a peak's integrated area); :func:`column_zh` with ``table="peaks"`` reads these first
+PEAK_COLUMN_ZH = {"id": "峰号", "area": "峰面积", "rt": "保留时间 (min)"}
+
+
+def column_zh(key: str, en: str | None = None, table: str = "species",
+              area_unit: str | None = None) -> str:
     """A table column's Chinese name: :data:`COLUMN_ZH`, with what the English header adds (the
-    primary basis, the reading); ``en`` (or ``key``) where the key is unknown."""
-    zh = COLUMN_ZH.get(str(key))
+    primary basis, the reading); ``en`` (or ``key``) where the key is unknown. ``table``
+    "peaks" names a peak table's column (:data:`PEAK_COLUMN_ZH` first: 峰号, 峰面积), with the
+    area's unit where ``area_unit`` is given ("峰面积 (mAU*s)")."""
+    key = str(key)
+    if table == "peaks" and key in PEAK_COLUMN_ZH:
+        zh = PEAK_COLUMN_ZH[key]
+        unit = str(area_unit or "").strip()
+        return f"{zh} ({unit})" if key == "area" and unit else zh
+    zh = COLUMN_ZH.get(key)
     if zh is None:
-        return en or str(key)
+        return en or key
     en_l = (en or "").lower()
     if key == "mass" and "average" in en_l:
         zh = "平均质量 (Da)"
@@ -755,7 +815,7 @@ def column_zh(key: str, en: str | None = None) -> str:
         if m:
             name = {"all peaks": "全部峰", "sample": "样品峰", "ms": "有物种信号的峰"}.get(
                 m[1], m[1])
-            zh = f"% （{name}）"
+            zh = f"面积 %（{name}）"
     return zh
 
 

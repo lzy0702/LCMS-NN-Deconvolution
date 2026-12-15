@@ -246,8 +246,19 @@
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 's' || e.key === 'S')) {
       e.preventDefault();
       if (LCMS.ui.exporter && LCMS.ui.exporter.saveReview) LCMS.ui.exporter.saveReview();
+      return;
+    }
+    // N on the free viewer: a note at the cursor of the plot (the plot code asks for the text)
+    if (shell.current === 'viewer' && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'n' || e.key === 'N') &&
+        !U.isTyping(e) && LCMS.bus.has && LCMS.bus.has('note:new')) {
+      e.preventDefault();
+      LCMS.bus.emit('note:new', {scope: 'viewer'});
     }
   });
+
+  // saved plot images (the plot code writes the file; this only reports it)
+  LCMS.bus.on('plot:exported', function (p) { shell.toast('已保存图片：' + ((p && p.filename) || ''), 'ok'); });
+  LCMS.bus.on('plot:export-error', function (p) { shell.toast((p && p.message_zh) || '图片导出失败', 'error', 8000); });
 
   // ------------------------------------------------------------------ start
   function start() {

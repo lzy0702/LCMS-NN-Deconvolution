@@ -3,6 +3,7 @@
 import json
 import random
 import re
+import time
 
 import pytest
 
@@ -10,6 +11,7 @@ from lcmsdeconv.chem.formula import Formula
 from lcmsdeconv.chem.modifications import MODIFICATIONS
 from lcmsdeconv.chem.target import (
     DNA_RESIDUES,
+    ISOTOPE_STEP,
     RNA_RESIDUES,
     compute,
     match,
@@ -157,7 +159,7 @@ def test_terminal_phosphates_and_phosphorothioates():
 def test_sequence_notations():
     ref = ok({"kind": "oligo_sequence", "sequence": "A*C*GT", "backbone": "dna"})
     for text in ("a*c*gt", "5'-A*C*G-T-3'", "A * C * G T", "dA*dC*dGdT", "d(A*C*GT)",
-                 "5′-A*C*GT-3′"):
+                 "5′-A*C*GT-3′", "DA*DC*DGDT", "D(A*C*GT)", "5'DA*DC*DGDT3'"):
         r = ok({"kind": "oligo_sequence", "sequence": text})
         assert r["formula"] == ref["formula"], text
     # the backbone follows from T or U when not given
@@ -218,8 +220,71 @@ def test_peptide_known_masses():
     assert r["mono_mass"] == pytest.approx(1045.5345, abs=1e-3)
     assert r["average_mass"] == pytest.approx(1046.18, abs=0.02)
     for text in ("H-DRVYIHPF-OH", "drvyihpf", "H-Asp-Arg-Val-Tyr-Ile-His-Pro-Phe-OH",
-                 ">sp|test\nDRVY IHPF\n", "1 DRVYIHPF 8"):
-        assert ok({"kind": "peptide_sequence", "sequence": text})["formula"] == r["formula"]
+                 ">sp|test\nDRVY IHPF\n", "1 DRVYIHPF 8",
+                 # three-letter codes in any case when separated; capitalized when together
+                 # (a form may drop the dashes: H-Asp-...-OH arrives as HAsp...PheOH)
+                 "ASP-ARG-VAL-TYR-ILE-HIS-PRO-PHE", "asp-arg-val-tyr-ile-his-pro-phe",
+                 "Asp Arg Val Tyr Ile His Pro Phe", "HAspArgValTyrIleHisProPheOH",
+                 "AspArgValTyrIleHisProPhe", "h-asp_arg_val_tyr_ile_his_pro_phe-oh"):
+        assert ok({"kind": "peptide_sequence", "sequence": text})["formula"] == r["formula"], text
+
+
+def test_peptide_three_letter_notation():
+    asp_arg_val = ok({"kind": "peptide_sequence", "sequence": "DRV"})
+    assert asp_arg_val["formula"] == "C15H28N6O6"
+    for text in ("ASP-ARG-VAL", "asp-arg-val", "Asp-Arg-Val", "H-Asp-Arg-Val-OH", "HAspArgValOH",
+                 "L-Asp-D-Arg-Val"):
+        r = ok({"kind": "peptide_sequence", "sequence": text})
+        assert r["formula"] == "C15H28N6O6", text
+        assert r["details"]["sequence"] == "DRV"
+    # undashed end groups with capitalized codes: Ac-Asp-Arg-NH2
+    r = ok({"kind": "peptide_sequence", "sequence": "AcAspArgNH2"})
+    assert r["details"]["n_term"] == "acetyl" and r["details"]["c_term"] == "amide"
+    assert r["formula"] == ok({"kind": "peptide_sequence", "sequence": "DR", "n_term": "acetyl",
+                               "c_term": "amide"})["formula"]
+    # D-amino acids: a configuration prefix or lower case does not change the composition
+    assert ok({"kind": "peptide_sequence", "sequence": "D-Ala-Gly"})["formula"] == ok(
+        {"kind": "peptide_sequence", "sequence": "AG"})["formula"]
+    rgd = ok({"kind": "peptide_sequence", "sequence": "RGDfK"})
+    assert rgd["formula"] == ok({"kind": "peptide_sequence", "sequence": "RGDFK"})["formula"]
+    assert rgd["warnings_zh"]
+    # Sec and Pyl: U as a one-letter code, pyrrolysine as Pyl only
+    sec = ok({"kind": "peptide_sequence", "sequence": "GUG"})
+    assert "Se" in Formula(sec["formula"])
+    pyl = ok({"kind": "peptide_sequence", "sequence": "Gly-Pyl-Gly"})
+    gg = Formula(ok({"kind": "peptide_sequence", "sequence": "GG"})["formula"])
+    assert Formula(pyl["formula"]) - gg == Formula("C12H19N3O2")  # the pyrrolysine residue
+    assert pyl["details"]["sequence"] == "GOG"
+    # one three-letter word alone in one case stays one-letter, with a warning
+    ala = ok({"kind": "peptide_sequence", "sequence": "ALA"})
+    assert ala["details"]["sequence"] == "ALA" and ala["warnings_zh"]
+    assert ok({"kind": "peptide_sequence", "sequence": "Ala"})["details"]["sequence"] == "A"
+    # a one-letter tripeptide with end groups stays one-letter
+    assert ok({"kind": "peptide_sequence", "sequence": "H-GGG-OH"})["details"]["sequence"] \
+        == "GGG"
+
+
+def test_peptide_ambiguous_notation_is_an_error():
+    # codes the software lacks are named
+    e = err({"kind": "peptide_sequence", "sequence": "Ac-Ser-Tyr-Ser-Nle-NH2"})
+    assert "Nle" in e and "三字母代码" in e
+    assert "Orn" in err({"kind": "peptide_sequence", "sequence": "HSerOrnGlyOH"})
+    # one case, undashed, wholly readable as three-letter codes: no guess
+    e = err({"kind": "peptide_sequence", "sequence": "ASPARGVAL"})
+    assert "三字母代码" in e and "Asp-Arg-Val" in e
+    assert "三字母代码" in err({"kind": "peptide_sequence", "sequence": "aspargval"})
+    # mixed case that looks like a word, an undashed acetyl
+    assert "大小写混用" in err({"kind": "peptide_sequence", "sequence": "pyroGlu-AA"})
+    assert "Ac" in err({"kind": "peptide_sequence", "sequence": "AcDRVYIHPF"})
+    # end groups typed without their dash: the O of OH is no residue
+    e = err({"kind": "peptide_sequence", "sequence": "HDRVYIHPFOH"})
+    assert "O" in e and "C 端" in e and "N 端" in e
+    assert "C 端" in err({"kind": "peptide_sequence", "sequence": "DRVYIHPFNH2"})
+    # dashed triplets that are no codes
+    assert "分隔符" in err({"kind": "peptide_sequence", "sequence": "AAA-GGG"})
+    # lower-case u is no selenocysteine; o is no pyrrolysine
+    assert "大写 U" in err({"kind": "peptide_sequence", "sequence": "gug"})
+    assert "Pyl" in err({"kind": "peptide_sequence", "sequence": "GOG"})
 
 
 def test_peptide_matches_synthetic_peptide_formula():
@@ -267,12 +332,65 @@ def test_peptide_errors_in_chinese():
 def test_formula_and_kind_errors_in_chinese():
     assert "首字母须大写" in err({"kind": "formula", "formula": "c6h12o6"})
     assert "未知的元素符号" in err({"kind": "formula", "formula": "C6Xx2"})
+    # a real element the element table lacks is named as such, with the supported list
+    e = err({"kind": "formula", "formula": "Cs"})
+    assert "不含元素 Cs" in e and "支持的元素" in e and "'CS'" in e
+    assert "不含元素 Sn" in err({"kind": "formula", "formula": "SnCl4"})
+    e = err({"kind": "formula", "formula": {"Hg": 1, "Qq": 2}})
+    assert "Hg" in e and "Qq" in e and "支持的元素" in e
+    assert ok({"kind": "formula", "formula": "CS2"})["formula"] == "CS2"
     assert "请输入分子式" in err({"kind": "formula", "formula": ""})
     assert "括号" in err({"kind": "formula", "formula": "Ca(OH2"})
     assert "为负" in err({"kind": "formula", "formula": "C6H-2"})
     assert "类型" in err({"kind": "protein"})
     assert "类型" in err({})
     assert err("C6H12O6")  # not a mapping
+
+
+def test_bad_numbers_never_raise():
+    for bad in (float("nan"), float("inf"), -float("inf")):
+        assert "有限" in err({"kind": "formula", "formula": "C6H12O6",
+                              "extra_formula": {"N": bad}})
+        assert "有限" in err({"kind": "formula", "formula": {"C": bad}})
+    assert "整数" in err({"kind": "formula", "formula": {"C": True}})
+    assert err({"kind": "peptide_composition", "composition": {"G": 10 ** 400}})
+    assert err({"kind": "oligo_sequence", "sequence": "ACGT", "ps_count": 10 ** 400})
+    assert err({"kind": "oligo_composition", "composition": "A" + "9" * 5000})
+    assert "数字过大" in err({"kind": "formula", "formula": "C" + "9" * 5000})
+    assert "括号" in err({"kind": "formula", "formula": "(" * 3000 + "C" + ")" * 3000})
+    rng = random.Random(11)
+    alphabet = "ACGTUacgtu*-()+0123456789 HNOPSdD'"
+    for _ in range(300):
+        spec = {"kind": rng.choice(["formula", "oligo_sequence", "peptide_sequence",
+                                    "oligo_composition", "peptide_composition", "mass"])}
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 12)))
+        for key in ("formula", "sequence", "composition", "mass"):
+            spec[key] = text
+        spec["extra_formula"] = rng.choice([None, "H2O", {"N": float("nan")}, "-C9999999999"])
+        r = compute(spec)
+        json.dumps(r, allow_nan=False)
+        assert r["ok"] or r["errors_zh"]
+
+
+def test_size_limits_keep_compute_fast():
+    cases = [
+        ({"kind": "oligo_composition", "composition": {"A": 1_000_000}}, "组成过大"),
+        ({"kind": "oligo_composition", "composition": {"A": 20_000_000}}, "过大"),
+        ({"kind": "formula", "formula": "C100000000"}, "过大"),
+        ({"kind": "formula", "formula": "C6H12O6", "extra_formula": {"N": 1e300}}, "过大"),
+        ({"kind": "formula", "formula": "Fe178000"}, "同位素分布过宽"),
+        ({"kind": "formula", "formula": "Pt51000"}, "同位素分布过宽"),
+        ({"kind": "mass", "mass": 1e300, "mass_kind": "average"}, "过大"),
+    ]
+    for spec, word in cases:
+        t0 = time.perf_counter()
+        assert word in err(spec), spec
+        assert time.perf_counter() - t0 < 1.0, spec
+    # a 3 MDa nucleic acid is still computed, quickly
+    t0 = time.perf_counter()
+    r = ok({"kind": "oligo_composition", "composition": {"A": 2500, "C": 2500, "G": 2500,
+                                                          "U": 2500}})
+    assert r["mono_mass"] > 3e6 and time.perf_counter() - t0 < 2.0
 
 
 def test_mass_kind():
@@ -361,13 +479,22 @@ def test_match_mono_and_average():
         "3": _sp(3, avg=avg + 5.0),  # nothing
         "4": _sp(4, mono=mono + 1.00336, avg=avg + 0.1),  # mono read one isotope heavy
         "5": _sp(5, avg=t["related"][0]["average_mass"] + 0.1),  # PS -> PO
+        # mono 5 Da off (no whole isotope step): ruled out, although the average is close
+        "6": _sp(6, mono=mono + 5.0, avg=avg + 0.1),
+        "7": _sp(7, mono=mono - 2 * ISOTOPE_STEP, avg=avg - 0.2),  # two isotopes light
     }
     m = match(t, species)
     own = {x["species_id"]: x for x in m["matches"] if x["related_index"] is None}
-    assert set(own) == {1, 2, 4}
+    assert set(own) == {1, 2, 4, 7}
     assert own[1]["basis"] == "mono" and own[1]["delta_ppm"] == pytest.approx(10.0, abs=1e-3)
+    assert own[1]["isotope_offset"] is None
     assert own[2]["basis"] == "average" and own[2]["delta_da"] == pytest.approx(-0.2)
-    assert own[4]["basis"] == "average"  # the mono reading fails, the average one holds
+    assert own[2]["isotope_offset"] is None
+    # the mono reading is a whole isotope step off: the average one holds
+    assert own[4]["basis"] == "average" and own[4]["isotope_offset"] == 1
+    assert own[7]["basis"] == "average" and own[7]["isotope_offset"] == -2
+    assert 6 not in {x["species_id"] for x in m["matches"]}
+    assert len(m["matches"]) == len({x["species_id"] for x in m["matches"]})  # once each
     assert m["best"] == 1
     rel = [x for x in m["matches"] if x["related_index"] is not None]
     assert [(x["species_id"], x["related_index"]) for x in rel] == [(5, 0)]
@@ -375,6 +502,30 @@ def test_match_mono_and_average():
     # the target's matches first
     assert m["matches"][0]["related_index"] is None
     json.dumps(m, allow_nan=False, ensure_ascii=False)
+
+
+def test_match_direct_mono_beats_average_fallback():
+    # 26 kDa: the average tolerance (~1.3 Da) spans the deamidation shift (+0.984 Da)
+    t = ok({"kind": "peptide_composition",
+            "composition": {"A": 120, "G": 60, "N": 30, "K": 40, "L": 50}})
+    dea = next(x for x in t["related"] if x["kind"] == "deamidation")
+    sp = [_sp(1, mono=dea["mono_mass"], avg=dea["average_mass"], mass_type="mono")]
+    m = match(t, sp)
+    assert len(m["matches"]) == 1
+    hit = m["matches"][0]
+    assert hit["label_zh"].startswith("脱酰胺") and hit["basis"] == "mono"
+    assert hit["delta_da"] == pytest.approx(0.0, abs=1e-6)
+    # the target is within the average tolerance: kept as an alternative, not the label
+    assert [a["related_index"] for a in hit["alternatives"]] == [None]
+    assert hit["alternatives"][0]["basis"] == "average"
+    assert m["best"] is None and any("备选" in n for n in m["notes_zh"])
+    # average masses only: the closer reference is the label
+    avg_only = [_sp(2, avg=t["average_mass"] + 0.9)]
+    hit = match(t, avg_only)["matches"][0]
+    assert hit["label_zh"].startswith("脱酰胺") and hit["alternatives"][0]["label_zh"] == "目标分子"
+    near = [_sp(3, avg=t["average_mass"] + 0.2)]
+    m = match(t, near)
+    assert m["best"] == 3 and m["matches"][0]["alternatives"][0]["label_zh"].startswith("脱酰胺")
 
 
 def test_match_tolerances():
@@ -396,6 +547,10 @@ def test_match_tolerances():
     assert a > 20000  # 50 ppm of it is more than 1 Da
     assert match(big, [_sp(1, avg=a + a * 45e-6)])["best"] == 1
     assert match(big, [_sp(1, avg=a + a * 55e-6)])["best"] is None
+    # a bad tolerance is noted and the defaults are used
+    m = match(t, sp, tol_da="x")
+    assert m["best"] is None and any("容差" in n for n in m["notes_zh"])
+    assert match(t, sp, tol_ppm=float("nan"), tol_da=0.05)["best"] == 7
 
 
 def test_match_mass_targets_and_spec_input():

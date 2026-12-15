@@ -155,10 +155,24 @@ test('the built page boots Pyodide from file://, processes the run as the native
   const pageErrors = [];
   const consoleErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 300)); });
+  page.on('console', (m) => {
+    if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 300));
+    else if (m.text().startsWith('[lcms]')) log(m.text().slice(0, 300));
+  });
   try {
     const t0 = Date.now();
     await page.goto(pathToFileURL(path.join(DIST, '_harness.html')).href);
+    await page.evaluate(() => {
+      const t0 = performance.now();
+      const say = (name) => (e) => console.log('[lcms] ' + Math.round(performance.now() - t0) + ' ms ' + name + ' ' +
+        JSON.stringify(e).slice(0, 200));
+      ['boot:ready', 'boot:error', 'run:opened', 'process:progress', 'process:error'].forEach((n) => window.LCMS.bus.on(n, say(n)));
+      let last = '';
+      window.LCMS.bus.on('boot:progress', (e) => {
+        const k = e.stage + ' ' + (e.text_zh || '');
+        if (e.stage === 'engine' && k !== last) { last = k; say('boot:progress')(e); }
+      });
+    });
     const assets = await page.evaluate(() => window.LCMS.assets.ready.then((r) => r.stats));
     summary.assets = { wall_ms: Date.now() - t0, ...assets };
     log('assets', JSON.stringify(summary.assets));

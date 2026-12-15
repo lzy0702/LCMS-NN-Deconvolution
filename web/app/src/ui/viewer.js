@@ -16,6 +16,8 @@
   var SYNC = "viewer-rt";
   var RT_PLOTS = { tic: 1, bpc: 1, uv: 1, eic: 1, deconv: 1 };
   var TRACE_COLORS = { tic: "#257de0", bpc: "#f47230" };
+  // species in the free viewer's spectrum: the first slots of the page's categorical order
+  var SPECIES_COLORS = ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#ec4647", "#008a17", "#ee7fac", "#f2a600"];
   var UV_COLORS = ["#191919", "#6a4ce2", "#008a17", "#ec4647"];
   var EIC_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 
@@ -115,6 +117,7 @@
   function refreshNotes() {
     if (!st.root) return;
     if (st.plots.chrom) st.plots.chrom.setNotes(rtNotes(0));
+    if (st.plots.bpc) st.plots.bpc.setNotes(rtNotes(0));
     if (st.plots.uv) st.plots.uv.setNotes(rtNotes(uvOffset()));
     if (st.plots.eic) st.plots.eic.setNotes(rtNotes(0));
     if (st.plots.spectrum) st.plots.spectrum.setNotes(specNotes());
@@ -257,9 +260,11 @@
     st.els.msg = h("div", "vw-msg");
     wrap.appendChild(st.els.msg);
     st.els.chrom = h("div");
+    st.els.bpc = h("div");
     st.els.uv = h("div");
     st.els.eic = h("div");
     wrap.appendChild(st.els.chrom);
+    wrap.appendChild(st.els.bpc);
     wrap.appendChild(st.els.uv);
     // EIC input row
     var er = h("div", "vw-bar");
@@ -402,21 +407,31 @@
     if (!st.root || !st.els.chrom) return;
     var plots = P();
     var keep = keepZoom && st.plots.chrom ? st.plots.chrom.getXRange() : null;
-    ["chrom", "uv"].forEach(function (k) { if (st.plots[k]) { st.plots[k].destroy(); delete st.plots[k]; } });
+    ["chrom", "bpc", "uv"].forEach(function (k) { if (st.plots[k]) { st.plots[k].destroy(); delete st.plots[k]; } });
     if (!st.chroms.length) return;
-    var ms = [];
-    ["tic", "bpc"].forEach(function (k) {
-      if (!st.show[k]) return;
-      chromsOf(k).forEach(function (c) { ms.push({ label: k.toUpperCase(), x: c.t, y: c.y, color: TRACE_COLORS[k], width: 1.25, unit: c.unit }); });
+    // TIC and BPC differ in scale by orders of magnitude: each gets its own plot (one y axis each),
+    // zoomed together with the other RT plots. The first shown is the main chromatogram.
+    var kinds = ["tic", "bpc"].filter(function (k) { return st.show[k]; });
+    var traces = kinds.map(function (k) {
+      return { kind: k, ser: chromsOf(k).map(function (c) {
+        return { label: k.toUpperCase(), x: c.t, y: c.y, color: TRACE_COLORS[k], width: 1.25, unit: c.unit };
+      }) };
     });
-    var unit = ms.length && ms[0].unit ? ms[0].unit : "";
-    st.plots.chrom = plots.create(st.els.chrom, Object.assign({
-      id: "tic", title: "质谱色谱", subtitle: polZh(st.polarity) + " · " + (ms.map(function (s) { return s.label; }).join(" / ") || "未选择曲线"),
-      x: { label: "保留时间", unit: "min" }, y: { label: "强度", unit: unit },
-      height: 170, series: ms, syncKey: SYNC, notes: rtNotes(0),
-      emptyText: ms.length ? "该极性没有 TIC/BPC" : "请勾选 TIC 或 BPC",
-      fileBase: base("tic"),
-    }, chromHandlers("tic")));
+    var mainK = traces.length ? traces[0].kind : "tic";
+    function chromSpec(k, ser, height) {
+      var unit = ser.length && ser[0].unit ? ser[0].unit : "";
+      return Object.assign({
+        id: k, title: k === "tic" ? "TIC（总离子流色谱）" : "BPC（基峰色谱）", subtitle: polZh(st.polarity),
+        x: { label: "保留时间", unit: "min" }, y: { label: k.toUpperCase(), unit: unit },
+        height: height, series: ser, syncKey: SYNC, notes: rtNotes(0), home: rtRangeAll(),
+        emptyText: kinds.length ? "该极性没有 " + k.toUpperCase() : "请勾选 TIC 或 BPC",
+        fileBase: base(k),
+      }, chromHandlers(k));
+    }
+    var two = traces.length > 1;
+    st.plots.chrom = plots.create(st.els.chrom, chromSpec(mainK, traces.length ? traces[0].ser : [], two ? 140 : 170));
+    st.els.bpc.style.display = two ? "" : "none";
+    if (two) st.plots.bpc = plots.create(st.els.bpc, chromSpec(traces[1].kind, traces[1].ser, 110));
     var uvs = st.show.uv ? chromsOf("uv") : [];
     st.els.uv.style.display = uvs.length ? "" : "none";
     if (uvs.length) {
@@ -435,7 +450,8 @@
       st.plots.uv = plots.create(st.els.uv, Object.assign({
         id: "uv", title: "UV", subtitle: !known ? "无延迟信息，显示原始 UV 时间" : aligned ? "已按 UV→MS 延迟 " + fmt(d, 3) + " min 对齐" + (uvDelayLabel() ? "（" + uvDelayLabel() + "）" : "") : "原始 UV 时间（延迟 " + fmt(d, 3) + " min）",
         x: { label: "保留时间", unit: "min" }, y: { label: "吸光度", unit: ser[0].unit || "mAU", min0: false },
-        height: 120, series: ser, syncKey: !known || aligned ? SYNC : null, notes: rtNotes(uvOffset()), tools: tools,
+        // zoomed with the MS plots also in raw UV time (same numbers on the axis; the subtitle says which time)
+        height: 120, series: ser, syncKey: SYNC, notes: rtNotes(uvOffset()), tools: tools, home: rtRangeAll(),
         fileBase: base("uv"),
       }, chromHandlers("uv")));
     }
@@ -593,42 +609,59 @@
     var selWin = [], selSticks = [];
     if (st.sel && st.sel.kind === "range") selWin.push({ x0: st.sel.rt0, x1: st.sel.rt1, color: "#191919", alpha: 0.08 });
     if (st.sel && st.sel.kind === "scan") selSticks.push({ x: st.sel.rt, color: "#191919", dash: [2, 2], width: 1, from: 0, to: 1 });
-    var spWin = [], spMarks = [], spSticks = [];
+    // species: a dashed line at the apex, the mass as label and the RT window as a bar beside it
+    // (no shading: windows of co-eluting species would pile up into one block)
+    var spMarks = [], spSticks = [], spLegend = [];
     if (st.speciesOverlay) {
       speciesList().forEach(function (s) {
-        if (s.rt_start != null && s.rt_end != null) spWin.push({ x0: s.rt_start, x1: s.rt_end, color: "#00b894", alpha: 0.07 });
-        if (s.rt_apex != null) spMarks.push({ x: s.rt_apex, label: s.mass != null ? Number(s.mass).toFixed(1) : String(s.id), color: "#3d4852" });
+        if (s.rt_apex == null) return;
+        spMarks.push({ x: s.rt_apex, label: s.mass != null ? Number(s.mass).toFixed(1) : "#" + s.id, color: "#3d4852",
+                       x0: s.rt_start != null ? s.rt_start : null, x1: s.rt_end != null ? s.rt_end : null, barColor: "#00a383",
+                       priority: s.area || s.percent_base || 0 });
       });
+      // in the spectrum: the charge states of the species eluting at the shown scan or range, the
+      // largest four by area; colour = species (fixed by its place in the run's species order)
       var sp = st.spectrum;
       if (sp) {
         var lo = sp.rt0, hi = sp.rt1;
-        speciesList().forEach(function (s) {
-          if (s.rt_start == null || s.rt_end == null) return;
-          if (s.rt_end < lo || s.rt_start > hi) return;
-          var states = (s.view && s.view.states) || [];
-          states.forEach(function (x) {
+        var order = speciesList();
+        var here = order.filter(function (s) {
+          return s.rt_start != null && s.rt_end != null && !(s.rt_end < lo || s.rt_start > hi) && s.view && (s.view.states || []).length;
+        }).sort(function (a, b) { return (b.area || 0) - (a.area || 0); });
+        here.slice(0, 4).forEach(function (s) {
+          var color = SPECIES_COLORS[order.indexOf(s) % SPECIES_COLORS.length];
+          s.view.states.forEach(function (x) {
             if (x.mz == null) return;
-            var style = P().stateStyle(x.z, x.status);
-            spSticks.push({ x: x.mz, color: style.color, dash: style.dash, width: 1, from: 0, to: 1, labelAt: 0.02,
-                            label: (s.mass != null ? Number(s.mass).toFixed(1) : "#" + s.id) + " z=" + Math.abs(x.z) });
+            var listed = x.status === "listed", fitted = x.status === "fitted";
+            spSticks.push({ x: x.mz, color: fitted ? P().COLORS.grey : color, dash: listed ? null : fitted ? [2, 3] : [5, 4],
+                            width: 1.25, from: 0, to: 0.12, labelAt: 0.02, label: "z=" + Math.abs(x.z) });
           });
+          spLegend.push({ label: (s.mass != null ? Number(s.mass).toFixed(1) + " Da" : "#" + s.id) + "（RT " + fmt(s.rt_apex, 2) + "）",
+                          color: color, kind: "line" });
         });
+        if (spLegend.length) {
+          spLegend.push({ label: "顶部短线=各电荷态 m/z，虚线=未确认", color: "#666666", dash: [5, 4], kind: "line" });
+          if (here.length > 4) spLegend.push({ label: "另有 " + (here.length - 4) + " 个物种在此时间段，未标出（按面积取前 4 个）", kind: "text" });
+        }
       }
     }
-    var legendRt = st.speciesOverlay && spWin.length ? [{ label: "物种 RT 窗口（虚线=峰顶，数字=质量 Da）", color: "#00b894", kind: "area", alpha: 0.1 }] : [];
+    var spWin = [];
+    var legendRt = st.speciesOverlay && spMarks.length ? [{ label: "物种：虚线=峰顶，数字=质量 (Da)，绿条=RT 范围", color: "#00a383", kind: "line" }] : [];
     if (st.plots.chrom) st.plots.chrom.setOverlays({ windows: spWin.concat(selWin), markers: spMarks, sticks: selSticks, legendExtra: legendRt });
+    // the labels and RT bars once, on the main chromatogram and the EIC; the other RT plots get the apex lines only
+    var spLines = spMarks.map(function (m) { return { x: m.x, color: m.color }; });
+    if (st.plots.bpc) st.plots.bpc.setOverlays({ windows: spWin.concat(selWin), markers: spLines, sticks: selSticks });
     if (st.plots.eic) st.plots.eic.setOverlays({ windows: spWin.concat(selWin), markers: spMarks, sticks: selSticks });
     if (st.plots.uv) {
       var off = uvOffset();
       st.plots.uv.setOverlays({
         windows: spWin.concat(selWin).map(function (w) { return Object.assign({}, w, { x0: w.x0 + off, x1: w.x1 + off }); }),
-        markers: spMarks.map(function (m) { return Object.assign({}, m, { x: m.x + off }); }),
+        markers: spLines.map(function (m) { return { x: m.x + off, color: m.color }; }),
         sticks: selSticks.map(function (m) { return Object.assign({}, m, { x: m.x + off }); }),
       });
     }
     if (st.plots.spectrum) {
-      st.plots.spectrum.setOverlays({ sticks: spSticks,
-        legendExtra: spSticks.length ? [{ label: "物种电荷态 m/z（实线=已列出，虚线=未确认，灰=仅拟合）", color: "#666666", kind: "stick" }] : [] });
+      st.plots.spectrum.setOverlays({ sticks: spSticks, legendExtra: spLegend });
     }
   }
   function refreshOverlays() { applyOverlays(); }
@@ -697,7 +730,8 @@
     bus.on("run:opened", function () { reset(); init(); });
     bus.on("process:done", function (p) {
       if (p && p.bundle) st.lastBundle = p.bundle;
-      if (!st.root) init(); else { load(); applyOverlays(); }
+      // the chromatograms may have been drawn before the result (and its UV delay) was there
+      if (!st.root) init(); else load().then(function (ok) { if (ok) renderChroms(true); });
     });
     bus.on("viewer:goto", function (p) { if (!st.root) init(); goto(p); });
     bus.on("tab:show", function (p) { if (p && p.name === "viewer") init(); });

@@ -45,6 +45,9 @@ KIND_ZH = {"formula": "分子式", "oligo_sequence": "核酸序列", "oligo_comp
 PLOT_ZH = {"tic": "TIC", "bpc": "BPC", "uv": "UV", "eic": "EIC", "spectrum": "质谱",
            "deconv": "去卷积 EIC"}
 NO_SECOND_FLAG = "no_second_charge_state"
+#: the characters of a comment the overview species table shows (the full text is in the
+#: review section and on the species' page)
+COMMENT_IN_TABLE = 60
 
 
 # ------------------------------------------------------------------ blocks
@@ -273,11 +276,14 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
     if figures:
         from .figures import overview_figure, overview_traces, render
 
+        traces = overview_traces(bundle)
         names = "、".join(dict.fromkeys(str(c.get("name") or c.get("kind"))
-                                        for c in overview_traces(bundle))) or "色谱图"
+                                        for c in traces)) or "色谱图"
+        uv_note = ("；UV 按检测器原始时间绘制，与 UV 峰表一致"
+                   if any(c.get("kind") == "uv" for c in traces) else "")
         fig = overview_figure(bundle, review)
         doc.add(Figure(render(fig, "png", dpi), f"图：{names} 总览（阴影为峰表中的积分峰，"
-                                                "橙色为人工标注）"))
+                                                f"橙色为人工标注{uv_note}）"))
     for t in bundle.get("peak_tables") or ():
         _peak_table(doc, t)
 
@@ -286,14 +292,14 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
     doc.add(Para(f"主要计量基准：{s['basis_zh']}。{PERCENT_RULE_ZH}", "body"))
     doc.add(Para(PERCENT_RULE_EN, "en"))
     rows = final["rows"]
-    single = [r for r in rows if r["row_kind"] == "species" and NO_SECOND_FLAG in _flags(r)]
-    single_ids = {str(r["species_id"]) for r in single}
-    main_rows, prev_single = [], False
+    # a species flagged with one confirmed charge state goes to its own table together with its
+    # adduct-form sub-rows (the rows that follow it up to the next species)
+    main_rows, single_rows, in_single = [], [], False
     for r in rows:
         if r["row_kind"] == "species":
-            prev_single = str(r["species_id"]) in single_ids
-        if not prev_single:
-            main_rows.append(r)
+            in_single = NO_SECOND_FLAG in _flags(r)
+        (single_rows if in_single else main_rows).append(r)
+    single = [r for r in single_rows if r["row_kind"] == "species"]
     doc.add(_species_table(bundle, final, main_rows))
     if single:
         doc.add(Heading(3, "仅一个确认电荷态的物种（另列）"))
@@ -304,7 +310,7 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
         doc.add(Para(f"{len(single)} species have fewer than two charge states confirmed as "
                      f"their own (flag {NO_SECOND_FLAG}); listed apart for review and counted "
                      "unless the review excludes them.", "en"))
-        doc.add(_species_table(bundle, final, single))
+        doc.add(_species_table(bundle, final, single_rows))
 
     # ---- 5 review verdicts and comments
     doc.add(Heading(1, "五、审阅结论与备注"))
@@ -529,7 +535,7 @@ def _species_table(bundle: dict, final: dict, rows: list[dict]) -> Table:
                 "" if form else _judgement_cell(sp),
                 "" if form else r["verdict_zh"],
                 "" if form else r["include_in_total_zh"],
-                (r.get("annotation") or "") if form else (r["comment"] or "")]
+                (r.get("annotation") or "") if form else _short(r["comment"] or "")]
         if target:
             m = "" if form else (r.get("target_match") or "")
             if m and r.get("target_delta_da") is not None:
@@ -542,9 +548,17 @@ def _species_table(bundle: dict, final: dict, rows: list[dict]) -> Table:
     align = ["r", "l", "r", "r", "r", "r", "r", "l", "l", "l", "l", "l"]
     if target:
         align.insert(-1, "l")
-    notes = ["删除线：审阅否决；灰色：不计入总量；└ 开头的行为加合物形式子行（不单独计入）。"]
+    notes = ["删除线：审阅否决；灰色：不计入总量；└ 开头的行为加合物形式子行（不单独计入）。"
+             f"备注超过 {COMMENT_IN_TABLE} 字时此表只列开头，全文见「五、审阅结论与备注」。"]
     return Table(cols, out, widths=widths, row_styles=styles, align=align, notes=notes,
                  font_size=7.5)
+
+
+def _short(text: str, n: int | None = None) -> str:
+    """``text`` cut to its first ``n`` characters (default :data:`COMMENT_IN_TABLE`) and '…'."""
+    n = n or COMMENT_IN_TABLE
+    text = str(text)
+    return text if len(text) <= n else text[:n].rstrip() + "…"
 
 
 def _short_basis(final: dict) -> str:

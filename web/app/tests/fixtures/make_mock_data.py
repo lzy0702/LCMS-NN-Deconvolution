@@ -7,7 +7,8 @@ viewstore_<name>.json).
 The raw scans are thinned to keep the file small: in each scan the points above a fraction of the
 scan's highest point and their direct neighbours are kept, m/z rounded to 4 decimals, intensity
 to whole counts. The bundled methods and their settings rows come from the package (the settings
-registry where it exists, else a short list of the common switches made here).
+registry where it exists, else a short list of the common switches made here). docs_fixture.js
+holds the documentation as web/build_app.py builds it (a small stand-in where it cannot be built).
 """
 
 from __future__ import annotations
@@ -129,8 +130,28 @@ def esc(t: str) -> str:
     return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def built_docs() -> dict | None:
+    """The page's documentation as web/build_app.py builds it (web/app/docs/*.md), or None."""
+    script = HERE.parents[2] / "build_app.py"
+    if not script.is_file():
+        return None
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lcms_build_app", script)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        data, _pages = mod.build_docs()
+    except Exception as exc:  # the small set below stands in
+        print(f"documentation not built ({exc}); writing the small stand-in")
+        return None
+    text = data.decode("utf-8")
+    start = text.index("{")
+    return json.loads(text[start:text.rindex("}") + 1])
+
+
 def docs_fixture(settings: dict) -> dict:
-    """A small documentation set for ?mock=1 (the real one is built from web/app/docs/*.md)."""
+    """A small documentation set for ?mock=1 when the real one cannot be built."""
     guide = ("<h1>快速入门</h1><p>示例说明（开发用）。</p>"
              "<h2 id=\"open\">打开数据</h2><p>在「处理」页选择 mzML 或 mzMLb 文件，可选 UV CSV 和名称别名。</p>"
              "<h2 id=\"process\">处理</h2><p>选择方法，按需修改设置，点击「开始处理」。处理期间请保持本页在前台。</p>"
@@ -191,6 +212,8 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, default=HERE / "mock_data.js")
     ap.add_argument("--frac", type=float, default=0.015,
                     help="keep the points above this fraction of each scan's highest point")
+    ap.add_argument("--small-docs", action="store_true",
+                    help="write the small stand-in documentation instead of the built pages")
     args = ap.parse_args(argv)
 
     runs = {}
@@ -223,7 +246,9 @@ def main(argv=None):
             "window.LCMS_MOCK_DATA = " + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             + ";\n")
     args.out.write_text(text, encoding="utf-8")
-    docs = docs_fixture(settings)
+    docs = None if args.small_docs else built_docs()
+    if docs is None:
+        docs = docs_fixture(settings)
     (args.out.parent / "docs_fixture.js").write_text(
         "/* Documentation stand-in for ?mock=1 (development only). Written by make_mock_data.py. */\n"
         "window.LCMS_DOCS = " + json.dumps(docs, ensure_ascii=False, indent=1) + ";\n", encoding="utf-8")

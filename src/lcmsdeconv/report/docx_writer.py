@@ -2,7 +2,9 @@
 
 No font is embedded: body text names 宋体 for East Asian characters and Calibri for Latin ones,
 headings 微软雅黑; both come with Chinese Windows (other systems substitute). A4 portrait, Word's
-built-in heading and table styles, header rows repeated on every page of a long table.
+built-in heading and table styles, header rows repeated on every page of a long table. Every
+text goes through :func:`~lcmsdeconv.report.final.xml_text` (characters a .docx cannot hold, such
+as control characters pasted into a comment, are dropped).
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import io
 
 from .document import Document, Figure, Heading, KeyValue, PageBreak, Para, Table
+from .final import xml_text
 
 BODY_EAST_ASIA = "宋体"
 HEADING_EAST_ASIA = "微软雅黑"
@@ -72,7 +75,7 @@ def _footer(document, text: str) -> None:
     from docx.shared import Pt
 
     p = document.sections[0].footer.paragraphs[0]
-    run = p.add_run(text + "  第 ")
+    run = p.add_run(xml_text(text) + "  第 ")
     run.font.size = Pt(8)
     fld = OxmlElement("w:fldSimple")
     fld.set(qn("w:instr"), "PAGE")
@@ -118,7 +121,7 @@ def _cell_text(cell, text: str, size: float, bold=False, strike=False, grey=Fals
     p.paragraph_format.space_before = Pt(0)
     p.alignment = {"r": WD_ALIGN_PARAGRAPH.RIGHT, "c": WD_ALIGN_PARAGRAPH.CENTER}.get(
         align, WD_ALIGN_PARAGRAPH.LEFT)
-    run = p.add_run(str(text))
+    run = p.add_run(xml_text(text))
     run.font.size = Pt(size)
     run.font.bold = bold or None
     run.font.strike = strike or None
@@ -141,18 +144,14 @@ def _widths(table: Table, total_cm: float) -> list[float]:
 
 
 def _fixed_layout(table, widths_cm: list[float]) -> None:
-    """Column widths in the table grid (which LibreOffice and Word both follow) and a fixed
-    layout, so a long cell wraps instead of widening its column."""
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
+    """A fixed layout (``autofit = False`` writes ``<w:tblLayout w:type="fixed"/>`` in its
+    place in the table properties), so a long cell wraps instead of widening its column, and the
+    column widths in the table grid, which LibreOffice and Word both follow."""
     from docx.shared import Cm
 
+    table.autofit = False
     for col, w in zip(table.columns, widths_cm):
         col.width = Cm(w)
-    tblpr = table._tbl.tblPr
-    layout = OxmlElement("w:tblLayout")
-    layout.set(qn("w:type"), "fixed")
-    tblpr.append(layout)
 
 
 def _table(document, block: Table, total_cm: float = 17.0) -> None:
@@ -163,7 +162,6 @@ def _table(document, block: Table, total_cm: float = 17.0) -> None:
     t = document.add_table(rows=1, cols=n)
     t.style = document.styles["Table Grid"]
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
-    t.autofit = False
     widths = _widths(block, total_cm)
     _fixed_layout(t, widths)
     hdr = t.rows[0]
@@ -187,7 +185,7 @@ def _table(document, block: Table, total_cm: float = 17.0) -> None:
                        align=align[j] if j < len(align) else "l")
     for note in block.notes:
         p = document.add_paragraph()
-        run = p.add_run(note)
+        run = p.add_run(xml_text(note))
         run.font.size = Pt(8)
     document.add_paragraph().paragraph_format.space_after = Pt(2)
 
@@ -197,7 +195,6 @@ def _kv(document, block: KeyValue) -> None:
 
     t = document.add_table(rows=0, cols=2)
     t.style = document.styles["Table Grid"]
-    t.autofit = False
     _fixed_layout(t, [4.5, 12.5])
     for k, v in block.rows:
         cells = t.add_row().cells
@@ -208,11 +205,11 @@ def _kv(document, block: KeyValue) -> None:
     document.add_paragraph()
 
 
-def _para(document, block: Para) -> None:
+def _para(document, block: Para, keep_with_next: bool = False) -> None:
     from docx.shared import Pt, RGBColor
 
     p = document.add_paragraph()
-    text = block.text
+    text = xml_text(block.text)
     if block.style == "bullet":
         p.paragraph_format.left_indent = Pt(10)
         text = "· " + text
@@ -231,6 +228,8 @@ def _para(document, block: Para) -> None:
         run.font.size = Pt(8)
         run.font.name = "Consolas"
         p.paragraph_format.space_after = Pt(0)
+    if keep_with_next:
+        p.paragraph_format.keep_with_next = True
 
 
 def write_docx(doc: Document) -> bytes:
@@ -240,18 +239,19 @@ def write_docx(doc: Document) -> bytes:
 
     d = docx.Document()
     _setup(d)
-    d.core_properties.title = doc.title
+    d.core_properties.title = xml_text(doc.title)
     d.core_properties.author = "lcmsdeconv"
-    d.core_properties.comments = f"lcmsdeconv {doc.meta.get('version') or ''}".strip()
+    d.core_properties.comments = xml_text(f"lcmsdeconv {doc.meta.get('version') or ''}".strip())
     _footer(d, f"{doc.meta.get('run') or ''} · lcmsdeconv 报告")
-    for b in doc.blocks:
+    blocks = doc.blocks
+    for i, b in enumerate(blocks):
         if isinstance(b, Heading):
-            if b.level == 0:
-                d.add_heading(b.text, level=0)
-            else:
-                d.add_heading(b.text, level=min(3, b.level))
+            d.add_heading(xml_text(b.text), level=0 if b.level == 0 else min(3, b.level))
         elif isinstance(b, Para):
-            _para(d, b)
+            # a note stays on the page of its English original
+            nxt = blocks[i + 1] if i + 1 < len(blocks) else None
+            _para(d, b, keep_with_next=b.style != "en" and isinstance(nxt, Para)
+                  and nxt.style == "en")
         elif isinstance(b, Table):
             _table(d, b)
         elif isinstance(b, KeyValue):
@@ -259,7 +259,7 @@ def write_docx(doc: Document) -> bytes:
         elif isinstance(b, Figure):
             d.add_picture(io.BytesIO(b.png), width=Cm(min(b.width_cm, 17.0)))
             if b.caption:
-                d.add_paragraph(b.caption, style="Caption")
+                d.add_paragraph(xml_text(b.caption), style="Caption")
         elif isinstance(b, PageBreak):
             d.add_page_break()
     buf = io.BytesIO()

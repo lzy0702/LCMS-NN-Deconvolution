@@ -385,14 +385,19 @@
       opts = opts || {};
       var my = ++procToken;
       var t0 = Date.now();
-      var steps = ['reading the run', 'regions: 12 found on TIC'];
-      for (var i = 1; i <= 12; i++) steps.push('region ' + i + '/12');
-      steps.push('linking species', 'quantifying', 'writing the results');
+      // the texts the engine sends (lcmsdeconv.process and the web session)
+      var steps = [];
+      for (var i = 0; i < 7; i++) {
+        var a = (0.45 + 0.43 * i).toFixed(2), b = (0.45 + 0.43 * (i + 1)).toFixed(2);
+        steps.push('reading adduct evidence in region ' + i, 'deconvolving region ' + i + ' (' + a + '-' + b + ' min)');
+      }
+      steps.push('building the review views');
       var p = Promise.resolve();
       steps.forEach(function (s, i) {
         p = p.then(function () {
           if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
-          var pr = {text: s, stage: i < 2 ? 'read' : i < 14 ? 'regions' : 'finish', i: i + 1, n: steps.length, t_ms: Date.now() - t0};
+          var pr = {text: s, stage: /^deconvolving/.test(s) ? 'region' : /adduct evidence/.test(s) ? 'adducts' : 'views',
+                    i: i + 1, n: steps.length, t_ms: Date.now() - t0};
           if (onProgress) onProgress(pr);
           bus.emit('process:progress', pr);
           return delay(110);

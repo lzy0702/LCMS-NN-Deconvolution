@@ -81,12 +81,16 @@
     if (!m) return Promise.resolve();
     U.storage.set(METHOD_KEY, m.name);
     st.settingsLoading = true;
+    var token = st.methodToken = (st.methodToken || 0) + 1;   // a later choice wins over a slower answer
+    if (LCMS.ui.settings) LCMS.ui.settings.clear('正在读取「' + (m.name || '') + '」的设置…');
     drawBar();
     return LCMS.api.settings(m.yaml).then(function (rows) {
+      if (token !== st.methodToken) return;
       st.settingsLoading = false;
       if (LCMS.ui.settings) LCMS.ui.settings.render(rows);
       drawBar();
     }, function (err) {
+      if (token !== st.methodToken) return;
       st.settingsLoading = false;
       if (LCMS.ui.settings) LCMS.ui.settings.render([]);
       showInlineError(document.getElementById('settings-root'), '无法读取该方法的设置', err);
@@ -152,6 +156,7 @@
     st.lastAt = st.started;
     st.lastText = '开始处理…';
     st.frac = null;
+    st.fracApprox = false;
     st.emittedDone = false;
     st.emittedErr = false;
     timer = setInterval(drawProgress, 500);
@@ -193,12 +198,31 @@
     drawProgress();
     LCMS.api.cancel();
   }
+  /** The engine's progress texts (English) in Chinese; an unknown text is shown as it is. */
+  function progressZh(text) {
+    var t = String(text || ''), m;
+    if ((m = /^deconvolving region (\S+) \(([\d.]+)-([\d.]+) min\)/.exec(t))) return '正在反卷积区域 ' + m[1] + '（' + m[2] + '–' + m[3] + ' min）';
+    if ((m = /^reading adduct evidence in region (\S+)/.exec(t))) return '正在读取区域 ' + m[1] + ' 的加合物证据';
+    if (/^building the review views/.test(t)) return '正在准备审阅视图';
+    return t;
+  }
+  LCMS.ui.process.progressZh = progressZh;
+
   function onProgress(p) {
     if (!p) return;
     if (typeof p === 'string') p = {text: p};
     st.lastAt = Date.now();
-    if (p.text) st.lastText = p.text;
+    if (p.text_zh || p.text) {
+      st.lastText = p.text_zh || progressZh(p.text);
+      st.lastTextEn = p.text || '';
+    }
     if (p.n) st.frac = Math.max(0, Math.min(1, (p.i || 0) / p.n));
+    else if (Array.isArray(p.rt) && S.runInfo && Array.isArray(S.runInfo.rt_range)) {
+      // regions come in retention-time order: the start of the one being worked on says roughly
+      // how far processing has come (shown as "约")
+      var lo = S.runInfo.rt_range[0], hi = S.runInfo.rt_range[1];
+      if (hi > lo) { st.frac = Math.max(st.frac || 0, Math.min(0.97, (p.rt[0] - lo) / (hi - lo))); st.fracApprox = true; }
+    }
     if (p.stage) st.stage = p.stage;
     drawProgress();
   }
@@ -259,12 +283,18 @@
     return h('span', {class: 'chip ' + (ok ? 'chip-ok' : bad ? 'chip-bad' : '')}, ok ? '✓ ' : bad ? '✗ ' : '… ', text);
   }
 
+  // A hidden tab's timers run about once a minute: the processing goes on in the worker, and the
+  // display catches up as soon as the page is shown again.
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && st.busy) drawProgress();
+  });
+
   function drawProgress() {
     var box = document.getElementById('process-progress');
     if (!box) return;
     U.clear(box);
     if (!st.busy && !st.lastText) {
-      box.appendChild(h('div', {class: 'prog-text'}, '选好数据文件和方法后，点击「开始处理」。处理期间请保持本页在前台。'));
+      box.appendChild(h('div', {class: 'prog-text'}, '选好数据文件和方法后，点击「开始处理」。本页在后台时处理也会继续，但可能变慢；笔记本请接通电源。'));
       return;
     }
     var pb = h('div', {class: 'progress' + (st.busy && st.frac === null ? ' indet' : ''), role: 'progressbar',
@@ -274,10 +304,12 @@
     box.appendChild(pb);
     var now = Date.now();
     var txt = st.busy
-      ? '已用 ' + U.fmtTime(now - st.started) + (st.frac !== null ? ' · ' + Math.round(st.frac * 100) + ' %' : '') +
-        ' · 最近进度 ' + Math.round((now - st.lastAt) / 1000) + ' 秒前 · ' + st.lastText
+      ? '已用 ' + U.fmtTime(now - st.started) + (st.frac !== null ? ' · ' + (st.fracApprox ? '约 ' : '') + Math.round(st.frac * 100) + ' %' : '') +
+        ' · 最近进度 ' + Math.round((now - st.lastAt) / 1000) + ' 秒前 · ' + st.lastText +
+        (now - st.lastAt > 45000 ? '（一个区域可能要算几分钟，请稍候）' : '')
       : st.lastText;
-    box.appendChild(h('div', {class: 'prog-text', id: 'process-progress-text', title: st.lastText}, txt));
+    box.appendChild(h('div', {class: 'prog-text', id: 'process-progress-text',
+                          title: st.lastText + (st.lastTextEn && st.lastTextEn !== st.lastText ? '\n原文：' + st.lastTextEn : '')}, txt));
     if (st.busy) LCMS.ui.shell.setStatus('st-progress', '处理中 ' + U.fmtTime(now - st.started) + ' · ' + st.lastText, 'busy');
   }
 

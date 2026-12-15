@@ -33,7 +33,11 @@
     if (row.species_id !== null && row.species_id !== undefined) return row.species_id;
     return prevParent;
   }
-  function docLinkFor(code) { return 'judgements#' + String(code || '').toLowerCase().replace(/_/g, '-'); }
+  /** Where the documentation explains a judgement code (its section of the judgements page). */
+  function docLinkFor(code) {
+    var d = LCMS.ui.docs && LCMS.ui.docs.anchorForCode ? LCMS.ui.docs.anchorForCode(code) : null;
+    return d || 'judgements#' + String(code || '').toLowerCase().replace(/_/g, '-');
+  }
 
   function cellText(key, v, row) {
     if (v === null || v === undefined || v === '') return '—';
@@ -56,6 +60,7 @@
     return !!r && typeof r[key] === 'number';
   }
 
+  var RUNJ_KEY = 'lcmsdeconv.web.run-notices-open';
   function badge(j, short) {
     var t = j.text_zh || j.text_en || j.code;
     var shown = short && t.length > 16 ? t.slice(0, 15) + '…' : t;
@@ -152,12 +157,27 @@
       b._elapsed_ms ? h('span', {class: 'muted'}, '处理用时 ' + U.fmtTime(b._elapsed_ms)) : null));
     var rj = b.run_judgements || [];
     if (rj.length) {
-      box.appendChild(h('ul', {class: 'runj judgements', id: 'run-judgements'}, rj.map(function (j) {
+      // what needs attention stays open; the plain notices fold into one line (remembered)
+      var item = function (j) {
         return h('li', {class: 'l-' + (j.level || 'info')},
           h('span', {class: 'jb l-' + (j.level || 'info')}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en,
           ' ', h('a', {href: '#doc:' + docLinkFor(j.code), dataset: {doc: docLinkFor(j.code)}, class: 'small'}, '说明'),
           j.text_en && j.text_en !== j.text_zh ? h('div', {class: 'en'}, j.text_en) : null);
-      })));
+      };
+      var serious = rj.filter(function (j) { return j.level === 'warn' || j.level === 'problem'; });
+      var plain = rj.filter(function (j) { return j.level !== 'warn' && j.level !== 'problem'; });
+      var wrap = h('div', {id: 'run-judgements'});
+      if (serious.length) wrap.appendChild(h('ul', {class: 'runj judgements'}, serious.map(item)));
+      if (plain.length) {
+        var det = h('details', {class: 'runj-info'},
+          h('summary', null, '软件提示 ' + plain.length + ' 条',
+            h('span', {class: 'muted small'}, '　' + plain.map(function (j) { return (j.text_zh || j.text_en || '').split(/[：:]/)[0]; }).join(' · '))),
+          h('ul', {class: 'runj judgements'}, plain.map(item)));
+        det.open = U.storage.get(RUNJ_KEY) === '1';
+        det.addEventListener('toggle', function () { U.storage.set(RUNJ_KEY, det.open ? '1' : '0'); });
+        wrap.appendChild(det);
+      }
+      box.appendChild(wrap);
     }
     var wz = b.warnings_zh || [], we = b.warnings || [];
     var nw = Math.max(wz.length, we.length);
@@ -244,19 +264,26 @@
             var map = LCMS.ui.filters.codeLevels();
             js = (row.judgement_codes || []).map(function (code) { return {code: code, level: map[code] || 'info', text_zh: code}; });
           }
-          js.slice().sort(function (a, b2) { return (U.LEVEL_RANK[b2.level] || 0) - (U.LEVEL_RANK[a.level] || 0); })
-            .forEach(function (j) { td.appendChild(badge(j, true)); });
+          // one line per row: the most serious judgement, then "+N" (all of them in its tooltip)
+          var sorted = js.slice().sort(function (a, b2) { return (U.LEVEL_RANK[b2.level] || 0) - (U.LEVEL_RANK[a.level] || 0); });
+          if (sorted.length) td.appendChild(badge(sorted[0], true));
+          if (sorted.length > 1) {
+            td.appendChild(h('span', {class: 'jmore', title: sorted.map(function (j) {
+              var t = j.text_zh || j.text_en || j.code;
+              return (U.LEVEL_ZH[j.level] || j.level || '') + '：' + t + (j.text_en && j.text_en !== t ? '\n    ' + j.text_en : '');
+            }).join('\n')}, '+' + (sorted.length - 1)));
+          }
         } else if (c.key === '_target') td = h('td', null, row.form_row ? null : tmark(row.species_id));
         else if (c.key === '_include') {
           var expl = d && d.include_in_total !== null && d.include_in_total !== undefined;
           td = h('td', {class: expl ? '' : 'faint', title: expl ? '审阅设定' : '默认（否决的不计入）'},
                  row.form_row ? null : (S.effectiveInclude(row.species_id) ? '计入' : '不计入'));
-        } else if (c.key === '_comment') td = h('td', {class: 'c-annotation'}, d && d.comment ? d.comment : '');
+        } else if (c.key === '_comment') td = h('td', {class: 'c-annotation', title: d && d.comment && d.comment.length > 24 ? d.comment : null}, d && d.comment ? d.comment : '');
         else {
           var v = row[c.key];
           td = h('td', {class: (c.num ? 'num ' : '') + 'c-' + c.key}, cellText(c.key, v, row));
           if (c.key === 'mass_mono' && (v === null || v === undefined) && row.mass_mono_reason) td.title = row.mass_mono_reason;
-          if (c.key === 'adducts' && v && typeof v === 'object') td.title = cellText('adducts', v, row);
+          if ((c.key === 'adducts' || c.key === 'annotation') && td.textContent.length > 24) td.title = td.textContent;
           if (c.key === 'name' && !row.form_row) {
             var tm = !S.match ? null : tmark(row.species_id);
             if (tm) { td.appendChild(document.createTextNode(' ')); td.appendChild(tm); }
@@ -586,7 +613,7 @@
 
   /** N: ask the plot code for a note on the current plot; without plots, a text note on the species. */
   function newNote(id) {
-    if (bus.has('note:new')) { bus.emit('note:new', {species_id: id}); return; }
+    if (bus.has('note:new')) { bus.emit('note:new', {scope: 'species', species_id: id}); return; }
     var box = document.getElementById('review-note-form');
     if (!box) return;
     U.clear(box);

@@ -5,6 +5,9 @@ run and a processed result; nothing is processed again and no result is changed.
 
 * :func:`view_store`: a run's scans as flat arrays (every scan's m/z and intensity one after
   the other, with offsets), and its traces (TIC and BPC per polarity, UV and the LC's sensors).
+* :func:`species_bounds`: where a species elutes (the integrated peak of its deconvolved trace
+  that holds its apex, else its region's bounds), and :func:`window_of`, the window it is looked
+  at in.
 * :func:`species_views`: for each species, the retention-time window it is looked at in, each
   charge state's m/z window (:func:`state_window`: the window the isotope-peak test of charge
   states reads, :mod:`lcmsdeconv.features.charge_check`) and its extracted-ion trace, its
@@ -183,6 +186,70 @@ def _support(t: np.ndarray, y: np.ndarray) -> tuple[float, float]:
     return float(t[nz[0]]), float(t[nz[-1]])
 
 
+def _region_bounds(result, species) -> tuple[float, float] | None:
+    """The bounds of the region the species was found in (its polarity's region of its
+    ``region_id``), None where the result holds none."""
+    pol = 1 if species.polarity >= 0 else -1
+    for r in getattr(result, "regions", None) or ():
+        if int(r.id) == int(species.region_id) and (1 if r.polarity >= 0 else -1) == pol:
+            return float(r.start), float(r.end)
+    return None
+
+
+def _apex_peak(result, species) -> tuple[float, float] | None:
+    """The start and end of the peak of the species' integrated deconvolved trace that holds
+    its apex (the tallest where several do), None where the result did not integrate the trace
+    (processing integrates the first ``report.max_species_plots * 4`` species) or no peak holds
+    the apex."""
+    try:
+        ch = result.species_eic(species)
+    except Exception:
+        return None
+    table = (getattr(result, "peak_tables", None) or {}).get(ch.name)
+    held = (getattr(result, "chromatograms", None) or {}).get(ch.name)
+    if table is None or held is None or not len(table):
+        return None
+    mine = np.asarray(species.intensity, dtype=float)
+    theirs = np.asarray(held.intensity, dtype=float)
+    if mine.shape != theirs.shape or not np.array_equal(mine, theirs):
+        return None  # another species' trace of the same name
+    apex = float(species.rt_apex)
+    holding = [p for p in table.peaks if p.start <= apex <= p.end]
+    if not holding:
+        return None
+    p = max(holding, key=lambda q: q.height)
+    return float(p.start), float(p.end)
+
+
+def species_bounds(result, species) -> dict:
+    """Where a species elutes: ``rt_start`` and ``rt_end``, read from ``source`` "peak" (the
+    peak of its integrated deconvolved trace that holds its apex, cut to where the trace is
+    above zero), else "region" (the bounds of the region it was found in), else "trace" (the
+    first and last time its deconvolved trace is above zero); also ``band`` (the region's
+    bounds, or None), ``trace_span`` (where the trace is above zero: the span its amount is
+    summed over) and ``half_height`` (the apex's span at half height)."""
+    t = np.asarray(species.time, dtype=float)
+    y = np.asarray(species.intensity, dtype=float)
+    apex = float(species.rt_apex) if t.size else float("nan")
+    span = _support(t, y) if t.size else (apex, apex)
+    half = half_height_span(t, y, apex) if t.size else (apex, apex)
+    band = _region_bounds(result, species)
+    peak = _apex_peak(result, species)
+    if peak is not None:
+        lo, hi = max(peak[0], span[0]), min(peak[1], span[1])
+        if hi < lo:
+            lo, hi = peak
+        bounds, source = (lo, hi), "peak"
+    elif band is not None:
+        bounds, source = band, "region"
+    else:
+        bounds, source = span, "trace"
+    return {"rt_start": float(bounds[0]), "rt_end": float(bounds[1]), "source": source,
+            "band": None if band is None else [float(band[0]), float(band[1])],
+            "trace_span": [float(span[0]), float(span[1])],
+            "half_height": [float(half[0]), float(half[1])]}
+
+
 def half_height_span(t, y, apex_rt: float) -> tuple[float, float]:
     """The times either side of the apex nearest ``apex_rt`` where the trace falls below half
     the apex's height (the last points at or above it)."""
@@ -296,6 +363,29 @@ def _scan_step(times: np.ndarray) -> float:
     return float(np.median(np.diff(times))) if times.size > 1 else 0.0
 
 
+#: the least a species' window reaches beyond its bounds (min)
+MIN_WINDOW_PAD = 0.05
+
+
+def window_of(bounds: dict, apex: float, times: np.ndarray) -> tuple[float, float]:
+    """The retention-time window a species is looked at in: its bounds
+    (:func:`species_bounds`) and its apex's half-height span, padded either side by one peak
+    width (the half-height span's, at least three scans and :data:`MIN_WINDOW_PAD`), within the
+    scans' times ``times``."""
+    h0, h1 = bounds["half_height"]
+    start = min(bounds["rt_start"], h0)
+    end = max(bounds["rt_end"], h1)
+    if not (np.isfinite(start) and np.isfinite(end)):
+        start = end = apex
+    pad = max(h1 - h0 if np.isfinite(h1 - h0) else 0.0, 3.0 * _scan_step(times), MIN_WINDOW_PAD)
+    lo, hi = start - pad, end + pad
+    if times.size:
+        lo, hi = max(lo, float(times[0])), min(hi, float(times[-1]))
+        if not hi >= lo:
+            lo, hi = float(times[0]), float(times[-1])
+    return float(lo), float(hi)
+
+
 def species_views(result, run, uv_delay: dict | None = None,
                   max_eic_points: int = MAX_EIC_POINTS,
                   max_spectrum_points: int = MAX_SPECTRUM_POINTS) -> dict[int, dict]:
@@ -322,27 +412,18 @@ def species_views(result, run, uv_delay: dict | None = None,
         y = np.asarray(sp.intensity, dtype=float)
         apex = float(sp.rt_apex) if t.size else float("nan")
         ts = times.get(pol, np.zeros(0))
-        step = _scan_step(ts)
-        if t.size:
-            start, end = _support(t, y)
-            h0, h1 = half_height_span(t, y, apex)
-        else:
-            start = end = h0 = h1 = apex
-        width = max(h1 - h0, 2.0 * step, 0.02)
-        lo, hi = start - width, end + width
-        if ts.size:
-            lo, hi = max(lo, float(ts[0])), min(hi, float(ts[-1]))
-            if hi < lo:
-                lo, hi = float(ts[0]), float(ts[-1])
+        bounds = species_bounds(result, sp)
+        lo, hi = window_of(bounds, apex, ts)
+        h0, h1 = bounds["half_height"]
         states = _states(sp)
         first = len(windows)
         windows.extend((pol, lo, hi, st["mz_lo"], st["mz_hi"]) for st in states)
-        plans.append((sp, pol, t, y, apex, (start, end), (h0, h1), (lo, hi), states, first))
+        plans.append((sp, pol, t, y, apex, bounds, (h0, h1), (lo, hi), states, first))
 
     traces = window_traces(run.spectra, windows)
 
     out: dict[int, dict] = {}
-    for sp, pol, t, y, apex, _span, (h0, h1), (lo, hi), states, first in plans:
+    for sp, pol, t, y, apex, bounds, (h0, h1), (lo, hi), states, first in plans:
         for k, st in enumerate(states):
             et, ey = traces[first + k]
             st["eic"] = _xy(et, ey, max_eic_points)
@@ -359,6 +440,8 @@ def species_views(result, run, uv_delay: dict | None = None,
         out[int(sp.id)] = {
             "rt_window": [float(lo), float(hi)], "apex_rt": apex,
             "half_height": [float(h0), float(h1)],
+            "rt_bounds": [bounds["rt_start"], bounds["rt_end"]],
+            "rt_bounds_source": bounds["source"], "band": bounds["band"],
             "states": states, "deconv_eic": deic, "spectrum": spectrum,
             "comb": _comb(sp, states), "uv": uv_view}
     return out

@@ -3,8 +3,9 @@
 The CJK TrueType font of :mod:`lcmsdeconv.report.fonts` is embedded (reportlab embeds the subset
 of glyphs the file uses), so the PDF shows the same on any computer and its text can be searched
 and copied. Chinese text wraps per character (``wordWrap='CJK'``); long tables repeat their header
-row on every page. Characters the font lacks are listed on the last page with their code points
-(Word or the print fallback can show them).
+row on every page, and a row taller than a page (a long comment) is split across pages. A note
+stays on the page of its English original. Characters the font lacks are listed on the last page
+with their code points (Word or the print fallback can show them).
 """
 
 from __future__ import annotations
@@ -83,6 +84,17 @@ def _cell_style(font: str, size: float, align: str, color=None):
                           alignment={"r": TA_RIGHT, "c": TA_CENTER}.get(align, TA_LEFT), **kw)
 
 
+def _rl_table(data, col_widths, repeat_rows: int = 0):
+    """A reportlab table whose rows may split across pages (``splitInRow``, where the installed
+    reportlab has it), so one cell longer than a page does not stop the whole PDF."""
+    from reportlab.platypus import Table as RLTable
+
+    try:
+        return RLTable(data, colWidths=col_widths, repeatRows=repeat_rows, splitInRow=1)
+    except TypeError:  # pragma: no cover - an older reportlab without splitInRow
+        return RLTable(data, colWidths=col_widths, repeatRows=repeat_rows)
+
+
 def _widths(block: Table) -> list[float]:
     n = len(block.columns)
     if block.widths and len(block.widths) == n:
@@ -99,7 +111,6 @@ def _widths(block: Table) -> list[float]:
 
 def _table(block: Table, font: str):
     from reportlab.lib import colors
-    from reportlab.platypus import Table as RLTable
     from reportlab.platypus import TableStyle
 
     size = block.font_size
@@ -122,7 +133,7 @@ def _table(block: Table, font: str):
         data.append([_p(r[j] if j < len(r) else "", style(align[j] if j < len(align) else "l",
                                                           muted), strike=st == "rejected")
                      for j in range(len(block.columns))])
-    t = RLTable(data, colWidths=_widths(block), repeatRows=1 if block.repeat_header else 0)
+    t = _rl_table(data, _widths(block), 1 if block.repeat_header else 0)
     cmds = [("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#adb5bd")),
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e9ecef")),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -137,12 +148,11 @@ def _table(block: Table, font: str):
 
 def _kv(block: KeyValue, font: str):
     from reportlab.lib import colors
-    from reportlab.platypus import Table as RLTable
     from reportlab.platypus import TableStyle
 
     ks = _cell_style(font, 9, "l")
     data = [[_p(k, ks), _p(v, ks)] for k, v in block.rows]
-    t = RLTable(data, colWidths=[FRAME_W * 0.28, FRAME_W * 0.72])
+    t = _rl_table(data, [FRAME_W * 0.28, FRAME_W * 0.72])
     t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#ced4da")),
                            ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f1f3f5")),
                            ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -175,25 +185,24 @@ def missing_characters(doc: Document, font: str) -> list[str]:
     return sorted(seen)
 
 
-def write_pdf(doc: Document, font=None) -> bytes:
-    """``doc`` as the bytes of a PDF file (A4), with the CJK font ``font`` (a
-    :class:`~lcmsdeconv.report.fonts.CJKFont`; default: the first TrueType CJK font found)
-    embedded."""
-    from reportlab.lib import colors
+def story_of(doc: Document, name: str) -> list:
+    """The reportlab flowables of ``doc`` with the font registered as ``name``."""
     from reportlab.platypus import PageBreak as RLPageBreak
-    from reportlab.platypus import SimpleDocTemplate, Spacer
+    from reportlab.platypus import Spacer
 
-    from .fonts import reportlab_font
-
-    name = reportlab_font(font)
     st = _styles(name)
     story = []
-    for b in doc.blocks:
+    blocks = doc.blocks
+    for i, b in enumerate(blocks):
         if isinstance(b, Heading):
             story.append(_p(b.text, st["title" if b.level == 0 else f"h{min(3, b.level)}"]))
         elif isinstance(b, Para):
             text = ("· " + b.text) if b.style == "bullet" else b.text
-            story.append(_p(text, st.get(b.style, st["body"])))
+            para = _p(text, st.get(b.style, st["body"]))
+            nxt = blocks[i + 1] if i + 1 < len(blocks) else None
+            if b.style != "en" and isinstance(nxt, Para) and nxt.style == "en":
+                para.keepWithNext = 1  # a note and its English original on one page
+            story.append(para)
         elif isinstance(b, Table):
             story.append(_table(b, name))
             for n in b.notes:
@@ -216,6 +225,20 @@ def write_pdf(doc: Document, font=None) -> bytes:
         story.append(_p("以下字符不在 PDF 所用的字体中，可能显示为空白；如需显示，请导出 Word 或使用"
                         "「打印 / 另存为 PDF」：" + "、".join(f"U+{ord(c):04X}" for c in missing),
                         st["warn"]))
+    return story
+
+
+def write_pdf(doc: Document, font=None) -> bytes:
+    """``doc`` as the bytes of a PDF file (A4), with the CJK font ``font`` (a
+    :class:`~lcmsdeconv.report.fonts.CJKFont`; default: the first TrueType CJK font found)
+    embedded."""
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate
+
+    from .fonts import reportlab_font
+
+    name = reportlab_font(font)
+    story = story_of(doc, name)
     footer = f"{doc.meta.get('run') or ''} · lcmsdeconv 报告"
 
     def on_page(canvas, d):

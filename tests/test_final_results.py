@@ -396,3 +396,24 @@ def test_html_report_export():
                                 {"figures": False, "species_pages": "none"})
     assert (name, mime) == ("demo_run_report.html", "text/html;charset=utf-8")
     assert "四、物种结果（最终）".encode() in data
+
+
+def test_csv_comments_are_not_read_as_formulas():
+    rv = make_review()
+    rv["decisions"]["4"]["comment"] = "=1+1"
+    rv["decisions"]["7"]["comment"] = "-5 Da 偏移"
+    rv["decisions"]["2"]["comment"] = "@SUM(A1)"
+    _, _, data = F.export("final_csv", make_bundle(), rv)
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+    col = rows[0].index("备注")
+    got = {r[0]: r[col] for r in rows[1:]}
+    assert got["4"] == "'=1+1" and got["7"] == "-5 Da 偏移" and got["2"] == "'@SUM(A1)"
+    fin = json.loads(F.export("final_json", make_bundle(), rv)[2])
+    assert _row(fin, 4)["comment"] == "=1+1"  # the JSON keeps the text as typed
+
+
+def test_text_helpers():
+    assert F.xml_text("a\x01b\x0bc\td\ne\ud800") == "abc\td\ne"
+    assert F.utf8("峰\ud800") == "峰�".encode()
+    assert F.text_cell("+K 加合物") == "'+K 加合物" and F.text_cell("+5.2 ppm") == "+5.2 ppm"
+    assert F.text_cell("") == "" and F.text_cell("正常") == "正常"

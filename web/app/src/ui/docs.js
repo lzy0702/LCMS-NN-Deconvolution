@@ -7,14 +7,15 @@
   var LCMS = window.LCMS;
   var U = LCMS.ui.util, bus = LCMS.bus, h = U.h;
 
-  var st = {pages: [], cur: null, query: '', sections: null};
+  var st = {pages: [], cur: null, query: '', sections: null, codes: null};
   var els = {};
 
   var docs = LCMS.ui.docs = {
     init: init,
     open: open,
     pages: function () { return st.pages; },
-    search: search
+    search: search,
+    anchorForCode: anchorForCode
   };
 
   function loadPages() {
@@ -36,13 +37,43 @@
     return String(text || '').trim().toLowerCase().replace(/[\s]+/g, '-').replace(/[^\w\-一-鿿]/g, '').slice(0, 60) || 'section';
   }
 
+  /** A page's html as an inert fragment (nothing in it loads or runs). */
+  function fragment(html) {
+    var t = document.createElement('template');
+    t.innerHTML = html || '';
+    return t.content;
+  }
+
+  /** "page#anchor" of the section that documents a judgement or error code: the heading above
+   *  the line "代码 `CODE`" (else above the code's first mention); null when no page has it. */
+  function anchorForCode(code) {
+    if (!code) return null;
+    if (!st.pages.length) st.pages = loadPages();
+    if (!st.codes) {
+      var first = {}, named = {};
+      st.pages.forEach(function (p) {
+        var lastId = '';
+        Array.from(fragment(p.html).querySelectorAll('h1, h2, h3, h4, code')).forEach(function (n) {
+          if (n.tagName !== 'CODE') { if (n.id) lastId = n.id; return; }
+          var c = n.textContent.trim();
+          if (!/^[A-Z][A-Z0-9_]{2,}$/.test(c)) return;
+          var where = p.id + (lastId ? '#' + lastId : '');
+          var line = n.parentNode && n.parentNode.textContent ? n.parentNode.textContent.trim() : '';
+          if (/^代码/.test(line) && !named[c]) named[c] = where;
+          if (!first[c]) first[c] = where;
+        });
+      });
+      st.codes = Object.assign({}, first, named);
+    }
+    return st.codes[String(code).toUpperCase()] || null;
+  }
+
   /** Split a page's html into sections by heading, for the search (cached). */
   function sections() {
     if (st.sections) return st.sections;
     var out = [];
     st.pages.forEach(function (p) {
-      var tmp = document.createElement('div');
-      tmp.innerHTML = p.html || '';
+      var tmp = fragment(p.html);
       var cur = {page: p.id, title: p.title, anchor: '', heading: p.title || p.id, text: ''};
       out.push(cur);
       Array.from(tmp.childNodes).forEach(function (n) {

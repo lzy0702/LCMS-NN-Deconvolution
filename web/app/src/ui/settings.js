@@ -13,9 +13,16 @@
 
   function same(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
   function isRange(row) {
+    if (row.type === 'list') return row.length === 2 && (row.item_type === 'float' || row.item_type === 'int');
     return row.key === 'cli.rt_window' || (Array.isArray(row.value) && row.value.length === 2 &&
       row.value.every(function (x) { return typeof x === 'number'; }));
   }
+  // Rows shown elsewhere on the page: the polarity of unmarked scans is chosen with the data file
+  // (it is needed to read the file; the engine uses the same choice when processing).
+  var SHOWN_ELSEWHERE = {'cli.assume_polarity': true};
+  // The run switches the page passes as process() options; any other changed cli.* key goes to
+  // the engine among the overrides, where it reads them itself.
+  var RUN_OPTION = {'cli.merge_adduct_forms': 1, 'cli.split_isobaric_forms': 1, 'cli.rt_window': 1};
   function changedRows() {
     return state.rows.filter(function (r) { return !same(state.values[r.key], r.value); });
   }
@@ -24,21 +31,22 @@
     init: function () { root = document.getElementById('settings-root'); renderEmpty(); },
     /** Show the rows of a method (from LCMS.api.settings). Values start at the method's. */
     render: function (rows) {
-      state.rows = Array.isArray(rows) ? rows : [];
+      state.rows = (Array.isArray(rows) ? rows : []).filter(function (r) { return !SHOWN_ELSEWHERE[r.key]; });
       state.values = {};
       state.invalid = {};
       state.rows.forEach(function (r) { state.values[r.key] = r.value === undefined ? null : r.value; });
       draw();
       emit();
     },
-    clear: function () { state.rows = []; state.values = {}; renderEmpty(); },
+    /** Empty the settings; `text` replaces the default hint (e.g. while a method is read). */
+    clear: function (text) { state.rows = []; state.values = {}; renderEmpty(text); },
     rows: function () { return state.rows; },
     values: function () { return Object.assign({}, state.values); },
     /** Method settings that differ from the method: {"dotted.path": value}. */
     getOverrides: function () {
       var out = {};
       changedRows().forEach(function (r) {
-        if (r.key.indexOf('cli.') !== 0) out[r.key] = state.values[r.key];
+        if (!RUN_OPTION[r.key]) out[r.key] = state.values[r.key];
       });
       return out;
     },
@@ -80,9 +88,9 @@
     bus.emit('settings:changed', {count: changedRows().length, invalid: Object.keys(state.invalid).length});
   }
 
-  function renderEmpty() {
+  function renderEmpty(text) {
     if (!root) return;
-    U.clear(root).appendChild(h('p', {class: 'hint'}, '选择方法后在此显示处理设置。'));
+    U.clear(root).appendChild(h('p', {class: 'hint'}, text || '选择方法后在此显示处理设置。'));
   }
 
   function display(row, v) {
@@ -132,24 +140,36 @@
       return sel;
     }
     if (isRange(row)) {
-      var a = h('input', {type: 'number', step: 'any', class: 'narrow', id: id, placeholder: '起'});
-      var b = h('input', {type: 'number', step: 'any', class: 'narrow', placeholder: '止', 'aria-label': row.label_zh + ' 止'});
-      if (Array.isArray(v)) { a.value = v[0]; b.value = v[1]; }
+      var rtw = /rt_window/.test(row.key);
+      var isInt = row.item_type === 'int';
+      // an open end is allowed where the registry says so (the run's analysis window: "either end")
+      var openEnds = row.item_nullable === true || (row.item_nullable === undefined && rtw);
+      var step = isInt ? '1' : 'any';
+      var a = h('input', {type: 'number', step: step, class: 'narrow', id: id, placeholder: '起', title: openEnds ? '可留空' : null});
+      var b = h('input', {type: 'number', step: step, class: 'narrow', placeholder: '止', title: openEnds ? '可留空' : null, 'aria-label': row.label_zh + ' 止'});
+      if (Array.isArray(v)) { a.value = v[0] === null ? '' : v[0]; b.value = v[1] === null ? '' : v[1]; }
       var onr = function () {
-        if (a.value === '' && b.value === '') return set(null);
-        var x = Number(a.value), y = Number(b.value);
-        if (a.value === '' || b.value === '' || !isFinite(x) || !isFinite(y) || x >= y) {
-          a.classList.add('bad'); b.classList.add('bad');
-          return set([x, y], '时间窗需要起点小于终点（两个值都要填写，或都留空表示整个运行）');
+        var ea = a.value === '', eb = b.value === '';
+        var x = ea ? null : Number(a.value), y = eb ? null : Number(b.value);
+        var bad = '';
+        if (ea && eb) {
+          a.classList.remove('bad'); b.classList.remove('bad');
+          if (row.nullable === false) return set(openEnds ? [null, null] : row.value, openEnds ? '' : '需要两个值');
+          return set(row.nullable || rtw ? null : [null, null]);
         }
-        a.classList.remove('bad'); b.classList.remove('bad');
-        set([x, y]);
+        if ((ea || eb) && !openEnds) bad = '两个值都要填写' + (row.nullable ? '（或都留空）' : '');
+        else if ((x !== null && !isFinite(x)) || (y !== null && !isFinite(y))) bad = '不是数字';
+        else if (isInt && ((x !== null && Math.round(x) !== x) || (y !== null && Math.round(y) !== y))) bad = '需要整数';
+        else if (row.item_min !== undefined && row.item_min !== null && [x, y].some(function (t) { return t !== null && t < row.item_min; })) bad = '不能小于 ' + row.item_min;
+        else if (row.item_max !== undefined && row.item_max !== null && [x, y].some(function (t) { return t !== null && t > row.item_max; })) bad = '不能大于 ' + row.item_max;
+        else if (x !== null && y !== null && x >= y) bad = '起点须小于终点';
+        a.classList.toggle('bad', !!bad); b.classList.toggle('bad', !!bad);
+        set([x, y], bad);
       };
       a.addEventListener('change', onr);
       b.addEventListener('change', onr);
-      var rtw = /rt_window/.test(row.key);
       return h('span', {class: 'row'}, a, '–', b, row.unit || rtw ? h('span', {class: 'muted'}, row.unit || 'min') : null,
-               rtw ? h('span', {class: 'hint'}, '留空 = 整个运行') : null);
+               rtw ? h('span', {class: 'hint'}, '留空 = 整个运行；可只填一端') : openEnds ? h('span', {class: 'hint'}, '任一端可留空') : null);
     }
     if (row.type === 'int' || row.type === 'float') {
       var n = h('input', {type: 'number', id: id, step: row.type === 'int' ? '1' : 'any'});
@@ -157,7 +177,10 @@
       if (row.max !== undefined && row.max !== null) n.max = row.max;
       n.value = v === null || v === undefined ? '' : v;
       n.addEventListener('change', function () {
-        if (n.value === '') return set(null);
+        if (n.value === '') {
+          n.classList.toggle('bad', row.nullable === false);
+          return set(null, row.nullable === false ? '需要一个值' : '');
+        }
         var x = Number(n.value);
         var bad = !isFinite(x) ? '不是数字'
           : row.type === 'int' && Math.round(x) !== x ? '需要整数'
@@ -169,19 +192,38 @@
       });
       return h('span', {class: 'row'}, n, row.unit ? h('span', {class: 'muted'}, row.unit) : null);
     }
+    if (row.type === 'json') {
+      var ta = h('textarea', {id: id, rows: 2, class: 'mono', spellcheck: 'false', style: {width: '100%'}});
+      ta.value = v === null || v === undefined ? '' : JSON.stringify(v);
+      ta.addEventListener('change', function () {
+        var txt = ta.value.trim();
+        if (!txt) { ta.classList.remove('bad'); return set(row.nullable === false ? row.value : null); }
+        try { var val = JSON.parse(txt); ta.classList.remove('bad'); set(val); }
+        catch (err) { ta.classList.add('bad'); set(txt, '不是有效的 JSON：' + err.message); }
+      });
+      return h('span', {class: 'row', style: {flex: '1 1 auto'}}, ta);
+    }
     // text (a list shows comma-separated and is read back as a list)
-    var listy = Array.isArray(row.value) || Array.isArray(v);
+    var listy = row.type === 'list' || Array.isArray(row.value) || Array.isArray(v);
     var t = h('input', {type: 'text', id: id});
     t.value = v === null || v === undefined ? '' : Array.isArray(v) ? v.map(function (x) { return x === null ? 'null' : x; }).join(', ') : String(v);
     var item = function (x) {
       if (x === 'null' || x === 'None') return null;
+      if (row.item_type === 'str') return x;
       var n = Number(x);
       return /^[-+]?(\d|\.\d)/.test(x) && isFinite(n) ? n : x;
     };
     t.addEventListener('change', function () {
       var s = t.value.trim();
-      if (!s) return set(listy ? [] : null);
-      set(listy ? s.split(/\s*[,，;；]\s*/).filter(function (x) { return x !== ''; }).map(item) : s);
+      if (!s) return set(listy ? (row.nullable && row.value === null ? null : []) : (row.nullable === false ? '' : null));
+      if (!listy) return set(s);
+      var items = s.split(/\s*[,，;；]\s*/).filter(function (x) { return x !== ''; }).map(item);
+      var bad = (row.item_type === 'int' || row.item_type === 'float') && items.some(function (x) {
+        return x !== null && (typeof x !== 'number' || (row.item_type === 'int' && Math.round(x) !== x));
+      }) ? (row.item_type === 'int' ? '每一项都须是整数' : '每一项都须是数字') : '';
+      if (!bad && row.length && items.length !== row.length) bad = '需要 ' + row.length + ' 项';
+      t.classList.toggle('bad', !!bad);
+      set(items, bad);
     });
     return h('span', {class: 'row', style: {flex: '1 1 auto'}}, t, row.unit ? h('span', {class: 'muted'}, row.unit) : null);
   }
@@ -290,8 +332,9 @@
       byName[g].forEach(function (r) { det.appendChild(rowEl(r)); });
       root.appendChild(det);
     });
-    if (!groups.length) root.appendChild(h('p', {class: 'hint'}, '没有符合「' + state.query + '」的设置。'));
-    if (hiddenAdv) root.appendChild(h('p', {class: 'hint'}, '另有 ' + hiddenAdv + ' 项高级设置未显示（打开「显示高级设置」）。'));
+    if (!groups.length && q) root.appendChild(h('p', {class: 'hint'}, '没有符合「' + state.query + '」的设置。'));
+    else if (!groups.length) root.appendChild(h('p', {class: 'hint'}, '本方法的 ' + hiddenAdv + ' 项设置都属于高级设置；一般无需改动，打开「显示高级设置」可查看和修改。'));
+    else if (hiddenAdv) root.appendChild(h('p', {class: 'hint'}, '另有 ' + hiddenAdv + ' 项高级设置未显示（打开「显示高级设置」）。'));
     updateHead();
   }
 })();

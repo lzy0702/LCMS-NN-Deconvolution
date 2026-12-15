@@ -15,9 +15,12 @@
  *   sticks:   [{x, color?, dash?, width?, label?, from?, to?, labelAt?}]   vertical marks; from/to/labelAt
  *                                                                   are fractions of the plot height from the top
  *   envelope: {bars:[{x, y}], color?, label?}                      theoretical bars in data units
- *   markers:  [{x, label?, color?}]                                small labelled ticks at the top
+ *   markers:  [{x, label?, color?, x0?, x1?, barColor?, priority?}] dashed line at x with a label near the
+ *                                                                   bottom; x0..x1 adds a range bar beside it;
+ *                                                                   labels that do not fit are left out, the
+ *                                                                   highest priority placed first
  *   notes:    [{id, x: number | [a,b], y?, text}]
- *   legendExtra: [{label, color, dash?, kind?: "line"|"bar"|"area"|"stick"}]
+ *   legendExtra: [{label, color, dash?, kind?: "line"|"bar"|"area"|"stick"|"text"}]   ("text": no mark)
  *   syncKey:  cursor and zoom group (plots with the same key share the cursor and the x zoom)
  *   home:     [a,b] initial x range and the first target of 重置缩放
  *   tools:    [{label, title?, onClick(plot, button), pressed?}]   extra toolbar buttons (left of the standard ones)
@@ -179,6 +182,7 @@
     s.setAttribute("height", "10");
     s.setAttribute("class", "lp-sw");
     var kind = item.kind || "line";
+    if (kind === "text") { s.setAttribute("width", "0"); return s; }   // a note in the legend, no mark
     var c = item.color || COLORS.ink;
     var shape;
     if (kind === "area") {
@@ -276,6 +280,38 @@
     return (sticks || []).slice().sort(function (a, b) {
       if (!a.label !== !b.label) return a.label ? 1 : -1;
       return a.x - b.x;
+    });
+  }
+
+  // True when the visible envelope bars stand closer than `minGap` pixels.
+  function envelopeDense(bars, toPx, lo, hi, minGap) {
+    var xs = [];
+    (bars || []).forEach(function (b) { var x = toPx(b.x); if (x >= lo && x <= hi) xs.push(x); });
+    xs.sort(function (a, b) { return a - b; });
+    for (var i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] < minGap) return true;
+    return false;
+  }
+
+  // Places marker labels (and their range bars) in up to `maxRows` rows so that none overlap;
+  // a marker that fits no row keeps its line but has no label (zoom in to see it).
+  // Markers with a larger `priority` are placed first (then by x).
+  // toPx(x) -> pixel; measure(text) -> pixel width. Returns [{m, x, xa, xb, w, row}].
+  function layoutMarkers(markers, toPx, measure, maxRows, gap) {
+    var rows = [];
+    for (var k = 0; k < maxRows; k++) rows.push([]);
+    return (markers || []).slice().sort(function (a, b) {
+      return (b.priority || 0) - (a.priority || 0) || a.x - b.x;
+    }).map(function (m) {
+      var x = toPx(m.x);
+      var xa = m.x0 != null ? toPx(m.x0) : x, xb = m.x1 != null ? toPx(m.x1) : x;
+      var w = m.label ? measure(m.label) : 0;
+      var lo = Math.min(xa, x), hi = Math.max(xb, x + 3 + w);
+      var row = -1;
+      for (var r = 0; r < maxRows && (m.label || m.x0 != null); r++) {
+        var free = rows[r].every(function (iv) { return hi + gap < iv[0] || lo > iv[1] + gap; });
+        if (free) { row = r; rows[r].push([lo, hi]); break; }
+      }
+      return { m: m, x: x, xa: xa, xb: xb, w: w, row: row };
     });
   }
 
@@ -507,6 +543,7 @@
       var r = pxr();
       ctx.font = (opts.bold ? "600 " : "") + Math.round((opts.size || 11) * r) + "px " + FONT_FAMILY;
       ctx.textBaseline = "top";
+      ctx.textAlign = "left";   // uPlot leaves the alignment of its last axis label set
       var w = ctx.measureText(text).width;
       if (opts.box) {
         ctx.fillStyle = "rgba(255,255,255,0.88)";
@@ -558,15 +595,18 @@
         var y0p = u.valToPos(Math.max(0, u.scales.y.min), "y", true);
         ctx.strokeStyle = env.color || COLORS.ink;
         ctx.globalAlpha = 0.75;
+        // bars closer than 8 px (whole spectrum of a large molecule): thin bars, no dots
+        var dense = envelopeDense(env.bars, function (v) { return u.valToPos(v, "x", true); }, b.left, b.left + b.width, 8 * r);
         env.bars.forEach(function (bar) {
           var x = Math.round(u.valToPos(bar.x, "x", true)) + 0.5;
           if (!(x >= b.left && x <= b.left + b.width)) return;
           var y = u.valToPos(bar.y, "y", true);
-          ctx.lineWidth = 2 * r;
+          ctx.lineWidth = (dense ? 1 : 2) * r;
           ctx.beginPath();
           ctx.moveTo(x, y0p);
           ctx.lineTo(x, y);
           ctx.stroke();
+          if (dense) return;
           ctx.lineWidth = 1.25 * r;
           ctx.fillStyle = COLORS.surface;
           ctx.beginPath();
@@ -577,22 +617,33 @@
         ctx.globalAlpha = 1;
       }
       // markers (species overlay in the free viewer)
-      var lastRight = -1e9;
-      (spec.markers || []).forEach(function (m) {
-        var x = Math.round(u.valToPos(m.x, "x", true)) + 0.5;
-        if (!(x >= b.left && x <= b.left + b.width)) return;
-        ctx.strokeStyle = m.color || "#3d4852";
-        ctx.lineWidth = 1 * r;
-        ctx.setLineDash([3 * r, 2 * r]);
-        ctx.beginPath();
-        ctx.moveTo(x, b.top);
-        ctx.lineTo(x, b.top + b.height);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        if (m.label && x > lastRight + 4 * r) {
-          var w = drawLabel(ctx, m.label, x + 3 * r, b.top + b.height - 15 * r, { color: "#3d4852", box: true, size: 10 });
-          lastRight = x + 3 * r + w;
+      // markers: dashed line at x; label and range bar in rows near the bottom
+      ctx.font = Math.round(10 * r) + "px " + FONT_FAMILY;
+      var placed = layoutMarkers(spec.markers, function (v) { return u.valToPos(v, "x", true); },
+                                 function (t) { return ctx.measureText(t).width; }, 3, 4 * r);
+      placed.forEach(function (o) {
+        var m = o.m, x = Math.round(o.x) + 0.5;
+        if (x >= b.left && x <= b.left + b.width) {
+          ctx.strokeStyle = m.color || "#3d4852";
+          ctx.lineWidth = 1 * r;
+          ctx.setLineDash([3 * r, 2 * r]);
+          ctx.beginPath();
+          ctx.moveTo(x, b.top);
+          ctx.lineTo(x, b.top + b.height);
+          ctx.stroke();
+          ctx.setLineDash([]);
         }
+        if (o.row < 0) return;
+        var ly = b.top + b.height - (15 + o.row * 14) * r;
+        if (m.x0 != null && m.x1 != null) {
+          ctx.strokeStyle = withAlpha(m.barColor || m.color || "#3d4852", 0.6);
+          ctx.lineWidth = 2 * r;
+          ctx.beginPath();
+          ctx.moveTo(Math.max(b.left, o.xa), ly + 6 * r);
+          ctx.lineTo(Math.min(b.left + b.width, o.xb), ly + 6 * r);
+          ctx.stroke();
+        }
+        if (m.label && x >= b.left && x <= b.left + b.width) drawLabel(ctx, m.label, x + 3 * r, ly, { color: "#3d4852", box: true, size: 10 });
       });
       // notes
       var noteRight = -1e9, noteRow = 0;
@@ -648,6 +699,9 @@
     }
     function onCursor(u) {
       var c = u.cursor;
+      // the horizontal cursor line means something on the plot under the mouse only
+      var yl = u.root.querySelector(".u-cursor-y");
+      if (yl) yl.style.visibility = c.event == null ? "hidden" : "";
       if (c.left == null || c.left < 0 || c.idx == null) { tip.style.display = "none"; return; }
       // Only the plot under the mouse shows a tooltip; plots that follow through the shared cursor
       // only draw the cursor line.
@@ -822,6 +876,7 @@
 
     function build() {
       if (plot.u) { plot.u.destroy(); plot.u = null; }
+      plot._askedRange = null;
       var data = dataFor();
       plot.table = data;
       var keepRange = plot._pendingRange;
@@ -879,7 +934,10 @@
     };
     plot.getXRange = function () {
       if (!plot.u) return null;
-      return [plot.u.scales.x.min, plot.u.scales.x.max];
+      var a = plot.u.scales.x.min, b = plot.u.scales.x.max;
+      if (a != null && b != null) return [a, b];
+      // uPlot sets its scales a moment after it is made: answer with the range asked for
+      return plot._askedRange ? plot._askedRange.slice() : spec.home ? spec.home.slice() : plot.fullXRange();
     };
     plot.getYRange = function () {
       if (!plot.u) return null;
@@ -890,7 +948,7 @@
       if (a > b) { var t = a; a = b; b = t; }
       if (a === b) { var d = Math.abs(a) * 0.001 || 0.01; a -= d; b += d; }
       var targets = opts && opts.group === false ? [plot] : groupOf(plot);
-      targets.forEach(function (p) { if (p.u) p.u.setScale("x", { min: a, max: b }); });
+      targets.forEach(function (p) { if (p.u) { p._askedRange = [a, b]; p.u.setScale("x", { min: a, max: b }); } });
     };
     plot.resetZoom = function () {
       var cur = plot.getXRange();
@@ -901,6 +959,7 @@
       groupOf(plot).forEach(function (p) {
         if (!p.u) return;
         var r = mode === "home" && p.spec.home ? p.spec.home : p.fullXRange();
+        p._askedRange = [r[0], r[1]];
         p.u.setScale("x", { min: r[0], max: r[1] });
       });
     };
@@ -1055,6 +1114,8 @@
     axisTitle: axisTitle,
     fitTitle: fitTitle,
     sortedSticks: sortedSticks,
+    layoutMarkers: layoutMarkers,
+    envelopeDense: envelopeDense,
     spectrumSeries: spectrumSeries,
     spectrumStyle: spectrumStyle,
     hover: function () { return hover.plot && !hover.plot.destroyed ? { plot: hover.plot, x: hover.x, y: hover.y } : null; },

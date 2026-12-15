@@ -11,8 +11,10 @@ Its keys (``schema`` "lcmsdeconv.web.bundle/1"): ``run`` (RunInfo), ``method`` (
 all-forms one), ``columns`` and ``rows`` (the species table, :mod:`lcmsdeconv.tables`, with each
 row's ``species_id``, ``form_row`` and ``judgement_codes``), ``rows_by_basis`` and
 ``columns_by_basis`` (the table on the base-form and on the all-forms basis, ``base`` and
-``merged``: the page switches between them without Python), ``species`` (by id: values,
-judgements and the view data of :func:`lcmsdeconv.views.species_views`), ``chromatograms``
+``merged``: the page switches between them without Python; each row's ``judgement_codes`` read
+on its own basis), ``species`` (by id: values, judgements on the basis processed
+(``judgements_basis``), where it elutes (:func:`lcmsdeconv.views.species_bounds`) and the view
+data of :func:`lcmsdeconv.views.species_views`), ``chromatograms``
 (decimated), ``peak_tables`` (UV and TIC), ``run_judgements``, ``warnings`` and
 ``warnings_zh``, ``uv_delay``, ``lock_mass``, ``files`` (native outputs as text) and
 ``timings``.
@@ -129,8 +131,18 @@ def warning_zh(text: str) -> str:
     return out if isinstance(out, str) and out and out != text else f"{text}{UNTRANSLATED_ZH}"
 
 
-def _columns(cols: list[tuple[str, str]]) -> list[dict]:
-    return [{"key": k, "en": en, "zh": column_zh(k, en)} for k, en in cols]
+def _columns(cols: list[tuple[str, str]], own_zh: dict[str, str] | None = None) -> list[dict]:
+    """Columns ``{key, en, zh}``; ``own_zh`` names keys whose Chinese label is the table's own
+    (a key the species table also has, with another meaning there)."""
+    own_zh = own_zh or {}
+    return [{"key": k, "en": en, "zh": own_zh.get(k) or column_zh(k, en)} for k, en in cols]
+
+
+def peak_column_zh(area_unit: str | None = None) -> dict[str, str]:
+    """The Chinese labels of the peak tables' columns that the species table also has (where
+    they mean something else): a peak's number and its area (with the area's unit)."""
+    unit = str(area_unit or "").strip()
+    return {"id": "峰号", "area": f"峰面积 ({unit})" if unit else "峰面积"}
 
 
 # ------------------------------------------------------------------ judgements (optional)
@@ -226,6 +238,40 @@ def basis_rows(result, merged: bool) -> list[dict]:
     return species_rows(view, bool(merged))
 
 
+class _OnBasis:
+    """``result`` read on the other amount basis: its table rows those of :func:`basis_rows`
+    and ``adduct_forms_merged`` that basis', everything else the result's own (what the
+    judgements read of a basis; nothing is changed)."""
+
+    def __init__(self, result, merged: bool, rows: list[dict]):
+        self._result = result
+        self.adduct_forms_merged = bool(merged)
+        self.impurities = rows
+
+    def __getattr__(self, name):
+        return getattr(self._result, name)
+
+
+def basis_codes(module, result, merged: bool, rows: list[dict],
+                processed: dict[int, list[str]]) -> dict[int, list[str]]:
+    """The judgement codes of each species on one amount basis (``merged``): those of the
+    processed basis (``processed``) where it is that basis, else the judgements read again with
+    the result seen on that basis (:class:`_OnBasis`), so a code that depends on the basis
+    (FORMS_NOT_MERGED) holds for it."""
+    if module is None or bool(merged) == bool(getattr(result, "adduct_forms_merged", False)):
+        return processed
+    view = _OnBasis(result, merged, rows)
+    out: dict[int, list[str]] = {}
+    for sp in result.species:
+        try:
+            js = species_judgements(module, sp, view)
+        except Exception:  # as the processed basis read it
+            out[int(sp.id)] = list(processed.get(int(sp.id), []))
+            continue
+        out[int(sp.id)] = list(dict.fromkeys(j["code"] for j in js))
+    return out
+
+
 def _table_rows(rows: list[dict], codes: dict[int, list[str]]) -> list[dict]:
     out = []
     parent = None
@@ -245,12 +291,12 @@ def _table_rows(rows: list[dict], codes: dict[int, list[str]]) -> list[dict]:
 
 
 # ------------------------------------------------------------------ species
-def _species_entry(sp, row: dict | None, view: dict | None, judgements: list[dict]) -> dict:
-    from ..views import _support
+def _species_entry(sp, row: dict | None, view: dict | None, judgements: list[dict],
+                   result=None) -> dict:
+    from ..views import species_bounds
 
-    t = np.asarray(sp.time, dtype=float)
-    y = np.asarray(sp.intensity, dtype=float)
-    start, end = _support(t, y) if t.size else (None, None)
+    bounds = species_bounds(result, sp) if np.size(sp.time) else None
+    start, end = (bounds["rt_start"], bounds["rt_end"]) if bounds else (None, None)
     total = sp.total_intensity
     fractions = sp.adduct_fractions()
     return plain({
@@ -259,6 +305,9 @@ def _species_entry(sp, row: dict | None, view: dict | None, judgements: list[dic
         "mass_mono_reason": sp.mass_mono_reason, "polarity": int(sp.polarity),
         "compound_class": sp.compound_class, "rt_apex": sp.rt_apex,
         "rt_start": start, "rt_end": end,
+        "rt_bounds_source": bounds["source"] if bounds else None,
+        "band": bounds["band"] if bounds else None,
+        "trace_span": bounds["trace_span"] if bounds else None,
         "area": row.get("area") if row else sp.base_intensity,
         "area_all_forms": row.get("area_all_forms") if row else total,
         "percent": row.get("percent") if row else None,
@@ -302,7 +351,8 @@ def peak_tables(result) -> list[dict]:
             cols = list(PEAK_COLUMNS)
             rows = [p.to_dict() for p in table.peaks]
         out.append({"name": name, "kind": kind, "signal": table.signal,
-                    "area_unit": table.area_unit, "columns": _columns(cols),
+                    "area_unit": table.area_unit,
+                    "columns": _columns(cols, peak_column_zh(table.area_unit)),
                     "rows": plain(rows), **({"reading": reading} if scoped else {})})
     return out
 
@@ -379,11 +429,15 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
     rows_by_basis = {}
     columns_by_basis = {}
     for name, flag in (("base", False), ("merged", True)):
-        rows_by_basis[name] = _table_rows(basis_rows(result, flag), codes)
+        rows = basis_rows(result, flag)
+        t1 = time.perf_counter()
+        on_basis = basis_codes(module, result, flag, rows, codes)
+        clock["bundle_judgements_s"] += time.perf_counter() - t1
+        rows_by_basis[name] = _table_rows(rows, on_basis)
         columns_by_basis[name] = _columns(species_columns(result.impurities, flag))
     primary = "merged" if merged else "base"
     species = {str(int(sp.id)): _species_entry(sp, rows_by_id.get(sp.id), views.get(int(sp.id)),
-                                               judged.get(int(sp.id), []))
+                                               judged.get(int(sp.id), []), result)
                for sp in result.species}
     chroms = bundle_chromatograms(result, run)
     tables = peak_tables(result)
@@ -411,6 +465,9 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
         "uv_delay": plain(uv_delay),
         "lock_mass": plain(getattr(result, "lock_mass", None)),
         "judgements_available": module is not None,
+        # species[id].judgements and run_judgements: read on the basis processed; each
+        # rows_by_basis row's judgement_codes: on its own basis
+        "judgements_basis": primary,
         "files": files,
         "timings": plain({**(result.timings or {}), **(timings or {}), **clock}),
     }

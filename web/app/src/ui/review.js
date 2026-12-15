@@ -105,8 +105,8 @@
     st.target = null;
     st.targetPromise = Promise.resolve(LCMS.api.target(spec)).then(function (res) {
       if (st.targetKey !== key) return st.target;
-      st.target = res && res.ok !== false && res.pattern ? res : null;
-      return st.target;
+      st.target = res || null;   // kept when not ok, for its error text
+      return st.target && st.target.ok !== false ? st.target : null;
     }, function (err) {
       console.warn("样品信息理论值计算失败 (target computation failed)", err);
       if (st.targetKey === key) st.target = null;
@@ -116,8 +116,41 @@
   }
 
   /** Bars of the theoretical pattern at each listed state's m/z, scaled to that state's observed apex. */
+  // Sample information given as a mass only has no isotope pattern: mark the expected m/z of each
+  // listed state (monoisotopic peak for a mono mass, envelope centre for an average mass), at the
+  // height of the observed apex in that state's window. Marks outside the window are left out.
+  function expectedFor(sp, view, target) {
+    var m = target.mono_mass != null ? target.mono_mass : target.average_mass;
+    if (m == null || !isFinite(m) || !view.spectrum) return null;
+    var kindZh = target.mono_mass != null ? "单同位素质量" : "平均质量";
+    var sign = pol(sp.polarity) < 0 ? -1 : 1;
+    var mz = view.spectrum.mz || [], y = view.spectrum.y || [];
+    var bars = [];
+    (view.states || []).forEach(function (s) {
+      if (s.status !== "listed" || s.mz_lo == null || s.mz_hi == null) return;
+      var z = Math.abs(s.z), x = (m + sign * z * PROTON) / z;
+      var w = s.mz_hi - s.mz_lo;
+      if (x < s.mz_lo - 0.5 * w || x > s.mz_hi + 0.5 * w) return;
+      var apex = 0;
+      for (var k = 0; k < mz.length; k++) if (mz[k] >= s.mz_lo && mz[k] <= s.mz_hi && y[k] > apex) apex = y[k];
+      if (apex > 0) bars.push({ x: x, y: apex, z: z });
+    });
+    if (!bars.length) return null;
+    return { bars: bars, color: "#191919", shift: 0, kind: "mass",
+             label: "预期 m/z（样品信息只有" + kindZh + " " + fmt(m, 2) + " Da，无同位素分布；高度取观测峰顶）" };
+  }
+  // The target's mass on the species' basis and how far the species is from it. Beyond 15 % of
+  // the mass the theoretical shape says nothing about the species, and no envelope is placed.
+  function massGap(sp, target) {
+    var tMass = sp.mass_type === "mono" ? target.mono_mass : target.average_mass;
+    if (tMass == null) tMass = target.mono_mass != null ? target.mono_mass : target.average_mass;
+    if (sp.mass == null || tMass == null) return { tMass: tMass, d: 0, far: false };
+    var d = sp.mass - tMass;
+    return { tMass: tMass, d: d, far: Math.abs(d) > 0.15 * Math.abs(tMass) };
+  }
   function envelopeFor(sp, view, target) {
     var pat = target && target.pattern;
+    if (target && target.ok !== false && (!pat || !pat.mass || !pat.mass.length)) return expectedFor(sp, view, target);
     if (!pat || !pat.mass || !pat.mass.length || !view.spectrum) return null;
     var ab = pat.abundance || [];
     var maxAb = 0;
@@ -125,9 +158,9 @@
     if (!(maxAb > 0)) return null;
     var keep = [];
     for (var i = 0; i < pat.mass.length; i++) if (ab[i] >= maxAb * 0.005) keep.push(i);
-    var tMass = sp.mass_type === "mono" ? target.mono_mass : target.average_mass;
-    var shift = 0;
-    if (sp.mass != null && tMass != null && Math.abs(sp.mass - tMass) > 3) shift = sp.mass - tMass;
+    var gap = massGap(sp, target);
+    if (gap.far) return null;
+    var shift = Math.abs(gap.d) > 3 ? gap.d : 0;
     var sign = pol(sp.polarity) < 0 ? -1 : 1;
     var mz = view.spectrum.mz || [], y = view.spectrum.y || [];
     var bars = [];
@@ -330,16 +363,18 @@
   function featuredStates(states) {
     var zs = states.map(function (s) { return Math.abs(s.z); });
     if (states.length <= 8) return new Set(zs);
+    // many states: the six consecutive ones with the largest share stand out (legend on one line)
+    var N = 6;
     var weight = {};
     states.forEach(function (s) { weight[Math.abs(s.z)] = s.share != null ? s.share : maxOf(s.eic && s.eic.y); });
     var best = null, bestW = -1;
     zs.forEach(function (z0) {
       var w = 0;
-      for (var z = z0; z < z0 + 8; z++) w += weight[z] || 0;
+      for (var z = z0; z < z0 + N; z++) w += weight[z] || 0;
       if (w > bestW) { bestW = w; best = z0; }
     });
     var out = new Set();
-    zs.forEach(function (z) { if (z >= best && z < best + 8) out.add(z); });
+    zs.forEach(function (z) { if (z >= best && z < best + N) out.add(z); });
     return out;
   }
   function eicSeries(view) {
@@ -591,7 +626,13 @@
     if (c.envelope) {
       el.appendChild(h("span", "rv-muted rv-env", "· " + c.envelope.label + "（计算值，仅供比对）"));
     } else if (getSampleSpec()) {
-      el.appendChild(h("span", "rv-muted rv-env", "· 理论包络：" + (st.target ? "本物种没有已列出的电荷态可放置" : "计算中或不可用")));
+      var why = !st.target ? "计算中或不可用"
+        : st.target.ok === false ? "样品信息有误：" + ((st.target.errors_zh || [])[0] || "无法计算")
+        : !(st.target.pattern && st.target.pattern.mass && st.target.pattern.mass.length) ? "预期 m/z 不在本物种已列出电荷态的窗口内"
+        : massGap(c.sp, st.target).far ? "样品信息的质量（" + fmt(massGap(c.sp, st.target).tMass, 2) + " Da）与本物种相差 " +
+          fmt(Math.abs(massGap(c.sp, st.target).d), 1) + " Da（超过 15 %），不放置"
+        : "本物种没有已列出的电荷态可放置";
+      el.appendChild(h("span", "rv-muted rv-env", "· 理论包络：" + why));
     }
   }
 

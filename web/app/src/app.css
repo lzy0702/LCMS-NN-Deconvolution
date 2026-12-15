@@ -87,6 +87,7 @@ label { cursor: pointer; }
 .okline { color: var(--ok); }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 10px; font-size: 12px;
         border: 1px solid var(--line); background: #fff; line-height: 20px; white-space: nowrap; color: var(--muted); }
+.chip:empty { display: none; }
 .chip-ok { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
 .chip-warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
 .chip-bad { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
@@ -131,8 +132,8 @@ label { cursor: pointer; }
 
 /* action bar of the processing page */
 .actionbar { position: sticky; top: -12px; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-             background: rgba(255,255,255,.97); border: 1px solid var(--line); border-radius: 8px;
-             padding: 8px 12px; margin: 0 0 12px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+             background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+             padding: 8px 12px; margin: 0 0 12px; box-shadow: 0 2px 6px rgba(0,0,0,.08); }
 .actionbar .prog { flex: 1 1 280px; min-width: 240px; }
 .progress { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; position: relative; }
 .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
@@ -208,8 +209,10 @@ table.grid tbody tr.form-row td { color: var(--muted); font-size: 12px; }
 table.grid tbody tr.form-row td.c-name { padding-left: 22px; }
 table.grid tbody tr.rejected td { text-decoration: line-through; text-decoration-color: rgba(207,34,46,.45); }
 table.grid tbody tr.rejected td.c-verdict, table.grid tbody tr.rejected td.c-judge { text-decoration: none; }
-table.grid td.c-annotation, table.grid td.c-adducts { white-space: normal; min-width: 180px; max-width: 360px; }
-table.grid td.c-judge { white-space: normal; min-width: 150px; max-width: 300px; }
+table.grid td.c-annotation, table.grid td.c-adducts { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+table.grid td.c-judge { min-width: 150px; }
+table.grid .jb { margin-top: 0; margin-bottom: 0; line-height: 16px; }
+.jmore { display: inline-block; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 5px; line-height: 14px; cursor: help; }
 table.static tbody tr { cursor: default; }
 .peak-tables details { margin-top: 10px; }
 .peak-tables summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
@@ -235,11 +238,14 @@ table.static tbody tr { cursor: default; }
 /* results summary */
 .summary-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; margin-bottom: 6px; }
 .summary-head .title { font-size: 15px; font-weight: 600; }
-.runj { margin: 4px 0 8px; }
+.runj { margin: 2px 0 4px; }
 .runj li { margin: 2px 0; }
 .runj .en, .judgements .en { color: var(--faint); font-size: 11.5px; }
-details.warnings { margin: 4px 0 8px; }
+details.warnings { margin: 2px 0 6px; }
 details.warnings summary { cursor: pointer; color: var(--warn); }
+details.runj-info { margin: 2px 0; }
+details.runj-info > summary { cursor: pointer; color: #08488f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+details.runj-info[open] > summary .muted { display: none; }
 .filters { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 10px; margin: 6px 0 8px;
            background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .filters .fgroup { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
@@ -296,8 +302,8 @@ details.warnings summary { cursor: pointer; color: var(--warn); }
 /* ---------------------------------------------------------------- export */
 .export-grid { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 12px; align-items: start; }
 @media (max-width: 1100px) { .export-grid { grid-template-columns: 1fr; } }
-.export-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.export-buttons button { text-align: left; }
+.export-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.export-buttons button { text-align: left; white-space: normal; min-width: 0; line-height: 1.35; padding-top: 5px; padding-bottom: 5px; }
 .export-buttons .sub { display: block; font-size: 11px; color: var(--muted); font-weight: normal; }
 .export-buttons button.primary .sub { color: rgba(255,255,255,.85); }
 .final-summary { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }

@@ -27,6 +27,7 @@ from .final import (
     cell_text,
     csv_columns,
     species_of,
+    xml_text,
 )
 
 #: number formats by column key
@@ -52,7 +53,7 @@ _INVALID = set('[]:*?/\\')
 
 def sheet_title(name: str, taken: set) -> str:
     """A sheet name Excel takes (at most 31 characters, none of []:*?/\\), unique in ``taken``."""
-    base = "".join("_" if c in _INVALID else c for c in str(name)).strip("'") or "表"
+    base = "".join("_" if c in _INVALID else c for c in xml_text(name)).strip("'") or "表"
     base = base[:31]
     title, k = base, 2
     while title.lower() in taken:
@@ -64,7 +65,8 @@ def sheet_title(name: str, taken: set) -> str:
 
 
 def _value(key: str, v):
-    """A cell value: numbers stay numbers (non-finite ones empty), the rest as text."""
+    """A cell value: numbers stay numbers (non-finite ones empty), the rest as text (without
+    the characters a worksheet cannot hold)."""
     if v is None:
         return None
     if isinstance(v, bool):
@@ -72,8 +74,23 @@ def _value(key: str, v):
     if isinstance(v, (int, float)):
         return v if (not isinstance(v, float) or math.isfinite(v)) else None
     if isinstance(v, str):
-        return v
-    return cell_text(key, v)
+        return xml_text(v)
+    return xml_text(cell_text(key, v))
+
+
+#: the most characters an Excel cell holds
+CELL_MAX = 32767
+
+
+def _append(ws, values: list) -> None:
+    """Append a row of values; text is kept as text: openpyxl would store a text starting
+    with '=' (an analyst's comment such as "=存疑") as a formula. Text longer than a cell holds
+    is cut (the full text stays in the JSON and the reports)."""
+    ws.append([xml_text(v)[:CELL_MAX] if isinstance(v, str) else v for v in values])
+    for c in ws[ws.max_row]:
+        if isinstance(c.value, str) and c.data_type == "f":
+            c.data_type = "s"
+            c.quotePrefix = True
 
 
 def _sheet(wb, taken: set, name: str, headers: list[str], keys: list[str], rows: list[list],
@@ -86,13 +103,13 @@ def _sheet(wb, taken: set, name: str, headers: list[str], keys: list[str], rows:
     ws = wb.create_sheet(sheet_title(name, taken))
     bold = Font(bold=True)
     fill = PatternFill("solid", fgColor=_HEADER_FILL)
-    ws.append(headers)
+    _append(ws, headers)
     for c in ws[1]:
         c.font, c.fill = bold, fill
         c.alignment = Alignment(wrap_text=True, vertical="top")
     strike = Font(strike=True, color="868E96")
     for i, r in enumerate(rows):
-        ws.append([_value(k, v) for k, v in zip(keys, r)])
+        _append(ws, [_value(k, v) for k, v in zip(keys, r)])
         if strike_rows and strike_rows[i]:
             for c in ws[ws.max_row]:
                 c.font = strike
@@ -115,7 +132,7 @@ def _sheet(wb, taken: set, name: str, headers: list[str], keys: list[str], rows:
     if notes:
         ws.append([])
         for n in notes:
-            ws.append([n])
+            _append(ws, [n])
             ws.cell(ws.max_row, 1).font = Font(italic=True, color="495057")
     return ws
 
@@ -323,10 +340,10 @@ def _sample_sheet(wb, taken: set, final: dict) -> None:
     masses, ab = pat.get("mass") or [], pat.get("abundance") or []
     if masses:
         ws.append([])
-        ws.append(["理论同位素分布", "质量 (Da)", "相对丰度"])
+        _append(ws, ["理论同位素分布", "质量 (Da)", "相对丰度"])
         for c in ws[ws.max_row]:
             c.font = Font(bold=True)
         for m, a in zip(masses, ab):
-            ws.append(["", m, a])
+            _append(ws, ["", m, a])
             ws.cell(ws.max_row, 2).number_format = "#,##0.0000"
             ws.cell(ws.max_row, 3).number_format = "0.0000"

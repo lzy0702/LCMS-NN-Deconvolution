@@ -231,3 +231,148 @@ def test_font_subset_writes_a_usable_truetype_font(tmp_path):
     cmap = TTFont(str(out)).getBestCmap()
     assert all(ord(c) in cmap for c in "去卷积结果与审阅报告谱图A1%")
     assert sub.truetype
+
+
+# ------------------------------------------------------------------ awkward analyst text
+LONG = "该物种的同位素峰形与理论值不符，可能是共流出的杂质造成的干扰，需要复查原始数据并与参比品比对。" * 60
+
+
+def _review_with(comment: str, note: str = "") -> dict:
+    rv = make_review()
+    rv["decisions"]["4"]["comment"] = comment
+    if note:
+        rv["notes"].append({"id": "n9", "scope": "viewer", "plot": "tic", "x": 5.0, "text": note})
+        rv["notes"].append({"id": "n10", "scope": "species", "species_id": 4, "plot": "eic",
+                            "x": 5.0, "text": note})
+    return rv
+
+
+def test_pdf_with_a_comment_longer_than_a_page():
+    pytest.importorskip("reportlab")
+    _font_or_skip()
+    rv = _review_with(LONG, LONG)
+    _, _, data = export("pdf", make_bundle(), rv, {"figures": False, "species_pages": [4]})
+    assert data.startswith(b"%PDF")
+
+
+def test_overview_table_shortens_a_long_comment():
+    from lcmsdeconv.report.document import COMMENT_IN_TABLE, Table, build_document
+
+    doc = build_document(make_bundle(), _review_with(LONG), {"figures": False,
+                                                             "species_pages": [4]})
+    species = next(b for b in doc.blocks if isinstance(b, Table) and PERCENT_FINAL_LABEL
+                   in b.columns)
+    cell = species.rows[0][species.columns.index("备注")]
+    assert cell.endswith("…") and len(cell) <= COMMENT_IN_TABLE + 1
+    assert LONG in doc.text()  # in full in the review section and on the species' page
+
+
+def test_xlsx_keeps_text_starting_with_equals_as_text():
+    openpyxl = pytest.importorskip("openpyxl")
+    rv = _review_with("=存疑 复查")
+    rv["decisions"]["7"]["comment"] = '=HYPERLINK("http://example.invalid","a")'
+    _, _, data = export("xlsx", make_bundle(), rv, {})
+    ws = openpyxl.load_workbook(io.BytesIO(data))["物种结果"]
+    col = [c.value for c in ws[1]].index("备注")
+    cells = {r[0].value: r[col] for r in ws.iter_rows(min_row=2)}
+    assert cells[4].value == "=存疑 复查" and cells[4].data_type == "s"
+    assert cells[7].data_type == "s" and cells[7].value.startswith("=HYPERLINK")
+
+
+@pytest.mark.parametrize("kind", ["docx", "xlsx", "pdf", "html", "final_csv", "final_json",
+                                  "review_json"])
+def test_control_characters_and_lone_surrogates_in_analyst_text(kind):
+    pytest.importorskip({"docx": "docx", "xlsx": "openpyxl", "pdf": "reportlab"}.get(kind,
+                                                                                    "json"))
+    if kind == "pdf":
+        _font_or_skip()
+    rv = _review_with("复查\x0b完成\x01\ud800", "峰\x08尾")
+    rv["reviewer"] = "QA\x02"
+    _, _, data = export(kind, make_bundle(), rv, {"figures": False, "species_pages": [4]})
+    assert data
+    if kind == "docx":
+        import docx
+
+        text = "\n".join(p.text for p in docx.Document(io.BytesIO(data)).paragraphs)
+        assert "\x01" not in text and "\x0b" not in text
+
+
+@pytest.mark.parametrize("which", ["overview", "eic"])
+def test_svg_figure_is_valid_xml_with_control_characters_in_a_note(which):
+    from xml.dom import minidom
+
+    rv = _review_with("", "峰\x08尾\x01\ud800")
+    _, _, data = export("figure_svg", make_bundle(), rv, {"figure": which, "species_id": 4})
+    assert minidom.parseString(data).documentElement.tagName == "svg"
+
+
+def test_docx_tables_have_one_layout_element():
+    pytest.importorskip("docx")
+    import re
+    import zipfile
+
+    _, _, data = export("docx", make_bundle(), make_review(sample=True), {"figures": False})
+    xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode()
+    props = re.findall(r"<w:tblPr>.*?</w:tblPr>", xml)
+    assert props and all(p.count("<w:tblLayout ") == 1 for p in props)
+    assert all(p.index("<w:tblLayout ") < p.index("<w:tblLook ") for p in props
+               if "<w:tblLook " in p)
+
+
+def test_single_state_species_keeps_its_form_rows():
+    from lcmsdeconv.report.document import Table, build_document
+
+    b = make_bundle()
+    for r in b["rows"]:  # species 4 (followed by its +Na form) with one confirmed state
+        if r.get("species_id") == 4:
+            r["flags"] = ["no_second_charge_state"]
+    doc = build_document(b, make_review(), {"figures": False})
+    tables = [t for t in doc.blocks if isinstance(t, Table) and PERCENT_FINAL_LABEL in t.columns]
+    assert len(tables) == 2
+    main_names = [r[1] for r in tables[0].rows]
+    single_names = [r[1] for r in tables[1].rows]
+    assert "main" in single_names and "main" not in main_names
+    assert any("+Na form of 2,229.07" in n for n in single_names)
+    assert not any("+Na form" in n for n in main_names)
+
+
+def test_uv_notes_follow_the_uv_time_axis():
+    from lcmsdeconv.report.figures import overview_figure, uv_delay_min
+
+    b = make_bundle()
+    assert uv_delay_min(b) == pytest.approx(0.05)  # from the species views
+    b["uv_delay"] = {"delay_min": 0.1, "delay_from": "display"}
+    assert uv_delay_min(b) == pytest.approx(0.1)
+    rv = {"notes": [{"id": "a", "scope": "viewer", "plot": "uv", "x": 4.95, "text": "UV"},
+                    {"id": "b", "scope": "viewer", "plot": "tic", "x": 4.95, "text": "TIC"}]}
+    fig = overview_figure(b, rv)
+    lines = {ax.get_ylabel(): [ln.get_xdata()[0] for ln in ax.get_lines()
+                               if ln.get_linestyle() == "--"] for ax in fig.axes}
+    assert lines["UV 214nm (mAU)"] == [pytest.approx(5.05)]  # MS time + delay = UV time
+    assert lines["TIC+ (counts)"] == [pytest.approx(4.95)]
+    b["uv_delay"] = {"delay_min": 0.1, "delay_from": "none"}
+    for sp in b["species"].values():
+        sp["view"]["uv"]["delay_from"] = "none"
+    assert uv_delay_min(b) is None
+
+
+def test_pdf_keeps_a_note_with_its_english_original():
+    pytest.importorskip("reportlab")
+    from lcmsdeconv.report.document import Document, Para
+    from lcmsdeconv.report.fonts import reportlab_font
+    from lcmsdeconv.report.pdf_writer import story_of
+
+    _font_or_skip()
+    doc = Document("测试", {}, [Para("提示", "bullet"), Para("a note", "en"), Para("正文")])
+    story = story_of(doc, reportlab_font())
+    assert story[0].getKeepWithNext() and not story[1].getKeepWithNext()
+
+
+def test_notes_with_a_position_that_is_not_a_number_are_skipped():
+    rv = {"notes": [{"id": "a", "scope": "viewer", "plot": "tic", "x": "abc", "text": "x"},
+                    {"id": "b", "scope": "viewer", "plot": "uv", "x": [1.0, None], "text": "y"},
+                    {"id": "c", "scope": "species", "species_id": 4, "plot": "eic",
+                     "x": float("nan"), "text": "z"}]}
+    for which in ("overview", "eic"):
+        _, _, data = export("figure_png", make_bundle(), rv, {"figure": which, "species_id": 4})
+        assert data.startswith(b"\x89PNG")

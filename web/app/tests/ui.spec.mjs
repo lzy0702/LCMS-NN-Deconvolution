@@ -89,12 +89,13 @@ async function openPage(query = '?mock=1&fast=1', context = null) {
 
 async function waitReady(page) {
   await page.waitForFunction(() => LCMS.ui.process.state.engine === 'ready' && document.querySelectorAll('#method-select option').length > 0);
-  await page.waitForFunction(() => document.querySelectorAll('#settings-root .set-row').length > 0);
+  await page.waitForFunction(() => !LCMS.ui.process.state.settingsLoading && document.querySelectorAll('#settings-root .set-row').length > 0);
 }
 
 /** Choose a (stand-in) data file and process it with the selected method. */
 async function processRun(page, name = 'demo_oligo.mzML') {
   await waitReady(page);
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
   await page.setInputFiles('#file-run', { name, mimeType: 'application/xml', buffer: Buffer.from('<mzML/> stand-in ' + name) });
   await page.waitForSelector('#run-info-card');
   await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
@@ -145,7 +146,7 @@ test('process flow: file, method, settings, progress, results', async () => {
   const methods = await page.$$eval('#method-select option', (o) => o.map((x) => x.value));
   assert.ok(methods.includes('iprp_neg_oligo'));
   await page.selectOption('#method-select', 'iprp_neg_oligo');
-  await page.waitForFunction(() => document.querySelectorAll('#settings-root .set-row').length > 0);
+  await waitReady(page);
   const boolRow = await page.$('#settings-root .set-row input[type=checkbox]');
   await boolRow.evaluate((el) => el.closest('label').click());
   await page.waitForFunction(() => /已修改 1 项/.test(document.querySelector('.set-count').textContent));
@@ -170,6 +171,64 @@ test('process flow: file, method, settings, progress, results', async () => {
   assert.equal(rows, await page.evaluate(() => LCMS.store.rows().filter((r) => !r.form_row).length));
   assert.match(await page.textContent('#st-progress'), /处理完成/);
   await shot(page, '04_results');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('settings: typed controls, checks, overrides', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  await page.selectOption('#method-select', 'iprp_neg_oligo');
+  await waitReady(page);
+  const rowSel = (key) => '#settings-root .set-row[data-key="' + key + '"]';
+  const keys = await page.evaluate(() => LCMS.ui.settings.rows().map((r) => r.key));
+  // the polarity of unmarked scans is chosen with the data file, not twice
+  assert.ok(!keys.includes('cli.assume_polarity'));
+  await page.click('label.switch:has-text("显示高级设置")');
+  await page.evaluate(() => document.querySelectorAll('#settings-root details').forEach((d) => { d.open = true; }));
+  // a range with open ends: one end only
+  if (keys.includes('deconvolution.mz_range')) {
+    await page.fill(rowSel('deconvolution.mz_range') + ' input >> nth=0', '400');
+    await page.press(rowSel('deconvolution.mz_range') + ' input >> nth=0', 'Tab');
+    assert.deepEqual(await page.evaluate(() => LCMS.ui.settings.values()['deconvolution.mz_range']), [400, null]);
+  }
+  // an integer range: a fraction and an inverted range are refused, start blocked
+  if (keys.includes('deconvolution.charge_range')) {
+    const a = rowSel('deconvolution.charge_range') + ' input >> nth=0';
+    const b = rowSel('deconvolution.charge_range') + ' input >> nth=1';
+    await page.fill(a, '2.5'); await page.press(a, 'Tab');
+    assert.match(await page.textContent(rowSel('deconvolution.charge_range')), /需要整数/);
+    await page.fill(a, '50'); await page.press(a, 'Tab');
+    assert.match(await page.textContent(rowSel('deconvolution.charge_range')), /起点须小于终点/);
+    assert.ok((await page.evaluate(() => LCMS.ui.settings.invalid())).includes('deconvolution.charge_range'));
+    await page.click(rowSel('deconvolution.charge_range') + ' button:has-text("恢复")');
+    assert.deepEqual(await page.evaluate(() => LCMS.ui.settings.invalid()), []);
+  }
+  // JSON: invalid text is marked, valid text is kept as data
+  const jsonKey = keys.find((k) => /timed_events$/.test(k));
+  if (jsonKey) {
+    const ta = rowSel(jsonKey) + ' textarea';
+    await page.fill(ta, '[{"time": 1.2,');
+    await page.press(ta, 'Tab');
+    assert.ok((await page.evaluate(() => LCMS.ui.settings.invalid())).includes(jsonKey));
+    await page.fill(ta, '[{"time": 1.2, "event": "solvent_peak", "value": null}]');
+    await page.press(ta, 'Tab');
+    assert.deepEqual((await page.evaluate((k) => LCMS.ui.settings.getOverrides()[k], jsonKey)), [{ time: 1.2, event: 'solvent_peak', value: null }]);
+  }
+  // a list of names stays a list of strings
+  if (keys.includes('deconvolution.adducts.include')) {
+    const t = rowSel('deconvolution.adducts.include') + ' input';
+    await page.fill(t, 'Na, K，TEA');
+    await page.press(t, 'Tab');
+    assert.deepEqual(await page.evaluate(() => LCMS.ui.settings.values()['deconvolution.adducts.include']), ['Na', 'K', 'TEA']);
+  }
+  // the run switches go as process() options, the method values as overrides
+  await page.selectOption(rowSel('cli.merge_adduct_forms') + ' select', { label: '合并' });
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.settings.getRunOptions()), { mergeAdductForms: true });
+  assert.ok(!('cli.merge_adduct_forms' in await page.evaluate(() => LCMS.ui.settings.getOverrides())));
+  await shot(page, '02b_settings_advanced');
+  await page.click('.set-reset-all');
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.settings.changed()), []);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -269,8 +328,18 @@ test('review keyboard flow changes the store and survives a reload (autosave)', 
   assert.equal(await page.evaluate((id) => LCMS.store.decision(id).include_in_total, ids[1]), true);
   await page.keyboard.press('3');
   assert.equal(await page.evaluate((id) => LCMS.store.decision(id).verdict, ids[1]), 'uncertain');
-  // J / ArrowUp move; Enter writes a comment, Esc leaves it
+  assert.equal(await page.evaluate(() => LCMS.store.selected), ids[2]);
+  // J / ArrowDown and K / ArrowUp move; Enter writes a comment, Esc leaves it
+  await page.keyboard.press('j');
+  assert.equal(await page.evaluate(() => LCMS.store.selected), ids[3]);
+  await page.keyboard.press('2');
+  await page.keyboard.press('k');
+  assert.equal(await page.evaluate(() => LCMS.store.selected), ids[3]);
+  await page.keyboard.press('0');
+  assert.equal(await page.evaluate((id) => (LCMS.store.decision(id) || {}).verdict || null, ids[3]), null);
   await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('k');
   assert.equal(await page.evaluate(() => LCMS.store.selected), ids[0]);
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'review-comment');
@@ -289,9 +358,14 @@ test('review keyboard flow changes the store and survives a reload (autosave)', 
     await page.keyboard.press('Enter');
     assert.equal(await page.evaluate((id) => LCMS.store.notesFor(id).length, ids[0]), 1);
   } else {
-    const before = await page.evaluate(() => LCMS.store.review.notes.length);
-    await page.evaluate((id) => LCMS.store.addNote({ scope: 'species', species_id: id, plot: 'spectrum', x: 1234.5, text: '肩峰' }), ids[0]);
-    assert.equal(await page.evaluate(() => LCMS.store.review.notes.length), before + 1);
+    // the plot code asks for the text at the cursor of a review plot
+    await page.keyboard.press('n');
+    await page.waitForSelector('#review-plots .lp-prompt input');
+    await page.fill('#review-plots .lp-prompt input', '肩峰');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((id) => LCMS.store.notesFor(id).length === 1, ids[0]);
+    assert.equal(await page.evaluate((id) => LCMS.store.notesFor(id)[0].text, ids[0]), '肩峰');
+    assert.match(await page.textContent('#review-notes'), /肩峰/);
   }
   await shot(page, '05_review');
   assert.match(await page.textContent('#save-state'), /未保存到文件/);
@@ -327,7 +401,7 @@ test('review file: save, clear, load back', async () => {
     LCMS.store.setDecision(ids[2], 'uncertain');
     LCMS.store.setComment(ids[2], '需复核');
     LCMS.store.setInclude(ids[3], false);
-    LCMS.store.setReviewer('ZS');
+    LCMS.store.setAnalyst('ZS');
     LCMS.store.addNote({ scope: 'viewer', plot: 'tic', x: [1.2, 1.4], text: '杂质' });
   }, ids);
   await page.evaluate(() => LCMS.ui.shell.show('export'));
@@ -419,22 +493,46 @@ test('documentation: contents, search and deep links', async () => {
   await page.fill('#docs-search', '电荷');
   await page.waitForSelector('.docs-search-results li');
   await shot(page, '09_docs');
+  // a judgement code leads to its section ("代码 `CODE`" under a heading)
+  const target = await page.evaluate(() => LCMS.ui.docs.anchorForCode('CHARGE_UNCONFIRMED'));
+  assert.match(target, /^judgements#./);
+  const [tPage, tAnchor] = target.split('#');
   // a deep link from the address
-  await page.goto(url + '?mock=1&fast=1#doc:judgements#charge-not-confirmed');
-  await page.waitForFunction(() => document.querySelector('#docs-article') && document.querySelector('#docs-article').dataset.page === 'judgements');
+  await page.goto(url + '?mock=1&fast=1#doc:' + target);
+  await page.waitForFunction((p) => document.querySelector('#docs-article') && document.querySelector('#docs-article').dataset.page === p, tPage);
   assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'docs');
-  await page.waitForFunction(() => { const h = document.getElementById('charge-not-confirmed'); return h && h.classList.contains('flash'); });
-  // a link in the page's text opens the other page
-  await page.evaluate(() => LCMS.ui.docs.open('guide'));
-  await page.click('#docs-article a[data-doc^="judgements"]');
-  await page.waitForFunction(() => document.querySelector('#docs-article').dataset.page === 'judgements');
-  // a judgement's 说明 link in the review panel
+  await page.waitForFunction((a) => { const h = document.getElementById(a); return h && h.classList.contains('flash'); }, tAnchor);
+  // a link in a page's text opens the other page
+  const from = await page.evaluate(() => (LCMS.ui.docs.pages().find((p) => p.id !== 'judgements' && /data-doc="judgements|judgements\.md/.test(p.html || '')) || {}).id);
+  if (from) {
+    await page.evaluate((id) => LCMS.ui.docs.open(id), from);
+    await page.click('#docs-article a[data-doc^="judgements"]');
+    await page.waitForFunction(() => document.querySelector('#docs-article').dataset.page === 'judgements');
+  }
+  // a judgement's 说明 link in the review panel opens the section of its code
   await processRun(page, 'demo_oligo.mzML');
   const sid = await page.evaluate(() => Object.values(LCMS.store.bundle.species).find((s) => (s.judgements || []).length).id);
   await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sid);
+  const link = await page.getAttribute('#review-judgements a[data-doc]', 'data-doc');
   await page.click('#review-judgements a[data-doc]');
   assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'docs');
-  assert.equal(await page.evaluate(() => document.querySelector('#docs-article').dataset.page), 'judgements');
+  assert.equal(await page.evaluate(() => document.querySelector('#docs-article').dataset.page), link.split('#')[0]);
+  assert.ok(await page.evaluate((a) => !!document.getElementById(a), link.split('#')[1]), 'anchor of ' + link);
+  assert.equal(await page.$('#docs-missing'), null);
+  // every judgement code of the sample runs has its section
+  const missing = await page.evaluate(() => {
+    const codes = new Set();
+    Object.values(LCMS.store.bundle.species).forEach((s) => (s.judgements || []).forEach((j) => codes.add(j.code)));
+    (LCMS.store.bundle.run_judgements || []).forEach((j) => codes.add(j.code));
+    return [...codes].filter((c) => !LCMS.ui.docs.anchorForCode(c));
+  });
+  assert.deepEqual(missing, []);
+  // a settings row's 说明 link
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  const sdoc = await page.getAttribute('#settings-root .set-row a[data-doc]', 'data-doc');
+  await page.click('#settings-root .set-row a[data-doc]');
+  assert.equal(await page.evaluate(() => document.querySelector('#docs-article').dataset.page), sdoc.split('#')[0]);
+  assert.equal(await page.$('#docs-missing'), null);
   // an unknown page says so
   await page.evaluate(() => LCMS.ui.docs.open('nosuchpage#x'));
   await page.waitForFunction(() => /没有找到说明/.test(document.getElementById('docs-content').textContent));

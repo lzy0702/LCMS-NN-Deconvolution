@@ -281,7 +281,7 @@
     title.addEventListener('input', U.debounce(function () { opts.title = title.value; keepOptions(); }, 300));
     var analyst = h('input', {type: 'text', id: 'exp-analyst', placeholder: '姓名或缩写', style: {width: '12em'}});
     analyst.value = opts.analyst || S.review.reviewer || '';
-    analyst.addEventListener('input', U.debounce(function () { opts.analyst = analyst.value; S.setReviewer(analyst.value); }, 400));
+    analyst.addEventListener('input', U.debounce(function () { opts.analyst = analyst.value; S.setAnalyst(analyst.value); }, 400));
     var which = h('select', {id: 'exp-species'},
       h('option', {value: 'default'}, '已审、需关注和含量前 20 的物种（默认）'), h('option', {value: 'all'}, '全部物种'),
       h('option', {value: 'confirmed'}, '只含已确认的物种'), h('option', {value: 'included'}, '只含计入总量的物种'),

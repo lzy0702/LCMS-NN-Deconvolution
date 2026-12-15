@@ -217,6 +217,13 @@ test('theoretical envelope appears when 样品信息 is set', async () => {
   const svg = await exportFrom(page, '#review-plots .lp-plot[data-plot="spectrum"]', 'svg');
   assert.ok(svg.text.includes('class="envelope"'), 'envelope in the SVG');
   assert.ok(svg.text.includes('理论同位素包络'), 'envelope in the SVG legend');
+  // a related species (n-1, about 5 % lighter): the pattern is moved to its mass to compare the shape
+  await selectSpecies(page, 2);
+  await page.waitForFunction(() => /平移/.test((LCMS.ui.review.envelope() || {}).label || ''));
+  // a species of another size (about half the mass): no envelope, and the strip says why
+  await selectSpecies(page, 3);
+  await page.waitForFunction(() => /相差/.test(document.querySelector('#review-plots .rv-env').textContent));
+  assert.equal(await page.evaluate(() => LCMS.ui.review.envelope()), null);
   await noProblems(t);
   await t.close();
 });
@@ -397,6 +404,14 @@ for (const run of ['oligo', 'protein']) {
     await page.waitForFunction(() => LCMS.ui.review.envelope() !== null, null, { timeout: 5000 });
     const svg = await exportFrom(page, '#review-plots .lp-plot[data-plot="spectrum"]', 'svg');
     assert.ok(svg.text.includes('class="envelope"'), 'envelope in the saved SVG');
+    // a mass alone has no isotope pattern: the expected m/z of each listed state is marked instead
+    assert.match(await page.evaluate(() => LCMS.ui.review.envelope().label), /预期 m\/z/);
+    // a formula far from the species' mass: no envelope, and the strip says why
+    await page.evaluate(() => LCMS.store.setSample({ kind: 'formula', formula: 'C10H13N5O4', name: '示例分子式' }));
+    await page.waitForFunction(() => /相差/.test((document.querySelector('#review-plots .rv-env') || {}).textContent || ''), null, { timeout: 5000 });
+    // back to the mass, for the screenshot
+    await page.evaluate((m) => LCMS.store.setSample({ kind: 'mass', mass: m, mass_kind: 'average', name: '主成分' }), main.mass_average || main.mass);
+    await page.waitForFunction(() => LCMS.ui.review.envelope() !== null, null, { timeout: 5000 });
     if (SHOTS) {
       fs.mkdirSync(SHOTS, { recursive: true });
       await page.screenshot({ path: path.join(SHOTS, `review_example_${run}.png`) });

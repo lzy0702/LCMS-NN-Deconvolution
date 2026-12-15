@@ -26,7 +26,8 @@ SPECIES_KEYS = {"id", "name", "mass", "mass_type", "mass_mono", "mass_average", 
                 "rt_apex", "rt_start", "rt_end", "area", "area_all_forms", "percent_base",
                 "percent_merged", "charges_listed", "charges_unconfirmed", "charge_check",
                 "flags", "annotations", "adducts", "judgements", "view"}
-VIEW_KEYS = {"rt_window", "apex_rt", "states", "deconv_eic", "spectrum", "comb", "uv"}
+VIEW_KEYS = {"rt_window", "apex_rt", "states", "deconv_eic", "spectrum", "comb", "uv",
+             "rt_bounds", "rt_bounds_source", "band", "half_height"}
 
 
 def _synth(out: Path, preset: str = "protein", seed: int = 3, peaks: int = 2,
@@ -347,3 +348,129 @@ def test_judgements_reach_species_and_rows(processed):
         for j in sp["judgements"]:
             assert j["level"] in ("info", "warn", "problem") and j["text_zh"] and j["code"]
     assert bundle["run_judgements"]
+
+
+# ------------------------------------------------------------------ polarity of untagged scans
+@pytest.fixture(scope="module")
+def untagged_file(run_file, tmp_path_factory):
+    """The synthetic run written again with no polarity tag on any scan."""
+    import dataclasses
+
+    from lcmsdeconv.core.model import Run
+    from lcmsdeconv.io.mzml import read_mzml
+    from lcmsdeconv.io.mzml_writer import write_mzml
+
+    run = read_mzml(run_file)
+    bare = Run([dataclasses.replace(s, polarity_tagged=False) for s in run.spectra],
+               dict(run.chromatograms), run.name, run.source, run.meta)
+    path = write_mzml(bare, tmp_path_factory.mktemp("untagged") / "run.mzML")
+    assert read_mzml(path).polarity_tags()["untagged"] == len(run.spectra)
+    return path
+
+
+def test_untagged_scans_are_shown_with_the_polarity_stated(untagged_file):
+    s = Session()
+    info = s.open_run(str(untagged_file), assume_polarity="negative")
+    keys = [c["key"] for c in info["chromatograms"]]
+    assert info["polarities"] == [-1] and info["polarity_stated"] == "negative"
+    assert "tic:-1" in keys and "tic:1" not in keys
+    assert any("已按所述极性读取" in n for n in info["notes_zh"])
+    vs = s.viewstore()
+    assert vs["source"] == "opened" and set(vs["pol"].tolist()) == {-1}
+    assert [c["key"] for c in vs["chrom"] if c["kind"] in ("tic", "bpc")] == ["tic:-1", "bpc:-1"]
+    b = s.process(_yaml(s, "iprp_neg_oligo"))
+    assert b["run"]["polarities"] == [-1]
+    assert [c["key"] for c in b["chromatograms"]] == [c["key"] for c in vs["chrom"]]
+    assert all(sp["polarity"] == -1 for sp in b["species"].values())
+    after = s.viewstore()
+    assert after["source"] == "processed" and set(after["pol"].tolist()) == {-1}
+
+
+def test_a_statement_made_at_processing_reaches_the_run_shown(untagged_file):
+    s = Session()
+    info = s.open_run(str(untagged_file))
+    assert info["polarity_stated"] is None
+    assert any("未标注极性" in n and "处理前需" in n for n in info["notes_zh"])
+    b = s.process(_yaml(s, "iprp_neg_oligo"), overrides={"cli.assume_polarity": "negative"})
+    assert b["run"]["polarities"] == [-1] and b["run"]["polarity_stated"] == "negative"
+    assert {c["key"] for c in b["run"]["chromatograms"]} >= {"tic:-1", "bpc:-1"}
+    assert set(s.viewstore()["pol"].tolist()) == {-1}
+
+
+def test_a_refused_statement_leaves_the_scans_untagged(untagged_file):
+    s = Session()
+    info = s.open_run(str(untagged_file), assume_polarity="cycle")  # no tag gives a cycle
+    assert info["polarities"] == [1] and info["polarity_stated"] is None
+    assert any("不能用于" in n for n in info["notes_zh"])
+    with pytest.raises(Exception) as exc:
+        s.process(_yaml(s, "iprp_neg_oligo"))
+    assert error_info(exc.value)["code"] == "E_POLARITY"
+
+
+# ------------------------------------------------------------------ a failed open, method texts
+def test_a_failed_open_leaves_no_run_to_process(processed, tmp_path):
+    s0, _info, _bundle, _texts = processed
+    s = Session()
+    assert s.open_run(s0.path, aliases="run=Sample A")["name"] == "Sample A"
+    bad = tmp_path / "bad.mzML"
+    bad.write_text("not a run")
+    with pytest.raises(WebError) as exc:
+        s.open_run(str(bad))
+    assert exc.value.code == "E_READ"
+    assert s.run is None and s.aliases is None and s.info is None and s.bundle is None
+    for call in (lambda: s.process(_yaml(s)), s.viewstore, lambda: s.export("results_json")):
+        with pytest.raises(WebError) as exc:
+            call()
+        assert exc.value.code == "E_INPUT"
+
+
+def test_method_names_and_texts_are_checked():
+    s = Session()
+    for text in ("rplc_pos_protien", "no_such_method", "- a\n- b\n", "42"):
+        check = s.method_check(text)
+        assert check["ok"] is False and check["errors"][0]["message_zh"], text
+    assert "找不到方法" in s.method_check("rplc_pos_protien")["errors"][0]["message_zh"]
+    with pytest.raises(WebError) as exc:
+        s.settings("rplc_pos_protien")
+    assert exc.value.code == "E_METHOD" and "Method not found" in exc.value.message
+    assert s.method_check(METHOD)["name"] == METHOD
+    assert s.method_check("")["ok"] is True  # no method: the default, as without --method
+
+
+# ------------------------------------------------------------------ peak tables, judgement codes
+def test_peak_table_columns_have_their_own_labels(processed):
+    _s, _info, bundle, _texts = processed
+    species_area = next(c["zh"] for c in bundle["columns_by_basis"]["base"] if c["key"] == "area")
+    for t in bundle["peak_tables"]:
+        cols = {c["key"]: c["zh"] for c in t["columns"]}
+        assert cols["area"].startswith("峰面积") and cols["area"] != species_area
+        assert t["area_unit"] in cols["area"] and cols["id"] == "峰号"
+
+
+def test_judgement_codes_are_read_on_each_basis(processed):
+    from types import SimpleNamespace
+
+    from lcmsdeconv.web.bundle import basis_codes, basis_rows
+
+    s, _info, bundle, _texts = processed
+    seen = []
+
+    def species_judgements(species, result):
+        seen.append((result.adduct_forms_merged, len(result.impurities)))
+        return [] if result.adduct_forms_merged else [{"code": "FORMS_NOT_MERGED"}]
+
+    fake = SimpleNamespace(species_judgements=species_judgements)
+    result = s.result
+    assert result.adduct_forms_merged is False
+    processed_codes = {int(sp.id): ["FORMS_NOT_MERGED"] for sp in result.species}
+    # the basis processed: its codes as they are
+    assert basis_codes(fake, result, False, basis_rows(result, False), processed_codes) \
+        is processed_codes
+    rows = basis_rows(result, True)
+    merged = basis_codes(fake, result, True, rows, processed_codes)
+    assert all(codes == [] for codes in merged.values())
+    assert seen and all(m is True and n == len(rows) for m, n in seen)
+    assert result.adduct_forms_merged is False  # the result is not changed
+    assert bundle["judgements_basis"] == "base"
+    for r in bundle["rows_by_basis"]["merged"]:
+        assert "FORMS_NOT_MERGED" not in r["judgement_codes"]

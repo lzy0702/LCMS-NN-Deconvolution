@@ -174,3 +174,69 @@ def test_views_are_fast(processed):
     took = time.perf_counter() - t0
     assert len(out) == 100
     assert took < 15.0, took
+
+
+def _tailing_species(t: np.ndarray) -> Species:
+    """A species whose trace has a low tail to the run's end after its peak at 1.2 min."""
+    y = np.exp(-0.5 * ((t - 1.2) / 0.05) ** 2) + np.where(t > 1.2, 1e-4, 0.0)
+    return Species(id=7, mass=15000.0, mass_type="average", polarity=1,
+                   compound_class="peptide", time=t, intensity=y, charges={10: 1.0},
+                   region_id=0, mass_average=15000.0)
+
+
+def _bounds_result(sp: Species, peaks, regions):
+    from lcmsdeconv.core.model import Chromatogram, PeakTable
+
+    def species_eic(s):
+        return Chromatogram(s.time, s.intensity, f"m {s.mass:.2f}", "deic", "counts")
+
+    ch = species_eic(sp)
+    tables = {ch.name: PeakTable(peaks, ch.name)} if peaks else {}
+    return SimpleNamespace(regions=regions, peak_tables=tables,
+                           chromatograms={ch.name: ch} if peaks else {},
+                           species_eic=species_eic)
+
+
+def test_species_bounds_come_from_the_apex_peak_then_the_region():
+    from lcmsdeconv.core.model import Peak
+    from lcmsdeconv.features.regions import Region
+
+    t = np.linspace(0.5, 3.5, 181)
+    sp = _tailing_species(t)
+    region = Region(id=0, start=0.9, end=1.6, polarity=1, frames=[])
+    other = Region(id=0, start=2.0, end=3.0, polarity=-1, frames=[])  # another polarity's
+    peaks = [Peak(rt=1.2, start=0.4, end=1.5, area=1.0, height=1.0),
+             Peak(rt=2.5, start=1.5, end=3.5, area=0.1, height=1e-4)]
+    b = views.species_bounds(_bounds_result(sp, peaks, [other, region]), sp)
+    # the peak holding the apex, cut to where the trace is above zero
+    assert b["source"] == "peak" and (b["rt_start"], b["rt_end"]) == (pytest.approx(0.5), 1.5)
+    assert b["band"] == [0.9, 1.6] and b["trace_span"] == [0.5, 3.5]
+    b = views.species_bounds(_bounds_result(sp, [], [other, region]), sp)
+    assert b["source"] == "region" and (b["rt_start"], b["rt_end"]) == (0.9, 1.6)
+    b = views.species_bounds(_bounds_result(sp, [], [other]), sp)
+    assert b["source"] == "trace" and b["band"] is None
+    assert (b["rt_start"], b["rt_end"]) == (pytest.approx(0.5), pytest.approx(3.5))
+    # the window: the bounds and the half-height span, padded, not the tail to the run's end
+    b = views.species_bounds(_bounds_result(sp, [], [other, region]), sp)
+    lo, hi = views.window_of(b, 1.2, t)
+    h0, h1 = b["half_height"]
+    assert lo < 0.9 and 1.6 < hi < 2.0 and h0 < 1.2 < h1
+    assert hi - 1.6 == pytest.approx(max(h1 - h0, 3 * (t[1] - t[0]), views.MIN_WINDOW_PAD))
+
+
+def test_species_bounds_of_a_processed_run(processed):
+    run, result = processed
+    out = views.species_views(result, run)
+    rts = run.rts
+    for sp in result.species:
+        b = views.species_bounds(result, sp)
+        assert b["source"] in ("peak", "region", "trace")
+        if b["source"] == "peak":
+            assert b["rt_start"] <= sp.rt_apex <= b["rt_end"]
+            assert b["trace_span"][0] <= b["rt_start"] and b["rt_end"] <= b["trace_span"][1]
+        v = out[sp.id]
+        assert v["rt_bounds"] == [b["rt_start"], b["rt_end"]]
+        assert v["rt_bounds_source"] == b["source"] and v["band"] == b["band"]
+        lo, hi = v["rt_window"]
+        assert max(rts[0], min(b["rt_start"], b["half_height"][0])) >= lo - 1e-9
+        assert min(rts[-1], max(b["rt_end"], b["half_height"][1])) <= hi + 1e-9

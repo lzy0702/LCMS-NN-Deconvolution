@@ -35,8 +35,27 @@
     };
   }
   LCMS.bus = LCMS.bus || makeBus();
-  if (!LCMS.bus.has) {  // a bus made elsewhere without has(): add it on top
-    LCMS.bus.has = function () { return false; };
+  if (!LCMS.bus.has) {
+    // A bus made elsewhere without has(): keep count of the listeners added from here on
+    // (the page's own scripts all load after this one), so has(name) can answer.
+    (function (b) {
+      var sets = new Map(), on0 = b.on, off0 = b.off;
+      b.on = function (name, fn) {
+        if (!sets.has(name)) sets.set(name, new Set());
+        sets.get(name).add(fn);
+        on0.call(b, name, fn);
+        return fn;
+      };
+      b.off = function (name, fn) {
+        var s = sets.get(name);
+        if (s) s.delete(fn);
+        off0.call(b, name, fn);
+      };
+      b.has = function (name) {
+        var s = sets.get(name);
+        return !!(s && s.size);
+      };
+    })(LCMS.bus);
   }
   var bus = LCMS.bus;
 
@@ -454,7 +473,7 @@
     pruneDecision(id);
     touch(cleanId(id));
   };
-  S.setReviewer = function (name) {
+  S.setAnalyst = function (name) {
     S.review.reviewer = String(name || '');
     touch();
   };

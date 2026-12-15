@@ -22,6 +22,7 @@ import csv
 import io
 import json
 import math
+import re
 import unicodedata
 from datetime import datetime, timezone
 
@@ -82,6 +83,8 @@ DEFAULT_KEYS = ("id", "name", "mass", "mass_mono", "mass_average", "delta_vs_mai
 FINAL_KEYS = ("verdict_zh", "charge_verdicts_zh", "include_in_total_zh", "include_source_zh",
               "percent_software", "percent_final", "comment", "judgements_zh", "judgements_en")
 TARGET_KEYS = ("target_match", "target_basis", "target_delta_da", "target_delta_ppm")
+#: the final columns holding text the analyst typed
+ANALYST_TEXT_KEYS = ("comment",)
 
 MIME = {
     "json": "application/json",
@@ -112,6 +115,45 @@ def _num(v) -> float | None:
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+#: characters an XML document (Word, Excel) cannot hold: C0 controls other than tab, line feed
+#: and carriage return, lone surrogates and U+FFFE/U+FFFF
+_NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def utf8(s: str) -> bytes:
+    """``s`` as UTF-8; a lone surrogate (text cut inside a character pair in the browser) becomes
+    U+FFFD instead of failing the export."""
+    try:
+        return s.encode("utf-8")
+    except UnicodeEncodeError:
+        return s.encode("utf-16", "surrogatepass").decode("utf-16", "replace").encode("utf-8")
+
+
+def xml_text(s) -> str:
+    """``s`` as text an XML-based file (Word, Excel) can hold: the characters XML forbids (e.g.
+    control characters pasted into a comment) removed."""
+    return _NOT_XML.sub("", str(s))
+
+
+#: first characters that make a spreadsheet read a CSV cell as a formula
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def text_cell(s: str) -> str:
+    """Free text typed by the analyst (a comment) as a CSV cell a spreadsheet shows as text: a
+    leading apostrophe where the text would otherwise start a formula ("=…", "+…", "@…", "-…"
+    unless it is a number such as "-5")."""
+    if not s or not s.startswith(_FORMULA_START):
+        return s
+    if s[0] in "+-":
+        try:
+            float(s.split()[0].replace(",", ""))
+            return s  # a signed number, not a formula
+        except ValueError:
+            pass
+    return "'" + s
 
 
 def primary_basis(bundle: dict, choice: str | None = None) -> dict:
@@ -393,7 +435,7 @@ def final_results(bundle: dict, review: dict | None = None, options: dict | None
 
 # ------------------------------------------------------------------ files
 def final_json(final: dict) -> bytes:
-    return json.dumps(final, ensure_ascii=False, indent=2, default=_json_default).encode("utf-8")
+    return utf8(json.dumps(final, ensure_ascii=False, indent=2, default=_json_default))
 
 
 def _json_default(o):
@@ -423,14 +465,17 @@ def csv_columns(final: dict) -> list[tuple[str, str]]:
 
 def final_csv(final: dict) -> bytes:
     """The final results as CSV: UTF-8 with a byte order mark (Excel then reads the Chinese),
-    Chinese headers, one row per species row (adduct-form sub-rows included, marked)."""
+    Chinese headers, one row per species row (adduct-form sub-rows included, marked). The
+    analyst's comments are written so that a spreadsheet does not read them as formulas
+    (:func:`text_cell`); the final JSON keeps them as typed."""
     cols = csv_columns(final)
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow([h for _, h in cols])
     for r in final["rows"]:
-        w.writerow([cell_text(k, r.get(k)) for k, _ in cols])
-    return ("﻿" + buf.getvalue()).encode("utf-8")
+        w.writerow([text_cell(cell_text(k, r.get(k))) if k in ANALYST_TEXT_KEYS
+                    else cell_text(k, r.get(k)) for k, _ in cols])
+    return utf8("\ufeff" + buf.getvalue())
 
 
 def review_document(review: dict | None, bundle: dict, now: str | None = None) -> dict:
@@ -502,14 +547,14 @@ def export(kind: str, bundle: dict, review: dict | None = None,
     stem = run_stem(bundle)
     if kind == "review_json":
         doc = review_document(review, bundle, options.get("now"))
-        data = json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8")
+        data = utf8(json.dumps(doc, ensure_ascii=False, indent=2))
         return f"{stem}.review.json", MIME["json"], data
     if kind in ("results_json", "species_csv"):
         name = "results.json" if kind == "results_json" else "species.csv"
         text = (bundle.get("files") or {}).get(name)
         if text is None:
             raise ValueError(f"本次结果中没有 {name} / the bundle holds no {name}")
-        data = text.encode("utf-8") if isinstance(text, str) else bytes(text)
+        data = utf8(text) if isinstance(text, str) else bytes(text)
         ext = "json" if kind == "results_json" else "csv"
         return f"{stem}_{name.split('.')[0]}.{ext}", MIME[ext], data
     if kind in ("figure_png", "figure_svg"):
@@ -543,7 +588,7 @@ def export(kind: str, bundle: dict, review: dict | None = None,
         if kind == "html":
             from .document import render_html
 
-            return f"{stem}_report.html", MIME["html"], render_html(doc).encode("utf-8")
+            return f"{stem}_report.html", MIME["html"], utf8(render_html(doc))
         from .pdf_writer import write_pdf
 
         return f"{stem}_report.pdf", MIME["pdf"], write_pdf(doc)

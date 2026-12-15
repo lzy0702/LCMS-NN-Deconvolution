@@ -93,8 +93,15 @@ CODES: dict[str, dict[str, Any]] = {
                                               "extra": "+1.00 Da"}]}},
     "FORMS_LISTED": {"scope": "species", "level": "info", "source": "ADDUCT_FORMS_FLAG",
                      "example": {"items": [{"adduct": "+2Na", "mass": 6856.37}]}},
+    # each item: the form's adduct and why ("contested", "ambiguous"), with the reason the
+    # result records for it where the result is given (:func:`kept_out_reason`: kind "ladder",
+    # "envelope" or "ambiguous" and its numbers)
     "FORMS_KEPT_OUT": {"scope": "species", "level": "warn", "source": "KEPT_OUT_FLAG",
-                       "example": {"items": [{"adduct": "+Na+K", "why": "contested"}]}},
+                       "example": {"items": [
+                           {"adduct": "+2Na", "why": "contested", "kind": "ladder",
+                            "ratio": 32.9, "steps": ["+Na"]},
+                           {"adduct": "+Na", "why": "contested", "kind": "envelope",
+                            "other_id": 4, "other_mass": 25427.85, "sigmas": 2.5}]}},
     "FORMS_NOT_MERGED": {"scope": "species", "level": "info", "source": "impurity row",
                          "example": {"n_forms": 2, "percent_base": 3.72,
                                      "percent_merged": 5.09}},
@@ -161,6 +168,8 @@ CODES: dict[str, dict[str, Any]] = {
                             "example": {"peak_id": 5, "rt": 21.4, "reading": "sample",
                                         "reason": "outside the sample's elution (void, wash or "
                                                   "system peak)"}},
+    # read from the run's regions: a ProcessResult's, or a summary dict's "regions" where the
+    # caller added them (:func:`region_records`; results.json itself does not hold them)
     "REGION_EDGE": {"scope": "species", "level": "info", "source": "regions",
                     "example": {"edge": "end", "start": 12.1, "end": 12.9}},
     "WINDOW_EDGE": {"scope": "species", "level": "info", "source": "rt_window",
@@ -296,6 +305,52 @@ _KEPT_ITEM = r"(?P<adduct>[^\s,()]+) \((?P<why>contested|ambiguous)\)"
 _LATER_ITEM = (r"(?P<mass>\d+(?:\.\d+)?) Da at (?P<rt>-?\d+(?:\.\d+)?) min "
                r"\((?P<percent>\d+(?:\.\d+)?) %\)")
 _SOURCE_ITEM = r"(?P<mass>\d+(?:\.\d+)?) Da at (?P<rt>-?\d+(?:\.\d+)?) min"
+
+# the reasons the merged-amount guards record for a form they leave out
+# (:func:`lcmsdeconv.features.annotate.form_accounts`)
+_LADDER_RATIO = re.compile(r"beyond its ladder \((?P<adduct>\S+) (?P<ratio>[\d.]+(?:e[+-]?\d+)?|inf)"
+                           r" x what (?P<steps>.+) predict\)")
+_LADDER_MISSING = re.compile(r"beyond its ladder \((?P<adduct>\S+) without a (?P<missing>\S+) "
+                             r"column\)")
+_ON_ENVELOPE = re.compile(r"on the envelope of (?P<id>-?\d+) \((?P<mass>-?[\d.]+) Da, "
+                          r"(?P<sigmas>[\d.]+) envelope sigmas\)")
+_AMBIGUOUS_FORM = re.compile(r"(?P<adduct>\S+) form or (?P<mod>.+?) impurity"
+                             r"(?P<off> read one isotope off)?")
+
+
+def kept_out_reason(text: str) -> dict[str, Any]:
+    """Why the merged-amount guards leave an adduct form out of its species' merged amount, read
+    from the reason the result records (``adduct_forms.forms[].kept_out``, or the species'
+    ``kept_out``): "contested: beyond its ladder (+2Na 32.9 x what +Na predict)", "contested:
+    beyond its ladder (+2Na+K without a +K column)", "contested: on the envelope of 4 (25427.85
+    Da, 2.5 envelope sigmas)" or "ambiguous: +NH4 form or oxidation impurity read one isotope
+    off". Returns ``{"kind", "reason"}`` and the numbers: ``kind`` "ladder" (``ratio``: the form's
+    amount over what independent attachment of the species' own single adduct steps predicts,
+    with ``steps``; or ``missing``: the single step that has no column), "envelope"
+    (``other_id``, ``other_mass``, ``sigmas``: the stronger co-eluting species on whose envelope
+    the form sits), "ambiguous" (``modification``, ``read_off``) or "" where the text has none of
+    these forms; ``reason`` is the text after its "contested: " / "ambiguous: "."""
+    text = str(text or "")
+    why, _, rest = text.partition(": ")
+    if why not in ("contested", "ambiguous"):
+        why, rest = "", text
+    out: dict[str, Any] = {"kind": "", "reason": rest}
+    m = _LADDER_RATIO.fullmatch(rest)
+    if m:
+        return out | {"kind": "ladder", "ratio": float(m["ratio"]),
+                      "steps": [x.strip() for x in m["steps"].split(" and ") if x.strip()]}
+    m = _LADDER_MISSING.fullmatch(rest)
+    if m:
+        return out | {"kind": "ladder", "missing": m["missing"]}
+    m = _ON_ENVELOPE.fullmatch(rest)
+    if m:
+        return out | {"kind": "envelope", "other_id": int(m["id"]),
+                      "other_mass": float(m["mass"]), "sigmas": float(m["sigmas"])}
+    m = _AMBIGUOUS_FORM.fullmatch(rest)
+    if m:
+        return out | {"kind": "ambiguous", "modification": m["mod"],
+                      "read_off": bool(m["off"])}
+    return out
 
 
 @lru_cache(maxsize=1)
@@ -645,7 +700,11 @@ def _confirmed_count(d: dict, record: dict | None) -> int:
 def species_judgements(species, result=None) -> list[dict[str, Any]]:
     """The judgements on one species: ``species`` a :class:`~lcmsdeconv.core.model.Species` or
     its results.json dict, ``result`` the run's :class:`~lcmsdeconv.process.ProcessResult` or
-    summary dict (without it, only what the species itself holds is read). Most severe first."""
+    summary dict (without it, only what the species itself holds is read). Most severe first.
+
+    The object and the dict forms give the same judgements, except ``REGION_EDGE``: the regions
+    are on the ProcessResult only, so a summary dict gives it only where the caller added the
+    run's :func:`region_records` as its ``"regions"``."""
     d = _species_dict(species)
     res = _Result(result)
     sid = d.get("id")
@@ -666,6 +725,11 @@ def species_judgements(species, result=None) -> list[dict[str, Any]]:
             params = {"confirmed": _confirmed_count(d, record),
                       "min_mass": float(res.setting("deconvolution", "second_charge_state_min_mass",
                                                     2000.0) or 0.0)}
+        elif code == "FORMS_KEPT_OUT":
+            reasons = _kept_out_reasons(d, res)
+            params = dict(params, items=[
+                dict(reasons.get((i.get("adduct"), i.get("why")), {}), **i)
+                for i in params.get("items") or []])
         out.append(make(code, params, text_en=f))
 
     # large mass spread between the charge states
@@ -699,6 +763,28 @@ def species_judgements(species, result=None) -> list[dict[str, Any]]:
         out += _uv_scope_judgements(d, res)
         out += _edge_judgements(d, res)
     return sort_judgements(out)
+
+
+def _kept_out_reasons(d: dict, res: _Result) -> dict[tuple[str, str], dict]:
+    """The recorded reason of each adduct form the species' merged amount leaves out, by
+    (adduct, "contested" | "ambiguous") (:func:`kept_out_reason`; the first where a form is
+    recorded more than once): from the run's form records where the result is given, else from
+    the species' own ``kept_out``."""
+    sid = d.get("id")
+    texts = [(f.get("adduct"), f.get("kept_out")) for f in res.forms()
+             if f.get("parent") == sid and f.get("kept_out")]
+    if not texts:
+        obj = d.get("_object")
+        kept = d.get("kept_out") or (getattr(obj, "kept_out", None) if obj is not None else None)
+        for key, text in (kept or {}).items():
+            parts = str(key).split()  # "<how> <adduct>[ <id>]"
+            if len(parts) >= 2 and text:
+                texts.append((parts[1], text))
+    out: dict[tuple[str, str], dict] = {}
+    for adduct, text in texts:
+        why = str(text).partition(":")[0]
+        out.setdefault((str(adduct), why), kept_out_reason(text))
+    return out
 
 
 def _annotation_judgements(d: dict, res: _Result) -> list[dict]:
@@ -824,6 +910,32 @@ def _uv_scope_judgements(d: dict, res: _Result) -> list[dict]:
     return []
 
 
+#: the scan spacing (min) the region-edge test assumes where a region's frames are not known
+REGION_STEP_MIN = 0.02
+
+
+def _region_record(r) -> dict[str, Any]:
+    """One region as :func:`region_records` gives it (a Region or such a dict)."""
+    step = _sget(r, "step")
+    if step is None:
+        frames = _sget(r, "frames") or []
+        times = sorted(float(getattr(f, "rt", f)) for f in frames) if frames else []
+        step = (statistics.median(b - a for a, b in zip(times, times[1:]))
+                if len(times) > 2 else REGION_STEP_MIN)
+    pol = _sget(r, "polarity")
+    return {"id": _sget(r, "id"), "polarity": None if pol is None else int(pol),
+            "start": _sget(r, "start"), "end": _sget(r, "end"), "step": float(step)}
+
+
+def region_records(result) -> list[dict[str, Any]]:
+    """The run's regions as the region-edge judgement reads them: ``{id, polarity, start, end,
+    step}`` (``step``: the median spacing of the region's frames, min). results.json does not hold
+    the regions: a caller that judges a summary dict instead of the ProcessResult adds these to
+    it as ``summary["regions"]`` to get the same ``REGION_EDGE`` judgements (without them a
+    summary gives none)."""
+    return [_region_record(r) for r in (_Result(result).get("regions") or [])]
+
+
 def _edge_judgements(d: dict, res: _Result) -> list[dict]:
     out = []
     rt = d.get("rt_apex")
@@ -834,12 +946,9 @@ def _edge_judgements(d: dict, res: _Result) -> list[dict]:
     for r in regions:
         if _sget(r, "id") != rid or _sget(r, "polarity") not in (None, d.get("polarity")):
             continue
-        start, end = _sget(r, "start"), _sget(r, "end")
-        frames = _sget(r, "frames") or []
-        times = sorted(float(getattr(f, "rt", f)) for f in frames) if frames else []
-        step = (statistics.median(b - a for a, b in zip(times, times[1:]))
-                if len(times) > 2 else 0.02)
-        tol = max(1.5 * step, 1e-6)
+        rec = _region_record(r)
+        start, end = rec["start"], rec["end"]
+        tol = max(1.5 * rec["step"], 1e-6)
         if start is not None and rt - float(start) <= tol:
             out.append(make("REGION_EDGE", {"edge": "start", "start": start, "end": end}))
         elif end is not None and float(end) - rt <= tol:

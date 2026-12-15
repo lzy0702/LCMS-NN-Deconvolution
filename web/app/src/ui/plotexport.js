@@ -69,6 +69,10 @@
       left: b.left / r, top: b.top / r, pw: b.width / r, ph: b.height / r,
       xmin: u.scales.x.min, xmax: u.scales.x.max, ymin: u.scales.y.min, ymax: u.scales.y.max,
     };
+    if (g.xmin == null || g.xmax == null) {   // scales not set yet (just made): the range asked for
+      var xr = plot.getXRange && plot.getXRange();
+      if (xr) { g.xmin = xr[0]; g.xmax = xr[1]; }
+    }
     if (!(isFinite(g.xmin) && isFinite(g.xmax)) || g.xmax === g.xmin) { g.xmin = 0; g.xmax = 1; }
     if (!(isFinite(g.ymin) && isFinite(g.ymax)) || g.ymax === g.ymin) { g.ymin = 0; g.ymax = 1; }
     g.x = function (v) { return g.left + (v - g.xmin) / (g.xmax - g.xmin) * g.pw; };
@@ -156,6 +160,7 @@
   function legendSwatch(it, x, y) {
     var c = it.color || P().COLORS.ink;
     var kind = it.kind || "line";
+    if (kind === "text") return "";
     if (kind === "area") {
       return '<rect x="' + x + '" y="' + (y - 4) + '" width="16" height="8" fill="' + esc(c) + '" fill-opacity="' + (it.alpha != null ? Math.max(it.alpha, 0.25) : 0.3) + '"/>';
     }
@@ -239,11 +244,12 @@
       var y0 = g.y(Math.max(0, g.ymin));
       var ec = esc(env.color || C.ink);
       var bars = [];
+      var dense = plots.envelopeDense(env.bars, g.x, g.left, g.left + g.pw, 8);
       env.bars.forEach(function (bar) {
         if (bar.x < g.xmin || bar.x > g.xmax) return;
         var x = n2(g.x(bar.x)), y = n2(g.y(bar.y));
-        bars.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(y0) + '" y2="' + y + '" stroke="' + ec + '" stroke-width="2" stroke-opacity="0.75"/>' +
-                  '<circle cx="' + x + '" cy="' + y + '" r="3" fill="#ffffff" stroke="' + ec + '" stroke-width="1.25" stroke-opacity="0.75"/>');
+        bars.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(y0) + '" y2="' + y + '" stroke="' + ec + '" stroke-width="' + (dense ? 1 : 2) + '" stroke-opacity="0.75"/>' +
+                  (dense ? "" : '<circle cx="' + x + '" cy="' + y + '" r="3" fill="#ffffff" stroke="' + ec + '" stroke-width="1.25" stroke-opacity="0.75"/>'));
       });
       if (bars.length) out.push('<g class="envelope">' + bars.join("") + "</g>");
     }
@@ -266,19 +272,24 @@
       }
     });
     if (stickOut.length) out.push('<g class="sticks">' + stickOut.join("") + "</g>");
-    // markers
-    var lastRight = -1e9;
-    (spec.markers || []).forEach(function (m) {
-      if (m.x < g.xmin || m.x > g.xmax) return;
-      var x = n2(g.x(m.x));
-      out.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(g.top) + '" y2="' + n2(g.top + g.ph) + '" stroke="' + esc(m.color || "#3d4852") + '" stroke-width="1" stroke-dasharray="3 2"/>');
-      if (m.label && x > lastRight + 4) {
-        var w = textWidth(m.label, 10);
-        out.push('<rect x="' + n2(x + 1) + '" y="' + n2(g.top + g.ph - 16) + '" width="' + n2(w + 4) + '" height="13" fill="#ffffff" fill-opacity="0.88"/>' +
-                 '<text x="' + n2(x + 3) + '" y="' + n2(g.top + g.ph - 6) + '" font-size="10" fill="#3d4852">' + esc(m.label) + "</text>");
-        lastRight = x + 3 + w;
+    // markers: dashed line at x; label and range bar in rows near the bottom (as on screen)
+    var mk = [];
+    plots.layoutMarkers(spec.markers, g.x, function (t) { return textWidth(t, 10); }, 3, 4).forEach(function (o) {
+      var m = o.m, x = n2(o.x), col = esc(m.color || "#3d4852");
+      var inside = o.x >= g.left && o.x <= g.left + g.pw;
+      if (inside) mk.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(g.top) + '" y2="' + n2(g.top + g.ph) + '" stroke="' + col + '" stroke-width="1" stroke-dasharray="3 2"/>');
+      if (o.row < 0) return;
+      var ly = g.top + g.ph - 15 - o.row * 14;
+      if (m.x0 != null && m.x1 != null) {
+        mk.push('<g opacity="0.6"><line x1="' + n2(Math.max(g.left, o.xa)) + '" x2="' + n2(Math.min(g.left + g.pw, o.xb)) + '" y1="' + n2(ly + 6) + '" y2="' + n2(ly + 6) + '"' +
+                paint("stroke", m.barColor || m.color || "#3d4852") + ' stroke-width="2"/></g>');
+      }
+      if (m.label && inside) {
+        mk.push('<rect x="' + n2(o.x + 1) + '" y="' + n2(ly - 1) + '" width="' + n2(o.w + 4) + '" height="13" fill="#ffffff" fill-opacity="0.88"/>' +
+                '<text x="' + n2(o.x + 3) + '" y="' + n2(ly + 9) + '" font-size="10" fill="#3d4852">' + esc(m.label) + "</text>");
       }
     });
+    if (mk.length) out.push('<g class="markers">' + mk.join("") + "</g>");
     // notes
     var noteRight = -1e9, noteRow = 0;
     notes.forEach(function (nt) {
@@ -384,13 +395,14 @@
       return spec.y.unit ? col + " (" + spec.y.unit + ")" : col;
     }));
     var lines = [header.map(csvCell).join(",")];
+    var xr0 = (plot.getXRange && plot.getXRange()) || [-Infinity, Infinity];
     if (vis.length === 1 && vis[0].s.rawX && plot.u) {
       // a profile spectrum drawn with its gaps closed at zero: the points as given, not the drawn ones
       var rx = vis[0].s.rawX, ry = vis[0].s.rawY;
-      var rr = visibleIdx(rx, plot.u.scales.x.min, plot.u.scales.x.max, false);
+      var rr = visibleIdx(rx, xr0[0], xr0[1], false);
       for (var j = rr[0]; j <= rr[1] && rx.length; j++) lines.push([rx[j], ry[j]].map(csvCell).join(","));
     } else if (xs.length && plot.u) {
-      var rng = visibleIdx(xs, plot.u.scales.x.min, plot.u.scales.x.max, false);
+      var rng = visibleIdx(xs, xr0[0], xr0[1], false);
       for (var i = rng[0]; i <= rng[1]; i++) {
         var row = [xs[i]], any = false;
         vis.forEach(function (o) {

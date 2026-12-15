@@ -139,10 +139,15 @@ def file_fingerprint(path, chunk: int = 1 << 22) -> dict:
     return {"size": size, "sha256": h.hexdigest(), "basis": "head_tail"}
 
 
-def run_info(run, path=None, fingerprint: dict | None = None, aliases=None) -> dict:
+def run_info(run, path=None, fingerprint: dict | None = None, aliases=None,
+             stated: str | None = None, notes: list[str] | None = None) -> dict:
     """The RunInfo of a run read: ``{name, file, n_scans, rt_range, mz_range, polarities,
     ms_levels, chromatograms, waters_functions?, estimated_mb, notes_zh, fingerprint,
-    polarity_tags, scan_kind}`` (names aliased where ``aliases`` are given)."""
+    polarity_tags, polarity_stated, scan_kind}`` (names aliased where ``aliases`` are given).
+    ``run`` is the run as shown: where a polarity is ``stated`` for its untagged scans and
+    given to them (:func:`stated_run`), they carry it, and ``polarities`` and the TIC/BPC keys
+    follow it; ``polarity_tags`` count the file's own tags. ``notes`` are added to
+    ``notes_zh``."""
     import numpy as np
 
     from ..views import chromatogram_key
@@ -165,12 +170,18 @@ def run_info(run, path=None, fingerprint: dict | None = None, aliases=None) -> d
         chroms.append({"key": chromatogram_key(kind, name), "name": name, "kind": kind,
                        "unit": ch.unit, "polarity": None, "source_kind": ch.kind})
     tags = run.polarity_tags()
+    notes_in = list(notes or [])
     notes = []
     if not spectra:
         notes.append("文件中没有 MS1 扫描" + ("，只能积分 UV 谱图。" if run.uv_traces() else "。"))
-    if tags["untagged"]:
+    given = bool(stated)
+    if tags["untagged"] and given:
+        notes.append(f"{tags['untagged']} 个 MS 扫描未标注极性，已按所述极性读取："
+                     f"{STATED_ZH.get(stated, stated)}。")
+    elif tags["untagged"]:
         notes.append(f"{tags['untagged']} 个 MS 扫描未标注极性：处理前需在「极性」中说明"
                      "（正、负或按切换周期）。")
+    notes.extend(notes_in)
     if len(run.polarities) > 1:
         notes.append("正负极性切换采集。")
     meta = run.meta or {}
@@ -201,6 +212,7 @@ def run_info(run, path=None, fingerprint: dict | None = None, aliases=None) -> d
         "mz_range": [min(mz_lo), max(mz_hi)] if mz_lo else None,
         "polarities": [int(p) for p in run.polarities],
         "polarity_tags": tags,
+        "polarity_stated": (stated if given and tags["untagged"] else None),
         "ms_levels": sorted({int(s.ms_level) for s in spectra}) or [1],
         "scan_kind": "profile" if profile else "centroid",
         "chromatograms": chroms,
@@ -215,23 +227,70 @@ def run_info(run, path=None, fingerprint: dict | None = None, aliases=None) -> d
 
 def _method_from_text(text: str):
     """A method from a method file's text, read as ``--method FILE`` reads it (the file's own
-    notes kept: ``load_warnings``). A bundled method's name is also taken."""
-    from ..core.method import Method, PolaritySettingError, bundled_method_path
+    notes kept: ``load_warnings``). A bundled method's name is also taken; a single word that
+    names none is refused, as ``--method`` refuses it ("Method not found"), and so is a text
+    whose top level is not a mapping of settings. An empty text is the default method (the
+    command line without ``--method``)."""
+    import yaml
+
+    from ..core.method import Method, PolaritySettingError, bundled_methods
 
     text = text or ""
     name = text.strip()
-    try:
-        if name and "\n" not in name and ":" not in name and bundled_method_path(name):
+    if name and "\n" not in name and ":" not in name:  # a name, as --method NAME
+        try:
             return Method.load(name)
+        except FileNotFoundError as exc:
+            raise WebError("E_METHOD", f"Method not found: {name}",
+                           f"找不到方法「{name}」：它不是内置方法的名称（"
+                           + "、".join(bundled_methods()) + "），也不是方法文件的内容。",
+                           str(exc)) from exc
+        except PolaritySettingError:
+            raise
+        except Exception as exc:
+            raise WebError("E_METHOD", f"method: {exc}", f"方法文件无法使用：{exc}",
+                           traceback.format_exc()) from exc
+    try:
+        try:
+            top = yaml.safe_load(text)
+        except yaml.YAMLError:
+            top = None  # the file's own reading below says what is wrong
+        if top is not None and not isinstance(top, dict):
+            raise WebError("E_METHOD", "the method file's top level must be a mapping of "
+                           f"settings (key: value), not a {type(top).__name__}",
+                           "方法文件的顶层须为设置项的映射（每行“键: 值”），"
+                           f"而这里是{'列表' if isinstance(top, list) else '单个值'}。")
         with tempfile.TemporaryDirectory(prefix="lcmsdeconv-method-") as tmp:
             path = Path(tmp) / "method.yaml"
             path.write_text(text, encoding="utf-8")
             return Method.load(path)
-    except PolaritySettingError:
+    except (PolaritySettingError, WebError):
         raise
     except Exception as exc:  # YAML or a setting refused
         raise WebError("E_METHOD", f"method: {exc}", f"方法文件无法使用：{exc}",
                        traceback.format_exc()) from exc
+
+
+#: a polarity statement in Chinese
+STATED_ZH = {"positive": "正", "negative": "负", "cycle": "按切换周期"}
+
+
+def stated_run(run, assume_polarity: str | None, source: str = "option"):
+    """``(run, given, notes_zh)``: ``run`` with the polarity stated for its untagged scans
+    given to them, as processing reads it (:func:`lcmsdeconv.core.polarity.select_polarities`;
+    tagged scans keep their tags), the statement given (None where none was) and notes. The run
+    itself where it has no untagged scans or nothing is stated, and also where the run's tags
+    refuse the statement (a note says so: processing refuses it too)."""
+    from ..core.polarity import PolarityError, select_polarities
+
+    if not assume_polarity or not run.polarity_tags()["untagged"]:
+        return run, None, []
+    try:
+        return select_polarities(run, "auto", assume_polarity, source).run, assume_polarity, []
+    except PolarityError as exc:
+        said = STATED_ZH.get(str(assume_polarity), str(assume_polarity))
+        return run, None, [f"所述极性（{said}）不能用于本运行的未标注扫描，显示时仍按未标注"
+                           f"扫描（记为正）：{exc}"]
 
 
 def _settings_meta():
@@ -347,17 +406,36 @@ class Session:
     """One page's work: the run opened, the last result and its bundle."""
 
     def __init__(self):
+        self._clear()
+
+    def _clear(self) -> None:
+        """No run, no result: what the session holds before a run is opened (and while one is
+        being opened, so a failed open leaves nothing of the run before to process)."""
         self.path: str | None = None
         self.run = None  # as read, with its UV CSV; not aliased
-        self.shown_run = None  # aliased: what the page shows before processing
+        # aliased, the polarity stated for untagged scans given: what the page shows
+        self.shown_run = None
+        self.shown_stated: str | None = None  # the statement shown_run was made with
         self.aliases = None
         self.assume_polarity: str | None = None
+        self.fingerprint: dict | None = None
         self.info: dict | None = None
         self.method = None
         self.result = None
         self.view_run = None  # as processing read it (polarities stated, lock mass corrected)
         self.bundle: dict | None = None
         self.timings: dict = {}
+
+    def _show(self, stated: str | None, source: str = "option") -> None:
+        """Make the run shown (``shown_run``, ``info``) with ``stated`` the polarity of its
+        untagged scans (:func:`stated_run`)."""
+        run, given, notes = stated_run(self.run, stated, source)
+        self.shown_run = self.aliases.alias_run(run) if self.aliases else run
+        self.shown_stated = stated
+        read_s = (self.info or {}).get("read_s", round(self.timings.get("read_s", 0.0), 3))
+        self.info = run_info(self.shown_run, self.path, fingerprint=self.fingerprint,
+                             aliases=self.aliases, stated=given, notes=notes)
+        self.info["read_s"] = read_s
 
     # -------------------------------------------------------------- methods and settings
     def methods(self) -> list[dict]:
@@ -418,15 +496,18 @@ class Session:
         """Read a run (mzML, mzMLb; Thermo .raw where the reader is installed) as ``process``
         reads it, with a UV trace from ``uv_csv`` (two-column CSV/TXT), and the name aliases
         (:func:`parse_aliases`). Returns its RunInfo; the scans stay in the session for
-        :meth:`viewstore` and :meth:`process`."""
+        :meth:`viewstore` and :meth:`process`. ``assume_polarity`` (positive, negative,
+        cycle) is the polarity of the scans the file gives no polarity tag: the run is shown
+        with it (RunInfo, :meth:`viewstore`) and processed with it unless :meth:`process` is
+        told otherwise. Nothing of a run opened before stays, also where this one fails."""
         t0 = time.perf_counter()
-        self.aliases = parse_aliases(aliases)
-        self.assume_polarity = assume_polarity.lower() if assume_polarity else None
-        if self.assume_polarity not in (None, "positive", "negative", "cycle"):
+        self._clear()
+        aliases = parse_aliases(aliases)
+        assume = str(assume_polarity).strip().lower() if assume_polarity else None
+        if assume not in (None, "positive", "negative", "cycle"):
             raise WebError("E_INPUT", f"assume_polarity {assume_polarity!r}",
                            "极性说明只能是 positive、negative 或 cycle")
         path = str(path)
-        self.result = self.bundle = self.view_run = None
         try:
             if path.lower().endswith(".raw"):
                 from ..io.thermo import read_thermo_raw
@@ -439,11 +520,11 @@ class Session:
         except MemoryError:
             raise
         except Exception as exc:
-            shown = self.aliases.apply(str(exc)) if self.aliases else str(exc)
+            shown = aliases.apply(str(exc)) if aliases else str(exc)
             low = shown.lower()
             code = "E_INPUT" if ("blosc" in low or "filter" in low or "mzmlb" in low) else "E_READ"
             raise WebError(code, shown, f"无法读取运行文件：{shown}",
-                           self.aliases.apply(traceback.format_exc()) if self.aliases
+                           aliases.apply(traceback.format_exc()) if aliases
                            else traceback.format_exc()) from exc
         if uv_csv:
             try:
@@ -454,27 +535,32 @@ class Session:
                 raise WebError("E_READ", f"UV CSV: {exc}", f"无法读取 UV CSV 文件：{exc}",
                                traceback.format_exc()) from exc
             run.chromatograms[ch.name] = ch
-        self.path = path
-        self.run = run
-        self.shown_run = self.aliases.alias_run(run) if self.aliases else run
         fp = None
         try:
             fp = file_fingerprint(path)
         except OSError:
             pass
+        # the run read: only now does the session hold it
+        self.path, self.run, self.aliases, self.assume_polarity = path, run, aliases, assume
+        self.fingerprint = fp
         self.timings = {"read_s": time.perf_counter() - t0}
-        self.info = run_info(self.shown_run, path, fingerprint=fp, aliases=self.aliases)
-        self.info["read_s"] = round(self.timings["read_s"], 3)
+        self._show(assume)
         return self.info
 
     def viewstore(self) -> dict:
-        """The opened run's scans and traces as arrays (:func:`lcmsdeconv.views.view_store`):
-        ``rt`` float64, ``pol`` int8, ``off`` uint32, ``mz`` float64, ``inten`` float32, ``kind``
-        and ``chrom`` (each trace's ``t`` and ``y`` float64)."""
+        """The run's scans and traces as arrays (:func:`lcmsdeconv.views.view_store`): ``rt``
+        float64, ``pol`` int8, ``off`` uint32, ``mz`` float64, ``inten`` float32, ``kind`` and
+        ``chrom`` (each trace's ``t`` and ``y`` float64). Before processing, the run opened
+        (the polarity stated at :meth:`open_run` given to its untagged scans); once processed,
+        the run as processing read it (the polarity it was processed with given to them, the
+        lock-mass correction applied), as the bundle's views and traces are read from it.
+        ``source`` says which ("opened" or "processed")."""
         from ..views import view_store
 
         self._need_run()
-        return view_store(self.shown_run)
+        if self.view_run is not None and self.result is not None:
+            return {**view_store(self.view_run), "source": "processed"}
+        return {**view_store(self.shown_run), "source": "opened"}
 
     def _need_run(self):
         if self.run is None:
@@ -554,6 +640,11 @@ class Session:
             progress("building the review views")
         t0 = time.perf_counter()
         self.view_run = analysed_run(run, meth, assume, result)
+        # the run shown follows the polarity processing read its untagged scans with
+        stated = assume if assume is not None else getattr(meth.acquisition, "assume_polarity",
+                                                           None)
+        if stated != self.shown_stated:
+            self._show(stated, "option" if assume is not None else "method")
         info = dict(self.info or run_info(run, self.path, aliases=aliases))
         self.bundle = build_bundle(result, self.view_run, run_info=info,
                                    method_yaml=meth.to_yaml(),

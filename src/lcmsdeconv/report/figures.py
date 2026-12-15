@@ -1,7 +1,7 @@
 """Figures of the exported documents, drawn with matplotlib (Agg) from the bundle's view data.
 
 - :func:`overview_figure`: the run's UV, TIC and BPC traces, the peak tables' peaks shaded and
-  the analyst's notes on them;
+  the analyst's notes on them (UV on the UV detector's own time axis, as its peak table);
 - :func:`species_eic_figure`: one species on one retention-time axis: UV, TIC, each charge
   state's EIC (line style by status: listed solid, unconfirmed dashed, only fitted dotted) and
   the deconvolved EIC, the integration window shaded;
@@ -84,11 +84,22 @@ def _figure(height_cm: float, width_cm: float = WIDTH_CM):
 
 
 def render(fig, fmt: str = "png", dpi: int | None = None) -> bytes:
-    """``fig`` as PNG (at ``dpi``, default 200) or SVG bytes."""
+    """``fig`` as PNG (at ``dpi``, default 200) or SVG bytes. Texts lose the characters an SVG
+    (XML) cannot hold or the font renderer refuses (control characters, lone surrogates)."""
+    from matplotlib.text import Text
+
+    from .final import xml_text
+
     buf = io.BytesIO()
     fmt = fmt.lower()
     if fmt not in ("png", "svg"):
         raise ValueError(f"figure format must be png or svg, not {fmt!r}")
+    for t in fig.findobj(Text):
+        s = t.get_text()
+        if isinstance(s, str):
+            clean = xml_text(s)
+            if clean != s:
+                t.set_text(clean)
     with _style():
         fig.savefig(buf, format=fmt, dpi=dpi or DPI, bbox_inches="tight", pad_inches=0.05,
                     metadata={"Software": None} if fmt == "png" else {"Date": None})
@@ -132,15 +143,25 @@ def _note_marks(ax, notes: list[dict], transform_y=True):
     for n in notes:
         x = n.get("x")
         text = str(n.get("text") or "")
-        if isinstance(x, (list, tuple)) and len(x) == 2:
-            a, b = float(min(x)), float(max(x))
+        try:  # a note whose position is not a number (a hand-edited review file) is skipped
+            if isinstance(x, (list, tuple)) and len(x) == 2:
+                a, b = sorted((float(x[0]), float(x[1])))
+                span = True
+            elif x is not None:
+                a = b = float(x)
+                span = False
+            else:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(a) and math.isfinite(b)):
+            continue
+        if span:
             ax.axvspan(a, b, color=_NOTE, alpha=0.12, lw=0)
             xt = (a + b) / 2
-        elif x is not None:
-            xt = float(x)
-            ax.axvline(xt, color=_NOTE, lw=0.8, ls="--")
         else:
-            continue
+            xt = a
+            ax.axvline(xt, color=_NOTE, lw=0.8, ls="--")
         if text:
             short = text if len(text) <= 24 else text[:23] + "…"
             ax.annotate(short, (xt, 0.98), xycoords=("data", "axes fraction"), fontsize=6,
@@ -170,10 +191,46 @@ def overview_traces(bundle: dict, max_traces: int = 4) -> list[dict]:
     return chroms[:max_traces]
 
 
+def uv_delay_min(bundle: dict) -> float | None:
+    """The UV-to-MS delay (min; UV time - delay = MS time) the bundle draws UV traces with, as
+    the viewer reads it: the run's ``uv_delay``, else a species view's; None where unknown."""
+    cands = [bundle.get("uv_delay")]
+    cands += [((sp or {}).get("view") or {}).get("uv")
+              for sp in (bundle.get("species") or {}).values()]
+    for d in cands:
+        if not isinstance(d, dict) or d.get("delay_from") == "none":
+            continue
+        try:
+            v = float(d.get("delay_min"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(v):
+            return v
+    return None
+
+
+def _shift_notes(notes: list[dict], dx: float) -> list[dict]:
+    out = []
+    for n in notes:
+        x = n.get("x")
+        try:
+            if isinstance(x, (list, tuple)) and len(x) == 2:
+                x = [float(x[0]) + dx, float(x[1]) + dx]
+            elif x is not None:
+                x = float(x) + dx
+        except (TypeError, ValueError):
+            continue
+        out.append({**n, "x": x})
+    return out
+
+
 def overview_figure(bundle: dict, review: dict | None = None):
     """The run's UV, TIC and BPC traces stacked on one time axis, with the peak tables' peaks
-    shaded and the free viewer's notes."""
+    shaded and the free viewer's notes. UV is drawn on its detector's own time (the time its
+    peak table lists); notes made on UV are kept in MS time and are moved by the UV-to-MS delay
+    to match."""
     traces = overview_traces(bundle)
+    delay = uv_delay_min(bundle)
     tables = {t.get("name"): t for t in bundle.get("peak_tables") or ()}
     window = (bundle.get("run") or {}).get("rt_window")
     with _style():
@@ -206,8 +263,14 @@ def overview_figure(bundle: dict, review: dict | None = None):
                     ax.axvspan(hi, t[-1], color=_BAND, alpha=0.15, lw=0)
             kind = ch.get("kind")
             if kind not in used_kind:
-                _note_marks(ax, _notes_for(review, plot=kind, scope="viewer"))
+                notes = _notes_for(review, plot=kind, scope="viewer")
+                if kind == "uv" and delay:
+                    notes = _shift_notes(notes, delay)
+                _note_marks(ax, notes)
                 used_kind.add(kind)
+            if kind == "uv" and delay is not None:
+                _text(ax, f"UV 原始时间（UV→MS 延迟 {delay:+.3f} min）", xy=(0.99, 0.95),
+                      transform=ax.transAxes, ha="right", va="top", fontsize=6, color="#495057")
             unit = ch.get("unit") or ""
             label = f"{ch.get('name') or kind}" + (f" ({unit})" if unit else "")
             ax.set_ylabel(label, parse_math=False)
