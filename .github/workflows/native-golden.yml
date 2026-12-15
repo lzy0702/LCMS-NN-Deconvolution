@@ -1,0 +1,150 @@
+# The command-line program's default outputs stay byte for byte as they were.
+#
+# scripts/native_golden.py runs seeded synthetic runs through `lcmsdeconv synth` and
+# `lcmsdeconv process` (the default engine and the in-repository proof network) and digests
+# results.json (normalised), the CSV tables, the HTML report (its text and figures), the
+# synthetic inputs and every bundled method's YAML. This job makes those digests twice on one
+# runner, with the commit compared with and with HEAD, each installed in its own environment, and
+# fails where they differ, naming the files. Both sides share the runner's CPU, libm and BLAS, so
+# the comparison holds on any runner (tests/test_native_unchanged.py compares with digests
+# recorded on one machine instead, and skips elsewhere).
+#
+# The commit compared with: for a pull request, the merge base with its target branch (HEAD is
+# the merge of the pull request into it); for a push, the branch's tip before the push where it
+# is in HEAD's history, or else (a new branch, a force push) the merge base with the default
+# branch. Where that commit holds no tests/data/native_golden.json (it predates them), the last
+# commit before HEAD that recorded the file HEAD holds is taken instead; only where there is none
+# (HEAD adds them) does the job pass with nothing compared.
+name: native-golden
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native-golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Find the commit to compare with
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [ "$EVENT" = "pull_request" ]; then
+            branch="$BASE_REF"
+          else
+            branch="${DEFAULT_BRANCH:-main}"
+          fi
+          git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+          base=$(git merge-base "origin/$branch" "$head")
+          # the tip before a push only where HEAD descends from it (not after a force push)
+          if [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]] \
+             && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+             && git merge-base --is-ancestor "$BEFORE" "$head"; then
+            base="$BEFORE"
+          elif [ "$base" = "$head" ]; then
+            base=$(git rev-parse "$head~1")
+          fi
+          # a base without the goldens predates them, and this script may not measure it: take
+          # the last commit that recorded the goldens HEAD holds (its parent where that is HEAD),
+          # if it holds them
+          golden=tests/data/native_golden.json
+          if ! git cat-file -e "$base:$golden" 2>/dev/null; then
+            recorded=$(git rev-list -1 "$head" -- "$golden")
+            if [ "$recorded" = "$head" ]; then
+              recorded=$(git rev-parse --verify --quiet "$head~1" || true)
+            fi
+            if [ -n "$recorded" ] && git cat-file -e "$recorded:$golden" 2>/dev/null; then
+              echo "$base holds no $golden: comparing with $recorded, which recorded it"
+              base="$recorded"
+            fi
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "comparing $base (base) with $head (HEAD)"
+          git log --oneline -1 "$base"
+      - name: Check out both in worktrees
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          HEAD_SHA: ${{ steps.base.outputs.head }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/head" "$HEAD_SHA"
+      - name: Install HEAD
+        run: |
+          # as ci.yml installs the package, without the extras that `synth` and `process` do not
+          # use (PyTorch, the desktop application, the test tools)
+          python -m venv "$RUNNER_TEMP/venv-head"
+          "$RUNNER_TEMP/venv-head/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/venv-head/bin/pip" install -e "$RUNNER_TEMP/head"
+          # the base is installed with the same library versions
+          "$RUNNER_TEMP/venv-head/bin/pip" freeze --exclude-editable > "$RUNNER_TEMP/constraints.txt"
+      - name: Digests of HEAD
+        run: |
+          "$RUNNER_TEMP/venv-head/bin/python" "$RUNNER_TEMP/head/scripts/native_golden.py" \
+            emit "$RUNNER_TEMP/out-head" --package-root "$RUNNER_TEMP/head"
+      - name: Install the base and make its digests
+        id: measure
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          # HEAD's script measures the base's package, so that both are measured alike
+          measure_base() {
+            python -m venv "$RUNNER_TEMP/venv-base" &&
+            "$RUNNER_TEMP/venv-base/bin/python" -m pip install --upgrade pip &&
+            "$RUNNER_TEMP/venv-base/bin/pip" install -c "$RUNNER_TEMP/constraints.txt" \
+              -e "$RUNNER_TEMP/base" &&
+            "$RUNNER_TEMP/venv-base/bin/python" "$RUNNER_TEMP/head/scripts/native_golden.py" \
+              emit "$RUNNER_TEMP/out-base" --package-root "$RUNNER_TEMP/base"
+          }
+          if measure_base; then
+            echo "compare=true" >> "$GITHUB_OUTPUT"
+          elif git cat-file -e "$BASE:tests/data/native_golden.json" 2>/dev/null; then
+            echo "::error::the base commit could not be installed or measured"
+            exit 1
+          else
+            echo "::notice::no commit before HEAD holds the native goldens, and the base cannot be measured by this script: nothing to compare"
+            echo "compare=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare
+        if: steps.measure.outputs.compare == 'true'
+        run: |
+          "$RUNNER_TEMP/venv-head/bin/python" "$RUNNER_TEMP/head/scripts/native_golden.py" \
+            compare "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-head" | tee "$RUNNER_TEMP/compare.txt"
+      - name: Summary
+        if: always() && steps.measure.outputs.compare == 'true'
+        run: |
+          {
+            echo "### Native default outputs"
+            echo '```'
+            head -n 200 "$RUNNER_TEMP/compare.txt" 2>/dev/null || echo "no comparison made"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the outputs of both
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-golden-outputs
+          path: |
+            ${{ runner.temp }}/out-base
+            ${{ runner.temp }}/out-head
+          if-no-files-found: ignore
