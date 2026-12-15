@@ -436,7 +436,8 @@ the method sets none.
   is 10 % of the form or more, leaves the form and the species' total and goes to no species.
   The species' flags and `form_trim` in `results.json` name the trimmed forms and their bands.
   - No species changes on any set (Confidential sample 1, the four public Orbitrap runs, five
-    synthetic oligonucleotide presets, the 63 spiked files). Confidential sample 1: 32 of 417
+    synthetic oligonucleotide presets, the 63 spiked files, the 37 public peptide Q-TOF files,
+    where every file reports exactly what it reports without). Confidential sample 1: 32 of 417
     forms trimmed; shares against the reviewed table, median difference 1.93 to 1.88 percentage
     points. Public runs: 12, 13, 1 and 0 forms trimmed. Synthetic: 10 of 992, no matched
     species' amount moving by more than 5 %. Spiked files: of the spikes' linked forms one moves

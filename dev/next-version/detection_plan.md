@@ -499,7 +499,10 @@ Arms: C1 = the setting; T0 = TBA in `include`; T1 = both. Window-view v6 network
 
 Conclusion: C1 alone changes no detection and moves amounts slightly towards the reviewed
 table; with TBA it fixes the TBA forms' amounts but does not give back the two weak species TBA
-removes. TBA alone stays out of the list. Public peptide runs (36) not yet measured with C1.
+removes. TBA alone stays out of the list. Public peptide runs (the 37 Q-TOF files, method
+`qtof_rplc_pos_peptide`, window-view v6 network): with C1 every file reports what it reports
+without, species for species (2566 in all; 36 targets found, 1126 rows explained, the same
+expected chance matches).
 
 ### Where the two weak species go with TBA (2026-12-15, this branch)
 
