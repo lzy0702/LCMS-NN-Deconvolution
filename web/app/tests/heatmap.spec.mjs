@@ -1,0 +1,771 @@
+// Tests of the 2D map 「二维图」 (src/ui/heatmap.js on src/heatmap_core.js) in headless Chromium
+// from file://, on the test page heatmap_harness.html and its synthetic fixture.
+//
+//   PLAYWRIGHT_MODULE=<path to playwright/index.mjs> node --test web/app/tests/heatmap.spec.mjs
+//
+// Environment:
+//   PLAYWRIGHT_MODULE   path or name of the playwright module (default: "playwright")
+//   HEATMAP_SHOT_DIR    when set, light and dark screenshots at 1366x768 are written there
+//   HEATMAP_SKIP_TIMING when set, the in-browser timing of a 10^7-point run is skipped
+//
+// The fixture (fixtures/heatmap_fixture.js) is a thinned synthetic protein run with its result,
+// made by fixtures/make_heatmap_fixture.py.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HARNESS = pathToFileURL(path.join(HERE, 'heatmap_harness.html')).href;
+const SHOTS = process.env.HEATMAP_SHOT_DIR || '';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+const LIGHT_1 = '#2a78d6';   // first categorical colour, light theme
+const DARK_1 = '#3987e5';    // first categorical colour, dark theme
+
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { if (browser) await browser.close(); });
+
+// Opens the test page; returns {page, problems, close}; problems collects console errors.
+async function open(query = '') {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const problems = [];
+  page.on('console', (m) => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+  await page.goto(HARNESS + query);
+  await page.waitForFunction(() => window.HARNESS && window.HARNESS.ready, null, { timeout: 15000 });
+  return { page, problems, close: () => context.close() };
+}
+async function noProblems(t) {
+  const errs = await t.page.evaluate(() => window.HARNESS.errors);
+  assert.deepEqual(t.problems.concat(errs), [], 'no console errors');
+}
+// waits until no map is pending (the view debounces requests by 120 ms)
+async function settle(page) {
+  await page.waitForTimeout(170);
+  await page.waitForFunction(() => {
+    const i = window.HARNESS.inst, s = i.state;
+    return !s.busy && i.stats.responses === i.stats.requests && !!i.getMap();
+  }, null, { timeout: 30000 });
+  await page.waitForTimeout(30);
+}
+async function stats(page) { return page.evaluate(() => Object.assign({}, window.HARNESS.inst.stats)); }
+async function view(page) { return page.evaluate(() => window.HARNESS.inst.getView()); }
+async function mapInfo(page) {
+  return page.evaluate(() => {
+    const m = window.HARNESS.inst.getMap();
+    return m && { kind: m.kind, yscale: m.yscale, t0: m.t0, t1: m.t1, y0: m.y0, y1: m.y1, nx: m.nx, ny: m.ny, max: m.max, p50: m.p50, p995: m.p995, nonzero: m.nonzero, excluded_windows: m.excluded_windows || 0, coarsened: !!m.coarsened };
+  });
+}
+// page coordinates of the plot area
+async function plotBox(page) {
+  const cb = await page.locator('[data-role=map]').boundingBox();
+  const g = await page.evaluate(() => window.HARNESS.inst.geometry());
+  return { x: cb.x + g.left, y: cb.y + g.top, w: g.pw, h: g.ph, g, cb };
+}
+// counts of the drawn pixels inside the plot area: not the surface colour, dark ones, and near each given colour
+async function pixels(page, colors = []) {
+  return page.evaluate((colors) => {
+    const inst = window.HARNESS.inst, g = inst.geometry();
+    const c = document.querySelector('[data-role=map]');
+    const dpr = c.width / g.width;
+    const tmp = document.createElement('canvas').getContext('2d');
+    const rgb = (col) => { tmp.fillStyle = '#000000'; tmp.fillStyle = col; const h = tmp.fillStyle; return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+    const surf = rgb(inst.state.theme.surface);
+    const want = colors.map(rgb);
+    const x0 = Math.round(g.left * dpr) + 2, y0 = Math.round(g.top * dpr) + 2;
+    const w = Math.floor(g.pw * dpr) - 4, h = Math.floor(g.ph * dpr) - 4;
+    const d = c.getContext('2d').getImageData(x0, y0, w, h).data;
+    let drawn = 0, dark = 0;
+    const near = want.map(() => 0);
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], gg = d[i + 1], b = d[i + 2];
+      if (Math.abs(r - surf[0]) + Math.abs(gg - surf[1]) + Math.abs(b - surf[2]) > 12) drawn++;
+      if (r + gg + b < 150) dark++;
+      for (let k = 0; k < want.length; k++) {
+        if (Math.abs(r - want[k][0]) + Math.abs(gg - want[k][1]) + Math.abs(b - want[k][2]) < 40) near[k]++;
+      }
+    }
+    return { drawn, dark, near, surface: surf };
+  }, colors);
+}
+async function events(page, name) {
+  return page.evaluate((n) => window.HARNESS.events.filter((e) => e.name === n).map((e) => e.payload), name);
+}
+async function setMarks(page, on) {
+  const cb = page.locator('[data-ctl=marks]');
+  if ((await cb.isChecked()) !== on) await cb.click();
+}
+async function shot(page, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, name) });
+}
+function close(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b} (tol ${tol})`); }
+
+// ------------------------------------------------------------------ rendering
+test('renders the m/z map and the neutral-mass map on linear and log mass axes', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  assert.equal(await page.locator('[data-ctl=polarity]').isVisible(), false, 'one polarity: no polarity selector');
+  for (const kind of ['mz', 'neutral']) {
+    await page.selectOption('[data-ctl=kind]', kind);
+    for (const ys of ['linear', 'log']) {
+      await page.click(`[data-ctl=yscale] button[data-value=${ys}]`);
+      await settle(page);
+      const m = await mapInfo(page), v = await view(page);
+      assert.equal(m.kind, kind);
+      assert.equal(m.yscale, ys);
+      assert.ok(m.max > 0 && m.nonzero > 100, `${kind}/${ys}: map has signal (${m.nonzero} cells)`);
+      close(m.t0, v.t0, 1e-9, 'map time matches the view'); close(m.y1, v.y1, 1e-6 * v.y1, 'map mass matches the view');
+      await setMarks(page, false);
+      const px = await pixels(page);
+      assert.ok(px.drawn > 500, `${kind}/${ys}: map pixels drawn (${px.drawn})`);
+      await setMarks(page, true);
+      assert.equal(await page.locator(`[data-ctl=yscale] button[data-value=${ys}]`).getAttribute('aria-pressed'), 'true');
+      const note = await page.locator('.hm-note').isVisible();
+      assert.equal(note, kind === 'neutral', 'the display-aid note shows on the neutral map only');
+      if (kind === 'neutral') {
+        assert.ok(await page.locator('[data-ctl=zmin]').isVisible(), 'charge range inputs on the neutral map');
+        assert.equal(await page.locator('[data-ctl=zmin]').inputValue(), '3', 'charge range from the method (3-80)');
+        assert.equal(await page.locator('[data-ctl=zmax]').inputValue(), '80');
+      } else {
+        assert.equal(await page.locator('[data-ctl=zmin]').isVisible(), false);
+      }
+    }
+    await page.click('[data-ctl=yscale] button[data-value=linear]');
+  }
+  const status = await page.locator('[data-role=status]').textContent();
+  assert.match(status, /中性质量图 \d+ × \d+ 格/);
+  await noProblems(t);
+  await t.close();
+});
+
+// ------------------------------------------------------------------ navigation
+test('box zoom, wheel (time), Shift+wheel (mass), pan, double-click and 后退 re-bin the map', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  const full = await view(page);
+  let b = await plotBox(page);
+  let s0 = await stats(page);
+
+  // box zoom: 25%-75% of the time axis, 30%-60% of the mass axis
+  await page.mouse.move(b.x + b.w * 0.25, b.y + b.h * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.w * 0.5, b.y + b.h * 0.45, { steps: 4 });
+  await page.mouse.move(b.x + b.w * 0.75, b.y + b.h * 0.6, { steps: 4 });
+  await page.mouse.up();
+  await settle(page);
+  const vz = await view(page);
+  const tspan = full.t1 - full.t0, yspan = full.y1 - full.y0;
+  close(vz.t0, full.t0 + 0.25 * tspan, tspan * 0.01, 'box zoom t0');
+  close(vz.t1, full.t0 + 0.75 * tspan, tspan * 0.01, 'box zoom t1');
+  close(vz.y1, full.y1 - 0.3 * yspan, yspan * 0.01, 'box zoom y1');
+  close(vz.y0, full.y1 - 0.6 * yspan, yspan * 0.01, 'box zoom y0');
+  let s1 = await stats(page);
+  assert.ok(s1.requests > s0.requests, 'box zoom asked for a new map');
+  let m = await mapInfo(page);
+  close(m.t0, vz.t0, 1e-9, 'new map covers the zoomed view'); close(m.y0, vz.y0, 1e-6, 'new map y0');
+  assert.equal(await page.locator('[data-ctl=back]').isDisabled(), false, '后退 enabled after a zoom');
+  assert.equal((await events(page, 'viewer:goto')).length, 0, 'a drag is not a click');
+
+  // wheel over the plot: time axis only
+  b = await plotBox(page);
+  await page.mouse.move(b.x + b.w * 0.5, b.y + b.h * 0.5);
+  s0 = await stats(page);
+  await page.mouse.wheel(0, -240);
+  await settle(page);
+  const vw = await view(page);
+  assert.ok(vw.t1 - vw.t0 < (vz.t1 - vz.t0) * 0.9, 'wheel up zooms in on time');
+  close(vw.y0, vz.y0, 1e-9, 'wheel keeps the mass range'); close(vw.y1, vz.y1, 1e-9, 'wheel keeps the mass range');
+  s1 = await stats(page);
+  assert.ok(s1.requests > s0.requests, 'wheel asked for a new map');
+
+  // Shift+wheel: mass axis only
+  s0 = s1;
+  await page.keyboard.down('Shift');
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up('Shift');
+  await settle(page);
+  const vs = await view(page);
+  assert.ok(vs.y1 - vs.y0 < (vw.y1 - vw.y0) * 0.9, 'Shift+wheel zooms in on mass');
+  close(vs.t0, vw.t0, 1e-9, 'Shift+wheel keeps the time range');
+  s1 = await stats(page);
+  assert.ok(s1.requests > s0.requests, 'Shift+wheel asked for a new map');
+  m = await mapInfo(page);
+  close(m.y1, vs.y1, 1e-6 * vs.y1, 'map follows the mass zoom');
+
+  // right-drag pan: same spans, moved
+  b = await plotBox(page);
+  s0 = await stats(page);
+  await page.mouse.move(b.x + b.w * 0.6, b.y + b.h * 0.5);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(b.x + b.w * 0.4, b.y + b.h * 0.4, { steps: 6 });
+  await page.mouse.up({ button: 'right' });
+  await settle(page);
+  const vp = await view(page);
+  close(vp.t1 - vp.t0, vs.t1 - vs.t0, 1e-9, 'pan keeps the time span');
+  close(vp.y1 - vp.y0, vs.y1 - vs.y0, 1e-6, 'pan keeps the mass span');
+  assert.ok(vp.t0 > vs.t0, 'dragging left moves the view to later times');
+  assert.ok(vp.y0 < vs.y0, 'dragging up moves the view to lower masses');
+  s1 = await stats(page);
+  assert.ok(s1.requests > s0.requests, 'pan asked for a new map');
+
+  // Space + left drag pans too
+  s0 = s1;
+  await page.mouse.move(b.x + b.w * 0.5, b.y + b.h * 0.5);
+  await page.keyboard.down('Space');
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.w * 0.6, b.y + b.h * 0.5, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  await settle(page);
+  const vsp = await view(page);
+  close(vsp.t1 - vsp.t0, vp.t1 - vp.t0, 1e-9, 'Space-drag keeps the time span');
+  assert.ok(vsp.t0 < vp.t0, 'Space-drag to the right moves the view to earlier times');
+  close(vsp.y0, vp.y0, 1e-6, 'a horizontal drag keeps the mass range');
+  s1 = await stats(page);
+  assert.ok(s1.requests > s0.requests, 'Space-drag asked for a new map');
+
+  // double-click: whole run; 后退 returns to the view before it
+  s0 = s1;
+  await page.mouse.dblclick(b.x + b.w * 0.5, b.y + b.h * 0.5);
+  await settle(page);
+  const vd = await view(page);
+  close(vd.t0, full.t0, 1e-9, 'double-click shows the whole time range'); close(vd.y1, full.y1, 1e-6, 'double-click shows the whole mass range');
+  s1 = await stats(page);
+  assert.ok(s1.requests > s0.requests, 'double-click asked for a new map');
+  await page.waitForTimeout(350);
+  assert.equal((await events(page, 'viewer:goto')).length, 0, 'a double-click is not a click');
+  s0 = s1;
+  await page.click('[data-ctl=back]');
+  await settle(page);
+  const vb = await view(page);
+  close(vb.t0, vsp.t0, 1e-9, '后退 returns to the previous t0'); close(vb.y0, vsp.y0, 1e-6, '后退 returns to the previous y0');
+  s1 = await stats(page);
+  assert.ok(s1.requests > s0.requests, '后退 asked for a new map');
+  m = await mapInfo(page);
+  close(m.t0, vb.t0, 1e-9, 'map follows 后退');
+
+  // typed range
+  await page.fill('[data-ctl=t0]', '1.8');
+  await page.fill('[data-ctl=t1]', '2.4');
+  await page.fill('[data-ctl=y0]', '1000');
+  await page.fill('[data-ctl=y1]', '1400');
+  await page.click('[data-ctl=apply]');
+  await settle(page);
+  m = await mapInfo(page);
+  close(m.t0, 1.8, 1e-9, 'typed t0'); close(m.y1, 1400, 1e-9, 'typed y1');
+  await noProblems(t);
+  await t.close();
+});
+
+// ------------------------------------------------------------------ thresholds
+test('display and saturation thresholds (slider, number box, 自动) change the drawn pixels', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  await setMarks(page, false);
+  const m = await mapInfo(page);
+  const thr0 = await page.evaluate(() => window.HARNESS.inst.thresholds());
+  close(thr0.floor, m.p50, m.p50 * 0.01, 'default display threshold = median of the non-zero cells');
+  close(thr0.ceiling, m.p995, m.p995 * 0.01, 'default saturation threshold = 99.5th percentile');
+  const p0 = await pixels(page);
+
+  // slider: End = the largest cell (nothing left above it), Home = the smallest
+  await page.focus('[data-ctl=floor-slider]');
+  await page.keyboard.press('End');
+  const pEnd = await pixels(page);
+  assert.ok(pEnd.drawn < p0.drawn * 0.05, `display threshold at the maximum hides the map (${pEnd.drawn} of ${p0.drawn})`);
+  assert.ok(+(await page.inputValue('[data-ctl=floor]')).replace('e', 'e+') > thr0.floor, 'number box follows the slider');
+  await page.keyboard.press('Home');
+  const pHome = await pixels(page);
+  assert.ok(pHome.drawn > p0.drawn, `display threshold at the minimum shows more cells (${pHome.drawn} > ${p0.drawn})`);
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+  assert.equal(await page.inputValue('[data-ctl=floor-slider]'), '5', 'arrow keys move the slider');
+
+  // number box: saturation threshold just above the display threshold makes most drawn cells dark
+  await page.fill('[data-ctl=floor]', String(Math.round(m.p50)));
+  await page.press('[data-ctl=floor]', 'Enter');
+  const pMid = await pixels(page);
+  await page.fill('[data-ctl=ceiling]', String(Math.round(m.p50 * 1.5)));
+  await page.press('[data-ctl=ceiling]', 'Enter');
+  const thr1 = await page.evaluate(() => window.HARNESS.inst.thresholds());
+  close(thr1.ceiling, Math.round(m.p50 * 1.5), m.p50 * 0.02, 'number box sets the saturation threshold');
+  const pSat = await pixels(page);
+  assert.ok(pSat.dark > pMid.dark * 1.5, `lower saturation threshold darkens the map (${pSat.dark} > ${pMid.dark})`);
+  const slider = +(await page.inputValue('[data-ctl=ceiling-slider]'));
+  assert.ok(slider > 0 && slider < 1000, 'slider follows the number box');
+
+  // intensity scale changes the colours, not the drawn set
+  await page.click('[data-ctl=iscale] button[data-value=linear]');
+  const pLin = await pixels(page);
+  assert.equal(pLin.drawn, pSat.drawn, 'same cells above the display threshold');
+  await page.click('[data-ctl=iscale] button[data-value=log]');
+
+  // 自动
+  await page.click('[data-ctl=auto]');
+  const thr2 = await page.evaluate(() => window.HARNESS.inst.thresholds());
+  close(thr2.floor, m.p50, m.p50 * 1e-6, '自动 display threshold'); close(thr2.ceiling, m.p995, m.p995 * 1e-6, '自动 saturation threshold');
+  const pAuto = await pixels(page);
+  assert.equal(pAuto.drawn, p0.drawn, '自动 restores the default picture');
+  assert.equal(pAuto.dark, p0.dark, '自动 restores the default picture (dark cells)');
+
+  // blue ramp
+  await page.click('[data-ctl=ramp] button[data-value=blue]');
+  const blue = await page.evaluate(() => {
+    const inst = window.HARNESS.inst, g = inst.geometry(), c = document.querySelector('[data-role=map]');
+    const d = c.getContext('2d').getImageData(g.left + 2, g.top + 2, g.pw - 4, g.ph - 4).data;
+    let bl = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 2] > d[i] + 40) bl++;
+    return bl;
+  });
+  assert.ok(blue > 200, `blue ramp draws blue cells (${blue})`);
+  // thresholds are absolute: a zoom keeps them
+  const b = await plotBox(page);
+  await page.mouse.move(b.x + b.w * 0.5, b.y + b.h * 0.5);
+  await page.mouse.wheel(0, -200);
+  await settle(page);
+  const thr3 = await page.evaluate(() => window.HARNESS.inst.thresholds());
+  assert.deepEqual(thr3, thr2, 'thresholds kept after a zoom');
+  await noProblems(t);
+  await t.close();
+});
+
+// ------------------------------------------------------------------ species marks and legend
+test('species marks use the palette in fixed slots; the legend hides species and moves colours', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  const info = await page.evaluate(() => {
+    const st = window.HARNESS.inst.state;
+    const drawn = {};
+    st.marksDrawn.forEach((m) => { drawn[m.id] = (drawn[m.id] || 0) + 1; });
+    return { slots: window.HARNESS.inst.slots(), drawn, order: st.species.map((s) => ({ id: s.id, percent: s.percent, name: s.name })) };
+  });
+  // the 8 largest species hold colours 1-8 in order of amount
+  const ranked = info.order.slice().sort((a, b) => (b.percent || 0) - (a.percent || 0));
+  ranked.slice(0, 8).forEach((s, i) => assert.equal(info.slots[s.id], i, `slot of ${s.name}`));
+  const main = ranked[0].id;
+  const sw = page.locator(`li[data-species="${main}"] .hm-sw`);
+  assert.equal(await sw.getAttribute('data-slot'), '1');
+  assert.equal(await sw.evaluate((e) => getComputedStyle(e).backgroundColor), 'rgb(42, 120, 214)', 'legend swatch = first palette colour');
+  let px = await pixels(page, [LIGHT_1]);
+  assert.ok(px.near[0] > 100, `marks of the main species drawn in colour 1 (${px.near[0]} px)`);
+
+  // a click on the name takes the colour back
+  await page.click(`li[data-species="${main}"] button.hm-slot`);
+  assert.equal(await sw.getAttribute('data-slot'), '');
+  px = await pixels(page, [LIGHT_1]);
+  assert.ok(px.near[0] < 10, `colour 1 gone from the map (${px.near[0]} px)`);
+
+  // a grey species with marks in view gets the lowest free colour (1)
+  const grey = info.order.find((s) => info.slots[s.id] == null && info.drawn[s.id]);
+  assert.ok(grey, 'a species without colour has marks in view');
+  await page.click(`li[data-species="${grey.id}"] button.hm-slot`);
+  assert.equal(await page.locator(`li[data-species="${grey.id}"] .hm-sw`).getAttribute('data-slot'), '1');
+  px = await pixels(page, [LIGHT_1]);
+  assert.ok(px.near[0] > 5, `the newly coloured species drawn in colour 1 (${px.near[0]} px)`);
+  // all 8 colours in use: the main species cannot get one
+  await page.click(`li[data-species="${main}"] button.hm-slot`);
+  assert.ok(await page.locator('.hm-lmsg').isVisible(), 'message when all 8 colours are used');
+  assert.match(await page.locator('.hm-lmsg').textContent(), /8 种颜色都已使用/);
+  // hide it with its checkbox
+  await page.locator(`li[data-species="${grey.id}"] input[type=checkbox]`).uncheck();
+  px = await pixels(page, [LIGHT_1]);
+  assert.ok(px.near[0] < 10, `hidden species not drawn (${px.near[0]} px)`);
+  assert.ok(await page.locator(`li[data-species="${grey.id}"].hm-off`).count() === 1, 'hidden row marked');
+  const hidden = await page.evaluate((id) => window.HARNESS.inst.state.marksDrawn.filter((m) => String(m.id) === String(id)).length, grey.id);
+  assert.equal(hidden, 0, 'no hit boxes for a hidden species');
+
+  // neutral map: boxes in the species' colours
+  await page.locator(`li[data-species="${grey.id}"] input[type=checkbox]`).check();
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await settle(page);
+  const second = ranked[1].id;
+  const c2 = await page.evaluate(() => window.LCMS.ui.heatmap.THEME_LIGHT.palette[1]);
+  px = await pixels(page, [c2]);
+  assert.ok(px.near[0] > 30, `neutral-map box of the second species in colour 2 (${px.near[0]} px)`);
+  const labels = await page.evaluate(() => window.HARNESS.inst.state.marksDrawn.length);
+  assert.ok(labels >= 5, 'neutral boxes are hit targets');
+
+  // marks off: nothing in palette colours
+  await setMarks(page, false);
+  px = await pixels(page, [c2]);
+  assert.ok(px.near[0] < 5, 'marks off');
+  await noProblems(t);
+  await t.close();
+});
+
+// ------------------------------------------------------------------ tooltip and clicks
+test('tooltip text; a click emits viewer:goto, a click on a mark emits species:select', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  // zoom on the main species so its marks are large
+  const main = await page.evaluate(() => {
+    const st = window.HARNESS.inst.state;
+    return st.species.slice().sort((a, b) => (b.percent || 0) - (a.percent || 0))[0];
+  });
+  await page.evaluate((id) => window.LCMS.bus.emit('heatmap:show', { species_id: id, kind: 'mz' }), main.id);
+  await settle(page);
+  assert.equal(await page.locator(`li[data-species="${main.id}"].hm-selrow`).count(), 1, 'heatmap:show selects the species');
+  const v = await view(page);
+  assert.ok(v.t0 <= main.rt_start && v.t1 >= main.rt_end, 'heatmap:show zooms to the species');
+  const b = await plotBox(page);
+  // an empty point and a point on a mark of the main species (topmost there)
+  const pts = await page.evaluate((id) => {
+    const inst = window.HARNESS.inst, st = inst.state, g = inst.geometry();
+    const at = (x, y) => st.marksDrawn.filter((m) => x >= m.x0 && x <= m.x1 && y >= m.y0 && y <= m.y1);
+    let empty = null, onMark = null;
+    for (let fy = 0.05; fy < 0.95 && !empty; fy += 0.013) {
+      for (let fx = 0.05; fx < 0.95; fx += 0.05) {
+        const x = g.left + g.pw * fx, y = g.top + g.ph * fy;
+        const a = at(x, y), a2 = at(x, y - 6).concat(at(x, y + 6));
+        if (!a.length && !a2.length) { empty = { x, y }; break; }
+      }
+    }
+    for (let i = st.marksDrawn.length - 1; i >= 0 && !onMark; i--) {
+      const m = st.marksDrawn[i];
+      if (String(m.id) !== String(id)) continue;
+      const x = (m.x0 + m.x1) / 2, y = (m.y0 + m.y1) / 2;
+      const a = at(x, y);
+      if (a.length && String(a[a.length - 1].id) === String(id) && x > g.left && x < g.left + g.pw && y > g.top && y < g.top + g.ph) onMark = { x, y, z: m.z };
+    }
+    return { empty, onMark };
+  }, main.id);
+  assert.ok(pts.empty && pts.onMark, 'found an empty point and a mark');
+
+  // tooltip on the empty point
+  await page.mouse.move(b.cb.x + pts.empty.x, b.cb.y + pts.empty.y);
+  const tip = page.locator('.hm-tip');
+  assert.ok(await tip.isVisible(), 'tooltip shown');
+  const tt = await tip.textContent();
+  assert.match(tt, /RT \d+\.\d{3} min/);
+  assert.match(tt, /m\/z \d+\.\d+/);
+  assert.match(tt, /强度 /);
+  // tooltip on the mark names the species and its charge
+  await page.mouse.move(b.cb.x + pts.onMark.x, b.cb.y + pts.onMark.y);
+  const tt2 = await tip.textContent();
+  assert.ok(tt2.includes(main.name), 'tooltip names the species');
+  assert.ok(tt2.includes('z = ' + Math.abs(pts.onMark.z)), 'tooltip gives the charge state');
+  assert.equal(await page.locator(`li[data-species="${main.id}"].hm-hl`).count(), 1, 'legend row highlighted while pointing at its mark');
+
+  // click on the empty point: viewer:goto with the time and m/z under the pointer
+  await page.mouse.click(b.cb.x + pts.empty.x, b.cb.y + pts.empty.y);
+  await page.waitForTimeout(400);
+  const go = await events(page, 'viewer:goto');
+  assert.equal(go.length, 1, 'one viewer:goto');
+  const vv = await view(page);
+  const expRt = vv.t0 + (pts.empty.x - b.g.left) / b.g.pw * (vv.t1 - vv.t0);
+  const expMz = vv.y0 + (b.g.top + b.g.ph - pts.empty.y) / b.g.ph * (vv.y1 - vv.y0);
+  close(go[0].rt, expRt, (vv.t1 - vv.t0) / b.g.pw * 1.5, 'viewer:goto rt');
+  close(go[0].mz, expMz, (vv.y1 - vv.y0) / b.g.ph * 1.5, 'viewer:goto mz');
+  assert.equal(go[0].polarity, 1);
+  // click on the mark: species:select
+  await page.mouse.click(b.cb.x + pts.onMark.x, b.cb.y + pts.onMark.y);
+  await page.waitForTimeout(400);
+  const sel = await events(page, 'species:select');
+  assert.equal(sel.length, 1, 'one species:select');
+  assert.equal(String(sel[0].species_id), String(main.id));
+  assert.equal(sel[0].source, 'heatmap');
+  assert.equal((await events(page, 'viewer:goto')).length, 1, 'a click on a mark does not move the viewer');
+
+  // neutral map: viewer:goto carries the mass
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await settle(page);
+  const nb = await plotBox(page);
+  const np = await page.evaluate(() => {
+    const inst = window.HARNESS.inst, st = inst.state, g = inst.geometry();
+    for (let fy = 0.05; fy < 0.95; fy += 0.02) for (let fx = 0.05; fx < 0.95; fx += 0.05) {
+      const x = g.left + g.pw * fx, y = g.top + g.ph * fy;
+      if (!st.marksDrawn.some((m) => x >= m.x0 - 2 && x <= m.x1 + 2 && y >= m.y0 - 2 && y <= m.y1 + 2)) return { x, y };
+    }
+    return null;
+  });
+  await page.mouse.click(nb.cb.x + np.x, nb.cb.y + np.y);
+  await page.waitForTimeout(400);
+  const go2 = await events(page, 'viewer:goto');
+  assert.equal(go2.length, 2);
+  assert.ok(go2[1].mass > 0 && go2[1].mz === undefined, 'neutral map: viewer:goto {rt, mass}');
+  // another view's species:select highlights the row
+  await page.evaluate((id) => window.LCMS.bus.emit('species:select', { species_id: id }), main.id);
+  assert.equal(await page.locator(`li[data-species="${main.id}"].hm-selrow`).count(), 1);
+  await noProblems(t);
+  await t.close();
+});
+
+// ------------------------------------------------------------------ export
+test('SVG export: well-formed, embedded PNG image, axes, Chinese labels and legend; light theme', async () => {
+  const t = await open('?theme=dark');
+  const { page } = t;
+  await settle(page);
+  await page.click('[data-ctl=save-image]');
+  await page.click('[data-export=svg]');
+  await page.waitForFunction(() => window.HARNESS.saved.length === 1);
+  const rec = await page.evaluate(() => window.HARNESS.saved[0]);
+  assert.equal(rec.name, 'synthetic_protein_二维图_mz-时间.svg');
+  assert.equal(rec.mime, 'image/svg+xml');
+  const res = await page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    const err = doc.getElementsByTagName('parsererror').length;
+    const svg = doc.documentElement;
+    const imgs = Array.from(doc.getElementsByTagName('image')).map((i) => i.getAttribute('href') || '');
+    const texts = Array.from(doc.getElementsByTagName('text')).map((x) => x.textContent);
+    return { err, root: svg.nodeName, w: +svg.getAttribute('width'), h: +svg.getAttribute('height'), imgs: imgs.map((s) => s.slice(0, 22)), texts, bg: doc.querySelector('rect').getAttribute('fill') };
+  }, rec.text);
+  assert.equal(res.err, 0, 'SVG parses as XML');
+  assert.equal(res.root, 'svg');
+  assert.ok(res.imgs.length >= 1 && res.imgs[0] === 'data:image/png;base64,', 'map embedded as a PNG image');
+  for (const s of ['保留时间 (min)', 'm/z', '物种', '强度']) assert.ok(res.texts.includes(s), `text ${s}`);
+  assert.ok(res.texts.some((s) => s.includes('二维图') && s.includes('synthetic_protein')), 'title');
+  assert.ok(res.texts.some((s) => s.includes('main')), 'legend lists the species');
+  assert.ok(res.texts.some((s) => /显示阈值 .* 饱和阈值/.test(s)), 'thresholds stated');
+  assert.equal(res.bg, '#ffffff', 'export is light even in the dark theme');
+  assert.ok(rec.text.includes(LIGHT_1) && !rec.text.includes(DARK_1), 'export uses the light palette');
+  const ev = await events(page, 'plot:exported');
+  assert.deepEqual(ev[0], { kind: 'svg', filename: rec.name, plot: 'heatmap', saved_as: rec.name });
+  // neutral map export
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await settle(page);
+  const svg2 = await page.evaluate(() => window.HARNESS.inst.toSVG());
+  assert.ok(svg2.includes('中性质量 (Da)') && svg2.includes('显示辅助'), 'neutral export has its axis title and note');
+  await noProblems(t);
+  await t.close();
+});
+
+test('PNG export decodes at twice the size; CSV export has its header lines and the matrix', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  await page.click('[data-ctl=save-image]');
+  await page.click('[data-export=png]');
+  await page.waitForFunction(() => window.HARNESS.saved.length === 1, null, { timeout: 15000 });
+  const png = await page.evaluate(async () => {
+    const rec = window.HARNESS.saved[0];
+    const svg = window.HARNESS.inst.toSVG();
+    const m = /width="(\d+)" height="(\d+)"/.exec(svg);
+    const blob = await (await fetch('data:image/png;base64,' + rec.base64)).blob();
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(bmp, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let nonwhite = 0;
+    for (let i = 0; i < d.length; i += 16) if (d[i] < 200 || d[i + 1] < 200 || d[i + 2] < 200) nonwhite++;
+    return { name: rec.name, mime: rec.mime, w: bmp.width, h: bmp.height, sw: +m[1], sh: +m[2], nonwhite };
+  });
+  assert.equal(png.name, 'synthetic_protein_二维图_mz-时间.png');
+  assert.equal(png.w, png.sw * 2); assert.equal(png.h, png.sh * 2);
+  assert.ok(png.nonwhite > 1000, `PNG has the map drawn (${png.nonwhite})`);
+
+  // CSV of the current view
+  await page.click('[data-ctl=export-csv]');
+  await page.waitForFunction(() => window.HARNESS.saved.length === 2);
+  const csv = await page.evaluate(() => window.HARNESS.saved[1]);
+  const m = await mapInfo(page);
+  assert.equal(csv.name, 'synthetic_protein_二维图_mz-时间.csv');
+  assert.equal(csv.text.charCodeAt(0), 0xfeff, 'BOM for Excel');
+  const lines = csv.text.slice(1).split('\r\n').filter((l) => l.length);
+  const head = lines.filter((l) => l.startsWith('# '));
+  assert.ok(head.length >= 8, 'header lines');
+  assert.ok(head[0].includes('二维图数据'));
+  assert.ok(head.some((l) => l.includes('格子 (cells): ' + m.nx + ' 列')), 'header states the matrix size');
+  const rows = lines.filter((l) => !l.startsWith('#'));
+  assert.equal(rows.length, m.ny + 1, 'one row of time centres + ny rows');
+  assert.equal(rows[0].split(',').length, m.nx + 1);
+  assert.equal(rows[1].split(',').length, m.nx + 1);
+  assert.ok(+rows[1].split(',')[0] < +rows[rows.length - 1].split(',')[0], 'mass ascending');
+  const sum = rows.slice(1).reduce((a, r) => a + r.split(',').slice(1).reduce((x, v) => x + +v, 0), 0);
+  const gsum = await page.evaluate(() => Array.from(window.HARNESS.inst.getMap().grid).reduce((a, b) => a + b, 0));
+  close(sum, gsum, gsum * 1e-4, 'CSV cells sum to the map');
+
+  // more than 4 million cells: refused with a Chinese message
+  await page.evaluate(() => window.HARNESS.inst.setResolution({ nx: 2100, ny: 2000 }));
+  await settle(page);
+  await page.click('[data-ctl=export-csv]');
+  await page.waitForTimeout(100);
+  const err = await events(page, 'plot:export-error');
+  assert.equal(err.length, 1);
+  assert.match(err[0].message_zh, /超过 400 万/);
+  assert.match(await page.locator('[data-role=status]').textContent(), /导出失败/);
+  await page.evaluate(() => window.HARNESS.inst.setResolution(null));
+  await settle(page);
+  await noProblems(t);
+  await t.close();
+});
+
+// ------------------------------------------------------------------ themes and screenshots
+test('light and dark themes (screenshots at 1366x768); theme switch redraws', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  let px = await pixels(page);
+  assert.deepEqual(px.surface, [255, 255, 255]);
+  await shot(page, 'heatmap_light_mz.png');
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await settle(page);
+  await shot(page, 'heatmap_light_neutral.png');
+  // switch the page to dark: the map redraws in the dark theme
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(100);
+  const corner = await page.evaluate(() => Array.from(document.querySelector('[data-role=map]').getContext('2d').getImageData(3, 3, 1, 1).data.slice(0, 3)));
+  assert.deepEqual(corner, [0x17, 0x19, 0x1c], 'dark plot surface');
+  const c1 = await page.evaluate(() => window.HARNESS.inst.state.theme.palette[0]);
+  assert.equal(c1, DARK_1, 'dark palette');
+  await t.close();
+
+  const d = await open('?theme=dark');
+  await settle(d.page);
+  px = await pixels(d.page, [DARK_1]);
+  assert.deepEqual(px.surface, [0x17, 0x19, 0x1c]);
+  assert.ok(px.near[0] > 50, 'dark-theme marks in the dark palette');
+  const bright = await d.page.evaluate(() => {
+    const inst = window.HARNESS.inst, g = inst.geometry(), c = document.querySelector('[data-role=map]');
+    const dd = c.getContext('2d').getImageData(g.left + 2, g.top + 2, g.pw - 4, g.ph - 4).data;
+    let n = 0;
+    for (let i = 0; i < dd.length; i += 4) if (dd[i] > 200 && dd[i + 1] > 200 && dd[i + 2] > 200) n++;
+    return n;
+  });
+  assert.ok(bright > 50, 'strong cells are light on the dark surface');
+  const fg = await d.page.locator('.hm-legend h4').evaluate((e) => getComputedStyle(e).color);
+  assert.equal(fg, 'rgb(230, 232, 235)', 'legend text in the dark text colour');
+  await shot(d.page, 'heatmap_dark_mz.png');
+  await d.page.selectOption('[data-ctl=kind]', 'neutral');
+  await settle(d.page);
+  await shot(d.page, 'heatmap_dark_neutral.png');
+  await noProblems(d);
+  await d.close();
+});
+
+// ------------------------------------------------------------------ excluded ions, empty states
+test('「隐藏已排除的离子」 drops the excluded m/z windows; hidden when the page passes none', async () => {
+  const t = await open('?exclude=1');
+  const { page } = t;
+  await settle(page);
+  const cb = page.locator('[data-ctl=hide-excluded]');
+  assert.ok(await cb.isVisible(), 'option shown when the page passes exclusions');
+  assert.equal(await cb.isChecked(), false, 'off by default');
+  const rowsSum = () => page.evaluate(() => {
+    const m = window.HARNESS.inst.getMap();
+    let s = 0;
+    for (let y = 0; y < m.ny; y++) {
+      const lo = m.y0 + y / m.ny * (m.y1 - m.y0), hi = lo + (m.y1 - m.y0) / m.ny;
+      if (lo >= 1500.5 && hi <= 1519.5) for (let x = 0; x < m.nx; x++) s += m.grid[y * m.nx + x];
+    }
+    return s;
+  });
+  await page.fill('[data-ctl=y0]', '1450');
+  await page.fill('[data-ctl=y1]', '1570');
+  await page.click('[data-ctl=apply]');
+  await settle(page);
+  const before = await rowsSum();
+  assert.ok(before > 0, 'signal inside the 1500-1520 window before');
+  const s0 = await stats(page);
+  await cb.check();
+  await settle(page);
+  assert.ok((await stats(page)).requests > s0.requests, 'the option asks for a new map');
+  const m = await mapInfo(page);
+  assert.equal(m.excluded_windows, 2);
+  assert.equal(await rowsSum(), 0, 'nothing drawn inside the excluded window');
+  assert.match(await page.locator('[data-role=status]').textContent(), /已隐藏 2 个排除窗口/);
+  // the page's exclusions change: the map follows
+  await page.evaluate(() => window.LCMS.bus.emit('tic:exclude-changed', { windows: [{ lo: 1000, hi: 1001 }] }));
+  await settle(page);
+  assert.equal((await mapInfo(page)).excluded_windows, 1);
+  assert.ok(await rowsSum() > 0, 'signal back once the window is no longer excluded');
+  await noProblems(t);
+  await t.close();
+
+  const n = await open();
+  await settle(n.page);
+  assert.equal(await n.page.locator('[data-ctl=hide-excluded]').isVisible(), false, 'no option without exclusions');
+  await noProblems(n);
+  await n.close();
+});
+
+test('no run open: message instead of the map; run without a result: map without species', async () => {
+  const t = await open('?norun=1');
+  await t.page.waitForTimeout(300);
+  assert.ok(await t.page.locator('.hm-nomsg').isVisible());
+  assert.match(await t.page.locator('.hm-nomsg').textContent(), /尚未打开数据文件/);
+  assert.equal(await t.page.locator('[data-role=map]').isVisible(), false);
+  await noProblems(t);
+  // a run is opened later
+  await t.page.evaluate(() => {
+    window.LCMS.heatmapStore = null;
+    window.LCMS.bus.emit('run:opened', { runInfo: window.HEATMAP_FIXTURE.run_info });
+  });
+  await t.page.waitForTimeout(300);
+  assert.equal(await t.page.locator('.hm-nomsg').isVisible(), true, 'still no data to draw without a store');
+  await t.close();
+
+  const u = await open('?nobundle=1');
+  await settle(u.page);
+  assert.match(await u.page.locator('[data-role=legend]').textContent(), /没有物种结果/);
+  const m = await mapInfo(u.page);
+  assert.ok(m.max > 0, 'map drawn without a result');
+  // the result arrives
+  await u.page.evaluate(() => window.LCMS.bus.emit('process:done', { bundle: window.HEATMAP_FIXTURE.bundle }));
+  await u.page.waitForTimeout(100);
+  assert.equal(await u.page.locator('li[data-species]').count(), 11, 'legend filled after process:done');
+  await u.page.evaluate(() => window.LCMS.bus.emit('results:cleared'));
+  await u.page.waitForTimeout(100);
+  assert.equal(await u.page.locator('li[data-species]').count(), 0, 'legend cleared');
+  await noProblems(u);
+  await u.close();
+});
+
+// ------------------------------------------------------------------ in-browser timing
+test('in-browser timing on a 10^7-point profile run', { skip: !!process.env.HEATMAP_SKIP_TIMING }, async () => {
+  const t = await open('?norun=1');
+  const r = await t.page.evaluate(() => {
+    const H = window.LCMSHeatmap;
+    const nS = 1000, per = 10000, n = nS * per;
+    const rt = new Float64Array(nS), pol = new Int8Array(nS).fill(1), off = new Uint32Array(nS + 1);
+    const mz = new Float64Array(n), inten = new Float32Array(n);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const series = [[10000, 5, 15, 4.0], [25000, 15, 35, 6.0]];
+    for (let s = 0; s < nS; s++) {
+      rt[s] = s * 0.01;
+      off[s] = s * per;
+      const base = s * per;
+      for (let i = 0; i < per; i++) {
+        const x = 400 + 1600 * i / per;
+        mz[base + i] = x;
+        let v = 20 + 10 * rnd();
+        for (const [M, z0, z1, apex] of series) {
+          const e = Math.exp(-0.5 * ((rt[s] - apex) / 0.3) ** 2);
+          if (e < 1e-3) continue;
+          for (let z = z0; z <= z1; z++) {
+            const c = (M + z * 1.00727646688) / z, d = (x - c) / 0.05;
+            if (d > -6 && d < 6) v += 1e5 * e * Math.exp(-0.5 * d * d);
+          }
+        }
+        inten[base + i] = v;
+      }
+    }
+    off[nS] = n;
+    const store = { rt, pol, off, mz, inten, kind: 'profile' };
+    const t0 = performance.now();
+    const a = H.binMz(store, { kind: 'mz', polarity: 1, t0: 0, t1: 10, y0: 400, y1: 2000, nx: 1000, ny: 600, yscale: 'linear' });
+    const t1 = performance.now();
+    const b = H.binNeutral(store, { kind: 'neutral', polarity: 1, t0: 0, t1: 10, y0: 2000, y1: 60000, nx: 800, ny: 500, yscale: 'linear', zmin: 1, zmax: 60, carrier: 1.00727646688 });
+    const t2 = performance.now();
+    return { mzMs: t1 - t0, neutralMs: t2 - t1, coarsened: b.coarsened, step: b.step, groups: b.groups, aMax: a.max, bMax: b.max };
+  });
+  console.log(`  in-browser, 10^7 points: m/z map 1000x600 ${r.mzMs.toFixed(0)} ms (target < 1000); ` +
+    `neutral map 800x500 z 1-60 ${r.neutralMs.toFixed(0)} ms (target < 5000; coarsened ${r.coarsened}, ln step ${r.step.toExponential(2)}, ${r.groups} time groups)`);
+  assert.ok(r.aMax > 0 && r.bMax > 0);
+  assert.ok(r.mzMs < 1000, 'm/z map within its target');
+  assert.ok(r.neutralMs < 5000, 'neutral map within its target');
+  await t.close();
+});
