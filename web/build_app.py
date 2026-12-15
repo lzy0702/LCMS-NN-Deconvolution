@@ -18,6 +18,11 @@ Inputs (nothing is downloaded except a missing pinned PyPI wheel, and only with 
 * the working tree's src/lcmsdeconv, packed as a pure-Python wheel without the network models;
 * web/app/src, web/app/vendor, web/app/docs and docs/isotope_offset_guards.zh.md.
 
+The View worker's packed source is heatmap_core.js and tic_core.js followed by viewworker.js
+(the worker answers 2D-map and TIC queries with them); both stay in src/ for the page as well.
+Every link between documentation pages must name a page and heading that exist; the build lists
+those that do not.
+
 Run with the project's interpreter in isolated mode:
 
     .venv/bin/python -I web/build_app.py --pyodide DIR --wheels DIR [--wheels DIR ...]
@@ -59,6 +64,8 @@ FONT_NAME = "lcms-cjk.ttf"
 FONT_CANDIDATES = ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",)
 FONT_EPOCH = "315532800"  # 1980-01-01, the font subset's fixed time stamp
 WORKER_SOURCES = ("pyworker.js", "viewworker.js")
+# scripts packed in front of a worker's own source (classic scripts that set a global)
+WORKER_MODULES = {"viewworker.js": ("heatmap_core.js", "tic_core.js")}
 PYPI_HOSTS = ("files.pythonhosted.org",)
 # files and folders the build writes into the output folder (anything else there stops it)
 KNOWN_OUTPUT = {"index.html", "app.css", "src", "vendor", "assets", "docs.js", "serve.ps1",
@@ -338,6 +345,14 @@ def link_target(url: str, pages: set[str]) -> tuple[str, dict]:
     return url, {}
 
 
+_SOURCE_FILE = re.compile(r"^(?![a-zA-Z][\w+.-]*:)[^#?]*\.(md|py|yaml|yml|txt|json)(#.*)?$")
+
+
+def _keep(links: list[str], text: str) -> str:
+    links.append(text)
+    return f"\x01{len(links) - 1}\x01"
+
+
 def inline(text: str, pages: set[str]) -> str:
     """Inline Markdown: code, links, strong and emphasis; everything else escaped."""
     codes: list[str] = []
@@ -352,13 +367,16 @@ def inline(text: str, pages: set[str]) -> str:
     def keep_link(m: re.Match) -> str:
         label, url = m.group(1), m.group(2)
         href, data = link_target(url, pages)
+        if not data and _SOURCE_FILE.match(url):
+            # a file of the source tree that the offline page does not carry: shown as text
+            return _keep(links, f'<span class="doc-source" data-source="{html.escape(url)}">'
+                         f'{inline(label, pages)}</span>')
         attrs = f' href="{html.escape(href)}"'
         for k, v in data.items():
             attrs += f' data-{k}="{html.escape(v)}"'
         if not data and re.match(r"^[a-z]+:", url):
             attrs += ' target="_blank" rel="noopener noreferrer"'
-        links.append(f"<a{attrs}>{inline(label, pages)}</a>")
-        return f"\x01{len(links) - 1}\x01"
+        return _keep(links, f"<a{attrs}>{inline(label, pages)}</a>")
 
     text = _LINK.sub(keep_link, text)
     text = html.escape(text, quote=False)
@@ -538,6 +556,47 @@ def _list(lines: list[str], i: int, pages: set[str]) -> tuple[str, int]:
         parts.append(f"<li>{inline(text, pages)}{subs}</li>")
     parts.append(f"</{tag}>")
     return "".join(parts), i
+
+
+_DOC_LINK = re.compile(r"<a\b([^>]*)>")
+_ATTR = re.compile(r'\b(href|data-doc|data-anchor)="([^"]*)"')
+
+
+def doc_link_problems(pages: list[dict]) -> list[str]:
+    """Links between documentation pages that lead nowhere: an unknown page or a heading the page
+    does not have. (Links to other files of the source tree are shown as plain text.)"""
+    heads = {p["id"]: {h["id"] for h in p["headings"]} for p in pages}
+    problems = []
+    for p in pages:
+        for m in _DOC_LINK.finditer(p["html"]):
+            a = {k: html.unescape(v) for k, v in _ATTR.findall(m.group(1))}
+            href = a.get("href", "")
+            if "data-doc" in a:
+                page, anchor = a["data-doc"], a.get("data-anchor", "")
+                if page not in heads:
+                    problems.append(f"{p['source']}: link to unknown page {page!r}")
+                elif anchor and anchor not in heads[page]:
+                    problems.append(f"{p['source']}: page {page!r} has no heading #{anchor}")
+            elif "data-anchor" in a:
+                if a["data-anchor"] and a["data-anchor"] not in heads[p["id"]]:
+                    problems.append(f"{p['source']}: no heading #{a['data-anchor']} on this page")
+            elif _SOURCE_FILE.match(href):
+                problems.append(f"{p['source']}: link to {href!r}, which is not a documentation page")
+    return problems
+
+
+def worker_source(name: str) -> bytes:
+    """A worker's packed source: the scripts it needs, then its own file."""
+    parts = []
+    for dep in WORKER_MODULES.get(name, ()) + (name,):
+        f = APP / "src" / dep
+        if not f.is_file():
+            fail(f"web/app/src/{dep} missing")
+        text = f.read_text(encoding="utf-8")
+        parts.append(f"/* ---- {dep} ---- */\n" + text.rstrip("\n") + "\n")
+    if len(parts) == 1:
+        return (APP / "src" / name).read_bytes()
+    return ";\n".join(parts).encode("utf-8")
 
 
 def build_docs() -> tuple[bytes, list[dict]]:
@@ -746,10 +805,7 @@ def build(args: argparse.Namespace) -> dict:
     if font is not None:
         raw.append((FONT_NAME, "font", font))
     for w in WORKER_SOURCES:
-        f = APP / "src" / w
-        if not f.is_file():
-            fail(f"web/app/src/{w} missing")
-        raw.append((w, "worker", f.read_bytes()))
+        raw.append((w, "worker", worker_source(w)))
 
     ids = [asset_id(n) for n, _k, _d in raw]
     if len(set(ids)) != len(ids):
@@ -757,6 +813,9 @@ def build(args: argparse.Namespace) -> dict:
 
     stored = [(asset_id(n), n, k, d) + stored_form(d) for n, k, d in raw]
     docs_js, pages = build_docs()
+    link_problems = doc_link_problems(pages)
+    for msg in link_problems:
+        warn("documentation " + msg)
     h = hashlib.sha256(b"lcmsdeconv-web 1\n")
     for aid, n, _k, d, _st, gz in stored:
         h.update(f"{aid} {n} {sha256(d)} {int(gz)}\n".encode())
@@ -847,7 +906,8 @@ def build(args: argparse.Namespace) -> dict:
     info = {"build": build_id, "lcmsdeconv": version, "pyodide": pins["pyodide"]["version"],
             "assets": {aid: {"name": a["name"], "sha256": a["sha256"], "size": a["size"]}
                        for aid, a in assets.items()},
-            "docs": [p["id"] for p in pages], "copied": copied}
+            "docs": [p["id"] for p in pages], "doc_link_problems": link_problems,
+            "copied": copied}
     (out / "BUILD_INFO.json").write_bytes(
         (json.dumps(info, sort_keys=True, indent=1) + "\n").encode())
     return {"manifest": manifest, "out": out, "stored": stored}

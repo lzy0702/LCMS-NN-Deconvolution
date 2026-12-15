@@ -296,6 +296,12 @@
     }
     sel.addEventListener('change', function () { T.set(sel.value); sync(); });
     bus.on('theme:changed', sync);
+    // the 跟随系统（…） label also follows a system change while 浅色 or 深色 is chosen
+    try {
+      var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      if (mq && mq.addEventListener) mq.addEventListener('change', sync);
+      else if (mq && mq.addListener) mq.addListener(sync);
+    } catch (err) { /* no media queries: the label keeps its first value */ }
     sync();
     shell.themeSelect = sel;
   }

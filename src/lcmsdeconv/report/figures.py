@@ -1,10 +1,14 @@
 """Figures of the exported documents, drawn with matplotlib (Agg) from the bundle's view data.
 
 - :func:`overview_figure`: the run's UV, TIC and BPC traces, the peak tables' peaks shaded and
-  the analyst's notes on them (UV on the UV detector's own time axis, as its peak table);
-- :func:`species_eic_figure`: one species on one retention-time axis: UV, TIC, each charge
-  state's EIC (line style by status: listed solid, unconfirmed dashed, only fitted dotted) and
-  the deconvolved EIC, the integration window shaded;
+  the analyst's notes on them (UV on the UV detector's own time axis, as its peak table); where
+  the method leaves background ions out of the TIC (the bundle's ``tic_excluded:<polarity>``
+  traces), the TIC panel draws the TIC with them left out, on which its peak table was
+  integrated, over the TIC of every ion, with a legend;
+- :func:`species_eic_figure`: one species on one retention-time axis: UV, TIC (with the
+  background left out beside it where the method leaves ions out), each charge state's EIC
+  (line style by status: listed solid, unconfirmed dashed, only fitted dotted) and the
+  deconvolved EIC, the integration window shaded;
 - :func:`species_spectrum_figure`: the spectrum summed over the species' window with its charge
   comb, and zooms on the strongest states with the comb's isotope positions and, where the
   sample information matches the species, the theoretical isotope envelope.
@@ -39,6 +43,10 @@ _COLORS = ["#1b6ec2", "#d9480f", "#2b8a3e", "#862e9c", "#c2255c", "#0b7285", "#5
 _BAND = "#868e96"
 _NOTE = "#e8590c"
 _ENVELOPE = "#f08c00"
+#: the TIC of every ion where a TIC with the background left out is drawn over it
+_ALL_IONS = "#adb5bd"
+ALL_IONS_ZH = "全部离子"
+EXCLUDED_ZH = "已排除背景离子"
 
 
 @contextmanager
@@ -183,9 +191,52 @@ def _notes_for(review: dict | None, *, species_id=None, plot=None, scope=None) -
     return out
 
 
+# ------------------------------------------------------------------ TIC with ions left out
+def is_excluded(ch: dict) -> bool:
+    """Whether a bundle trace is a TIC with background ions left out (``tic_excluded:<pol>``)."""
+    return bool(ch.get("excluded")) or str(ch.get("key") or "").startswith("tic_excluded:")
+
+
+def excluded_tic(bundle: dict, polarity=None) -> dict | None:
+    """The bundle's TIC of ``polarity`` with the method's background ions left out; None where
+    the method leaves none out."""
+    for c in bundle.get("chromatograms") or ():
+        if c.get("kind") == "tic" and is_excluded(c) and (
+                polarity is None or c.get("polarity") in (None, polarity)):
+            return c
+    return None
+
+
+def excluded_legend_title(ch: dict) -> str:
+    """What the legend says of a TIC with ions left out: the windows and the share of the ion
+    current they removed."""
+    info = ch.get("tic_exclude") or {}
+    parts = []
+    n = info.get("windows")
+    if isinstance(n, (int, float)):
+        parts.append(f"排除 {int(n)} 个 m/z 窗口")
+    share = info.get("removed_share")
+    if isinstance(share, (int, float)) and math.isfinite(share):
+        parts.append(f"去除离子流 {100.0 * float(share):.1f} %")
+    return "，".join(parts)
+
+
+def _legend(ax, title: str | None = None, **kw):
+    """The legend of the TIC panels: on a white ground, so the shaded peaks do not cover it."""
+    leg = ax.legend(frameon=True, facecolor="white", edgecolor="none", framealpha=0.85,
+                    fontsize=6, handlelength=2.0, title=title or None, title_fontsize=5.5,
+                    **kw)
+    for txt in leg.get_texts():
+        txt.set_parse_math(False)
+    return leg
+
+
 # ------------------------------------------------------------------ overview
 def overview_traces(bundle: dict, max_traces: int = 4) -> list[dict]:
-    chroms = [c for c in bundle.get("chromatograms") or () if c.get("kind") in ("uv", "tic", "bpc")]
+    """The traces of the overview (UV, then TIC, then BPC; at most ``max_traces``); a TIC with
+    background ions left out is drawn in its TIC's panel (:func:`excluded_tic`), not on its own."""
+    chroms = [c for c in bundle.get("chromatograms") or ()
+              if c.get("kind") in ("uv", "tic", "bpc") and not is_excluded(c)]
     order = {"uv": 0, "tic": 1, "bpc": 2}
     chroms.sort(key=lambda c: order.get(c.get("kind"), 3))
     return chroms[:max_traces]
@@ -228,7 +279,8 @@ def overview_figure(bundle: dict, review: dict | None = None):
     """The run's UV, TIC and BPC traces stacked on one time axis, with the peak tables' peaks
     shaded and the free viewer's notes. UV is drawn on its detector's own time (the time its
     peak table lists); notes made on UV are kept in MS time and are moved by the UV-to-MS delay
-    to match."""
+    to match. Where the method leaves background ions out of the TIC, the TIC panel draws that
+    TIC (its peak table was integrated on it) over the TIC of every ion, with a legend."""
     traces = overview_traces(bundle)
     delay = uv_delay_min(bundle)
     tables = {t.get("name"): t for t in bundle.get("peak_tables") or ()}
@@ -243,7 +295,14 @@ def overview_figure(bundle: dict, review: dict | None = None):
         used_kind: set = set()
         for ax, ch in zip(axes, traces):
             t, y = _arr(ch, "t"), _arr(ch, "y")
-            ax.plot(t, y, lw=0.7, color=_COLORS[0])
+            ex = excluded_tic(bundle, ch.get("polarity")) if ch.get("kind") == "tic" else None
+            if ex is not None:
+                ax.plot(t, y, lw=0.6, color=_ALL_IONS, label=ALL_IONS_ZH)
+                # the peak table was integrated on the TIC with the ions left out
+                t, y = _arr(ex, "t"), _arr(ex, "y")
+                ax.plot(t, y, lw=0.7, color=_COLORS[0], label=EXCLUDED_ZH)
+            else:
+                ax.plot(t, y, lw=0.7, color=_COLORS[0])
             table = tables.get(ch.get("name"))
             for p in (table or {}).get("rows") or ():
                 a, b = p.get("start"), p.get("end")
@@ -271,6 +330,8 @@ def overview_figure(bundle: dict, review: dict | None = None):
             if kind == "uv" and delay is not None:
                 _text(ax, f"UV 原始时间（UV→MS 延迟 {delay:+.3f} min）", xy=(0.99, 0.95),
                       transform=ax.transAxes, ha="right", va="top", fontsize=6, color="#495057")
+            if ex is not None:
+                _legend(ax, excluded_legend_title(ex), loc="best")
             unit = ch.get("unit") or ""
             label = f"{ch.get('name') or kind}" + (f" ({unit})" if unit else "")
             ax.set_ylabel(label, parse_math=False)
@@ -282,7 +343,9 @@ def overview_figure(bundle: dict, review: dict | None = None):
 
 # ------------------------------------------------------------------ species EIC
 def _tic_for(bundle: dict, polarity) -> dict | None:
-    tics = [c for c in bundle.get("chromatograms") or () if c.get("kind") == "tic"]
+    """The TIC of every ion of ``polarity`` (else the first TIC)."""
+    tics = [c for c in bundle.get("chromatograms") or ()
+            if c.get("kind") == "tic" and not is_excluded(c)]
     for c in tics:
         if polarity is None or c.get("polarity") in (None, polarity):
             return c
@@ -331,7 +394,14 @@ def species_eic_figure(bundle: dict, species_id, review: dict | None = None):
                           color="#495057")
             elif p == "tic":
                 t, y = _crop(_arr(tic, "t"), _arr(tic, "y"), lo, hi)
-                ax.plot(t, y, lw=0.8, color="#495057")
+                ex = excluded_tic(bundle, tic.get("polarity"))
+                if ex is not None:
+                    ax.plot(t, y, lw=0.7, color=_ALL_IONS, label=ALL_IONS_ZH)
+                    t, y = _crop(_arr(ex, "t"), _arr(ex, "y"), lo, hi)
+                    ax.plot(t, y, lw=0.8, color="#495057", label=EXCLUDED_ZH)
+                    _legend(ax, loc="upper right")
+                else:
+                    ax.plot(t, y, lw=0.8, color="#495057")
                 ax.set_ylabel(tic.get("name") or "TIC", parse_math=False)
             elif p == "eic":
                 states = view.get("states") or []

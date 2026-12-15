@@ -17,10 +17,14 @@
 //      adduct forms in one order) is compared field by field and its differences listed
 //      (Pyodide forms the fit's Gram matrix in another summation order than native BLAS, so
 //      numbers may differ in their last digits);
-//   4. checks the View worker's chromatograms, EIC, spectrum and scan queries, the results.json
-//      export, the download fallback of LCMS.saveFile (a Chinese file name; the extension added
-//      to a name without one), and cancel (terminate and reboot; a request sent right after the
-//      cancel waits until the fresh worker has the run open again);
+//   4. checks the View worker: it holds the run as opened, and once process:done has fired the run
+//      as processing read it (source 'processed'); its chromatograms, EIC, spectrum and scan
+//      queries; the 2D maps (m/z and neutral mass, LCMS.view.heatmap) and the TIC without
+//      background ions (LCMS.view.tic: suggestions and a trace), with their times; the heartbeat
+//      during processing; the results.json export, the download fallback of LCMS.saveFile (a
+//      Chinese file name; the extension added to a name without one), and cancel (terminate and
+//      reboot; a request sent right after the cancel waits until the fresh worker has the run
+//      open again);
 //   5. opens a small Waters mzMLb file (written with the repository's test helper, its mzML
 //      document under 128 KiB) and compares the run with the native reader's;
 //   6. on a second page: the module worker route made to fail after it has started (its boot
@@ -29,6 +33,12 @@
 //   7. prints the folder size, the asset load, boot and processing times and the memory used
 //      (wasm heap, page JS heap, and the resident memory of the browser's processes, sampled
 //      every second while processing).
+// The last test needs no built folder: bridge.js from the sources with a stand-in Python worker
+// (the same messages, no Pyodide) and the View worker as the build packs it (heatmap_core.js,
+// tic_core.js, viewworker.js). It checks the order of the processed store and process:done, a
+// view query waiting for a store on its way, the newest-only channel of LCMS.view.heatmap, the
+// stall watch (engine:stalled / engine:resumed; a hidden page's time does not count), the restart
+// after E_MEM (results:dropped) and a run that cannot be opened again after a cancel (run:closed).
 //
 // Environment:
 //   APP_DIST           built folder (default: web/app/dist)
@@ -55,9 +65,9 @@ const METHOD = process.env.BOOT_METHOD || 'iprp_neg_oligo';
 const LCMS = path.join(REPO, '.venv', 'bin', 'lcmsdeconv');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-if (!fs.existsSync(path.join(DIST, 'assets', 'manifest.js'))) {
-  throw new Error(`no built folder at ${DIST}; run web/build_app.py first or set APP_DIST`);
-}
+const NO_DIST = fs.existsSync(path.join(DIST, 'assets', 'manifest.js')) ? '' :
+  `no built folder at ${DIST}; run web/build_app.py first or set APP_DIST`;
+function needDist() { if (NO_DIST) throw new Error(NO_DIST); }
 
 function log(...a) { console.log('#', ...a); }
 function mb(n) { return Math.round(n / 1e5) / 10; }
@@ -145,6 +155,7 @@ const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'lcms-boot-'));
 const summary = { preset: PRESET, method: METHOD };
 
 test('native reference run', () => {
+  needDist();
   const env = { ...process.env, OMP_NUM_THREADS: '2', OPENBLAS_NUM_THREADS: '2' };
   let t = Date.now();
   execFileSync('nice', ['-n', '10', LCMS, 'synth', '--preset', PRESET, '--minutes', '1.0', '--peaks', '2',
@@ -179,6 +190,7 @@ print(json.dumps({"xml_bytes": xml_bytes, "info": {k: info.get(k) for k in keep}
 });
 
 test('the built page boots Pyodide from file://, processes the run as the native program does', async () => {
+  needDist();
   const size = folderSize(DIST);
   summary.folder = { files: size.n, mb: mb(size.size) };
   fs.writeFileSync(path.join(DIST, '_harness.html'), HARNESS);
@@ -254,6 +266,12 @@ test('the built page boots Pyodide from file://, processes the run as the native
     summary.open_ms = opened.ms;
     log('open', opened.ms, 'ms', JSON.stringify({ n_scans: opened.info.n_scans, rt: opened.info.rt_range, mz: opened.info.mz_range }));
     assert.ok(opened.info.n_scans > 0);
+    // the View worker holds the run as opened, with the 2D map and TIC modules packed in
+    const openedView = await page.evaluate(() => window.LCMS.view.whenLoaded().then((i) => ({ source: i.source, scans: i.scans, modules: i.modules })));
+    summary.view_opened = openedView;
+    assert.equal(openedView.source, 'opened');
+    assert.equal(openedView.scans, opened.info.n_scans);
+    assert.deepEqual(openedView.modules, { heatmap: true, tic: true }, 'heatmap_core.js and tic_core.js in the View worker');
 
     let peakRss = 0;
     const rssTimer = setInterval(() => { peakRss = Math.max(peakRss, browserRssMb() || 0); }, 1000);
@@ -262,11 +280,22 @@ test('the built page boots Pyodide from file://, processes the run as the native
       const progress = [];
       const busEvents = [];
       window.LCMS.bus.on('process:progress', (e) => busEvents.push(e));
+      // what a page reads when process:done fires: the processed store, also for a 2D map asked then
+      const atDone = {};
+      window.LCMS.bus.on('process:done', () => {
+        atDone.source = window.LCMS.view.whenLoaded().then((i) => i.source);
+        atDone.map = window.LCMS.view.heatmap({ id: 5, kind: 'mz', polarity: null, t0: 0, t1: 1e9, y0: 0, y1: 1e5, nx: 50, ny: 50, yscale: 'linear', agg: 'sum' })
+          .then((mp) => ({ id: mp.id, scans_used: mp.scans_used }), (e) => ({ error: e }));
+      });
       const t = performance.now();
       const bundle = await window.LCMS.api.process({ methodYaml: m.yaml, overrides: {} }, (ev) => progress.push(ev));
       const ms = Math.round(performance.now() - t);
+      window.__bundle = bundle;
       const sp = bundle.species || {};
+      const viewAfter = await window.LCMS.view.whenLoaded();
       return {
+        at_done: { source: await atDone.source, map: await atDone.map },
+        view_after: { source: viewAfter.source, scans: viewAfter.scans },
         ms, progress, bus: busEvents.length, schema: bundle.schema,
         n_species: Object.keys(sp).length, n_rows: (bundle.rows || []).length,
         masses: Object.values(sp).map((s) => s.mass),
@@ -277,13 +306,23 @@ test('the built page boots Pyodide from file://, processes the run as the native
         js_heap: performance.memory ? performance.memory.usedJSHeapSize : null
       };
     }, METHOD).finally(() => clearInterval(rssTimer));
-    summary.process = { ms: res.ms, progress_events: res.progress.length, n_species: res.n_species, files: res.files };
+    summary.process = { ms: res.ms, progress_events: res.progress.length, n_species: res.n_species, files: res.files,
+      heartbeat: res.stats.health.heartbeat, beats: res.stats.health.beats, longest_gap_ms: res.stats.health.longest_gap_ms,
+      viewstore_ms: res.stats.viewstore_ms,
+      at_done: res.at_done, view_after: res.view_after };
     summary.memory = { wasm_heap_mb: mb(res.stats.heap_bytes || 0), main_js_heap_mb: mb(res.js_heap || 0), browser_rss_mb: browserRssMb(), browser_rss_peak_mb: peakRss };
     log('process', JSON.stringify(summary.process));
     log('memory', JSON.stringify(summary.memory));
     assert.equal(res.schema, 'lcmsdeconv.web.bundle/1');
     assert.ok(res.progress.length > 0, 'progress events while Python runs');
     assert.equal(res.bus, res.progress.length, 'process:progress events on the bus');
+    assert.equal(res.at_done.source, 'processed', 'at process:done the View worker holds the processed run');
+    assert.equal(res.at_done.map.id, 5, 'a 2D map asked at process:done answers, with its id');
+    assert.equal(res.at_done.map.scans_used, res.view_after.scans, 'and reads the processed run');
+    assert.ok(res.stats.health.heartbeat && res.stats.health.heartbeat.hooked.length > 0,
+      'the heartbeat is hooked on the fit: ' + JSON.stringify(res.stats.health.heartbeat));
+    assert.ok(res.stats.health.beats > 0, 'heartbeats while the fit runs');
+    assert.equal(res.stats.health.stalled, false);
 
     // against the native run
     const nativeText = fs.readFileSync(path.join(WORK, 'native', 'results.json'), 'utf8');
@@ -369,6 +408,58 @@ test('the built page boots Pyodide from file://, processes the run as the native
     assert.ok(view.spectrum.n > 0 && view.spectrum.scans > 0, 'spectrum');
     assert.ok(view.full_spectrum.n <= 20000, 'spectrum cut down to maxPoints');
     assert.ok(view.scan.n > 0, 'scan');
+
+    // 2D maps and the TIC without background ions, in the View worker
+    const maps = await page.evaluate(async (masses) => {
+      const V = window.LCMS.view;
+      const info = await V.whenLoaded();
+      const pol = info.polarities.length === 1 ? info.polarities[0] : null;
+      const base = { polarity: pol, t0: info.rt_range[0], t1: info.rt_range[1], yscale: 'linear', agg: 'sum' };
+      const out = { polarity: pol };
+      const ms = (t) => Math.round((performance.now() - t) * 10) / 10;
+      let t = performance.now();
+      const mz = await V.heatmap({ ...base, id: 21, kind: 'mz', y0: info.mz_range[0], y1: info.mz_range[1], nx: 1200, ny: 700 });
+      out.mz = { ms: ms(t), core_ms: mz.ms, id: mz.id, nx: mz.nx, ny: mz.ny, grid: mz.grid.constructor.name, cells: mz.grid.length,
+        nonzero: mz.nonzero, scans_used: mz.scans_used, max: mz.max };
+      t = performance.now();
+      const mzLog = await V.heatmap({ ...base, id: 22, kind: 'mz', y0: info.mz_range[0], y1: info.mz_range[1], nx: 1200, ny: 700, yscale: 'log', agg: 'max' });
+      out.mz_again = { ms: ms(t), core_ms: mzLog.ms, nonzero: mzLog.nonzero };
+      const lo = Math.min(...masses), hi = Math.max(...masses);
+      t = performance.now();
+      const neu = await V.heatmap({ ...base, id: 23, kind: 'neutral', y0: Math.max(100, lo * 0.7), y1: hi * 1.3, nx: 600, ny: 700,
+        zmin: 1, zmax: 40, evidenceFloor: 0.05, singleCharge: false });
+      // the brightest row of the neutral map, against the species' masses
+      const rows = new Float64Array(neu.ny);
+      for (let r = 0; r < neu.ny; r++) for (let c = 0; c < neu.nx; c++) rows[r] += neu.grid[r * neu.nx + c];
+      let best = 0;
+      for (let r = 1; r < neu.ny; r++) if (rows[r] > rows[best]) best = r;
+      const mass = neu.y0 + (best + 0.5) * (neu.y1 - neu.y0) / neu.ny;
+      const near = masses.reduce((w, m) => Math.min(w, Math.abs(m - mass) / m), Infinity);
+      out.neutral = { ms: ms(t), core_ms: neu.ms, id: neu.id, nx: neu.nx, ny: neu.ny, coarsened: neu.coarsened, groups: neu.groups,
+        brightest_mass: Math.round(mass * 10) / 10, nearest_species_rel: near };
+      t = performance.now();
+      const sug = await V.tic({ op: 'suggest', polarity: pol, opts: { bundle: window.__bundle } });
+      out.suggest = { ms: ms(t), core_ms: sug.ms, is_array: Array.isArray(sug), n: sug.length,
+        first: sug[0] ? { mz: sug[0].mz, share: sug[0].share, label: sug[0].label || null } : null };
+      const entries = sug.length ? sug.slice(0, 3).map((x) => x.entry) : [{ mz: info.mz_range[0] + 1, tol: 0.5, tol_unit: 'Da' }];
+      t = performance.now();
+      const tr = await V.tic({ op: 'trace', polarity: pol, entries, kind: 'tic' });
+      out.trace = { ms: ms(t), core_ms: tr.ms, n: tr.t.length, type: tr.t.constructor.name, removed_share: tr.removed_share, windows: tr.windows.length };
+      try { await V.tic({ op: 'trace', polarity: pol, entries: [{ mz: 'x' }] }); out.bad_entry = 'accepted'; } catch (e) { out.bad_entry = e.code + ' ' + e.message_zh; }
+      return out;
+    }, res.masses);
+    summary.maps = maps;
+    log('maps', JSON.stringify(maps));
+    assert.equal(maps.mz.id, 21, 'the request id comes back');
+    assert.equal(maps.mz.grid, 'Float32Array');
+    assert.equal(maps.mz.cells, maps.mz.nx * maps.mz.ny);
+    assert.ok(maps.mz.nonzero > 0 && maps.mz.scans_used > 0, 'the m/z map has signal');
+    assert.equal(maps.neutral.id, 23);
+    assert.ok(maps.neutral.nearest_species_rel < 0.02, 'the neutral map is brightest near a species mass: ' + JSON.stringify(maps.neutral));
+    assert.ok(maps.suggest.is_array && typeof maps.suggest.core_ms === 'number', 'suggestions as an array with .ms');
+    assert.equal(maps.trace.type, 'Float64Array');
+    assert.ok(maps.trace.n > 0 && maps.trace.removed_share >= 0, 'TIC trace without the windows');
+    assert.match(maps.bad_entry, /^E_INPUT /, 'a bad entry answers E_INPUT');
 
     // export
     const exp = await page.evaluate(async () => {
@@ -460,6 +551,7 @@ test('the built page boots Pyodide from file://, processes the run as the native
     summary.console_errors = consoleErrors.slice(0, 10);
     assert.deepEqual(outside, [], 'no request outside file:, blob: and data:');
     assert.deepEqual(pageErrors, [], 'no page errors');
+    assert.deepEqual(consoleErrors, [], 'no console errors');
   } finally {
     await browser.close();
     fs.rmSync(path.join(DIST, '_harness.html'), { force: true });
@@ -468,6 +560,7 @@ test('the built page boots Pyodide from file://, processes the run as the native
 
 test('the classic route takes over when Pyodide fails on the module route; a cancel while booting rejects the waiting call',
   { skip: !!process.env.BOOT_SKIP_ROUTES }, async () => {
+    needDist();
     fs.writeFileSync(path.join(DIST, '_harness.html'), HARNESS);
     const browser = await chromium.launch();
     const page = await browser.newPage();
@@ -522,6 +615,280 @@ test('the classic route takes over when Pyodide fails on the module route; a can
       fs.rmSync(path.join(DIST, '_harness.html'), { force: true });
     }
   });
+
+// ------------------------------------------------------------------ bridge.js with a stand-in engine
+// The Python worker's messages without Pyodide: hello, boot -> progress and ready, and per call
+// the events, view stores and replies pyworker.js posts, each stamped with the worker's clock.
+// process with method_yaml "mem" fails with E_MEM; "quiet:<ms>" goes silent that long first.
+// open_run of a file named ...noreopen... fails when it is the reopen after a restart.
+const FAKE_PY = String.raw`'use strict';
+function stamp() { return Math.round((performance.timeOrigin + performance.now()) * 10) / 10; }
+function post(m, tr) { m.at = stamp(); self.postMessage(m, tr || []); }
+function store(n, source) {
+  const per = 40, rt = new Float64Array(n), pol = new Int8Array(n).fill(1), off = new Uint32Array(n + 1);
+  const mz = new Float64Array(n * per), inten = new Float32Array(n * per);
+  for (let i = 0; i < n; i++) {
+    rt[i] = 0.1 + 0.05 * i;
+    off[i + 1] = (i + 1) * per;
+    for (let j = 0; j < per; j++) { mz[i * per + j] = 400 + 25 * j + 0.001 * i; inten[i * per + j] = 1000 + 500 * Math.sin(i / 3 + j); }
+  }
+  return { rt, pol, off, mz, inten, kind: 'centroid', source,
+    chrom: [{ key: 'tic:1', name: 'TIC+', kind: 'tic', unit: 'counts', polarity: 1, t: rt.slice(), y: new Float64Array(n).fill(1) }] };
+}
+function postStore(id, n, source) {
+  const s = store(n, source);
+  post({ t: 'viewstore', id, source, store: s }, [s.rt.buffer, s.pol.buffer, s.off.buffer, s.mz.buffer, s.inten.buffer]);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function call(m) {
+  const a = m.args || {}, name = (a.file && a.file.name) || '';
+  const ok = (value) => post({ t: 'reply', id: m.id, ok: true, value });
+  const bad = (code, zh) => post({ t: 'reply', id: m.id, ok: false, error: { code, message: code, message_zh: zh, detail: 'stand-in' } });
+  if (m.op === 'methods') return ok([{ name: 'stand-in', yaml: 'name: stand-in' }]);
+  if (m.op === 'open_run') {
+    if (a._no_viewstore && /noreopen/.test(name)) return bad('E_READ', '文件无法读取');
+    if (!a._no_viewstore) postStore(m.id, 50, 'opened');
+    return ok({ name, n_scans: 50 });
+  }
+  if (m.op === 'process') {
+    const y = String(a.method_yaml || '');
+    post({ t: 'event', id: m.id, kind: 'progress', ev: { text: 'reading the run' } });
+    if (y === 'mem') { await sleep(50); return bad('E_MEM', '内存不足'); }
+    const q = /^quiet:(\d+)/.exec(y);
+    if (q) await sleep(Number(q[1]));
+    post({ t: 'beat' });
+    post({ t: 'beat' });
+    postStore(m.id, 40, 'processed');
+    post({ t: 'event', id: m.id, kind: 'progress', ev: { text: 'after the store' } });
+    await sleep(200);
+    return ok({ schema: 'stand-in', species: {} });
+  }
+  if (m.op === 'slow') { await sleep(Number(a.ms || 1000)); return ok({ slow: true }); }
+  return ok({ op: m.op });
+}
+self.onmessage = (e) => {
+  const m = e.data || {};
+  if (m.t === 'boot') {
+    post({ t: 'progress', stage: 'engine', done: 1, total: 1 });
+    post({ t: 'ready', versions: { python: 'stand-in' }, beat: { hooked: ['weighted_nnls'] } });
+  } else if (m.t === 'call') call(m);
+};
+post({ t: 'hello' });
+`;
+
+function fakeHarness(dir) {
+  const src = path.join(REPO, 'web', 'app', 'src');
+  // the View worker as web/build_app.py packs it
+  const view = ['heatmap_core.js', 'tic_core.js', 'viewworker.js'].map((f) => fs.readFileSync(path.join(src, f), 'utf8')).join('\n;\n');
+  const js = (text) => JSON.stringify(text).replace(/<\//g, '<\\/');
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>bridge 测试</title></head><body>
+<script>
+window.LCMS = { config: { stallMs: 1500, stallCheckMs: 100 } };
+var SRC = { 'worker-py': ${js(FAKE_PY)}, 'worker-view': ${js(view)} };
+window.LCMS.assets = {
+  ready: Promise.resolve({ stats: {} }),
+  load: function () { return this.ready; },
+  manifest: function () { return { build: 'stand-in', boot: { workers: { python: 'worker-py', view: 'worker-view' } }, assets: {} }; },
+  text: function (id) { return Promise.resolve(SRC[id]); },
+  stats: function () { return {}; }
+};
+</script>
+<script src="${pathToFileURL(path.join(src, 'bridge.js')).href}"></script>
+</body></html>`;
+  const f = path.join(dir, 'bridge_harness.html');
+  fs.writeFileSync(f, html);
+  return pathToFileURL(f).href;
+}
+
+// in the page: the events of the bus recorded with their time, a hidden/visible switch, a File
+const FAKE_SETUP = () => {
+  const L = window.LCMS;
+  window.T0 = performance.now();
+  window.EV = [];
+  ['boot:ready', 'boot:warning', 'run:opened', 'run:closed', 'process:done', 'process:error', 'results:dropped',
+    'engine:stalled', 'engine:resumed'].forEach((n) => L.bus.on(n, (e) => window.EV.push({ n, ms: Math.round(performance.now() - window.T0), e })));
+  let hidden = false;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  window.setHidden = (h) => { hidden = h; document.dispatchEvent(new Event('visibilitychange')); };
+  window.fileNamed = (name) => new File([new Uint8Array(16)], name);
+  window.names = () => window.EV.map((x) => x.n);
+  window.until = (name, ms = 10000) => new Promise((res, rej) => {
+    const t = setInterval(() => { const x = window.EV.find((v) => v.n === name); if (x) { clearInterval(t); res(x); } }, 20);
+    setTimeout(() => { clearInterval(t); rej(new Error('no ' + name)); }, ms);
+  });
+  window.mapReq = (id, extra) => Object.assign({ id, kind: 'mz', polarity: null, t0: 0, t1: 10, y0: 300, y1: 1500, nx: 80, ny: 60, yscale: 'linear', agg: 'sum' }, extra || {});
+};
+
+test('bridge.js with a stand-in engine: processed store before process:done, 2D map and TIC queries, stall watch, E_MEM restart, run closed', async () => {
+  const dir = fs.mkdtempSync(path.join(WORK, 'bridge-'));
+  const url = fakeHarness(dir);
+  const browser = await chromium.launch();
+  const problems = [];
+  async function fresh() {
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
+    page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+    page.on('console', (m) => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
+    await page.goto(url);
+    await page.evaluate(FAKE_SETUP);
+    return page;
+  }
+  const out = {};
+  try {
+    // the decision alone (ms): idle, hidden, silent long enough, visible only lately, "keep waiting"
+    let page = await fresh();
+    out.decide = await page.evaluate(() => {
+      const d = window.LCMS.api.decideStall;
+      const base = { busy: true, now: 10000, lastAt: 0, visibleSince: 0, ackAt: 0, thresholdMs: 1500 };
+      return {
+        idle: d({ ...base, busy: false }).stalled,
+        hidden: d({ ...base, visibleSince: null }).stalled,
+        silent: d(base).stalled,
+        visible_lately: d({ ...base, visibleSince: 9000 }).stalled,
+        counted_lately: d({ ...base, visibleSince: 9000 }).counted_ms,
+        acknowledged: d({ ...base, ackAt: 9500 }).stalled,
+        quiet: d({ ...base, visibleSince: 9000 }).quiet_ms
+      };
+    });
+    assert.deepEqual(out.decide, { idle: false, hidden: false, silent: true, visible_lately: false, counted_lately: 1000, acknowledged: false, quiet: 10000 });
+
+    // processed store, in order; a query sent while it is on its way waits for it; ids; channel
+    out.order = await page.evaluate(async () => {
+      const L = window.LCMS, V = L.view, r = {};
+      await L.api.openRun(window.fileNamed('run.mzML'));
+      r.opened = (await V.whenLoaded()).scans;
+      r.opened_map = (await V.heatmap(window.mapReq(1))).scans_used;
+      let during = null, atDone = null;
+      L.bus.on('process:done', () => { atDone = Promise.all([V.whenLoaded().then((i) => i.source), V.heatmap(window.mapReq(3)).then((m) => [m.id, m.scans_used])]); });
+      await L.api.process({ methodYaml: 'name: stand-in' }, (ev) => {
+        if (ev.text === 'after the store' && !during) during = V.heatmap(window.mapReq(2)).then((m) => [m.id, m.scans_used]);
+      });
+      r.during = await during;
+      r.at_done = await atDone;
+      r.info = V.info().source;
+      // only the newest of a channel: the second waiting request is replaced by the third
+      const a = V.heatmap(window.mapReq(10, { channel: 'tab' }));
+      const b = V.heatmap(window.mapReq(11, { channel: 'tab' })).then((m) => m.id, (e) => e.code);
+      const c = V.heatmap(window.mapReq(12, { channel: 'tab' }));
+      r.channel = [(await a).id, await b, (await c).id];
+      const sug = await V.tic({ op: 'suggest', polarity: 1, opts: { minPresence: 0.5, bundle: { species: { 1: { polarity: 1, view: { states: [{ mz_lo: 420, mz_hi: 430, eic: { t: [1], y: [1] } }] } } } } } });
+      r.suggest = { is_array: Array.isArray(sug), ms: typeof sug.ms, n: sug.length };
+      const tr = await V.tic({ op: 'trace', polarity: 1, windows: [{ lo: 399, hi: 401 }] });
+      r.trace = { n: tr.t.length, removed: Math.round(tr.removed_share * 1000) / 1000 };
+      r.health = L.api.health();
+      return r;
+    });
+    log('stand-in order', JSON.stringify(out.order));
+    assert.equal(out.order.opened, 50);
+    assert.equal(out.order.opened_map, 50);
+    assert.deepEqual(out.order.during, [2, 40], 'a query sent while the processed store is on its way reads it');
+    assert.deepEqual(out.order.at_done, ['processed', [3, 40]], 'at process:done the processed store answers');
+    assert.equal(out.order.info, 'processed');
+    assert.deepEqual(out.order.channel, [10, 'E_STALE', 12]);
+    assert.deepEqual(out.order.suggest, { is_array: true, ms: 'number', n: out.order.suggest.n });
+    assert.ok(out.order.suggest.n > 0, 'the stand-in run has background channels');
+    assert.equal(out.order.trace.n, 40);
+    assert.equal(out.order.health.beats, 2);
+    assert.deepEqual(out.order.health.heartbeat, { hooked: ['weighted_nnls'] });
+
+    // stall while visible: engine:stalled after the threshold, engine:resumed with the next message
+    out.visible = await page.evaluate(async () => {
+      window.EV.length = 0;
+      const t = performance.now();
+      await window.LCMS.api.process({ methodYaml: 'quiet:2600' });
+      return { ms: Math.round(performance.now() - t), ev: window.EV.filter((x) => /^engine:/.test(x.n)).map((x) => ({ n: x.n, ms: x.ms, counted: x.e.counted_ms, op: x.e.op })) };
+    });
+    log('stall, visible', JSON.stringify(out.visible));
+    assert.deepEqual(out.visible.ev.map((x) => x.n), ['engine:stalled', 'engine:resumed']);
+    assert.equal(out.visible.ev[0].op, 'process');
+    assert.ok(out.visible.ev[0].counted >= 1500, 'counted past the threshold');
+    await page.close();
+
+    // hidden most of the time: no stall although the engine is silent longer than the threshold
+    page = await fresh();
+    out.hidden = await page.evaluate(async () => {
+      const L = window.LCMS;
+      await L.api.openRun(window.fileNamed('run.mzML'));
+      window.setHidden(true);
+      setTimeout(() => window.setHidden(false), 2200);
+      const t = performance.now();
+      await L.api.process({ methodYaml: 'quiet:3000' });
+      return { ms: Math.round(performance.now() - t), names: window.names().filter((n) => /^engine:/.test(n)) };
+    });
+    log('stall, hidden then shown', JSON.stringify(out.hidden));
+    assert.ok(out.hidden.ms >= 3000);
+    assert.deepEqual(out.hidden.names, [], 'hidden time does not count');
+    await page.close();
+    // hidden, then shown and still silent: the stall comes a threshold after the page is shown
+    // (a fresh page: the threshold grows with the longest silence seen, 4 x 3 s by now)
+    page = await fresh();
+    out.shown = await page.evaluate(async () => {
+      const L = window.LCMS;
+      await L.api.openRun(window.fileNamed('run.mzML'));
+      window.EV.length = 0;
+      window.T0 = performance.now();
+      window.setHidden(true);
+      let shownAt = null;
+      setTimeout(() => { shownAt = Math.round(performance.now() - window.T0); window.setHidden(false); }, 1200);
+      await L.api.process({ methodYaml: 'quiet:4200' });
+      const st = window.EV.find((x) => x.n === 'engine:stalled');
+      return { shown_at: shownAt, stalled_at: st && st.ms, quiet: st && st.e.quiet_ms, counted: st && st.e.counted_ms, names: window.names() };
+    });
+    log('stall, shown later', JSON.stringify(out.shown));
+    assert.ok(out.shown.stalled_at >= out.shown.shown_at + 1400, 'the stall counts from the moment the page was shown');
+    assert.ok(out.shown.quiet > out.shown.counted, 'hidden time is in the quiet time, not in the counted time');
+    assert.deepEqual(out.shown.names.filter((n) => /^engine:/.test(n)), ['engine:stalled', 'engine:resumed']);
+    // "keep waiting" counts again from now
+    out.keep = await page.evaluate(() => window.LCMS.api.keepWaiting());
+    assert.equal(out.keep.stalled, false);
+
+    // E_MEM: the call fails, the others waiting fail too, results:dropped, a fresh worker with the run
+    out.mem = await page.evaluate(async () => {
+      const L = window.LCMS;
+      await L.api.openRun(window.fileNamed('run.mzML'));
+      window.EV.length = 0;
+      const slow = L.api.call('slow', { ms: 3000 }).then(() => 'ok', (e) => e.code);
+      const err = await L.api.process({ methodYaml: 'mem' }).then(() => null, (e) => e.code);
+      await window.until('boot:ready');
+      const again = await L.api.call('echo', {}).then((v) => v.op, (e) => e.code);
+      const view = (await L.view.heatmap(window.mapReq(31))).scans_used;
+      return { err, slow: await slow, names: window.names(), dropped: (window.EV.find((x) => x.n === 'results:dropped') || {}).e, again, view };
+    });
+    log('E_MEM', JSON.stringify(out.mem));
+    assert.equal(out.mem.err, 'E_MEM');
+    assert.equal(out.mem.slow, 'E_MEM', 'a call waiting on the old worker fails with the same code');
+    assert.equal(out.mem.dropped.reason, 'E_MEM');
+    assert.equal(out.mem.dropped.op, 'process');
+    assert.match(out.mem.dropped.message_zh, /内存不足/);
+    assert.deepEqual(out.mem.names, ['results:dropped', 'process:error', 'boot:ready']);
+    assert.equal(out.mem.again, 'echo', 'the fresh worker answers');
+    assert.equal(out.mem.view, 50, 'the View worker keeps its run');
+
+    // a run that cannot be opened again after a cancel: boot:warning and run:closed, once
+    out.closed = await page.evaluate(async () => {
+      const L = window.LCMS;
+      await L.api.openRun(window.fileNamed('noreopen.mzML'));
+      window.EV.length = 0;
+      await L.api.cancel();
+      const closed = await window.until('run:closed');
+      await window.until('boot:ready');
+      await L.api.cancel();
+      await new Promise((r) => setTimeout(r, 300));
+      await L.api.methods();
+      return { closed: closed.e, names: window.names() };
+    });
+    log('run closed', JSON.stringify(out.closed));
+    assert.equal(out.closed.closed.reason, 'reopen_failed');
+    assert.equal(out.closed.closed.after, 'cancel');
+    assert.match(out.closed.closed.message_zh, /重新选择文件/);
+    assert.deepEqual(out.closed.names, ['boot:warning', 'run:closed', 'boot:ready', 'boot:ready']);
+    await page.close();
+    assert.deepEqual(problems, [], 'no page or console errors');
+    summary.stand_in = out;
+  } finally {
+    await browser.close();
+  }
+});
 
 test('summary', () => {
   console.log('SUMMARY ' + JSON.stringify(summary, null, 1));

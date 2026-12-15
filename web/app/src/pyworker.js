@@ -8,9 +8,20 @@
  * Messages in:  {t:'boot', route, build, plan, assets:{id:{blob, gz, name}}}
  *               {t:'call', id, op, args}       (File objects in args.file / args.uv_csv)
  * Messages out: {t:'hello'}  {t:'progress', stage, done, total, text_zh}
- *               {t:'ready', versions, boot_ms, route, jspi}  {t:'boot-error', code, message_zh, detail}
- *               {t:'event', id, kind, ev}   {t:'viewstore', id, store}   {t:'heap', bytes}
- *               {t:'reply', id, ok, value | error}
+ *               {t:'ready', versions, boot_ms, route, jspi, beat}  {t:'boot-error', code, message_zh, detail}
+ *               {t:'event', id, kind, ev}   {t:'viewstore', id, source, store}   {t:'heap', bytes}
+ *               {t:'beat'}   {t:'reply', id, ok, value | error (+ fatal)}
+ * Every message carries at: the worker's clock (ms since 1970, performance.timeOrigin + now()).
+ *
+ * After a successful open_run (unless args._no_viewstore) and after a successful process, the
+ * run's arrays (Session.viewstore(): "opened", or "processed": the run as processing read it)
+ * are posted as {t:'viewstore'} before the reply, so the View worker holds them before the
+ * caller hears of the result.
+ *
+ * Heartbeat: while Python works, this worker's own event loop does not run, so it can post only
+ * what Python hands it. Besides the progress texts, a sys.monitoring hook on the fit's NNLS
+ * functions calls lcmsBeat() at most once a second while they are called ({t:'beat'}); the page
+ * judges a stall on the time since the last message of any kind.
  *
  * Pyodide starts from the asset bytes with no network: self.fetch is replaced by a lookup in
  * the asset map, and any other URL is refused. The user's files are mounted read-only with
@@ -26,7 +37,8 @@ var queue = Promise.resolve();
 var T0 = performance.now();
 var mounted = [];
 
-function post(msg, transfer) { self.postMessage(msg, transfer || []); }
+function stamp() { return Math.round((performance.timeOrigin + performance.now()) * 10) / 10; }
+function post(msg, transfer) { msg.at = stamp(); self.postMessage(msg, transfer || []); }
 function now() { return Math.round(performance.now() - T0); }
 function errText(e) { return String((e && (e.stack || e.message)) || e).slice(0, 8000); }
 function progress(stage, done, total, text_zh) {
@@ -139,12 +151,57 @@ function boot(msg) {
     var v = toPlain(entry.boot(JSON.stringify({ font_path: plan.font ? (plan.font_path || '/fonts/lcms-cjk.ttf') : null, build: msg.build })));
     v.pyodide = v.pyodide || py.version;
     v.build = msg.build;
+    var beat = installBeat();
     progress('engine', steps, steps, '处理引擎已就绪');
     post({
       t: 'ready', versions: v, boot_ms: Math.round(performance.now() - t0), route: msg.route,
-      jspi: typeof WebAssembly.Suspending === 'function', heap: heapBytes()
+      jspi: typeof WebAssembly.Suspending === 'function', heap: heapBytes(), beat: beat
     });
   });
+}
+
+// ------------------------------------------------------------------ heartbeat
+// sys.monitoring (Python 3.12+) calls the hook only on the code objects it is set on, so the
+// rest of the program runs as before; the hook posts at most one beat a second. Installed after
+// worker_entry.boot, so it sees the functions the fit really calls. Nothing is changed when
+// sys.monitoring or a free tool id is missing.
+var BEAT_PY = [
+  'def _lcms_page_beat():',
+  '    import sys, time',
+  '    mon = getattr(sys, "monitoring", None)',
+  '    if mon is None:',
+  '        return []',
+  '    import js',
+  '    from lcmsdeconv.deconv import nnls_solve as ns',
+  '    codes = [(n, getattr(getattr(ns, n, None), "__code__", None)) for n in ("weighted_nnls", "_weighted_nnls")]',
+  '    codes = [(n, c) for n, c in codes if c is not None]',
+  '    tool = next((i for i in (4, 3) if mon.get_tool(i) is None), None)',
+  '    if not codes or tool is None:',
+  '        return []',
+  '    mon.use_tool_id(tool, "lcmsdeconv page heartbeat")',
+  '    beat = js.lcmsBeat',
+  '    last = [time.monotonic()]',
+  '    def on_start(code, offset):',
+  '        t = time.monotonic()',
+  '        if t - last[0] >= 1.0:',
+  '            last[0] = t',
+  '            beat()',
+  '    mon.register_callback(tool, mon.events.PY_START, on_start)',
+  '    for _n, c in codes:',
+  '        mon.set_local_events(tool, c, mon.events.PY_START)',
+  '    return [n for n, _c in codes]',
+  '_lcms_page_beat()'
+].join('\n');
+
+function installBeat() {
+  self.lcmsBeat = function () { post({ t: 'beat' }); };
+  try {
+    var hooked = toPlain(py.runPython(BEAT_PY));
+    return { hooked: Array.isArray(hooked) ? hooked : [] };
+  } catch (e) {
+    post({ t: 'log', stream: 'stderr', text: 'heartbeat not installed: ' + errText(e).slice(0, 600) });
+    return { hooked: [], error: errText(e).split('\n')[0].slice(0, 200) };
+  }
 }
 
 function heapBytes() {
@@ -236,29 +293,49 @@ function handleCall(m) {
       post({ t: 'reply', id: m.id, ok: false, error: (r && r.error) || { code: 'E_PY', message: 'no reply', message_zh: '处理引擎没有返回结果', detail: '' }, ms: Math.round(performance.now() - t0) });
       return;
     }
-    var after = Promise.resolve();
-    if (m.op === 'open_run' && !noViewstore) {
-      after = callPy('viewstore', '{}').then(function (vs) {
-        if (vs && vs.ok) post({ t: 'viewstore', id: m.id, store: vs.value }, buffers(vs.value, [], new Set()));
-        else post({ t: 'event', id: m.id, kind: 'viewstore-error', ev: (vs && vs.error) || {} });
-      });
+    var after = Promise.resolve(null);
+    if ((m.op === 'open_run' && !noViewstore) || m.op === 'process') {
+      after = postViewstore(m.id, m.op === 'process' ? 'processed' : 'opened');
     }
-    return after.then(function () {
-      post({ t: 'reply', id: m.id, ok: true, value: r.value, ms: Math.round(performance.now() - t0) }, buffers(r.value, [], new Set()));
+    return after.then(function (vsMs) {
+      var reply = { t: 'reply', id: m.id, ok: true, value: r.value, ms: Math.round(performance.now() - t0) };
+      if (vsMs != null) reply.viewstore_ms = vsMs;
+      post(reply, buffers(r.value, [], new Set()));
     });
   }).catch(function (e) {
+    // an exception that left Python's own error handling: Pyodide itself failed (memory, a
+    // fatal error); the page starts a fresh worker
     var text = errText(e);
-    var mem = /memory|RangeError|Aborted\(OOM\)|out of bounds/i.test(text);
+    var mem = /memory|RangeError|Aborted\(OOM\)|out of bounds|allocation failed/i.test(text);
     post({
       t: 'reply', id: m.id, ok: false, error: {
         code: mem ? 'E_MEM' : 'E_PY', message: text.split('\n')[0].slice(0, 400),
         message_zh: mem ? '内存不足。请关闭其他标签页，或设置分析时间窗后重试。' : '处理引擎发生内部错误。',
-        detail: text
+        detail: text, fatal: true
       }
     });
   }).then(function () {
     currentId = null;
     post({ t: 'heap', bytes: heapBytes() });
+  });
+}
+
+// The run's arrays for the View worker (posted before the reply; transferred). A failure here
+// does not fail the call: the View worker keeps what it holds and the page is told. Resolves the
+// time it took (ms).
+function postViewstore(id, source) {
+  var t = performance.now();
+  return callPy('viewstore', '{}').then(function (vs) {
+    if (vs && vs.ok) {
+      post({ t: 'viewstore', id: id, source: (vs.value && vs.value.source) || source, store: vs.value },
+        buffers(vs.value, [], new Set()));
+    } else {
+      post({ t: 'event', id: id, kind: 'viewstore-error', ev: (vs && vs.error) || {} });
+    }
+    return Math.round(performance.now() - t);
+  }, function (e) {
+    post({ t: 'event', id: id, kind: 'viewstore-error', ev: { code: 'E_PY', message: errText(e).split('\n')[0], detail: errText(e) } });
+    return Math.round(performance.now() - t);
   });
 }
 

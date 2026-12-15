@@ -2,10 +2,16 @@
  * Main-thread side of the offline lcmsdeconv page's workers (classic script, after boot.js).
  *
  *   LCMS.api   the Python worker (lcmsdeconv in Pyodide): boot, methods, settings, openRun,
- *              process, target, matchTarget, finalResults, exportFile, cancel. Every call
- *              returns a Promise; errors reject with {code, message, message_zh, detail}.
+ *              process, target, matchTarget, finalResults, exportFile, cancel; health and
+ *              keepWaiting (the stall watch, below). Every call returns a Promise; errors reject
+ *              with {code, message, message_zh, detail}.
  *   LCMS.view  the View worker (plain JavaScript on the run's raw arrays): chromatograms, eic,
- *              spectrum, scanAt; it answers while Python is busy.
+ *              spectrum, scanAt, heatmap (2D maps, heatmap_core.js) and tic (TIC without
+ *              background ions and their suggestions, tic_core.js); it answers while Python is
+ *              busy. After processing it holds the run as processing read it (the polarity
+ *              stated then, the lock-mass correction): the Python worker posts that store before
+ *              its reply, so a query made once process:done has fired reads it; queries made
+ *              while a store is on its way wait for it.
  *   LCMS.saveFile(bytes|Blob|string, filename, mime)   "save as" dialog where the browser has
  *              one, else a download. Resolves {saved, method, name} (name as saved, with the
  *              type's extension added to a name that has none) or {saved:false, cancelled}.
@@ -15,11 +21,25 @@
  * worker (also when Pyodide fails to boot in the module worker); the View worker as a classic
  * blob: worker. Cancel terminates the Python worker (or its boot) and boots a fresh one, which
  * opens the last run again before it takes requests, so that processing can be repeated at once.
+ * A call that fails with E_MEM (or a failure of Pyodide itself) restarts the worker the same way.
+ *
+ * Stall watch: Python runs long synchronous steps, so the Python worker can post only what
+ * Python hands it (progress texts, and a heartbeat at most once a second while the fit runs).
+ * While a call is pending, the time since the worker's last message is counted only while the
+ * page is visible: a hidden tab's timers are throttled (about once a minute) while workers run
+ * on, so hidden time never counts towards a stall; the count starts again when the page is shown.
+ * Past the threshold (LCMS.config.stallMs, default 5 min, or 4 x the longest silence seen so far,
+ * whichever is longer) engine:stalled is emitted once; the next message emits engine:resumed.
+ * Nothing is stopped automatically.
  *
  * Error codes: those of the Python side (E_INPUT, E_POLARITY, E_METHOD, E_READ, E_MEM, E_PY),
- * E_CANCELLED, and E_ASSETS (the packed files are missing, damaged or of another build).
+ * E_CANCELLED, E_ASSETS (the packed files are missing, damaged or of another build) and, for
+ * view queries replaced by a newer one on the same channel, E_STALE.
  * Events on LCMS.bus: boot:progress, boot:ready, boot:error, boot:warning, run:opened,
- * process:progress, process:done, process:error.
+ * run:closed {reason, after, message_zh, detail}, process:progress, process:done, process:error,
+ * results:dropped {reason, op, message_zh}, engine:stalled {op, quiet_ms, counted_ms,
+ * threshold_ms, last_text, message_zh}, engine:resumed {op, quiet_ms}.
+ * LCMS.config: workerRoutes, noSavePicker, stallMs, stallCheckMs.
  */
 (function () {
   'use strict';
@@ -41,6 +61,10 @@
     };
   }
   function emit(name, payload) { LCMS.bus.emit(name, payload); }
+  function cfg(name, dflt) {
+    var c = LCMS.config || {};
+    return c[name] != null ? c[name] : dflt;
+  }
 
   function apiError(code, message, message_zh, detail) {
     return { code: code, message: message || code, message_zh: message_zh || message || code, detail: detail || '' };
@@ -50,6 +74,7 @@
     var text = String((e && (e.stack || e.message)) || e);
     return apiError('E_PY', text.split('\n')[0], fallbackZh || '发生内部错误', text);
   }
+  function noRunError() { return apiError('E_INPUT', 'no run open', '尚未打开数据文件'); }
 
   // ------------------------------------------------------------------ worker sources
   function workerSource(which) {
@@ -87,7 +112,8 @@
   // ------------------------------------------------------------------ Python worker
   var PY = {
     worker: null, route: null, booting: null, abortBoot: null, versions: null, bootMs: null, heap: null,
-    pending: new Map(), nextId: 1, lastOpen: null, generation: 0, logs: [], routeErrors: []
+    pending: new Map(), nextId: 1, lastOpen: null, generation: 0, logs: [], routeErrors: [],
+    restartCause: null, beat: null, viewstoreMs: null
   };
 
   function cancelledError() { return apiError('E_CANCELLED', 'cancelled', '已取消'); }
@@ -136,7 +162,7 @@
   // fails to boot in it (a policy may allow the worker but not what Pyodide does inside);
   // damaged assets and a cancel are not retried.
   function startWorker(src, gen) {
-    var routes = (LCMS.config && LCMS.config.workerRoutes) || ['module', 'classic'];
+    var routes = cfg('workerRoutes', ['module', 'classic']);
     var i = 0, firstError = null;
     PY.routeErrors = [];
     function next() {
@@ -163,7 +189,9 @@
     return next();
   }
 
-  // One boot: the worker, Pyodide, and the run that was open before a cancel. Callers wait for
+  var RUN_CLOSED_ZH = '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。';
+
+  // One boot: the worker, Pyodide, and the run that was open before a restart. Callers wait for
   // all of it, so no request reaches a fresh worker before the run is open there again.
   function startPython() {
     var gen = ++PY.generation;
@@ -172,6 +200,7 @@
     var aborted = new Promise(function (resolve, reject) { abort = reject; });
     aborted.catch(function () { /* settles the race below */ });
     PY.abortBoot = function (err) { abort(err); };
+    watchUpdate();
     var work = Promise.resolve(LCMS.assets.ready || LCMS.assets.load()).then(function () {
       return workerSource('python');
     }).then(function (src) {
@@ -179,24 +208,31 @@
     }).then(function (ready) {
       if (gen !== PY.generation) throw cancelledError();
       if (!PY.lastOpen) return ready;
+      var cause = PY.restartCause;
       return send('open_run', Object.assign({}, PY.lastOpen, { _no_viewstore: true })).then(function () {
         return ready;
       }, function (e) {
         if (e && e.code === 'E_CANCELLED') throw e;
-        emit('boot:warning', { message_zh: '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。',
-          detail: (e && (e.detail || e.message)) || String(e) });
+        var detail = (e && (e.detail || e.message)) || String(e);
+        PY.lastOpen = null;
+        emit('boot:warning', { message_zh: RUN_CLOSED_ZH, detail: detail });
+        emit('run:closed', { reason: 'reopen_failed', after: cause || 'restart', message_zh: RUN_CLOSED_ZH, detail: detail });
         return ready;
       });
     }).then(function (ready) {
       if (gen !== PY.generation) throw cancelledError();
       PY.abortBoot = null;
+      PY.restartCause = null;
       PY.versions = ready.versions;
+      PY.beat = ready.beat || null;
       PY.bootMs = Math.round(performance.now() - tStart);
+      watchUpdate();
       emit('boot:ready', { versions: ready.versions, boot_ms: PY.bootMs, route: PY.route });
       return { versions: ready.versions, boot_ms: PY.bootMs, route: PY.route };
     });
     var p = Promise.race([work, aborted]);
     p.catch(function (e) {
+      if (gen === PY.generation) { PY.abortBoot = null; watchUpdate(); }
       if (e && e.code === 'E_CANCELLED') return;
       emit('boot:error', { message_zh: (e && e.message_zh) || '处理引擎无法启动。', detail: (e && (e.detail || e.message)) || String(e) });
     });
@@ -205,6 +241,7 @@
 
   function onPyMessage(m, resolveBoot, rejectBoot) {
     if (!m) return;
+    heard(m);
     var p;
     switch (m.t) {
       case 'progress':
@@ -222,23 +259,39 @@
       case 'heap':
         PY.heap = m.bytes;
         break;
+      case 'beat':
+        break;
       case 'event':
         p = PY.pending.get(m.id);
         if (m.kind === 'progress') {
           var ev = m.ev || {};
+          if (ev.text) WATCH.lastText = String(ev.text);
           if (p && p.onProgress) { try { p.onProgress(ev); } catch (e) { setTimeout(function () { throw e; }); } }
           if (p && p.op === 'process') emit('process:progress', ev);
+        } else if (m.kind === 'viewstore-error') {
+          var ve = m.ev || {};
+          log('view store not posted: ' + (ve.message || ve.code || ''));
+          emit('boot:warning', {
+            message_zh: '原始数据视图未能更新，自由浏览与二维图显示的可能仍是之前读取的数据。',
+            detail: ve.detail || ve.message || ''
+          });
         }
         break;
       case 'viewstore':
-        VIEW.load(m.store);
+        VIEW.load(m.store, m.source || (m.store && m.store.source) || null);
         break;
       case 'reply':
         p = PY.pending.get(m.id);
         if (!p) break;
         PY.pending.delete(m.id);
+        watchUpdate();
+        if (m.viewstore_ms != null) PY.viewstoreMs = m.viewstore_ms;
         if (m.ok) p.resolve(m.value);
-        else p.reject(m.error || apiError('E_PY', 'failed', '处理失败'));
+        else {
+          var err = m.error || apiError('E_PY', 'failed', '处理失败');
+          p.reject(err);
+          if (err.code === 'E_MEM' || err.fatal) restartAfter(err, p.op);
+        }
         break;
     }
   }
@@ -246,6 +299,7 @@
   function failAll(err) {
     PY.pending.forEach(function (p) { p.reject(err); });
     PY.pending.clear();
+    watchUpdate();
   }
 
   function boot() {
@@ -259,10 +313,12 @@
       if (!PY.worker) { reject(cancelledError()); return; }
       var id = PY.nextId++;
       PY.pending.set(id, { resolve: resolve, reject: reject, onProgress: onProgress, op: op });
+      watchUpdate();
       try {
         PY.worker.postMessage({ t: 'call', id: id, op: op, args: args || {} }, transfer || []);
       } catch (e) {
         PY.pending.delete(id);
+        watchUpdate();
         reject(asError(e, '无法把请求发送给处理引擎'));
       }
     });
@@ -273,18 +329,146 @@
     return boot().then(function () { return send(op, args, onProgress, transfer); });
   }
 
-  // Stops whatever Python is doing (or booting) and starts a fresh worker, which opens the last
-  // run again before it takes requests; the View worker keeps its data.
-  function cancel() {
-    var err = cancelledError();
+  // Ends the worker (or its boot) and boots a fresh one, which opens the last run again before
+  // it takes requests; the View worker keeps its data. The calls still waiting get `err`.
+  function restartWorker(err, cause) {
     PY.generation++;
+    PY.restartCause = cause;
     if (PY.abortBoot) { PY.abortBoot(err); PY.abortBoot = null; }
     if (PY.worker) { try { PY.worker.terminate(); } catch (e) { /* gone */ } }
     PY.worker = null;
     PY.booting = null;
     failAll(err);
     boot().catch(function () { /* reported by boot:error or the next call */ });
+  }
+
+  // Stops whatever Python is doing (or booting) and starts a fresh worker.
+  function cancel() {
+    restartWorker(cancelledError(), 'cancel');
     return Promise.resolve({ cancelled: true });
+  }
+
+  // After a call failed with E_MEM, or Pyodide itself failed: the worker's memory cannot be
+  // trusted, so a fresh one is started. Python's results are gone with the old worker:
+  // results:dropped tells the page to drop what it shows from them.
+  function restartAfter(err, op) {
+    var mem = err.code === 'E_MEM';
+    var zh = mem ? '内存不足，处理引擎已重新启动。之前的处理结果已清除，请关闭其他标签页或设置分析时间窗后重新处理。'
+      : '处理引擎发生严重错误，已重新启动。之前的处理结果已清除，请重新处理。';
+    log('restarting the engine after ' + err.code + ' in ' + op);
+    restartWorker(apiError(err.code, 'engine restarted after ' + err.code, zh, err.detail), err.code);
+    emit('results:dropped', { reason: err.code, op: op, message_zh: zh });
+  }
+
+  // ------------------------------------------------------------------ stall watch
+  // Decides from plain numbers (performance.now() ms) whether the engine counts as stalled:
+  // only while a call is pending and the page is visible; the silence counted starts at the
+  // later of the last message, the moment the page became visible and a "keep waiting".
+  function decideStall(s) {
+    var quiet = Math.max(0, s.now - s.lastAt);
+    if (!s.busy) return { stalled: false, quiet_ms: quiet, counted_ms: 0, why: 'idle' };
+    if (s.visibleSince == null) return { stalled: false, quiet_ms: quiet, counted_ms: 0, why: 'hidden' };
+    var from = Math.max(s.lastAt, s.visibleSince, s.ackAt || 0);
+    var counted = Math.max(0, s.now - from);
+    return { stalled: counted > s.thresholdMs, quiet_ms: quiet, counted_ms: counted, why: counted > s.thresholdMs ? 'silent' : 'ok' };
+  }
+
+  function epochNow() { return (performance.timeOrigin || Date.now() - performance.now()) + performance.now(); }
+  function pageVisible() { return document.visibilityState !== 'hidden'; }
+
+  var WATCH = {
+    lastAt: performance.now(), ackAt: 0, visibleSince: pageVisible() ? performance.now() : null,
+    lastWorkerAt: null, longestGap: 0, beats: 0, lastText: '', stalled: false, timer: null, busy: false
+  };
+
+  function engineBusy() { return PY.pending.size > 0 || !!PY.abortBoot; }
+  function currentOp() {
+    var first = PY.pending.values().next();
+    return first.done ? (PY.abortBoot ? 'boot' : null) : first.value.op;
+  }
+  function thresholdMs() { return Math.max(cfg('stallMs', 300000), 4 * WATCH.longestGap); }
+
+  // every message of the Python worker
+  function heard(m) {
+    var t = performance.now();
+    if (m && m.t === 'beat') WATCH.beats++;
+    if (WATCH.busy && m && typeof m.at === 'number') {
+      if (WATCH.lastWorkerAt != null) WATCH.longestGap = Math.max(WATCH.longestGap, m.at - WATCH.lastWorkerAt);
+      WATCH.lastWorkerAt = m.at;
+    }
+    var quiet = t - WATCH.lastAt;
+    WATCH.lastAt = t;
+    if (WATCH.stalled) {
+      WATCH.stalled = false;
+      emit('engine:resumed', { op: currentOp(), quiet_ms: Math.round(quiet) });
+    }
+  }
+
+  // starts or stops the watch as calls come and go
+  function watchUpdate() {
+    var b = engineBusy();
+    if (b && !WATCH.busy) {
+      WATCH.busy = true;
+      WATCH.lastAt = performance.now();
+      WATCH.ackAt = 0;
+      WATCH.lastWorkerAt = epochNow();
+      WATCH.stalled = false;
+      WATCH.timer = setInterval(checkStall, cfg('stallCheckMs', 5000));
+    } else if (!b && WATCH.busy) {
+      WATCH.busy = false;
+      WATCH.stalled = false;
+      clearInterval(WATCH.timer);
+      WATCH.timer = null;
+    }
+  }
+
+  function watchState() {
+    return { busy: engineBusy(), now: performance.now(), lastAt: WATCH.lastAt, ackAt: WATCH.ackAt,
+      visibleSince: WATCH.visibleSince, thresholdMs: thresholdMs() };
+  }
+
+  function checkStall() {
+    var d = decideStall(watchState());
+    if (d.stalled && !WATCH.stalled) {
+      WATCH.stalled = true;
+      var min = Math.max(1, Math.round(d.counted_ms / 60000));
+      emit('engine:stalled', {
+        op: currentOp(), quiet_ms: Math.round(d.quiet_ms), counted_ms: Math.round(d.counted_ms),
+        threshold_ms: Math.round(thresholdMs()), last_text: WATCH.lastText,
+        message_zh: '处理引擎已有约 ' + min + ' 分钟没有回应，可能已停止响应。可以继续等待，或取消后重新开始。'
+      });
+    }
+    return d;
+  }
+
+  function onVisibility() {
+    if (pageVisible()) {
+      if (WATCH.visibleSince == null) WATCH.visibleSince = performance.now();
+      checkStall();
+    } else {
+      WATCH.visibleSince = null;
+    }
+  }
+  document.addEventListener('visibilitychange', onVisibility);
+  // a page coming back from the browser's freezing (Page Lifecycle): count from now
+  document.addEventListener('resume', function () { WATCH.visibleSince = pageVisible() ? performance.now() : null; });
+
+  function health() {
+    var s = watchState();
+    var d = decideStall(s);
+    return {
+      busy: s.busy, op: currentOp(), visible: s.visibleSince != null, stalled: WATCH.stalled,
+      quiet_ms: Math.round(d.quiet_ms), counted_ms: Math.round(d.counted_ms), threshold_ms: Math.round(s.thresholdMs),
+      longest_gap_ms: Math.round(WATCH.longestGap), beats: WATCH.beats, last_text: WATCH.lastText,
+      heartbeat: PY.beat
+    };
+  }
+
+  // 「继续等待」: the silence is counted again from now; engine:stalled may come again later
+  function keepWaiting() {
+    WATCH.ackAt = performance.now();
+    WATCH.stalled = false;
+    return health();
   }
 
   LCMS.api = {
@@ -300,6 +484,10 @@
         PY.lastOpen = args;
         emit('run:opened', { runInfo: info });
         return info;
+      }, function (e) {
+        // a failed open leaves the engine without a run: a restart must not open the earlier one
+        PY.lastOpen = null;
+        throw e;
       });
     },
     process: function (opts, onProgress) {
@@ -314,6 +502,7 @@
         ? function (fn) { return navigator.locks.request('lcmsdeconv-processing', fn); }
         : function (fn) { return fn(); };
       return lock(function () { return call('process', args, onProgress); }).then(function (bundle) {
+        // the View worker's store was replaced by the processed one before this reply
         emit('process:done', { bundle: bundle });
         return bundle;
       }, function (e) {
@@ -335,16 +524,23 @@
     },
     cancel: cancel,
     call: call,
+    health: health,
+    keepWaiting: keepWaiting,
+    decideStall: decideStall,
     stats: function () {
       return { route: PY.route, boot_ms: PY.bootMs, heap_bytes: PY.heap, versions: PY.versions,
-        busy: PY.pending.size, route_errors: PY.routeErrors.slice(), assets: LCMS.assets.stats ? LCMS.assets.stats() : null, view: VIEW.info };
+        busy: PY.pending.size, route_errors: PY.routeErrors.slice(), assets: LCMS.assets.stats ? LCMS.assets.stats() : null,
+        view: VIEW.info, viewstore_ms: PY.viewstoreMs, health: health() };
     },
     logs: function () { return PY.logs.slice(); }
   };
 
   // ------------------------------------------------------------------ View worker
+  // Each store sent gets a number; the worker answers 'loaded' with it. VIEW.loaded is the
+  // newest store's promise; a query waits until the newest store (at the time it is sent) is in.
   var VIEW = {
     worker: null, starting: null, pending: new Map(), nextId: 1, info: null, loaded: null,
+    seq: 0, waiting: [], channels: {}, source: null,
     start: function () {
       if (VIEW.starting) return VIEW.starting;
       VIEW.starting = workerSource('view').then(function (src) {
@@ -353,15 +549,19 @@
         w.onmessage = function (e) {
           var m = e.data || {};
           if (m.t === 'loaded') {
-            VIEW.info = m.info;
-            if (VIEW.loaded) { VIEW.loaded.resolve(m.info); }
+            VIEW.waiting = VIEW.waiting.filter(function (d) {
+              if (d.seq > m.seq) return true;
+              if (d.seq === m.seq && VIEW.loaded === d) VIEW.info = m.info;
+              d.resolve(m.info);
+              return false;
+            });
             return;
           }
           if (m.t !== 'r') return;
           var p = VIEW.pending.get(m.id);
           if (!p) return;
           VIEW.pending.delete(m.id);
-          if (m.ok) p.resolve(m.value); else p.reject(m.error);
+          if (m.ok) p.resolve(m.value, m.ms); else p.reject(m.error);
         };
         w.onerror = function (e) {
           if (e && e.preventDefault) e.preventDefault();
@@ -374,7 +574,7 @@
       });
       return VIEW.starting;
     },
-    load: function (store) {
+    load: function (store, source) {
       var transfer = [];
       ['rt', 'pol', 'off', 'mz', 'inten'].forEach(function (k) {
         if (store[k] && store[k].buffer && transfer.indexOf(store[k].buffer) < 0) transfer.push(store[k].buffer);
@@ -382,32 +582,85 @@
       (store.chrom || []).forEach(function (c) {
         ['t', 'y'].forEach(function (k) { if (c[k] && c[k].buffer && transfer.indexOf(c[k].buffer) < 0) transfer.push(c[k].buffer); });
       });
-      var d = {};
-      d.promise = new Promise(function (resolve) { d.resolve = resolve; });
+      var d = { seq: ++VIEW.seq, source: source || null };
+      d.promise = new Promise(function (resolve, reject) { d.resolve = resolve; d.reject = reject; });
+      d.promise.catch(function () { /* the queries waiting on it report it */ });
       VIEW.loaded = d;
-      VIEW.start().then(function (w) { w.postMessage({ t: 'load', store: store }, transfer); });
+      VIEW.source = d.source;
+      VIEW.waiting.push(d);
+      VIEW.start().then(function (w) {
+        w.postMessage({ t: 'load', seq: d.seq, source: d.source, store: store }, transfer);
+      }, function (e) {
+        VIEW.waiting = VIEW.waiting.filter(function (x) { return x !== d; });
+        d.reject(asError(e, '图形查询线程无法启动'));
+      });
     },
     clear: function () {
       VIEW.info = null;
       VIEW.loaded = null;
-      if (VIEW.worker) VIEW.worker.postMessage({ t: 'clear' });
+      VIEW.source = null;
+      // in order with the stores posted before (they wait for the same start)
+      if (VIEW.starting) VIEW.starting.then(function (w) { w.postMessage({ t: 'clear' }); }, function () { /* none */ });
+    },
+    // the newest store's info, once it is in the worker (also when another arrives meanwhile)
+    ready: function () {
+      var d = VIEW.loaded;
+      if (!d) return Promise.reject(noRunError());
+      return d.promise.then(function (info) { return VIEW.loaded === d ? info : VIEW.ready(); });
     },
     q: function (op, args) {
-      if (!VIEW.loaded) return Promise.reject(apiError('E_INPUT', 'no run open', '尚未打开数据文件'));
-      return VIEW.loaded.promise.then(function () {
+      return VIEW.ready().then(function () {
         return new Promise(function (resolve, reject) {
           var id = VIEW.nextId++;
-          VIEW.pending.set(id, { resolve: resolve, reject: reject });
+          VIEW.pending.set(id, {
+            resolve: function (value, ms) {
+              // an array's own fields do not survive posting: the worker wraps lists
+              if (value && Array.isArray(value.list) && op === 'tic') { var l = value.list; l.ms = value.ms != null ? value.ms : ms; value = l; }
+              resolve(value);
+            },
+            reject: reject
+          });
           VIEW.worker.postMessage({ t: 'q', id: id, op: op, args: args || {} });
         });
       });
+    },
+    // At most one query of a channel in the worker at a time; a newer one waiting replaces an
+    // older one waiting (that one rejects with E_STALE). For views that only want the newest.
+    channelQ: function (channel, op, args) {
+      var c = VIEW.channels[channel] || (VIEW.channels[channel] = { busy: false, next: null });
+      return new Promise(function (resolve, reject) {
+        if (c.next) c.next.reject(apiError('E_STALE', 'replaced by a newer request', '已被更新的请求取代'));
+        c.next = { op: op, args: args, resolve: resolve, reject: reject };
+        pump(c);
+      });
     }
   };
+  function pump(c) {
+    if (c.busy || !c.next) return;
+    var job = c.next;
+    c.next = null;
+    c.busy = true;
+    VIEW.q(job.op, job.args).then(job.resolve, job.reject).then(function () { c.busy = false; pump(c); });
+  }
+
+  // a bundle cut down to what the background-ion suggestions read (species polarity and the
+  // m/z windows of their charge states), so that the whole result is not copied to the worker
+  function statesOnly(bundle) {
+    var out = {};
+    var sp = (bundle && bundle.species) || {};
+    Object.keys(sp).forEach(function (k) {
+      var s = sp[k] || {};
+      var st = (s.view && s.view.states) || s.states || [];
+      out[k] = { polarity: s.polarity, view: { states: st.map(function (x) { return { mz_lo: x.mz_lo, mz_hi: x.mz_hi }; }) } };
+    });
+    return { species: out };
+  }
 
   LCMS.view = {
     ready: function () { return !!VIEW.info; },
     info: function () { return VIEW.info; },
-    whenLoaded: function () { return VIEW.loaded ? VIEW.loaded.promise : Promise.reject(apiError('E_INPUT', 'no run open', '尚未打开数据文件')); },
+    source: function () { return VIEW.source; },
+    whenLoaded: function () { return VIEW.ready(); },
     chromatograms: function () { return VIEW.q('chromatograms', {}); },
     eic: function (mzLo, mzHi, o) {
       o = o || {};
@@ -417,7 +670,29 @@
       o = o || {};
       return VIEW.q('spectrum', { rtLo: rtLo, rtHi: rtHi, polarity: o.polarity, mzRange: o.mzRange || null, maxPoints: o.maxPoints || 8000 });
     },
-    scanAt: function (rt, o) { o = o || {}; return VIEW.q('scanAt', { rt: rt, polarity: o.polarity }); }
+    scanAt: function (rt, o) { o = o || {}; return VIEW.q('scanAt', { rt: rt, polarity: o.polarity }); },
+    // 2D map: req as LCMSHeatmap.handle takes it ({id, kind, polarity, t0, t1, y0, y1, nx, ny,
+    // yscale, agg, exclude?, neutral: zmin, zmax, carrier, step?, evidenceFloor, singleCharge});
+    // resolves the Map with req.id echoed. req.channel (optional): see VIEW.channelQ.
+    heatmap: function (req) {
+      req = Object.assign({}, req || {});
+      var id = req.id, channel = req.channel;
+      delete req.channel;
+      var p = channel ? VIEW.channelQ(channel, 'heatmap', req) : VIEW.q('heatmap', req);
+      return p.then(function (map) { if (map && id != null) map.id = id; return map; });
+    },
+    // TIC without background ions (tic_core.js): {op:'trace', polarity, windows | entries,
+    // kind:'tic'|'bpc'}, {op:'suggest', polarity, opts:{bundle?, states?, presets?, exclude?, ...}}
+    // (resolves the list, with .ms), {op:'windows', entries, polarity}.
+    tic: function (req) {
+      req = Object.assign({}, req || {});
+      if (req.opts) {
+        req.opts = Object.assign({}, req.opts);
+        if (req.opts.bundle) req.opts.bundle = statesOnly(req.opts.bundle);
+      }
+      if (req.bundle) req.bundle = statesOnly(req.bundle);
+      return VIEW.q('tic', req);
+    }
   };
 
   // ------------------------------------------------------------------ saving files
@@ -464,7 +739,7 @@
     var blob = toBlob(data, base || mime);
     base = base || String(blob.type || '').split(';')[0].trim().toLowerCase();
     filename = fileName(filename, base);
-    if (typeof window.showSaveFilePicker !== 'function' || (LCMS.config && LCMS.config.noSavePicker)) {
+    if (typeof window.showSaveFilePicker !== 'function' || cfg('noSavePicker', false)) {
       return Promise.resolve(download(blob, filename));
     }
     var ext = (filename.match(/\.[A-Za-z0-9]+$/) || [''])[0].toLowerCase();
@@ -483,4 +758,5 @@
   }
 
   LCMS.saveFile = saveFile;
+  LCMS.saveFile.fileName = fileName;
 })();

@@ -135,14 +135,16 @@ const TEXT_PAIRS = [
   ['--fg', '--bg'], ['--fg', '--panel'], ['--fg', '--panel-2'], ['--fg', '--hover'], ['--fg', '--sel'],
   ['--fg', '--changed-bg'], ['--fg', '--mark-bg'],
   ['--muted', '--bg'], ['--muted', '--panel'], ['--muted', '--panel-2'], ['--muted', '--hover'], ['--muted', '--sel'],
-  ['--faint', '--bg'], ['--faint', '--panel'], ['--faint', '--panel-2'],
+  ['--faint', '--bg'], ['--faint', '--panel'], ['--faint', '--panel-2'], ['--faint', '--hover'], ['--faint', '--sel'],
   ['--info', '--bg'], ['--info', '--panel'], ['--accent', '--bg'],
   ['--on-accent', '--accent'], ['--on-accent', '--accent-dark'],
+  ['--on-accent-muted', '--accent'], ['--on-accent-muted', '--accent-dark'],
   ['--ok', '--bg'], ['--warn', '--bg'], ['--bad', '--bg'], ['--unc', '--bg'],
   ['--ok', '--panel'], ['--warn', '--panel'], ['--bad', '--panel'], ['--info', '--panel'],
   ['--ok', '--ok-bg'], ['--warn', '--warn-bg'], ['--bad', '--bad-bg'], ['--info', '--info-bg'], ['--unc', '--unc-bg'],
   ['--ok-text', '--ok-bg'], ['--warn-text', '--warn-bg'], ['--bad-text', '--bad-bg'], ['--info-text', '--info-bg'],
   ['--on-status', '--ok'], ['--on-status', '--bad'], ['--on-status', '--unc'], ['--on-status', '--target'],
+  ['--kbd-on-fg', '--kbd-on-bg', '--ok'], ['--kbd-on-fg', '--kbd-on-bg', '--bad'], ['--kbd-on-fg', '--kbd-on-bg', '--unc'],
   ['--derived', '--bg'], ['--unc', '--panel'],
   ['--toast-fg', '--toast-bg'], ['--toast-status-fg', '--toast-ok'], ['--toast-status-fg', '--toast-warn'], ['--toast-status-fg', '--toast-bad'],
   ['--plot-ink', '--plot-surface'], ['--plot-ink-2', '--plot-surface'], ['--plot-note', '--plot-surface'],
@@ -163,15 +165,21 @@ async function tokenValues(page) {
     return out;
   }, TOKEN_NAMES);
 }
+// A pair is [foreground, background, minimum] or [foreground, background, the layer under a
+// translucent background, minimum] (e.g. the shortcut key chip on a pressed verdict button).
 function checkContrast(tokens, label) {
   const bad = [], rows = [];
-  for (const [f, b, min] of TEXT_PAIRS.concat(BORDER_PAIRS)) {
-    assert.ok(tokens[f] && tokens[b], `${label}: token ${!tokens[f] ? f : b} defined`);
-    const bg = over(parseCss(tokens[b]), [...hexRgb(tokens['--bg'] || '#ffffff'), 1]);
+  for (const p of TEXT_PAIRS.concat(BORDER_PAIRS)) {
+    const [f, b] = p, under = p.length === 4 ? p[2] : null, min = p[p.length - 1];
+    for (const t of [f, b, under].filter(Boolean)) assert.ok(tokens[t], `${label}: token ${t} defined`);
+    let base = [...hexRgb(tokens['--bg'] || '#ffffff'), 1];
+    if (under) base = over(parseCss(tokens[under]), base);
+    const bg = over(parseCss(tokens[b]), base);
     const fg = over(parseCss(tokens[f]), bg);
     const r = contrast(fg, bg);
-    rows.push(`${f}/${b} ${r.toFixed(2)}`);
-    if (r < min) bad.push(`${f} on ${b}: ${r.toFixed(2)} < ${min}`);
+    const name = `${f} on ${b}${under ? ' over ' + under : ''}`;
+    rows.push(`${name} ${r.toFixed(2)}`);
+    if (r < min) bad.push(`${name}: ${r.toFixed(2)} < ${min}`);
   }
   return { bad, rows };
 }
@@ -262,12 +270,15 @@ pageTest('"system" follows the operating system, also when it changes while the 
   assert.deepEqual(await page.evaluate(() => window.__themeEvents), [{ theme: 'system', resolved: 'dark' }]);
   assert.match(await page.$eval('#theme-select option[value=system]', (o) => o.textContent), /跟随系统（深色）/);
   assert.equal(await page.evaluate(() => LCMS.ui.theme.token('--bg')), '#17191c');
-  // an explicit choice is not overridden by the system
+  // an explicit choice is not overridden by the system; the 跟随系统（…） label still follows it
+  const systemLabel = () => page.$eval('#theme-select option[value=system]', (o) => o.textContent);
   await page.selectOption('#theme-select', 'light');
   await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForFunction(() => /（浅色）/.test(document.querySelector('#theme-select option[value=system]').textContent));
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(100);
   assert.equal(await themeOf(page), 'light');
+  assert.match(await systemLabel(), /跟随系统（深色）/, 'label while 浅色 is chosen and the system turns dark');
   await page.selectOption('#theme-select', 'system');
   assert.equal(await themeOf(page), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
@@ -531,6 +542,178 @@ pageTest('every main view in both themes (screenshots)', async () => {
   }
   const plotsShown = await page.$$eval('#review-plots .lp-plot', (p) => p.map((x) => x.dataset.plot));
   log('review plots', plotsShown.join(', '));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+pageTest('printing is light: the dark values are for the screen, the plots redraw on white while printing', async () => {
+  const ctx = await newContext({ colorScheme: 'dark' });
+  const { page, errors } = await openPage(ctx);
+  await processRun(page, 'demo_oligo.mzML');
+  assert.equal(await themeOf(page), 'dark');
+  const colours = () => page.evaluate(() => ({
+    body: getComputedStyle(document.body).color,
+    bg: getComputedStyle(document.body).backgroundColor,
+    docs: (() => { const p = document.querySelector('#docs-article p'); return p ? getComputedStyle(p).color : null; })(),
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+  }));
+  await page.evaluate(() => LCMS.ui.shell.show('docs'));
+  await page.waitForSelector('#docs-article p');
+  // print media without print events (as page.pdf() or a print preview of some browsers): light values
+  await page.emulateMedia({ media: 'print' });
+  const printed = await colours();
+  log('print media, dark choice', JSON.stringify(printed));
+  assert.deepEqual(printed, { body: 'rgb(29, 35, 41)', bg: 'rgb(255, 255, 255)', docs: 'rgb(29, 35, 41)', scheme: 'light' });
+  await page.emulateMedia({ media: 'screen' });
+  assert.equal((await colours()).body, 'rgb(230, 232, 235)', 'dark again on screen');
+  // Ctrl+P: 'beforeprint' switches the page (and so the plots) to light; 'afterprint' switches back
+  const sid = await page.evaluate(() => Object.values(LCMS.store.bundle.species).sort((a, b) => (b.area || 0) - (a.area || 0))[0].id);
+  await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sid);
+  await page.waitForSelector('#review-plots [data-plot="spectrum"] .u-over');
+  const ticSel = '#review-plots [data-plot="tic"]';
+  assert.deepEqual((await canvasSurface(page, ticSel)).corner.slice(0, 3), DARK_SURFACE);
+  await page.evaluate(() => { window.__themeEvents.length = 0; window.dispatchEvent(new Event('beforeprint')); });
+  assert.equal(await themeOf(page), 'light');
+  assert.deepEqual(await page.evaluate(() => [LCMS.ui.theme.get(), LCMS.ui.theme.resolved(), document.getElementById('theme-select').value]),
+    ['system', 'light', 'system'], 'the choice (跟随系统, dark here) stays while printing');
+  assert.deepEqual((await canvasSurface(page, ticSel)).corner.slice(0, 3), LIGHT_SURFACE, 'plot redrawn on white for the printout');
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  assert.equal(await themeOf(page), 'dark');
+  assert.deepEqual((await canvasSurface(page, ticSel)).corner.slice(0, 3), DARK_SURFACE);
+  assert.deepEqual(await page.evaluate(() => window.__themeEvents),
+    [{ theme: 'system', resolved: 'light', print: true }, { theme: 'system', resolved: 'dark' }]);
+  // printing in the light theme changes nothing
+  await page.selectOption('#theme-select', 'light');
+  await page.evaluate(() => { window.__themeEvents.length = 0; window.dispatchEvent(new Event('beforeprint')); window.dispatchEvent(new Event('afterprint')); });
+  assert.deepEqual(await page.evaluate(() => window.__themeEvents), []);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+/** Every rendered text of the page (also where a pane or the wide species table is scrolled away)
+ * against the background it is drawn on (the element's and its ancestors' backgrounds composited;
+ * opacity applied): the texts below WCAG AA. */
+const DOM_AUDIT = () => {
+  function parse(c) {
+    const m = /rgba?\(([^)]+)\)/.exec(c || '');
+    if (!m) return null;
+    const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+  }
+  function over(fg, bg) { const a = fg[3]; return [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a)).concat(1); }
+  function lum(c) { const l = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; }
+  function cr(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  function bgOf(el) {
+    const stack = [];
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if (c && c[3] > 0) { stack.push(c); if (c[3] >= 1) break; }
+    }
+    let bg = stack.length && stack[stack.length - 1][3] >= 1 ? stack.pop()
+      : parse(getComputedStyle(document.documentElement).backgroundColor) || [255, 255, 255, 1];
+    while (stack.length) bg = over(stack.pop(), bg);
+    return bg;
+  }
+  function opacity(el) { let o = 1; for (let e = el; e && e.nodeType === 1; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; }
+  const low = [];
+  let checked = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.closest('canvas, svg, script, style, [hidden], .toast')) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+    const ctl = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && !/^(checkbox|radio|range|file|color)$/.test(el.type || '');
+    const ownText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (!ownText && !ctl) continue;
+    if (el.disabled || el.closest('button:disabled, [aria-disabled=true]')) continue;   // WCAG exempts inactive controls
+    const fg0 = parse(cs.color);
+    const o = opacity(el);
+    if (!fg0 || fg0[3] === 0 || o < 0.1) continue;   // text not shown (a busy button's label, a hidden switch input)
+    const bg = bgOf(el);
+    let fg = over(fg0, bg);
+    if (o < 1) fg = over([...fg.slice(0, 3), o], bg);
+    checked++;
+    const ratio = cr(fg, bg);
+    const size = parseFloat(cs.fontSize), bold = +cs.fontWeight >= 600;
+    const min = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
+    if (ratio < min) {
+      const text = (ctl ? (el.value || '') : Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('')).trim().slice(0, 30);
+      low.push(`${ratio.toFixed(2)} < ${min}: ${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)} ${cs.color} on rgb(${bg.slice(0, 3).map(Math.round).join(',')}) "${text}"`);
+    }
+  }
+  return { checked, low: [...new Set(low)] };
+};
+
+pageTest('contrast of every text shown on the main views in both themes (WCAG AA)', async () => {
+  const ctx = await newContext();
+  await ctx.addInitScript(() => {
+    // every column of the species table, so that the hidden-by-default ones are checked too
+    try { localStorage.setItem('lcmsdeconv.web.columns-hidden', '[]'); } catch (e) { /* default columns */ }
+  });
+  const { page, errors } = await openPage(ctx);
+  await processRun(page, 'demo_oligo.mzML');
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.fill('#sample-sequence', 'A*C*G*T*ACGTACGTACGT');
+  await page.waitForFunction(() => document.getElementById('sample-average'));
+  const sids = await page.evaluate(() => Object.values(LCMS.store.bundle.species).sort((a, b) => (b.area || 0) - (a.area || 0)).map((s) => s.id));
+  // verdicts of each kind, a charge-state verdict and a comment, so that their marks are checked too
+  await page.evaluate((ids) => {
+    const S = LCMS.store, sp = S.species(ids[0]);
+    S.setDecision(ids[0], 'confirmed');
+    if (ids[1] != null) S.setDecision(ids[1], 'rejected');
+    if (ids[2] != null) S.setDecision(ids[2], 'uncertain');
+    const z = sp && sp.view && sp.view.states && sp.view.states[0] && sp.view.states[0].z;
+    if (z) S.setStateVerdict(ids[0], z, 'rejected');
+    S.setComment(ids[0], '示例备注');
+  }, sids);
+  const views = {
+    process: async () => { await page.evaluate(() => { LCMS.ui.shell.show('process'); document.getElementById('pane-process').scrollTop = 0; }); },
+    settings: async () => {
+      await page.evaluate(() => {
+        LCMS.ui.shell.show('process');
+        document.querySelectorAll('#settings-root details.set-group').forEach((g) => { g.open = true; });
+        document.getElementById('settings-root').scrollIntoView();
+      });
+    },
+    sample: async () => { await page.evaluate(() => { LCMS.ui.shell.show('process'); document.getElementById('sample-root').scrollIntoView(); }); },
+    results_selected_hovered: async () => {
+      await page.evaluate((id) => { LCMS.ui.shell.show('results'); LCMS.bus.emit('species:select', { species_id: id }); }, sids[0]);
+      const rows = page.locator('#species-table tbody tr[data-sid]:not(.sel)');
+      if (await rows.count()) await rows.first().hover();
+    },
+    review: async () => {
+      await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sids[0]);
+      await page.waitForSelector('#review-plots [data-plot="spectrum"] .u-over');
+      await page.mouse.move(2, 2);
+    },
+    review_panel_end: async () => { await page.evaluate(() => { const p = document.getElementById('review-panel'); if (p) p.scrollTop = p.scrollHeight; }); },
+    review_rejected: async () => {
+      if (sids[1] == null) return;
+      await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sids[1]);
+      await page.waitForSelector('#review-plots [data-plot="spectrum"] .u-over');
+    },
+    viewer: async () => { await page.evaluate(() => LCMS.ui.shell.show('viewer')); await page.waitForTimeout(300); },
+    export: async () => { await page.evaluate(() => LCMS.ui.shell.show('export')); },
+    docs: async () => { await page.evaluate(() => LCMS.ui.shell.show('docs')); await page.waitForSelector('#docs-article'); },
+  };
+  const failures = [];
+  for (const th of ['light', 'dark']) {
+    await page.evaluate((t) => LCMS.ui.theme.set(t), th);
+    for (const [name, go] of Object.entries(views)) {
+      await go();
+      await page.waitForTimeout(150);
+      const { checked, low } = await page.evaluate(DOM_AUDIT);
+      log(th, name, 'texts checked', checked, 'below AA', low.length);
+      assert.ok(checked > 10, `${th} ${name}: texts found`);
+      for (const l of low) failures.push(`${th} ${name}: ${l}`);
+    }
+  }
+  // the include cell of the table (faint when it is the default) on a selected and a hovered row
+  const incl = await page.evaluate(() => document.querySelectorAll('#species-table td.faint').length);
+  log('faint include cells in the species table', incl);
+  assert.deepEqual(failures, []);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

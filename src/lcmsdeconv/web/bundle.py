@@ -15,9 +15,13 @@ row's ``species_id``, ``form_row`` and ``judgement_codes``), ``rows_by_basis`` a
 on its own basis), ``species`` (by id: values, judgements on the basis processed
 (``judgements_basis``), where it elutes (:func:`lcmsdeconv.views.species_bounds`) and the view
 data of :func:`lcmsdeconv.views.species_views`), ``chromatograms``
-(decimated), ``peak_tables`` (UV and TIC), ``run_judgements``, ``warnings`` and
-``warnings_zh``, ``uv_delay``, ``lock_mass``, ``files`` (native outputs as text) and
-``timings``.
+(decimated; :func:`bundle_chromatograms`), ``peak_tables`` (UV and TIC), ``run_judgements``,
+``warnings`` and ``warnings_zh``, ``uv_delay`` (the UV-to-MS delay the UV traces are drawn with:
+``{delay_min, delay_from, label_zh}``, UV time - ``delay_min`` = MS time;
+:func:`lcmsdeconv.views.display_uv_delay`), ``lock_mass``, ``files`` (native outputs as text)
+and ``timings``; and ``tic_exclude`` (:func:`tic_exclude_info`) only where the method leaves
+ions out of the TIC (``regions.tic_exclude``): with the list empty the bundle has no such key
+and no excluded trace, as before the setting existed.
 """
 
 from __future__ import annotations
@@ -143,6 +147,22 @@ def peak_column_zh(area_unit: str | None = None) -> dict[str, str]:
     they mean something else): a peak's number and its area (with the area's unit)."""
     unit = str(area_unit or "").strip()
     return {"id": "峰号", "area": f"峰面积 ({unit})" if unit else "峰面积"}
+
+
+def peak_columns(cols: list[tuple[str, str]], area_unit: str | None = None) -> list[dict]:
+    """A peak table's columns ``{key, en, zh}``, each Chinese label as
+    :func:`lcmsdeconv.i18n.zh.column_zh` names a peak table's column (``table="peaks"``: 峰号,
+    峰面积 with the area's unit); where that module is missing, :func:`peak_column_zh` and the
+    species table's labels."""
+    zh = _zh()
+    own = peak_column_zh(area_unit)
+    out = []
+    for k, en in cols:
+        text = _call(zh, ("column_zh",), k, en, "peaks", area_unit)
+        out.append({"key": k, "en": en,
+                    "zh": text if isinstance(text, str) and text else
+                    (own.get(k) or column_zh(k, en))})
+    return out
 
 
 # ------------------------------------------------------------------ judgements (optional)
@@ -352,7 +372,7 @@ def peak_tables(result) -> list[dict]:
             rows = [p.to_dict() for p in table.peaks]
         out.append({"name": name, "kind": kind, "signal": table.signal,
                     "area_unit": table.area_unit,
-                    "columns": _columns(cols, peak_column_zh(table.area_unit)),
+                    "columns": peak_columns(cols, table.area_unit),
                     "rows": plain(rows), **({"reading": reading} if scoped else {})})
     return out
 
@@ -360,7 +380,13 @@ def peak_tables(result) -> list[dict]:
 # ------------------------------------------------------------------ chromatograms
 def bundle_chromatograms(result, run, max_points: int | None = None) -> list[dict]:
     """The run's traces (:func:`lcmsdeconv.views.run_chromatograms`; the UV as processing read
-    it), decimated, as plain lists."""
+    it; ``tic:<polarity>`` the TIC of every ion), decimated, as plain lists; then, where the
+    method leaves ions out of the TIC (``regions.tic_exclude``), each polarity's TIC with them
+    left out (:func:`lcmsdeconv.chrom.tic.excluded_chromatograms`: key
+    ``tic_excluded:<polarity>``, kind "tic", ``name`` and ``name_zh``, ``excluded`` true and
+    ``tic_exclude`` {windows, removed_share}), the trace the TIC peak tables were integrated on,
+    decimated alike. Each trace's ``n_points`` is its length before decimation."""
+    from ..chrom.tic import excluded_chromatograms
     from ..views import MAX_CHROM_POINTS, decimate, run_chromatograms
 
     max_points = MAX_CHROM_POINTS if max_points is None else max_points
@@ -370,6 +396,32 @@ def bundle_chromatograms(result, run, max_points: int | None = None) -> list[dic
         t, y = decimate(ch["t"], ch["y"], max_points)
         out.append({**{k: ch[k] for k in ("key", "name", "kind", "unit", "polarity")},
                     "t": plain(t), "y": plain(y), "n_points": int(np.size(ch["t"]))})
+    for ch in excluded_chromatograms(result):
+        t, y = decimate(ch["t"], ch["y"], max_points)
+        out.append({**{k: ch[k] for k in ("key", "name", "kind", "unit", "polarity")},
+                    "t": plain(t), "y": plain(y), "n_points": int(np.size(ch["t"])),
+                    "name_zh": str(ch.get("name_zh") or ch["name"]), "excluded": True,
+                    "tic_exclude": plain(ch.get("tic_exclude") or {})})
+    return out
+
+
+def tic_exclude_info(result) -> dict | None:
+    """The ions the method left out of the TIC, as ``results.json`` records them
+    (``result.tic_exclude``: the checked ``entries`` and, by polarity processed, "+" or "-", the
+    number of merged ``windows`` and the ``removed_share`` of the ion current), each polarity
+    with its merged m/z windows ``mz_windows`` ``[{lo, hi}]`` (both ends included;
+    :func:`lcmsdeconv.chrom.tic.windows_json`, the windows the page's ``LCMSTic.windows``
+    computes from the same entries). None where the method leaves no ion out."""
+    rec = getattr(result, "tic_exclude", None)
+    if not rec:
+        return None
+    from ..chrom.tic import windows_json
+
+    out = plain(rec)
+    entries = rec.get("entries") or []
+    for sign, info in (out.get("polarities") or {}).items():
+        if isinstance(info, dict):
+            info["mz_windows"] = plain(windows_json(entries, -1 if sign == "-" else 1))
     return out
 
 
@@ -471,4 +523,7 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
         "files": files,
         "timings": plain({**(result.timings or {}), **(timings or {}), **clock}),
     }
+    excluded = tic_exclude_info(result)
+    if excluded is not None:  # only where ions are left out: otherwise no key at all
+        bundle["tic_exclude"] = excluded
     return bundle

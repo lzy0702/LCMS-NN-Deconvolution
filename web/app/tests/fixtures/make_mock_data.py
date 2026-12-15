@@ -2,8 +2,10 @@
 runs processed by ``lcmsdeconv.web.api.Session`` (bundle_<name>.json, runinfo_<name>.json,
 viewstore_<name>.json in SAMPLE_DIR).
 
-    python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR [--out web/app/tests/fixtures/mock_data.js]
+    python -I web/app/tests/fixtures/make_mock_data.py [SAMPLE_DIR] [--out web/app/tests/fixtures/mock_data.js]
 
+The page tests make the file themselves when it is missing (fixtures/ensure_fixtures.mjs).
+Without SAMPLE_DIR the sample files are made in a temporary folder, removed afterwards.
 Where SAMPLE_DIR holds no bundle_*.json (or with --remake), the sample files are made first:
 
     lcmsdeconv synth --preset protein --peaks 3 --minutes 3 --rate 1 --seed 3 --out SAMPLE_DIR/protein
@@ -11,24 +13,40 @@ Where SAMPLE_DIR holds no bundle_*.json (or with --remake), the sample files are
 
 each opened and processed with the bundled method (rplc_pos_protein, iprp_neg_oligo; no overrides),
 as ``lcmsdeconv process run.mzML --method <name>`` does; the view store is taken after processing.
-This takes about a minute. SAMPLE_DIR is any scratch folder outside the repository.
+This takes about half a minute. SAMPLE_DIR is any scratch folder outside the repository.
+The package is imported from this working tree's src/ (also when another copy is installed), with
+at most two threads for numpy and the network. The output is byte-for-byte the same on every run:
+the timing fields of the results are left out.
 
 The raw scans are thinned to keep the file small: in each scan the points above a fraction of the
 scan's highest point and their direct neighbours are kept, m/z rounded to 4 decimals, intensity
 to whole counts. The bundled methods and their settings rows come from the package (the settings
 registry where it exists, else a short list of the common switches made here). docs_fixture.js
-holds the documentation as web/build_app.py builds it (a small stand-in where it cannot be built).
+holds the documentation as web/build_app.py builds it (a small stand-in where it cannot be built);
+--no-docs leaves it as it is.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[3]
+THREADS = "2"
+for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_k, THREADS)
+if (REPO / "src" / "lcmsdeconv").is_dir() and str(REPO / "src") not in sys.path:
+    sys.path.insert(0, str(REPO / "src"))   # this working tree's package, not another installed one
+# the synthetic runs are made by the package's command line, in a child process of this Python
+SYNTH_CODE = ("import sys; sys.path.insert(0, {src!r}); from lcmsdeconv.cli import main; main()"
+              .format(src=str(REPO / "src")))
 
 # the synthetic runs of the development data: (name, synth preset, bundled method)
 SAMPLES = (("protein", "protein", "rplc_pos_protein"), ("oligo", "oligo", "iprp_neg_oligo"))
@@ -217,7 +235,60 @@ def thin(vs: dict, frac: float) -> dict:
     chrom = [dict(c, t=[round(x, 5) for x in c["t"]], y=[round(x, 2) for x in c["y"]])
              for c in vs["chrom"]]
     return {"rt": [round(x, 6) for x in rt], "pol": vs["pol"], "off": noff, "mz": nmz,
-            "inten": nin, "kind": vs.get("kind"), "chrom": chrom, "thinned": frac}
+            "inten": nin, "kind": vs.get("kind"), "source": vs.get("source"), "chrom": chrom,
+            "thinned": frac}
+
+
+def limit_threads() -> None:
+    """At most THREADS threads in onnxruntime too (its sessions take no environment variable)."""
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return
+    if getattr(ort.InferenceSession, "_fixture_limited", False):
+        return
+    base = ort.InferenceSession
+
+    class Limited(base):
+        _fixture_limited = True
+
+        def __init__(self, path_or_bytes, sess_options=None, *args, **kwargs):
+            if sess_options is None:
+                sess_options = ort.SessionOptions()
+                sess_options.intra_op_num_threads = int(THREADS)
+                sess_options.inter_op_num_threads = 1
+            super().__init__(path_or_bytes, sess_options, *args, **kwargs)
+
+    ort.InferenceSession = Limited
+
+
+TIMING_KEYS = ("timing", "timings", "elapsed")
+
+
+def without_timings(d: dict) -> dict:
+    """``d`` without its timing fields (read_s and the like), which change from run to run."""
+    return {k: v for k, v in d.items()
+            if not (k.endswith("_s") or k.endswith("_ms") or k in TIMING_KEYS)}
+
+
+def steady_bundle(bundle: dict) -> dict:
+    """The bundle without what changes from run to run: its timings, the run's read time and the
+    timings block of the results.json text."""
+    out = without_timings(bundle)
+    out["run"] = without_timings(bundle.get("run") or {})
+    files = dict(bundle.get("files") or {})
+    text = files.get("results.json")
+    if isinstance(text, str) and '"timings"' in text:
+        cut = re.sub(r',\s*"timings"\s*:\s*\{[^{}]*\}', "", text)
+        try:
+            json.loads(cut)
+        except ValueError:
+            obj = json.loads(text)
+            obj.pop("timings", None)
+            cut = json.dumps(obj, indent=2, ensure_ascii=False)
+        files["results.json"] = cut
+        out["files"] = files
+    return out
 
 
 def _plain(value):
@@ -236,6 +307,7 @@ def make_samples(sample_dir: Path) -> None:
     with its bundled method (``Session``) and write bundle_, runinfo_ and viewstore_<name>.json."""
     from lcmsdeconv.web.api import Session
 
+    limit_threads()
     sample_dir.mkdir(parents=True, exist_ok=True)
     session = Session()
     yaml_of = {m["name"]: m["yaml"] for m in session.methods()}
@@ -243,7 +315,7 @@ def make_samples(sample_dir: Path) -> None:
         run_dir = sample_dir / name
         mzml = run_dir / "run.mzML"
         if not mzml.is_file():
-            subprocess.run([sys.executable, "-c", "from lcmsdeconv.cli import main; main()",
+            subprocess.run([sys.executable, "-I", "-c", SYNTH_CODE,
                             "synth", "--preset", preset, *SYNTH_ARGS, "--out", str(run_dir)],
                            check=True)
         print(f"processing {name} with {method}")
@@ -262,8 +334,9 @@ def make_samples(sample_dir: Path) -> None:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("sample_dir", type=Path,
-                    help="folder of the sample files; they are made there when it holds none")
+    ap.add_argument("sample_dir", type=Path, nargs="?", default=None,
+                    help="folder of the sample files; they are made there when it holds none "
+                         "(default: a temporary folder)")
     ap.add_argument("--remake", action="store_true",
                     help="make the sample files again even where SAMPLE_DIR holds them")
     ap.add_argument("--out", type=Path, default=HERE / "mock_data.js")
@@ -271,8 +344,17 @@ def main(argv=None):
                     help="keep the points above this fraction of each scan's highest point")
     ap.add_argument("--small-docs", action="store_true",
                     help="write the small stand-in documentation instead of the built pages")
+    ap.add_argument("--no-docs", action="store_true",
+                    help="leave docs_fixture.js as it is")
     args = ap.parse_args(argv)
+    if args.sample_dir is None:
+        with tempfile.TemporaryDirectory(prefix="lcms-mock-") as tmp:
+            args.sample_dir = Path(tmp)
+            return write(args)
+    return write(args)
 
+
+def write(args) -> int:
     if args.remake or not any(args.sample_dir.glob("bundle_*.json")):
         make_samples(args.sample_dir)
     runs = {}
@@ -282,10 +364,10 @@ def main(argv=None):
         vs = args.sample_dir / f"viewstore_{name}.json"
         if not (ri.exists() and vs.exists()):
             continue
-        bundle = json.loads(b.read_text(encoding="utf-8"))
+        bundle = steady_bundle(json.loads(b.read_text(encoding="utf-8")))
         runs[name] = {
             "bundle": bundle,
-            "runinfo": json.loads(ri.read_text(encoding="utf-8")),
+            "runinfo": without_timings(json.loads(ri.read_text(encoding="utf-8"))),
             "viewstore": thin(json.loads(vs.read_text(encoding="utf-8")), args.frac),
             "method": (bundle.get("method") or {}).get("name"),
         }
@@ -305,16 +387,19 @@ def main(argv=None):
             "window.LCMS_MOCK_DATA = " + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             + ";\n")
     args.out.write_text(text, encoding="utf-8")
-    docs = None if args.small_docs else built_docs()
-    if docs is None:
-        docs = docs_fixture(settings)
-    (args.out.parent / "docs_fixture.js").write_text(
-        "/* Documentation stand-in for ?mock=1 (development only). Written by make_mock_data.py. */\n"
-        "window.LCMS_DOCS = " + json.dumps(docs, ensure_ascii=False, indent=1) + ";\n", encoding="utf-8")
+    if not args.no_docs:
+        docs = None if args.small_docs else built_docs()
+        if docs is None:
+            docs = docs_fixture(settings)
+        (args.out.parent / "docs_fixture.js").write_text(
+            "/* Documentation stand-in for ?mock=1 (development only). Written by make_mock_data.py. */\n"
+            "window.LCMS_DOCS = " + json.dumps(docs, ensure_ascii=False, indent=1) + ";\n",
+            encoding="utf-8")
     sizes = {n: len(json.dumps(r["viewstore"], separators=(",", ":"))) for n, r in runs.items()}
     print(f"wrote {args.out.name}: {len(text.encode('utf-8')) / 1e6:.1f} MB; runs {list(runs)}; "
           f"viewstore sizes {sizes}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

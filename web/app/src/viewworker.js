@@ -1,15 +1,22 @@
 /*
- * View worker of the offline lcmsdeconv page: answers chromatogram, EIC, spectrum and scan
- * queries on the opened run's raw data while the Python worker is busy.
+ * View worker of the offline lcmsdeconv page: answers chromatogram, EIC, spectrum, scan, 2D map
+ * and TIC queries on the run's raw data while the Python worker is busy.
  *
- * Plain JavaScript, started by bridge.js as a classic blob: worker (its source is packed as an
- * asset). The run arrives once as typed arrays (transferred, not copied):
+ * Plain JavaScript, started by bridge.js as a classic blob: worker. Its source is packed as one
+ * asset: heatmap_core.js (self.LCMSHeatmap) and tic_core.js (self.LCMSTic) first, then this file;
+ * without them the 'heatmap' and 'tic' queries answer with an error and the others still work.
+ * The run arrives as typed arrays (transferred, not copied):
  *   rt:Float64Array[n] (min), pol:Int8Array[n], off:Uint32Array[n+1], mz:Float64Array[N],
- *   inten:Float32Array[N], chrom:[{key, name, kind, unit, polarity, t:Float64Array, y:Float64Array}]
- * Scan i holds the points off[i] .. off[i+1]-1, sorted by m/z.
+ *   inten:Float32Array[N], kind ("profile" | "centroid"), chrom:[{key, name, kind, unit, polarity,
+ *   t:Float64Array, y:Float64Array}]
+ * Scan i holds the points off[i] .. off[i+1]-1, sorted by m/z. A new 'load' replaces the run
+ * (after processing: the run as processing read it).
  *
- * Messages in:  {t:'load', store}  {t:'clear'}  {t:'q', id, op, args}
- * Messages out: {t:'loaded', info}  {t:'r', id, ok, value | error}
+ * Messages in:  {t:'load', seq, source, store}  {t:'clear'}  {t:'q', id, op, args}
+ * Messages out: {t:'loaded', seq, info}  {t:'r', id, ok, value | error, ms}
+ * Queries (op): info, chromatograms, eic, spectrum, scanAt,
+ *   heatmap  args = the 2D map request of LCMSHeatmap.handle; the Map's grid is transferred
+ *   tic      args = {op: 'windows' | 'trace' | 'suggest', ...} as LCMSTic.handle takes it
  */
 'use strict';
 
@@ -20,14 +27,18 @@ function err(code, message, message_zh) {
   return { code: code, message: message, message_zh: message_zh, detail: '' };
 }
 
-function load(store) {
+// The run's arrays in one object that stays the same while the run is loaded: the 2D map and
+// TIC modules keep their per-run tables in a WeakMap keyed by it.
+function load(store, source) {
   var n = store.rt.length;
   var pols = {};
   for (var i = 0; i < n; i++) pols[store.pol[i]] = (pols[store.pol[i]] || 0) + 1;
   var keys = Object.keys(pols).map(Number).sort(function (a, b) { return pols[b] - pols[a]; });
   S = {
     rt: store.rt, pol: store.pol, off: store.off, mz: store.mz, inten: store.inten,
-    chrom: store.chrom || [], n: n, points: store.mz.length, polarities: keys, counts: pols
+    kind: store.kind === 'profile' || store.kind === 'centroid' ? store.kind : undefined,
+    chrom: store.chrom || [], n: n, points: store.mz.length, polarities: keys, counts: pols,
+    source: source || store.source || null
   };
   work = null;
   return info();
@@ -47,6 +58,8 @@ function info() {
     scans: S.n, points: S.points, polarities: S.polarities, scans_by_polarity: S.counts,
     rt_range: S.n ? [S.rt[0], S.rt[S.n - 1]] : null,
     mz_range: isFinite(mzMin) ? [mzMin, mzMax] : null,
+    kind: S.kind || null, source: S.source,
+    modules: { heatmap: !!self.LCMSHeatmap, tic: !!self.LCMSTic },
     chromatograms: S.chrom.map(function (c) {
       return { key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity, points: c.t ? c.t.length : 0 };
     })
@@ -248,6 +261,29 @@ function spectrum(args) {
   return { mz: outMz.slice(0, n), y: outY.slice(0, n), scans: ns, polarity: pol, bin_width: dx };
 }
 
+// ------------------------------------------------------------------ 2D maps and TIC
+function moduleError(name) {
+  return { code: 'E_PY', message: name + ' is not loaded in the view worker',
+    message_zh: '图形查询线程缺少计算模块（' + name + '），请重新复制整个文件夹。', detail: '' };
+}
+
+// The 2D map (LCMSHeatmap.handle): m/z x time or neutral mass x time; the request's id comes back
+function heatmap(args) {
+  if (!self.LCMSHeatmap) throw { lcms: moduleError('heatmap_core.js') };
+  var map = self.LCMSHeatmap.handle(S, args);
+  if (args && args.id != null) map.id = args.id;
+  return map;
+}
+
+// The TIC or BPC with background ions left out, background-ion suggestions, or the windows of
+// regions.tic_exclude entries (LCMSTic.handle)
+function tic(args) {
+  if (!self.LCMSTic) throw { lcms: moduleError('tic_core.js') };
+  var v = self.LCMSTic.handle(S, args);
+  if (Array.isArray(v)) return { list: v, ms: v.ms };   // an array's own fields do not survive posting
+  return v;
+}
+
 function transferOf(v) {
   var out = [];
   if (!v || typeof v !== 'object') return out;
@@ -264,14 +300,26 @@ var OPS = {
   chromatograms: function () { return chromatograms(); },
   eic: eic,
   spectrum: spectrum,
-  scanAt: scanAt
+  scanAt: scanAt,
+  heatmap: heatmap,
+  tic: tic
 };
+
+function failure(ex) {
+  if (ex && ex.lcms) return ex.lcms;
+  var text = String((ex && ex.message) || ex);
+  // the TIC module's checks of regions.tic_exclude entries carry their own Chinese text
+  if (ex && ex.message_zh) return { code: 'E_INPUT', message: text, message_zh: ex.message_zh, detail: '' };
+  var mem = /RangeError|allocation failed|out of memory/i.test(text);
+  return { code: mem ? 'E_MEM' : 'E_PY', message: text,
+    message_zh: mem ? '内存不足，无法完成此查询。请缩小范围后重试。' : '查询失败', detail: String((ex && ex.stack) || ex) };
+}
 
 self.onmessage = function (e) {
   var m = e.data || {};
   if (m.t === 'load') {
-    var inf = load(m.store);
-    self.postMessage({ t: 'loaded', info: inf });
+    var inf = load(m.store, m.source);
+    self.postMessage({ t: 'loaded', seq: m.seq, info: inf });
     return;
   }
   if (m.t === 'clear') { S = null; work = null; return; }
@@ -284,6 +332,6 @@ self.onmessage = function (e) {
     var v = fn(m.args || {});
     self.postMessage({ t: 'r', id: m.id, ok: true, value: v, ms: Math.round((performance.now() - t0) * 10) / 10 }, transferOf(v));
   } catch (ex) {
-    self.postMessage({ t: 'r', id: m.id, ok: false, error: { code: 'E_PY', message: String(ex && ex.message || ex), message_zh: '查询失败', detail: String(ex && ex.stack || ex) } });
+    self.postMessage({ t: 'r', id: m.id, ok: false, error: failure(ex) });
   }
 };

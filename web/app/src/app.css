@@ -5,10 +5,10 @@
      time). Text tokens reach WCAG AA on their backgrounds in both themes (4.5:1; 3:1 for component
      borders, --control-border). */
   color-scheme: light;
-  --fg: #1d2329; --muted: #5b6670; --faint: #646d77; --line: #d8dde2; --line-soft: #eceff2; --line-strong: #c3cad1;
+  --fg: #1d2329; --muted: #5b6670; --faint: #5f6872; --line: #d8dde2; --line-soft: #eceff2; --line-strong: #c3cad1;
   --control-border: #7d8791;
   --bg: #ffffff; --panel: #f6f8fa; --panel-2: #eef1f4; --hover: #f0f4f8; --sel: #dbeafe; --sel-line: #7aa7e8;
-  --accent: #1f6feb; --accent-dark: #1a5fcc; --on-accent: #ffffff; --on-accent-muted: rgba(255,255,255,.85);
+  --accent: #1f6feb; --accent-dark: #1a5fcc; --on-accent: #ffffff; --on-accent-muted: #ffffff;
   --ok: #1a7f37; --ok-bg: #dafbe1; --warn: #9a6700; --warn-bg: #fff8c5;
   --bad: #cf222e; --bad-bg: #ffebe9; --info: #0969da; --info-bg: #ddf4ff;
   --unc: #8250df; --unc-bg: #fbefff;
@@ -36,34 +36,38 @@
   --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
   --font: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
 }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --fg: #e6e8eb; --muted: #a9b2bb; --faint: #8b949e; --line: #30353b; --line-soft: #262a2f; --line-strong: #41474e;
-  --control-border: #6e7781;
-  --bg: #17191c; --panel: #1d2024; --panel-2: #23272c; --hover: #2a2f35; --sel: #1d3556; --sel-line: #4f8fdb;
-  --accent: #4f8fdb; --accent-dark: #6aa3e6; --on-accent: #0d1117; --on-accent-muted: rgba(13,17,23,.8);
-  --ok: #3fb950; --ok-bg: #12301b; --warn: #d29922; --warn-bg: #3a2d0b;
-  --bad: #f85149; --bad-bg: #3d1517; --info: #58a6ff; --info-bg: #0f2a44;
-  --unc: #bc8cff; --unc-bg: #2d1c45;
-  --ok-text: #3fb950; --warn-text: #d29922; --bad-text: #f85149; --info-text: #58a6ff;
-  --on-status: #0d1117;
-  --target: #39c5cf; --derived: #56d4dd;
-  --lvl-warn: #d29922; --lvl-info: #58a6ff;
-  --danger-line: #8e3a3f; --adv-line: #5a4482; --strike: rgba(248,81,73,.55);
-  --changed-bg: #2b2612; --mark-bg: #5a4a12;
-  --kbd-on-bg: rgba(13,17,23,.35); --kbd-on-fg: #0d1117;
-  --switch-knob: #e6e8eb;
-  --toast-bg: #2d333b; --toast-fg: #e6e8eb; --toast-ok: #1a6b31; --toast-warn: #7a5200; --toast-bad: #a11d26; --toast-status-fg: #ffffff;
-  --backdrop: rgba(0,0,0,.6);
-  --shadow-sm: rgba(0,0,0,.35); --shadow-md: rgba(0,0,0,.45); --shadow-lg: rgba(0,0,0,.6); --shadow-knob: rgba(0,0,0,.5);
-  --img-frame: #ffffff;
-  --plot-surface: #17191c; --plot-ink: #e6e8eb; --plot-ink-2: #a9b2bb; --plot-grid: #2a2e33; --plot-axis: #41474e;
-  --plot-trace: #d9dde1; --plot-grey: #7d8590; --plot-mark: #b9c1c9; --plot-range: #2bb89a;
-  --plot-note: #e3b341; --plot-note-fill: rgba(227,179,65,.16); --plot-note-line: rgba(227,179,65,.45);
-  --plot-select: rgba(79,143,219,.18); --plot-window: #4f8fdb;
-  --plot-label-bg: rgba(23,25,28,.88); --plot-tip-bg: rgba(29,32,36,.96);
-  --plot-cat-1: #3987e5; --plot-cat-2: #d95926; --plot-cat-3: #199e70; --plot-cat-4: #c98500;
-  --plot-cat-5: #d55181; --plot-cat-6: #0ca30c; --plot-cat-7: #9085e9; --plot-cat-8: #e66767;
+/* The dark values apply on screen only: printed pages use the light values (browsers leave out
+   backgrounds when printing, so light text would vanish on white paper). */
+@media not print {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --fg: #e6e8eb; --muted: #a9b2bb; --faint: #98a1ab; --line: #30353b; --line-soft: #262a2f; --line-strong: #41474e;
+    --control-border: #6e7781;
+    --bg: #17191c; --panel: #1d2024; --panel-2: #23272c; --hover: #2a2f35; --sel: #1d3556; --sel-line: #4f8fdb;
+    --accent: #4f8fdb; --accent-dark: #6aa3e6; --on-accent: #0d1117; --on-accent-muted: #0d1117;
+    --ok: #3fb950; --ok-bg: #12301b; --warn: #d29922; --warn-bg: #3a2d0b;
+    --bad: #f85149; --bad-bg: #3d1517; --info: #58a6ff; --info-bg: #0f2a44;
+    --unc: #bc8cff; --unc-bg: #2d1c45;
+    --ok-text: #3fb950; --warn-text: #d29922; --bad-text: #f85149; --info-text: #58a6ff;
+    --on-status: #0d1117;
+    --target: #39c5cf; --derived: #56d4dd;
+    --lvl-warn: #d29922; --lvl-info: #58a6ff;
+    --danger-line: #8e3a3f; --adv-line: #5a4482; --strike: rgba(248,81,73,.55);
+    --changed-bg: #2b2612; --mark-bg: #5a4a12;
+    --kbd-on-bg: rgba(255,255,255,.8); --kbd-on-fg: #0d1117;
+    --switch-knob: #e6e8eb;
+    --toast-bg: #2d333b; --toast-fg: #e6e8eb; --toast-ok: #1a6b31; --toast-warn: #7a5200; --toast-bad: #a11d26; --toast-status-fg: #ffffff;
+    --backdrop: rgba(0,0,0,.6);
+    --shadow-sm: rgba(0,0,0,.35); --shadow-md: rgba(0,0,0,.45); --shadow-lg: rgba(0,0,0,.6); --shadow-knob: rgba(0,0,0,.5);
+    --img-frame: #ffffff;
+    --plot-surface: #17191c; --plot-ink: #e6e8eb; --plot-ink-2: #a9b2bb; --plot-grid: #2a2e33; --plot-axis: #41474e;
+    --plot-trace: #d9dde1; --plot-grey: #7d8590; --plot-mark: #b9c1c9; --plot-range: #2bb89a;
+    --plot-note: #e3b341; --plot-note-fill: rgba(227,179,65,.16); --plot-note-line: rgba(227,179,65,.45);
+    --plot-select: rgba(79,143,219,.18); --plot-window: #4f8fdb;
+    --plot-label-bg: rgba(23,25,28,.88); --plot-tip-bg: rgba(29,32,36,.96);
+    --plot-cat-1: #3987e5; --plot-cat-2: #d95926; --plot-cat-3: #199e70; --plot-cat-4: #c98500;
+    --plot-cat-5: #d55181; --plot-cat-6: #0ca30c; --plot-cat-7: #9085e9; --plot-cat-8: #e66767;
+  }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -122,6 +126,7 @@ button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
 button.danger { color: var(--bad); border-color: var(--danger-line); }
+button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 button.small, .btn.small { padding: 1px 8px; font-size: 12px; }
 button.link { border: none; background: none; color: var(--info); padding: 0 2px; }
 button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
@@ -427,6 +432,8 @@ details.runj-info[open] > summary .muted { display: none; }
 
 /* ---------------------------------------------------------------- appearance (light / dark) */
 html { background: var(--bg); }
+/* printed pages are light (the token blocks above); native controls print in their light look too */
+@media print { :root { color-scheme: light !important; } }
 .theme-pick { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .theme-pick select { font-size: 12px; padding: 1px 2px; }
 /* figures in the documentation keep their white background in the dark theme (framed, not inverted) */

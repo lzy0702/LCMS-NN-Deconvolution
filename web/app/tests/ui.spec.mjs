@@ -3,12 +3,10 @@
 //
 //   node --test web/app/tests/ui.spec.mjs
 //
-// tests/fixtures/mock_data.js (about 11 MB, not kept in the repository) is written by
-//
-//   python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR
-//
-// which makes two small synthetic runs in SAMPLE_DIR (any scratch folder) and processes them with
-// the package (about a minute). Without it every test here is skipped and says so.
+// tests/fixtures/mock_data.js (about 11 MB, not kept in the repository) is made when it is missing
+// (fixtures/ensure_fixtures.mjs runs fixtures/make_mock_data.py: two small synthetic runs processed
+// by the package, about half a minute; PYTHON names the interpreter). With LCMS_FIXTURES=skip and
+// the file missing every test here is skipped and says so.
 //
 // The page's scripts are referenced as the built folder lays them out (src/..., vendor/...,
 // docs.js), so the test assembles that layout in a temporary folder: index.html and app.css
@@ -29,6 +27,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fixtureSkip } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..');
@@ -36,8 +35,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const SHOTS = process.env.UI_SHOTS || '';
 const VIEW = { width: 1366, height: 768 };
 const FIXTURE = path.join(APP, 'tests', 'fixtures', 'mock_data.js');
-const NO_FIXTURE = fs.existsSync(FIXTURE) ? '' :
-  'tests/fixtures/mock_data.js is missing: write it with python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR';
+const NO_FIXTURE = fixtureSkip('mock_data');   // '' once FIXTURE is there (made when missing)
 
 function log(...a) { console.log('#', ...a); }
 

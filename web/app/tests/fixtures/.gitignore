@@ -1,0 +1,5 @@
+# made by the page tests when missing (ensure_fixtures.mjs), not kept in the repository
+mock_data.js
+heatmap_fixture.js
+.making.lock/
+.*.tmp

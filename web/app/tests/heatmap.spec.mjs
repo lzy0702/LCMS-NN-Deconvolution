@@ -9,16 +9,20 @@
 //   HEATMAP_SKIP_TIMING when set, the in-browser timing of a 10^7-point run is skipped
 //
 // The fixture (fixtures/heatmap_fixture.js) is a thinned synthetic protein run with its result,
-// made by fixtures/make_heatmap_fixture.py.
+// made by fixtures/make_heatmap_fixture.py; it is not kept in the repository and is made here when
+// it is missing (fixtures/ensure_fixtures.mjs, about a quarter of a minute; PYTHON names the
+// interpreter).
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ensureFixture } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS = pathToFileURL(path.join(HERE, 'heatmap_harness.html')).href;
+ensureFixture('heatmap');
 const SHOTS = process.env.HEATMAP_SHOT_DIR || '';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 

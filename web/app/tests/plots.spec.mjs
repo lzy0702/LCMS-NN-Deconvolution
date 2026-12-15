@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fixtureSkip } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS = pathToFileURL(path.join(HERE, 'plots_harness.html')).href;
@@ -537,7 +538,7 @@ for (const kind of ['oligo', 'protein']) {
 }
 
 for (const run of ['oligo', 'protein']) {
-  test(`the page's example data (?mock=1, ${run}) draws in the review and the viewer`, { skip: !fs.existsSync(MOCK_API) && 'web/app/src/mock_api.js not there' }, async () => {
+  test(`the page's example data (?mock=1, ${run}) draws in the review and the viewer`, { skip: (!fs.existsSync(MOCK_API) && 'web/app/src/mock_api.js not there') || fixtureSkip('mock_data') || false }, async () => {
     const t = await open('review', `&mock=1&fast=1&mockrun=${run}`);
     const { page } = t;
     const ids = await page.evaluate(() => {

@@ -474,3 +474,27 @@ def test_judgement_codes_are_read_on_each_basis(processed):
     assert bundle["judgements_basis"] == "base"
     for r in bundle["rows_by_basis"]["merged"]:
         assert "FORMS_NOT_MERGED" not in r["judgement_codes"]
+
+
+def test_peak_table_headers_are_the_peak_table_names(processed):
+    """The peak tables' Chinese headers come from i18n.zh.column_zh(table="peaks") and are the
+    labels the tables had before (峰号, 峰面积 with the unit, the species table's other labels)."""
+    from lcmsdeconv.i18n import zh
+    from lcmsdeconv.report.html import READING_NAMES
+    from lcmsdeconv.tables import PEAK_COLUMNS
+    from lcmsdeconv.web.bundle import _columns, peak_column_zh, peak_columns
+
+    _s, _info, bundle, _texts = processed
+    for t in bundle["peak_tables"]:
+        assert [c["zh"] for c in t["columns"]] == [
+            zh.column_zh(c["key"], c["en"], table="peaks", area_unit=t["area_unit"])
+            for c in t["columns"]]
+    scoped = [("reading_pct", f"% ({name})") for name in READING_NAMES.values()]
+    cols = list(PEAK_COLUMNS) + scoped + [("counted", "Counted"), ("note", "Note")]
+    for unit in (None, "", "mAU*s", "signal*s"):
+        assert peak_columns(cols, unit) == _columns(cols, peak_column_zh(unit))
+    assert [c["zh"] for c in peak_columns(PEAK_COLUMNS, "mAU*s")] == [
+        "峰号", "保留时间 (min)", "起点 (min)", "终点 (min)", "峰面积 (mAU*s)", "峰高",
+        "半峰宽 (min)", "面积 %", "拖尾因子", "基线代码"]
+    assert [c["zh"] for c in peak_columns(scoped, None)] == [
+        "面积 %（全部峰）", "面积 %（样品峰）", "面积 %（有物种信号的峰）"]

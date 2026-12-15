@@ -2,7 +2,18 @@
  * LCMS.view answer from the synthetic sample data in tests/fixtures/mock_data.js (made from real
  * lcmsdeconv results), with delays that imitate the engine's progress. Nothing here processes
  * data; the theoretical masses are a rough stand-in for the real calculation. Files are always
- * saved by download. */
+ * saved by download ({saved: true, method: 'download', name}).
+ *
+ * As with the real engine (bridge.js): LCMS.view.heatmap(req) and LCMS.view.tic(req) answer from
+ * heatmap_core.js / tic_core.js (loaded from this file's folder when the page has not loaded them)
+ * on LCMS.heatmapStore where a test page sets one, else on the open run; after processing the
+ * view holds the processed run (LCMS.view.info().source 'processed') before process:done is
+ * emitted; process:done / process:error are emitted by LCMS.api.process.
+ * File names that start the engine's rarer events (development only):
+ *   ...oom...       processing fails with E_MEM: results:dropped, then the engine restarts
+ *   ...stall...     processing goes quiet: engine:stalled, then engine:resumed
+ *   ...noreopen...  a cancel cannot open the run again: boot:warning and run:closed
+ * (and, as before, ...broken... E_READ, ...nopol... E_POLARITY, .raw/.d/.wiff E_INPUT). */
 (function () {
   'use strict';
 
@@ -16,7 +27,7 @@
   LCMS.mock = true;
   if (window.LCMS_MOCK_DOCS && !window.LCMS_DOCS) window.LCMS_DOCS = window.LCMS_MOCK_DOCS;
 
-  var cur = null;          // {key, runInfo, store}
+  var cur = null;          // {key, runInfo, store, name, engineOpen}
   var procToken = 0;
   var speed = /[?&]fast=1(?:&|$)/.test(location.search) ? 0.15 : 1;
 
@@ -29,19 +40,23 @@
   }
 
   // -------------------------------------------------------------- run data as typed arrays
-  function storeOf(key) {
+  // One object per store (opened, processed), as the View worker holds it: the 2D map and TIC
+  // modules keep their tables per store object.
+  function storeOf(key, source) {
     var r = D.runs[key];
-    if (r._store) return r._store;
-    var v = r.viewstore;
-    r._store = {
-      rt: Float64Array.from(v.rt), pol: Int8Array.from(v.pol), off: Uint32Array.from(v.off),
-      mz: Float64Array.from(v.mz), inten: Float32Array.from(v.inten),
-      chrom: v.chrom.map(function (c) {
-        return {key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity,
-                t: Float64Array.from(c.t), y: Float64Array.from(c.y)};
-      })
-    };
-    return r._store;
+    if (!r._arrays) {
+      var v = r.viewstore;
+      r._arrays = {
+        rt: Float64Array.from(v.rt), pol: Int8Array.from(v.pol), off: Uint32Array.from(v.off),
+        mz: Float64Array.from(v.mz), inten: Float32Array.from(v.inten),
+        kind: v.kind === 'profile' || v.kind === 'centroid' ? v.kind : undefined,
+        chrom: v.chrom.map(function (c) {
+          return {key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity,
+                  t: Float64Array.from(c.t), y: Float64Array.from(c.y)};
+        })
+      };
+    }
+    return Object.assign({source: source}, r._arrays);
   }
   function pickRun(file) {
     var keys = Object.keys(D.runs);
@@ -388,6 +403,92 @@
 
   // -------------------------------------------------------------- the API
   var lastBundle = null;
+
+  // engine events of the rarer kinds, started by the file name (see the head of this file)
+  function nameHas(word) { return !!(cur && cur.name && cur.name.toLowerCase().indexOf(word) >= 0); }
+  function restartEngine() {
+    return delay(100).then(function () {
+      bus.emit('boot:progress', {stage: '重新启动', done: 1, total: 1});
+      return delay(150);
+    }).then(function () {
+      if (cur && nameHas('noreopen')) {
+        cur.engineOpen = false;
+        var zh = '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。';
+        bus.emit('boot:warning', {message_zh: zh, detail: 'development data: the run is not opened again'});
+        bus.emit('run:closed', {reason: 'reopen_failed', after: 'cancel', message_zh: zh, detail: 'development data'});
+      }
+      bus.emit('boot:ready', {versions: Object.assign({mock: true}, D.versions || {})});
+    });
+  }
+
+  function processRun(opts, onProgress) {
+    if (!cur || !cur.engineOpen) return Promise.reject(fail('E_INPUT', '请先选择数据文件', 'no run open'));
+    opts = opts || {};
+    var my = ++procToken;
+    var t0 = Date.now();
+    var quiet = 0;
+    health.busy = true;
+    health.op = 'process';
+    // the texts the engine sends (lcmsdeconv.process and the web session)
+    var steps = [];
+    for (var i = 0; i < 7; i++) {
+      var a = (0.45 + 0.43 * i).toFixed(2), b = (0.45 + 0.43 * (i + 1)).toFixed(2);
+      steps.push('reading adduct evidence in region ' + i, 'deconvolving region ' + i + ' (' + a + '-' + b + ' min)');
+    }
+    steps.push('building the review views');
+    var p = Promise.resolve();
+    steps.forEach(function (s, i) {
+      p = p.then(function () {
+        if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
+        if (i === 4 && nameHas('oom')) {
+          lastBundle = null;
+          var zh = '内存不足，处理引擎已重新启动。之前的处理结果已清除，请关闭其他标签页或设置分析时间窗后重新处理。';
+          bus.emit('results:dropped', {reason: 'E_MEM', op: 'process', message_zh: zh});
+          restartEngine();
+          throw fail('E_MEM', zh, 'engine restarted after E_MEM', 'MemoryError (development data)');
+        }
+        if (i === 3 && nameHas('stall')) {
+          // a long quiet step: the stall notice, then the engine answers again
+          quiet = 1500;
+          health.stalled = true;
+          bus.emit('engine:stalled', {op: 'process', quiet_ms: 330000, counted_ms: 330000, threshold_ms: 300000,
+                                      last_text: steps[i - 1],
+                                      message_zh: '处理引擎已有约 6 分钟没有回应，可能已停止响应。可以继续等待，或取消后重新开始。'});
+          return delay(quiet).then(function () {
+            if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
+            health.stalled = false;
+            bus.emit('engine:resumed', {op: 'process', quiet_ms: 330000 + quiet});
+          });
+        }
+        var pr = {text: s, stage: /^deconvolving/.test(s) ? 'region' : /adduct evidence/.test(s) ? 'adducts' : 'views',
+                  i: i + 1, n: steps.length, t_ms: Date.now() - t0};
+        health.last_text = s;
+        if (onProgress) onProgress(pr);
+        bus.emit('process:progress', pr);
+        return delay(110);
+      });
+    });
+    return p.then(function () {
+      if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
+      var b = demoJudgements(clone(D.runs[cur.key].bundle));
+      b.run = clone(cur.runInfo);
+      var ov = opts.overrides || {};
+      var merge = opts.mergeAdductForms === true || ov['quant.merge_adduct_forms'] === true;
+      if (merge && b.rows_by_basis && b.rows_by_basis.merged) {
+        b.merged = true;
+        b.rows = b.rows_by_basis.merged;
+        b.columns = b.columns_by_basis.merged;
+      }
+      b.cli = {overrides: ov, mergeAdductForms: opts.mergeAdductForms, splitIsobaricForms: opts.splitIsobaricForms, rtWindow: opts.rtWindow};
+      lastBundle = b;
+      return b;
+    }).then(function (b) { health.busy = false; health.op = null; return b; },
+            function (e) { health.busy = false; health.op = null; health.stalled = false; throw e; });
+  }
+
+  // the stall watch's state, as LCMS.api.health() of bridge.js gives it
+  var health = {busy: false, op: null, visible: true, stalled: false, quiet_ms: 0, counted_ms: 0,
+                threshold_ms: 300000, longest_gap_ms: 0, beats: 0, last_text: '', heartbeat: null};
   var api = LCMS.api = {
     _mock: true,
     boot: function () {
@@ -413,6 +514,7 @@
     },
     openRun: function (file, opts) {
       opts = opts || {};
+      cur = null;
       return delay(250).then(function () {
         if (!file) throw fail('E_INPUT', '没有选择数据文件', 'no file');
         var name = file.name || 'run.mzML';
@@ -426,49 +528,21 @@
         ri.fingerprint = {size: file.size, sha256: 'mock-' + key + '-' + file.size + '-' + name.length};
         if (opts.aliases) ri.notes_zh = (ri.notes_zh || []).concat(['已应用名称别名（不保存）']);
         if (opts.uvCsv) ri.notes_zh = (ri.notes_zh || []).concat(['UV 来自另附的 CSV：' + opts.uvCsv.name]);
-        cur = {key: key, runInfo: ri, store: storeOf(key)};
+        cur = {key: key, runInfo: ri, store: storeOf(key, 'opened'), name: name, engineOpen: true};
         lastBundle = null;
         bus.emit('run:opened', {runInfo: ri});
         return ri;
       });
     },
     process: function (opts, onProgress) {
-      if (!cur) return Promise.reject(fail('E_INPUT', '请先选择数据文件', 'no run open'));
-      opts = opts || {};
-      var my = ++procToken;
-      var t0 = Date.now();
-      // the texts the engine sends (lcmsdeconv.process and the web session)
-      var steps = [];
-      for (var i = 0; i < 7; i++) {
-        var a = (0.45 + 0.43 * i).toFixed(2), b = (0.45 + 0.43 * (i + 1)).toFixed(2);
-        steps.push('reading adduct evidence in region ' + i, 'deconvolving region ' + i + ' (' + a + '-' + b + ' min)');
-      }
-      steps.push('building the review views');
-      var p = Promise.resolve();
-      steps.forEach(function (s, i) {
-        p = p.then(function () {
-          if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
-          var pr = {text: s, stage: /^deconvolving/.test(s) ? 'region' : /adduct evidence/.test(s) ? 'adducts' : 'views',
-                    i: i + 1, n: steps.length, t_ms: Date.now() - t0};
-          if (onProgress) onProgress(pr);
-          bus.emit('process:progress', pr);
-          return delay(110);
-        });
-      });
-      return p.then(function () {
-        if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
-        var b = demoJudgements(clone(D.runs[cur.key].bundle));
-        b.run = clone(cur.runInfo);
-        var ov = opts.overrides || {};
-        var merge = opts.mergeAdductForms === true || ov['quant.merge_adduct_forms'] === true;
-        if (merge && b.rows_by_basis && b.rows_by_basis.merged) {
-          b.merged = true;
-          b.rows = b.rows_by_basis.merged;
-          b.columns = b.columns_by_basis.merged;
-        }
-        b.cli = {overrides: ov, mergeAdductForms: opts.mergeAdductForms, splitIsobaricForms: opts.splitIsobaricForms, rtWindow: opts.rtWindow};
-        lastBundle = b;
+      return processRun(opts, onProgress).then(function (b) {
+        // the processed run is in the view before process:done, as with the View worker
+        cur.store = storeOf(cur.key, 'processed');
+        bus.emit('process:done', {bundle: b});
         return b;
+      }, function (e) {
+        bus.emit('process:error', {code: e && e.code, message_zh: e && e.message_zh, detail: (e && e.detail) || ''});
+        throw e;
       });
     },
     target: function (spec) { return delay(60).then(function () { return compute(spec); }); },
@@ -508,13 +582,13 @@
     },
     cancel: function () {
       procToken++;
-      return delay(100).then(function () {
-        bus.emit('boot:progress', {stage: '重新启动', done: 1, total: 1});
-        return delay(150);
-      }).then(function () {
-        bus.emit('boot:ready', {versions: Object.assign({mock: true}, D.versions || {})});
-      });
-    }
+      return restartEngine().then(function () { return {cancelled: true}; });
+    },
+    health: function () { return Object.assign({}, health); },
+    keepWaiting: function () { health.stalled = false; return Object.assign({}, health); },
+    stats: function () { return {route: 'mock', boot_ms: 0, heap_bytes: null, versions: D.versions || {}, busy: health.busy ? 1 : 0,
+                                 route_errors: [], assets: null, view: LCMS.view.info(), health: api.health()}; },
+    logs: function () { return []; }
   };
 
   // -------------------------------------------------------------- raw data views
@@ -531,8 +605,70 @@
     }
     return out;
   }
+  // heatmap_core.js / tic_core.js: the page's, else loaded from this file's folder
+  var HERE = ((document.currentScript && document.currentScript.src) || '').replace(/[^\/]*$/, '');
+  var loading = {};
+  function needScript(globalName, file) {
+    if (window[globalName]) return Promise.resolve(window[globalName]);
+    if (!loading[file]) {
+      loading[file] = new Promise(function (resolve, reject) {
+        var el = document.createElement('script');
+        el.src = HERE + file;
+        el.onload = function () {
+          if (window[globalName]) resolve(window[globalName]);
+          else { delete loading[file]; reject(fail('E_PY', '查询模块未能载入：' + file, file + ' did not load')); }
+        };
+        el.onerror = function () { delete loading[file]; reject(fail('E_PY', '查询模块未能载入：' + file, file + ' did not load')); };
+        document.head.appendChild(el);
+      });
+    }
+    return loading[file];
+  }
+  function noRun() { return fail('E_INPUT', '尚未打开数据文件', 'no run open'); }
+  function coreError(e) {
+    if (e && e.code && e.message_zh) return e;
+    if (e && e.message_zh) return fail('E_INPUT', e.message_zh, e.message || e.message_zh);
+    var text = String((e && (e.stack || e.message)) || e);
+    return fail('E_PY', '查询失败', text.split('\n')[0], text);
+  }
+  function viewInfo(st) {
+    if (!st) return null;
+    var pols = {};
+    for (var i = 0; i < st.pol.length; i++) pols[st.pol[i]] = (pols[st.pol[i]] || 0) + 1;
+    return {scans: st.rt.length, points: st.mz.length,
+            polarities: Object.keys(pols).map(Number).sort(function (a, b) { return pols[b] - pols[a]; }),
+            scans_by_polarity: pols, rt_range: st.rt.length ? [st.rt[0], st.rt[st.rt.length - 1]] : null,
+            kind: st.kind || null, source: st.source || null, modules: {heatmap: !!window.LCMSHeatmap, tic: !!window.LCMSTic},
+            chromatograms: st.chrom.map(function (c) { return {key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity, points: c.t.length}; })};
+  }
+  function mapStore() { return LCMS.heatmapStore || (cur && cur.store) || null; }
+
   LCMS.view = {
     _mock: true,
+    ready: function () { return !!cur; },
+    info: function () { return cur ? viewInfo(cur.store) : null; },
+    source: function () { return cur ? cur.store.source : null; },
+    whenLoaded: function () { return cur ? Promise.resolve(viewInfo(cur.store)) : Promise.reject(noRun()); },
+    heatmap: function (req) {
+      req = Object.assign({}, req || {});
+      var id = req.id;
+      delete req.channel;
+      var st = mapStore();
+      if (!st) return Promise.reject(noRun());
+      return needScript('LCMSHeatmap', 'heatmap_core.js').then(function (H) {
+        var map;
+        try { map = H.handle(st, req); } catch (e) { throw coreError(e); }
+        if (id != null) map.id = id;
+        return map;
+      });
+    },
+    tic: function (req) {
+      var st = mapStore();
+      if (!st) return Promise.reject(noRun());
+      return needScript('LCMSTic', 'tic_core.js').then(function (T) {
+        try { return T.handle(st, Object.assign({}, req || {})); } catch (e) { throw coreError(e); }
+      });
+    },
     chromatograms: function () {
       if (!cur) return Promise.resolve([]);
       return Promise.resolve(cur.store.chrom.map(function (c) { return Object.assign({}, c, {t: c.t.slice(), y: c.y.slice()}); }));
@@ -617,6 +753,6 @@
     document.body.appendChild(a);
     a.click();
     setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 4000);
-    return Promise.resolve({how: 'download', filename: filename});
+    return Promise.resolve({saved: true, method: 'download', name: filename});
   };
 })();

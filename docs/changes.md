@@ -24,7 +24,11 @@ the method sets none.
   126 075 to 42 and the impurity at 1.2 min (about 1 % of the TIC) was found, which was missed
   without the list; a synthetic peptide run and an oligonucleotide run with HFIP clusters behaved
   alike. On the standard synthetic presets without a background, the suggested ions changed no
-  region, species or amount. See "Background ions left out of the TIC" in docs/usage.md.
+  region, species or amount. In the browser version the result holds the TIC with the
+  background left out (`tic_excluded:<polarity>`) after the TIC of every ion, with the entries
+  and their merged m/z windows, and the Word and PDF reports draw both TICs in the TIC panel with
+  a legend; without entries the result and the figures are as before. See "Background ions left
+  out of the TIC" in docs/usage.md.
 - **A species folded into a stronger neighbour's adduct form is reported apart**
   (`linking.isobaric_decoder_evidence`, on in `rda_iprp_neg_oligo`, off elsewhere and in method
   files that do not name it). In 0.1.3 a species at the mass of an adduct form of a much stronger
@@ -625,6 +629,16 @@ the method sets none.
   masses the same). Both now keep the file's intensities and sum in double precision; the TIC
   and purity numbers of raw runs change in the sixth or seventh significant figure.
 - **mzMLb files without a chromatogram index are read** (files written with the spectra only).
+- **Small mzMLb files open on Python 3.14.** pyteomics' mzMLb reader moves its place in the mzML
+  document by the bytes it asked for, not by those it got, so a buffered read that reaches the
+  end of the document leaves the buffer believing it is further on than it is. When the whole
+  document fits in one buffer and the parser goes back to its start, it reads from the middle
+  and the file fails to open ("Start tag expected, '<' not found"). Python 3.14 reads in 128 KiB
+  blocks (Python 3.13 in 8 KiB ones), so a file whose document is some 40 to 128 KiB long (ten
+  to a few dozen scans) could not be read there, nor in the browser version, whose Python reads
+  alike. lcmsdeconv now opens mzMLb files through pyteomics' stream with its read repaired to
+  move by the bytes read (`lcmsdeconv.io.mzmlb`); pyteomics itself is not changed, and a file
+  that was read before reads the same, scan for scan.
 - **Less memory on full-profile runs.** A region's scans are summed on the union of their m/z
   axes in one sweep, which holds about twenty arrays as long as the region's points: 4 GB for a
   region of 25 million points. Regions of more than 8 million points are now swept one slice of

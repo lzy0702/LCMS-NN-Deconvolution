@@ -16,6 +16,12 @@
  *
  * 'theme:changed' is also emitted when the system setting changes while the choice is "system",
  * and when another tab of the page changes the choice. Switching never reloads the page.
+ *
+ * Printing (Ctrl+P) uses the light theme whatever the choice: browsers leave out backgrounds on
+ * paper, so the dark theme's light text would vanish. The page switches to light on 'beforeprint'
+ * (emitting 'theme:changed' {theme, resolved: "light", print: true}, so the plots redraw on white)
+ * and back on 'afterprint'; app.css applies its dark values on screen only, for print paths that
+ * send no such events.
  */
 (function () {
   'use strict';
@@ -53,7 +59,11 @@
     }
   }
   function systemDark() { return !!(mq && mq.matches); }
-  function resolve(choice) { return choice === 'dark' || (choice === 'system' && systemDark()) ? 'dark' : 'light'; }
+  var printing = false;
+  function resolve(choice) {
+    if (printing) return 'light';
+    return choice === 'dark' || (choice === 'system' && systemDark()) ? 'dark' : 'light';
+  }
 
   var choice = readChoice();
   var current = null;
@@ -68,7 +78,9 @@
   }
   function emit() {
     var bus = LCMS.bus;
-    if (bus && typeof bus.emit === 'function') bus.emit('theme:changed', {theme: choice, resolved: current});
+    var payload = {theme: choice, resolved: current};
+    if (printing) payload.print = true;
+    if (bus && typeof bus.emit === 'function') bus.emit('theme:changed', payload);
   }
   function update() {
     var before = current + '|' + root.getAttribute('data-theme-choice');
@@ -89,6 +101,9 @@
     choice = valid(e.newValue);
     update();
   });
+  // printed pages are light (see the note at the top)
+  window.addEventListener('beforeprint', function () { printing = true; update(); });
+  window.addEventListener('afterprint', function () { printing = false; update(); });
 
   LCMS.ui.theme = {
     KEY: KEY,

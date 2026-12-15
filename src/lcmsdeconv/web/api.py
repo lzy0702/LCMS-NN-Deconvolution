@@ -578,7 +578,15 @@ class Session:
         (--merge-adduct-forms / --no-merge-adduct-forms), ``split_isobaric_forms`` (False:
         --no-isobaric-split; True: on, whatever the method sets), ``rt_window`` ([start, end]
         minutes, None for an open end: --rt-window). ``progress(text)`` receives processing's
-        progress texts."""
+        progress texts.
+
+        Besides the keys every bundle has (see :mod:`lcmsdeconv.web.bundle`): ``uv_delay``
+        ``{delay_min, delay_from, label_zh}``, the UV-to-MS delay the UV traces are drawn with
+        (UV time - ``delay_min`` = MS time); ``tic_exclude`` only where the method leaves ions
+        out of the TIC (:func:`lcmsdeconv.web.bundle.tic_exclude_info`), with each polarity's
+        ``tic_excluded:<polarity>`` trace among the ``chromatograms``; and ``cli``, the switches
+        processed with (``merge_adduct_forms``, ``split_isobaric_forms``, ``rt_window``,
+        ``assume_polarity``, ``overrides``)."""
         from ..core.method import rt_window_setting
         from ..process import process_run
         from .bundle import build_bundle
