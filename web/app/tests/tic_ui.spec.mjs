@@ -212,7 +212,7 @@ pageTest('presets: 加入 adds every entry of a preset; the JSON text; clearing 
   assert.deepEqual(l.map((e) => e.label), ['siloxane D5', 'siloxane D5 M+4'], 'both entries of the preset');
   assert.deepEqual(l.map((e) => e.mz), [371.10123, 375.09795]);
   assert.ok(l.every((e) => e.tol === 0.05 && e.tol_unit === 'Da' && e.polarity === 'positive'));
-  await page.waitForFunction(() => document.querySelector('.tx-panel [data-preset="d5"]').disabled);
+  await page.waitForFunction(() => document.querySelector('.tx-panel [data-preset="d5"]')?.disabled === true);
   assert.equal(await page.textContent('.tx-panel [data-preset="d5"]'), '已加入');
   await page.click('.tx-panel [data-preset="hfip"]');
   await page.waitForFunction(() => LCMS.ui.settings.ticExclude().length === 3);
@@ -300,7 +300,7 @@ pageTest('background-ion suggestions: channels in >= 90 % of the scans with CV <
   await page.waitForFunction(() => LCMS.ui.settings.ticExclude().length >= 2);
   const l = await list(page);
   assert.deepEqual(l.map((e) => e.label), ['siloxane D5', 'siloxane D5 M+4']);
-  await page.waitForFunction((i) => document.querySelector(`.tx-panel [data-suggest="${i}"]`).disabled, k);
+  await page.waitForFunction((i) => document.querySelector(`.tx-panel [data-suggest="${i}"]`)?.disabled === true, k);
   // the unnamed channel: one entry, its own width in ppm
   const u = rows.findIndex((r) => Math.abs(Number(r[0]) - 150) < 0.01);
   await page.click(`.tx-panel [data-suggest="${u}"]`);

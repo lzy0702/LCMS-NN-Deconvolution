@@ -96,24 +96,32 @@ where the arithmetic canaries match the machine they were recorded on. Measured 
 synthetic runs (oligonucleotide, protein, peptide, mzMLb; the page's `results.json` export
 against `lcmsdeconv process`, species matched by mass):
 
-- Masses agree to 6e-11 Da or better (7e-13 Da on one peptide run), and `percent` and `area`
-  were equal on every run. On four of these runs, compared field by field, every number in
-  `results.json` agreed to 2e-10 relative or better.
-- A decision that sits on its threshold can go the other way. On one peptide run the page made
-  one candidate more than the native program at a step near its threshold; that candidate is
-  not listed in the end. Ids follow the order candidates are found, so the listed species had
-  the same masses but each later id was one higher in the page (7 of 10 species), also where a
-  text quotes an id (an adduct form "on the envelope of 7" in the page, "of 6" natively). On
-  two other runs two weak neighbours (4142.79 and 3819.27 Da) swapped ids, and the
-  `total_intensity` of 4142.79 Da differed by 0.48 % (14.63 in the page, 14.56 natively). A
-  weak species or form listed by only one of the two was not seen on these runs, but is
-  possible.
-- A deconvolved mass trace's peak table can have one row more or fewer (`m 2320.60`,
-  `m 15914.39`). The extra row is a piece of zero or residue area (about 1e-14) that a valley
-  split leaves, and the later rows of that table are numbered one apart; the other rows agree
-  to about 1e-12. The native program writes such rows as well (24 of the 227 peak rows of the
-  native golden runs, 15 of them of height 0), and which of them appear depends on the last
-  bits of the trace, so a floor on their height would change native outputs.
+- Masses agree to 6e-11 Da or better (7e-13 Da on one peptide run). Compared field by field
+  (`results.json` and `species.csv`), the six runs without a threshold case agreed in every
+  number to 8.5e-10 relative or better, apart from the residue rows of the mass-trace peak
+  tables (last point).
+- A decision that sits on its threshold can go the other way, and then more than the last bits
+  differ. On one peptide run the page made one candidate more than the native program at a step
+  near its threshold; that candidate is not listed in the end. Ids follow the order candidates
+  are found, so the listed species had the same masses and amounts (to 2e-11 relative) but each
+  later id was one higher in the page (7 of 10 species), also where a text quotes an id (an
+  adduct form "on the envelope of 7" in the page, "of 6" natively). On two other runs two weak
+  neighbours (4142.79 and 3819.27 Da) swapped ids, and the amount of 4142.79 Da (its
+  `total_intensity`, area and percent) differed by 0.48 % (area 14.63 in the page, 14.56
+  natively). Every percent is a share of the same total, so every other percent of those two
+  runs, the main species' included, differed as well, by about 1e-6 relative. A weak species or
+  form listed by only one of the two was not seen on these runs, but is possible.
+- A deconvolved mass trace's peak table can differ by more than the last bits. It can have one
+  row more or fewer (`m 2320.60`: 3 rows in the page, 2 natively; `m 15914.39`: 6 and 5): the
+  extra row is a piece of zero or residue area (about 1e-14) that a valley split leaves, and the
+  rows after it are shifted by one, so their codes do not line up row by row. On the run with
+  the extra candidate, the first peak of `m 1805.05` started at 1.388 min in the page and at
+  0.500 min natively (same area), and `m 1244.52` differed slightly in area and in the start of
+  its first peak. The page does not show these tables (it shows the UV and TIC peak tables
+  only); these rows appear only in the `results.json` export. The native program writes such
+  residue rows as well (24 of the 227 peak rows of the native golden runs, 15 of them of height
+  0), and which of them appear depends on the last bits of the trace, so a floor on their height
+  would change native outputs.
 
 A native run with `install_speedups()` differs from a plain one only in the last digits (up to
 2e-11 Da on the default synthetic oligonucleotide run) and keeps every id: the threshold cases
@@ -161,19 +169,22 @@ Chromium saves a download with a Chinese name as `download`), with Playwright's 
 
 The page tests read generated data that is not kept in the repository:
 `tests/fixtures/mock_data.js` (the `?mock=1` data, about 11 MB, made by
-`fixtures/make_mock_data.py` from two small synthetic runs) and `tests/fixtures/heatmap_fixture.js`
-(the 2D map's test run, about 1.4 MB, made by `fixtures/make_heatmap_fixture.py`). A spec that
-needs a missing file makes it through `tests/fixtures/ensure_fixtures.mjs` (about half a minute,
-the same bytes every time; specs running at the same time wait for each other):
+`fixtures/make_mock_data.py` from two small synthetic runs), `tests/fixtures/heatmap_fixture.js`
+(the 2D map's test run, about 1.4 MB, made by `fixtures/make_heatmap_fixture.py`) and
+`tests/fixtures/docs_fixture.js` (the documentation as the build makes it, made by
+`fixtures/make_docs_fixture.py`). A spec that needs a missing file makes it through
+`tests/fixtures/ensure_fixtures.mjs` (about half a minute, the same bytes every time; specs
+running at the same time wait for each other):
 
     import { ensureFixture, fixtureSkip } from './fixtures/ensure_fixtures.mjs';
     const NO_FIXTURE = fixtureSkip('mock_data');   // or 'heatmap': '' once the file is there
 
 `PYTHON` names the interpreter that has the package's dependencies (default: this working tree's
 `.venv`), `LCMS_FIXTURES=skip` skips the tests whose file is missing instead of making it, and
-`LCMS_FIXTURE_TIMEOUT_S` bounds the wait. `tests/fixtures/docs_fixture.js` (the documentation as
-the build makes it, for the page tests) is kept in the repository; `make_mock_data.py` rewrites it
-unless given `--no-docs`.
+`LCMS_FIXTURE_TIMEOUT_S` bounds the wait. `docs_fixture.js` needs only the standard library and
+takes well under a second; the first `ensureFixture('docs')` of each test process makes it again
+from the current `docs/*.md`, so the tests always see the pages as they are (with
+`LCMS_FIXTURES=skip` an existing file is used as it is, and a missing one is still made).
 
 `boot.spec.mjs` makes a synthetic run (`lcmsdeconv synth`), processes it natively and in the
 page (from file://, through a small harness page with the page's CSP, `boot.js` and
