@@ -534,6 +534,70 @@ that take them. What separates them is the mass offset of about one isotope betw
 species' envelope centre and a form column's. In base 6792.99 Da's +TBA share is 0.124 (0.315
 in the spiked file read before); 6851.36 Da gains 0.011 % of the run and 6448.71 Da 0.055 %.
 
+### The isotope offset guards (2026-12-15, this branch)
+
+From the trace above: where the instrument resolves the isotopes an envelope one isotope spacing
+from another lies on its isotope comb peak for peak, and only where each is centred tells them
+apart. Two settings, off in every bundled method (usage.md, "`isotope_offset_walk` and
+`isotope_offset_shared`"):
+
+- W, `deconvolution.isotope_offset_walk`: the adduct walk takes no landing 0.8 spacings or more
+  from the lighter envelope's measured centre (right walks land up to 0.72 Da from it, the walk
+  above 0.90 Da).
+- S, `deconvolution.isotope_offset_shared`: a stronger species' adduct column at the same charge,
+  placed at its average mass 0.5 to 1.5 spacings from where a weaker species' envelopes are
+  centred, holds none of the weaker species' base evidence. It changes outcomes only for
+  envelopes that co-elute: `shared_evidence_elution`, on by default, already frees columns
+  whose ions elute apart.
+
+Both act only where the isotopes are resolved (spacing at least two peak widths): at any
+oligonucleotide mass on the Orbitrap, up to about 7.5 kDa on the RDa (time-of-flight, 15 000).
+Arms: C = as is, W, G = W and S; T0 = TBA in `include`, WT and GT the same with TBA. Window-view
+v6 network. Spiked set: spike forms linked / separate / missed per class, as above.
+
+| set | C | W | G |
+| --- | --- | --- | --- |
+| public Orbitrap, 4 runs | lit. 6/6, 20/20, 5/5, 18/18; reports 13, 66, 64, 93 | the same, species for species | IP-RP GalNAc 65 (3749.72 Da added) |
+| synthetic, 5 presets x 6 runs, matched / reports | 27/44, 24/41, 39/55, 32/52, 28/62 | 27/42, 24/41, 39/55, 32/47, 28/61 | 27/44, 24/43, 39/55, 32/48, 28/62 |
+| spiked set, 63 files: spikes found | 79 | 81 | 81 |
+| spike forms | A 0/0/27, C 2/1/16, D 0/0/5, E 44/0/29 | A 1/0/26, rest the same | A 1/0/26, E 45/1/27 |
+| species reported (HGA, HNC, RGA) | 289, 1431, 1415 | 289, 1432, 1420 | 289, 1432, 1443 |
+| Confidential sample 1 (11 runs, 92 rows) | 66 found, 101 reports, F1 0.656 | the same; run 6's 4875.09 Da 0.079 to 0.082 % of the run | as W, species for species |
+| public peptide Q-TOF, 37 files | 2566 species, 36 targets, 1126 explained | the same, species for species | 2565; 1125 explained |
+
+Synthetic presets in the order `oligo_iprp`, `oligo_iprp_centroid`, `oligo_rda`,
+`oligo_orbitrap`, `oligo_orbitrap_lowres`; recall in every abundance band is the same in all
+arms.
+
+- W: 8 false reports fewer on the synthetic presets and none more; nothing changes on the
+  public runs or the peptide files. On the spiked set the D1 spike at the 0.05 % level
+  (6488.0 Da, 18.0 min) is found in the RGA off and syn files where it was missed, 6979.8 Da
+  (the weak base-run species above, 0.013 %) comes back in 3 files, 5185.8, 5526.9 and
+  6547.6 Da appear once each, 5164.4 and 7181.1 Da go once each.
+- S, on top of W: 2 to 3 false reports more on four synthetic presets, each a form or a blend of
+  forms of a stronger rendered species about one isotope from it (`oligo_orbitrap_lowres` seed
+  1000: 6291.45 Da between 6087.64 Da's +2TEA at 6290.02 and +HFIP+K at 6293.77). On real
+  data: 3749.72 Da at 15.2 min (0.003-0.004 %; its extracted-ion trace peaks there, the
+  literature does not list it) in the public IP-RP GalNAc run and in all 21 RGA spiked files,
+  6510 and 6634 Da once each; in peptide file 020, 2868.10 Da (6.99 min, 1.45 % of the top
+  species, atypical envelope) merged into 2866.82 Da (7.01 min, 0.88 to 1.38 %), 1.28 Da apart
+  and co-eluting, which the scorer had matched to two different deletion products.
+- TBA (T0 against WT and GT): on the spiked set WT gives 6979.8 Da back in 18 of the 21 RGA files
+  (species 1364 to 1379 against 1415 without TBA; GT 1406), spikes 81 as without TBA. On the
+  public IP-RP GalNAc run TBA loses 6672.93 Da and 7324.51 Da (the right merge); WT the same;
+  GT reports 6673.03 Da (0.023 %, no extracted-ion confirmation; 0.04 Da from 6448.71 Da's
+  +2TEA+Na form, which that region does not fit, so it may be that form). The public run
+  keeps 6979.79 Da with TBA; the spiked set's base run loses it. Traced on that base run with
+  TBA and W: both walks are refused (6979.72 onto 6851.36 Da, landing 0.90 Da off; 6673.05 onto
+  6448.71 Da, 0.90 Da off), 6979.83 Da is reported, and 6673.03 Da is then dropped by
+  `drop_shared_evidence`, its evidence given to 8 stronger species; S frees it.
+
+Reading: W removes false reports and gives back a spike and a weak species without any loss that
+can be scored, so it is proposed as a default. S adds about one weak species per oligonucleotide
+run on real data that cannot be scored either way, adds synthetic false reports, and merges one
+pair of co-eluting peptide species, so it is proposed to stay off. The defaults are the user's
+decision.
+
 ## Phase 2: testing candidates on the 2D traces
 
 The aim: whether a mass is a real species is judged on its per-scan extracted-ion traces, not

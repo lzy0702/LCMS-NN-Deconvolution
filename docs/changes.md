@@ -448,6 +448,33 @@ the method sets none.
     they are lost in the region's decoding, to species peaking in the same scan, before the
     per-scan fit. Tributylamine is not in the bundled list. Not yet measured on the public
     peptide runs.
+- **Guards against reading a species one isotope off another's adduct form as that form**
+  (`deconvolution.isotope_offset_walk` and `deconvolution.isotope_offset_shared`, both off in
+  every bundled method; see usage.md). Where the isotopes are resolved, a weak species about
+  one isotope spacing from a stronger species' adduct form has its isotope peaks on that
+  form's, and two steps of the decoding read it as the form: the adduct walk moves it onto the
+  stronger species, and the shared-evidence rule gives its evidence to that species' form
+  column. The first setting refuses a walk landing 0.8 spacings or more from the lighter
+  envelope's measured centre; the second frees a weak species' base envelopes from a stronger
+  species' adduct column whose form, at the same charge, lies 0.5 to 1.5 spacings from where
+  those envelopes are centred.
+  - `isotope_offset_walk`: 8 false reports fewer on five synthetic oligonucleotide presets
+    (6 runs each; recall the same in every band), none more. The four public Orbitrap runs and
+    the 37 public peptide Q-TOF files report what they report without, species for species.
+    On the 63 spiked files two spikes more are found (81 of the spikes against 79: the D1 spike
+    at 0.05 % in two RGA files) and a weak species of the RGA base run (6979.8 Da, 0.013 %)
+    comes back in 3 files. Confidential sample 1: the same reviewed rows found, reports and
+    F1; one species' share moves from 0.079 to 0.082 % of its run.
+  - `isotope_offset_shared`, with the first: 2 to 3 false reports more on four synthetic
+    presets, each a form or a blend of forms of a stronger rendered species about one isotope
+    from it; one weak species more in the public IP-RP conjugate run and in each of the 21 RGA
+    spiked files (3749.72 Da, 0.003-0.004 %, which its extracted-ion trace confirms and the
+    literature does not list); in one peptide file a pair of co-eluting species 1.28 Da apart
+    merged into one. Confidential sample 1: nothing more.
+  - With `+TBA` in `adducts.include`: the first gives back 6979.8 Da in 18 of the 21 RGA
+    spiked files; 6672.93 Da, which tributylamine's forms also remove, needs the second as well
+    (reported at 6673.03 Da, 0.023 %, 0.04 Da from 6448.71 Da's +2TEA+Na form). Tributylamine
+    stays out of the bundled list.
 - **The per-scan fit's species limit is a method value** (`deconvolution.quantify_max_components`,
   20 as before). The fit of each scan builds columns for the 20 strongest species of a region
   and the others get no amount, so a region with more (the main peak of a crude peptide: 32)

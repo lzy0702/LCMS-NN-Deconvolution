@@ -743,7 +743,8 @@ little to keep (see dev/next-version for the measurements).
 isotopes, an envelope one isotope spacing (1.003 Da) from another lies on its isotope comb peak
 for peak; only where each envelope is centred tells the two apart. Two steps of the region's
 decoding compare masses with windows wider than that, and a weak species one spacing from a
-stronger species' adduct form is read as that form in both. Each step has its own guard:
+stronger species' adduct form is read as that form in both. Each step has its own guard, off in
+every bundled method (numbers in [changes.md](changes.md)):
 
 - `isotope_offset_walk`: the adduct walk (a candidate whose envelopes are another species'
   adduct form moves down the adduct ladder to that species) accepts a landing up to half an
