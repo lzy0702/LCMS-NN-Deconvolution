@@ -9,26 +9,39 @@ the machine.
 
 | Path | What it is |
 |---|---|
-| `src/index.html`, `src/app.css`, `src/ui/*.js` | the user interface (classic scripts) |
+| `src/index.html`, `src/app.css` | the page: seven tabs (处理, 结果, 审阅, 自由浏览, 二维图, 报告与导出, 说明), status bar, engine notices; every colour is a token of `app.css` (light and dark values) |
+| `src/ui/theme.js` | light / dark appearance (跟随系统 · 浅色 · 深色); loaded first in `<head>`, so `<html data-theme>` is set before the first paint |
+| `src/ui/store.js` | event bus (`LCMS.bus`), shared helpers, the page state: run, result, review (kept apart from the result), filters, the browser draft of the review |
+| `src/ui/shell.js` | tabs, deep links, shortcuts, toasts, the error dialog and the engine notices (a quiet engine, a run the restarted engine could not open again, results dropped) |
+| `src/ui/*.js` | the other page modules: settings, sample information, processing, filters, results and review panel, exports, documentation, plots (`plots.js`, `plotexport.js`, `review.js`, `viewer.js`) and the 2D map (`heatmap.js`) |
+| `src/heatmap_core.js` | 2D map computation (m/z × time and neutral mass × time) and the species colours; pure, used by the page and packed into the View worker |
+| `src/tic_core.js` | TIC without background ions (`regions.tic_exclude` windows, traces, suggestions); pure, used by the page and packed into the View worker |
 | `src/boot.js` | loads `assets/manifest.js` and the packed chunks, checks every part's SHA-256, keeps the assets as Blobs (`LCMS.assets`) |
-| `src/bridge.js` | `LCMS.api` (the Python worker), `LCMS.view` (the View worker), `LCMS.saveFile` |
+| `src/bridge.js` | `LCMS.api` (the Python worker, with its stall watch), `LCMS.view` (the View worker), `LCMS.saveFile` |
 | `src/pyworker.js` | the Python worker: starts Pyodide from the asset bytes, installs the wheels, mounts the user's files read-only (WORKERFS at `/in`), runs `lcmsdeconv.web.worker_entry` |
-| `src/viewworker.js` | the View worker: EIC, spectrum, scan and chromatogram queries on the run's raw arrays |
+| `src/viewworker.js` | the View worker: EIC, spectrum, scan, chromatogram, 2D map and TIC queries on the run's raw arrays |
+| `src/mock_api.js` | a stand-in for the engine, loaded only with `?mock=1` (development and the page tests; it reads `tests/fixtures/mock_data.js`) |
 | `vendor/` | uPlot |
 | `docs/*.md` | the Chinese documentation, turned into `docs.js` at build time |
 | `wheels.json` | pinned inputs: Pyodide 314.0.8 (core files' SHA-256), its wheels (checked against the pinned `pyodide-lock.json`) and the PyPI wheels (URL and SHA-256) |
-| `tests/boot.spec.mjs` | end-to-end test of the built folder in headless Chromium |
+| `tests/` | the tests (below), their test pages and `tests/fixtures/` (test data and the scripts that make it) |
 | `dist/` | the built folder (not committed) |
 
 The worker sources are packed as assets: file:// cannot start a worker from a file, so
 `bridge.js` starts the Python worker from a `data:` URL as a module worker (or, where that is
 refused, from a `blob:` URL as a classic worker) and the View worker from a `blob:` URL. When
 the module worker starts but Pyodide fails to boot in it, the classic route is tried once more
-(not after damaged assets, error code `E_ASSETS`, nor after a cancel).
+(not after damaged assets, error code `E_ASSETS`, nor after a cancel). The View worker's packed
+source is `heatmap_core.js` and `tic_core.js` followed by `viewworker.js`; the page loads the
+same two files itself (before `src/ui/heatmap.js`).
 
 `LCMS.api.cancel()` terminates the Python worker and boots a fresh one, which opens the last
 run again before it takes requests: a call made right after a cancel waits for both. A cancel
-while the engine is still starting rejects the calls waiting for it with `E_CANCELLED`.
+while the engine is still starting rejects the calls waiting for it with `E_CANCELLED`. A call
+that fails with `E_MEM` (or a failure of Pyodide itself) restarts the worker the same way and
+emits `results:dropped`; when the fresh worker cannot open the run again, `run:closed` follows.
+The page drops the result it shows in both cases; the review (verdicts, comments, notes,
+sample information) is held apart from the result and stays.
 
 ## Build
 
@@ -41,14 +54,21 @@ wheel is fetched from PyPI (and only from there) into a new sub-folder of `DIR`.
     .venv/bin/python -I web/build_app.py --pyodide PYODIDE_DIR --wheels WHEEL_DIR [--wheels DIR ...] \
         [--cache DIR --download] [--font FONT.ttc | --no-font] [--out web/app/dist]
 
+`--pyodide` may be given as `LCMS_PYODIDE_DIR` and the wheel folders as `LCMS_WHEEL_DIRS`
+(separated by the system's path separator). An existing output folder is replaced only when it
+holds nothing but a previous build.
+
 The build packs into `dist/assets/` (gzip where it saves at least 5 %, base64, parts of 4 MB):
 the Pyodide core, the wheels, a wheel of lcmsdeconv made from the working tree (without the
 network models: the prototype runs the comb engine), the CJK font for the Word/PDF exports (a
 subset made by `web/tools/font_subset.py` where present) and the worker sources. It copies the
-user interface, writes `docs.js` from `docs/*.md` (plus `docs/isotope_offset_guards.zh.md`),
-`README.txt`, `THIRD_PARTY.txt` and `BUILD_INFO.json`, and prints the sizes. The same inputs
-give the same bytes (the font subset is made with `SOURCE_DATE_EPOCH` fixed, so fontTools does
-not stamp it with the time of the build).
+user interface (`index.html`, `app.css`, `src/**/*.js` except the worker sources, `vendor/`),
+writes `docs.js` from `docs/*.md` (plus `docs/isotope_offset_guards.zh.md`), `README.txt`,
+`THIRD_PARTY.txt` and `BUILD_INFO.json`, and prints the sizes. Every link between documentation
+pages must name a page and heading that exist; `BUILD_INFO.json` lists under
+`doc_link_problems` the links, files and pictures that do not. The same inputs give the same
+bytes (the font subset is made with `SOURCE_DATE_EPOCH` fixed, so fontTools does not stamp it
+with the time of the build).
 
 The psims wheel is repacked without `gno.obo.gz` and `go.obo.gz` (22 MB of vocabularies
 lcmsdeconv does not read); the change is noted in the wheel (`SLIMMED.txt`).
@@ -69,37 +89,66 @@ order are listed in that order.
 
 ## mzMLb in Pyodide
 
-pyteomics' mzMLb byte stream (`pyteomics.mzmlb.HDF5ByteBuffer._read`, 5.0.2) moves its offset
-by the bytes asked for, not by those returned. `io.BufferedReader` believes the raw stream's
-`tell()`, and Python 3.14 (Pyodide's) reads in 128 KiB blocks: when the mzML document is
-smaller than one block, the reader's idea of its buffer is off by the overshoot and the XML
-parser, sent back to the start, reads from the middle of the document ("Start tag expected").
-Python 3.13 reads 8 KiB blocks and does not meet it. In Pyodide, `worker_entry.boot` installs
-a copy that moves the offset by the bytes read (`install_reader_fixes`; only while the
-original's source matches the hash it was written against; reported as `reader_fixes` in the
-versions). Natively nothing is replaced.
+pyteomics' mzMLb byte stream (`pyteomics.mzmlb.HDF5ByteBuffer._read`) moves its offset by the
+bytes asked for, not by those returned. `io.BufferedReader` believes the raw stream's `tell()`,
+and Python 3.14 (natively and in Pyodide) reads in 128 KiB blocks: when the mzML document fits
+in one block, the reader's idea of its buffer is off by the overshoot and the XML parser, sent
+back to the start, reads from the middle of the document ("Start tag expected"). lcmsdeconv
+opens every mzMLb file, natively and in the page, through `lcmsdeconv.io.mzmlb`, a subclass of
+pyteomics' stream whose reads move by the bytes returned; pyteomics itself is not patched.
+`worker_entry.boot` reports `reader_fixes: ["HDF5ByteBuffer._read"]` in the versions while the
+installed pyteomics' own stream overshoots.
 
-Measured on the test run (synthetic oligonucleotide, 120 scans, 13.4 MB mzML; 4-core Linux
-VM, headless Chromium): the folder is 68 MB in 73 files; the assets load and are checked in
-0.4–0.5 s; Pyodide and lcmsdeconv start in 12–13 s; opening the run takes 1.1 s; processing
-31–40 s (native: 17–23 s); the wasm heap is 196 MB, the browser's processes peak at 1.9 GB
-resident.
+## Measured
+
+On the test run (synthetic oligonucleotide, 120 scans, 13.4 MB mzML; 4-core Linux VM, headless
+Chromium): the folder is 68 MB in 73 files; the assets load and are checked in 0.4–0.5 s;
+Pyodide and lcmsdeconv start in 12–13 s; opening the run takes 1.1 s; processing 31–40 s
+(native: 17–23 s); the wasm heap is 196 MB, the browser's processes peak at 1.9 GB resident.
 
 ## Test
 
-    PLAYWRIGHT_MODULE=<path to playwright/index.mjs> node --test web/app/tests/boot.spec.mjs
+Run the browser tests from the repository root under a UTF-8 locale (under the C locale
+Chromium saves a download with a Chinese name as `download`), with Playwright's module:
 
-The test makes a synthetic run (`lcmsdeconv synth`), processes it natively and in the page
-(from file://, through a small harness page with the page's CSP, `boot.js` and `bridge.js`),
-compares the results (species count, masses and adduct forms must agree; `results.json`
-without timings is compared field by field and its differences listed), checks the View
-worker's queries, the export, `LCMS.saveFile`'s download fallback (and the name it returns),
-cancel (and a call sent right after it), a small Waters mzMLb file against the native reader,
-and on a second page the fallback to the classic worker route and a cancel while the engine
-starts; it refuses and reports every request outside `file:`, `blob:` and `data:`, and prints
-the folder size, boot time, processing time and memory. `BOOT_SKIP_CANCEL=1` and
-`BOOT_SKIP_ROUTES=1` leave out the cancel checks and the second page. On Linux it starts Chromium with a UTF-8 locale (under the C locale Chromium saves
-a download with a Chinese name as `download`).
+    export LANG=C.UTF-8 PLAYWRIGHT_MODULE=<path to playwright/index.mjs>
+    node --test web/app/tests/ui.spec.mjs        # the page with ?mock=1: every tab, review, exports, engine notices
+    node --test web/app/tests/theme.spec.mjs     # light and dark: tokens, contrast, plots, printing
+    node --test web/app/tests/plots.spec.mjs     # review plots and free viewer (plots_harness.html)
+    node --test web/app/tests/heatmap.spec.mjs   # the 2D map (heatmap_harness.html) and its page tab
+    node --test web/app/tests/boot.spec.mjs      # the built folder: Pyodide end to end (build first)
+    node web/app/tests/heatmap_core.test.mjs     # 2D map computation, plain Node
+    node web/app/tests/tic_core.test.mjs         # TIC exclusion, plain Node, compared with the Python side
+
+The page tests read generated data that is not kept in the repository:
+`tests/fixtures/mock_data.js` (the `?mock=1` data, about 11 MB, made by
+`fixtures/make_mock_data.py` from two small synthetic runs) and `tests/fixtures/heatmap_fixture.js`
+(the 2D map's test run, about 1.4 MB, made by `fixtures/make_heatmap_fixture.py`). A spec that
+needs a missing file makes it through `tests/fixtures/ensure_fixtures.mjs` (about half a minute,
+the same bytes every time; specs running at the same time wait for each other):
+
+    import { ensureFixture, fixtureSkip } from './fixtures/ensure_fixtures.mjs';
+    const NO_FIXTURE = fixtureSkip('mock_data');   // or 'heatmap': '' once the file is there
+
+`PYTHON` names the interpreter that has the package's dependencies (default: this working tree's
+`.venv`), `LCMS_FIXTURES=skip` skips the tests whose file is missing instead of making it, and
+`LCMS_FIXTURE_TIMEOUT_S` bounds the wait. `tests/fixtures/docs_fixture.js` (the documentation as
+the build makes it, for the page tests) is kept in the repository; `make_mock_data.py` rewrites it
+unless given `--no-docs`.
+
+`boot.spec.mjs` makes a synthetic run (`lcmsdeconv synth`), processes it natively and in the
+page (from file://, through a small harness page with the page's CSP, `boot.js` and
+`bridge.js`), compares the results (species count, masses and adduct forms must agree;
+`results.json` without timings is compared field by field and its differences listed), checks
+the View worker's queries (also the 2D maps and the TIC queries), the export, `LCMS.saveFile`'s
+download fallback (and the name it returns), cancel (and a call sent right after it), a small
+Waters mzMLb file against the native reader, and on a second page the fallback to the classic
+worker route and a cancel while the engine starts; it refuses and reports every request outside
+`file:`, `blob:` and `data:`, and prints the folder size, boot time, processing time and
+memory. Without a built folder (`APP_DIST`, default `web/app/dist`) those tests fail with the
+reason; its last test needs no build (the bridge with a stand-in Python worker: the order of
+the processed store and `process:done`, the stall watch, `results:dropped`, `run:closed`).
+`BOOT_SKIP_CANCEL=1` and `BOOT_SKIP_ROUTES=1` leave out the cancel checks and the second page.
 
 ## API (for the user interface)
 
@@ -112,14 +161,29 @@ const info = await LCMS.api.openRun(file, {uvCsv, aliases, assumePolarity});
 const bundle = await LCMS.api.process({methodYaml, overrides}, (ev) => show(ev.text));
 const {filename, mime, bytes} = await LCMS.api.exportFile('xlsx', {review, options});
 await LCMS.saveFile(bytes, filename, mime);    // also Blob or string, e.g. an SVG or PNG of a plot;
-                                               // {saved, method, name}: name as saved (the type's
-                                               // extension added to a name without one)
+                                               // {saved: true, method, name} (name as saved, the type's
+                                               // extension added to a name without one) or
+                                               // {saved: false, cancelled: true}
 const eic = await LCMS.view.eic(mzLo, mzHi, {polarity, rtRange});
 const sp = await LCMS.view.spectrum(rtLo, rtHi, {polarity, mzRange, maxPoints});
+const map = await LCMS.view.heatmap({id, kind: 'mz', polarity, t0, t1, y0, y1, nx, ny,
+                                     yscale: 'linear', agg: 'sum'});   // grid: Float32Array
+const tic = await LCMS.view.tic({op: 'trace', polarity, entries, kind: 'tic'});
+LCMS.view.ready(); LCMS.view.info();           // synchronous: the store the View worker holds
+LCMS.api.health(); LCMS.api.keepWaiting();     // the stall watch; 继续等待 counts again from now
 LCMS.api.cancel();                             // stops Python at once; a fresh worker reopens the run
 ```
 
 Errors reject with `{code, message, message_zh, detail}`; besides the contract's codes,
-`E_ASSETS` means the folder's packed files are missing, damaged or from another build. Events
-besides the contract's: `boot:warning {message_zh, detail?}` (the assets could not be checked
-because the page is not a secure context, or a run could not be reopened after a cancel).
+`E_ASSETS` means the folder's packed files are missing, damaged or from another build, and
+`E_STALE` that a view query was replaced by a newer one on the same channel. Events besides the
+contract's: `boot:warning {message_zh, detail}` (the assets could not be checked because the
+page is not a secure context, the raw-data view was not updated, or a run could not be opened
+again), `run:closed {reason, after, message_zh, detail}`, `results:dropped {reason, code, op,
+message_zh}`, `engine:stalled {op, quiet_ms, counted_ms, threshold_ms, last_text, message_zh}`
+and `engine:resumed {op, quiet_ms}`. The page shows the last four as a notice under the top bar
+(`src/ui/shell.js`). The 2D map tab listens to `heatmap:show {species_id?, kind?}` (the review
+panel's 「在二维图中查看」) and emits `viewer:goto` and `species:select {species_id, source:
+'heatmap'}`; it reads the ions left out of the TIC from `LCMS.store.ticExclude` (the settings'
+`regions.tic_exclude` entries when changed) or the result's `tic_exclude.entries`, and asks again
+on `tic:exclude-changed`.

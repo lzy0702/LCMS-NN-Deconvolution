@@ -1,6 +1,12 @@
-/* lcmsdeconv web page: the frame. Tabs, status bar, notices and error dialog, deep links
- * (#review, #doc:page#anchor), global shortcuts; starts the page modules once the document is
- * parsed. */
+/* lcmsdeconv web page: the frame. Tabs, status bar, toasts, engine notices and the error dialog,
+ * deep links (#review, #doc:page#anchor), global shortcuts; starts the page modules once the
+ * document is parsed.
+ *
+ * The 二维图 tab mounts LCMS.ui.heatmap.mountPage(#heatmap-root) on its first visit;
+ * 'heatmap:show' {species_id?, kind?} switches to it (and zooms to the species), 'viewer:goto'
+ * switches to 自由浏览. Engine notices (#notices): engine:stalled (继续等待 / 取消) until
+ * engine:resumed or the call ends; run:closed and results:dropped (what was lost, that the
+ * review is kept, and the way back). */
 (function () {
   'use strict';
 
@@ -12,6 +18,7 @@
     {name: 'results', zh: '结果'},
     {name: 'review', zh: '审阅'},
     {name: 'viewer', zh: '自由浏览'},
+    {name: 'heatmap', zh: '二维图'},
     {name: 'export', zh: '报告与导出'},
     {name: 'docs', zh: '说明'}
   ];
@@ -45,6 +52,39 @@
   // registered at load time, so the tab is visible before later listeners (plots) run
   bus.on('tab:show', function (p) { if (p && p.name && p.name !== shell.current) switchTo(p.name); });
   bus.on('viewer:goto', function () { if (shell.current !== 'viewer') shell.show('viewer'); });
+
+  // ------------------------------------------------------------------ 二维图
+  // The map is made on the first visit of its tab (it reads the store and listens to the bus from
+  // then on); the pane is visible by then, so it takes its size at once.
+  var heatmap = shell.heatmap = {inst: null};
+  function mountHeatmap() {
+    if (heatmap.inst) return heatmap.inst;
+    var el = document.getElementById('heatmap-root');
+    var mod = LCMS.ui.heatmap;
+    if (!el) return null;
+    if (!mod || typeof mod.mountPage !== 'function') {
+      if (!el.firstChild) {
+        el.appendChild(h('div', {class: 'empty'}, '二维图模块未加载（src/ui/heatmap.js）。请确认文件夹已完整解压。'));
+      }
+      return null;
+    }
+    try {
+      heatmap.inst = mod.mountPage(el);
+    } catch (err) {
+      console.error('heatmap', err);
+      shell.showError('二维图无法显示', {message_zh: '二维图无法显示：' + U.errorText(err), detail: err && err.stack});
+    }
+    return heatmap.inst;
+  }
+  shell.mountHeatmap = mountHeatmap;
+  bus.on('tab:show', function (p) { if (p && p.name === 'heatmap') mountHeatmap(); });
+  // 「在二维图中查看」 (review panel) and other callers: the tab, zoomed to the species. A map made
+  // just now has not heard this event (it listens from its mount on), so it is told here.
+  bus.on('heatmap:show', function (p) {
+    var fresh = !heatmap.inst;
+    if (shell.current !== 'heatmap') shell.show('heatmap'); else mountHeatmap();
+    if (fresh && heatmap.inst && typeof heatmap.inst.focus === 'function') heatmap.inst.focus(p || {});
+  });
 
   function buildTabs() {
     var nav = document.getElementById('tabs');
@@ -120,6 +160,149 @@
     });
   };
 
+  // ------------------------------------------------------------------ engine notices
+  // A band under the top bar (#notices), one line per kind ('stall', 'closed', 'dropped'), with
+  // its own buttons; the same kind replaces its line. Calm colours: info for a quiet engine,
+  // warn for what was lost.
+  /** Show a notice: {kind: 'info'|'warn'|'bad', text, sub?, detail?, doc?: {href, label},
+   *  actions: [{label, id?, primary?, title?, onClick}], closable?}. Returns its element. */
+  shell.notice = function (key, o) {
+    var box = document.getElementById('notices');
+    o = o || {};
+    shell.clearNotice(key);
+    if (!box) return null;
+    var el = h('div', {class: 'engine-notice notice ' + (o.kind || 'info'), id: 'notice-' + key,
+                       role: o.kind === 'info' ? 'status' : 'alert', dataset: {notice: key}});
+    var body = h('div', {class: 'en-body'}, h('div', {class: 'en-text'}, o.text || ''),
+      o.sub ? h('div', {class: 'en-sub small'}, o.sub) : null,
+      o.detail ? h('details', {class: 'small'}, h('summary', null, '详细信息（Details）'), h('pre', {class: 'mono'}, o.detail)) : null);
+    if (o.doc) body.appendChild(h('div', {class: 'small'}, h('a', {href: '#doc:' + o.doc.href, dataset: {doc: o.doc.href}}, o.doc.label)));
+    var acts = h('div', {class: 'en-actions'});
+    (o.actions || []).forEach(function (a) {
+      var b = h('button', {type: 'button', class: 'small' + (a.primary ? ' primary' : ''), id: a.id || null, title: a.title || null}, a.label);
+      b.addEventListener('click', function () { a.onClick(b); });
+      acts.appendChild(b);
+    });
+    if (o.closable !== false) {
+      var x = h('button', {type: 'button', class: 'small link en-close', title: '关闭这条提示', 'aria-label': '关闭这条提示'}, '×');
+      x.addEventListener('click', function () { shell.clearNotice(key); });
+      acts.appendChild(x);
+    }
+    el.appendChild(body);
+    el.appendChild(acts);
+    box.appendChild(el);
+    return el;
+  };
+  shell.clearNotice = function (key) {
+    var el = document.getElementById('notice-' + key);
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+  };
+
+  function progressZh(text) {
+    var P = LCMS.ui.process;
+    return P && typeof P.progressZh === 'function' ? P.progressZh(text) : text;
+  }
+  /** Stop what the engine does: processing through the 处理 page's own cancel; any other call
+   *  (an export, a start) by restarting the engine, which then no longer holds the result. */
+  function cancelEngine() {
+    var P = LCMS.ui.process;
+    if (P && P.busy && typeof P.cancel === 'function') { P.cancel(); return; }
+    if (!LCMS.api || typeof LCMS.api.cancel !== 'function') return;
+    var had = !!S.bundle;
+    LCMS.api.cancel();
+    if (had) S.dropResults('已取消，处理引擎已重新启动：原处理结果已清除，请重新处理。' + (S.KEPT_ZH || ''));
+  }
+
+  // the engine has said nothing for a long time (bridge.js counts only while the page is shown)
+  var OP_ZH = {process: '处理', open_run: '读取数据文件', boot: '启动', export: '导出', final_results: '计算最终结果',
+               target: '计算样品信息', match_target: '比对样品信息', settings: '读取设置', methods: '读取方法'};
+  bus.on('engine:stalled', function (p) {
+    p = p || {};
+    var min = Math.max(1, Math.round((p.counted_ms || p.quiet_ms || 0) / 60000));
+    var last = p.last_text ? progressZh(p.last_text) : '';
+    shell.notice('stall', {
+      kind: 'info',
+      text: p.message_zh || ('处理引擎已有约 ' + min + ' 分钟没有回应，可能已停止响应。可以继续等待，或取消后重新开始。'),
+      sub: [(p.op ? '正在进行：' + (OP_ZH[p.op] || p.op) : ''),
+            (last ? '最后的进度：' + last + (last !== p.last_text ? '（' + p.last_text + '）' : '') : ''),
+            '大文件的个别步骤可能需要很长时间；页面在后台时不计时。'].filter(Boolean).join(' · '),
+      closable: false,
+      actions: [
+        {label: '继续等待', id: 'notice-stall-wait', primary: true, title: '从现在起重新计时；若仍长时间没有回应，会再次提示',
+         onClick: function () {
+           if (LCMS.api && typeof LCMS.api.keepWaiting === 'function') LCMS.api.keepWaiting();
+           shell.clearNotice('stall');
+         }},
+        {label: '取消', id: 'notice-stall-cancel', title: '停止当前操作（处理引擎会重新启动；审阅记录保留）',
+         onClick: function () { shell.clearNotice('stall'); cancelEngine(); }}
+      ]
+    });
+  });
+  bus.on('engine:resumed', function () {
+    if (!document.getElementById('notice-stall')) return;
+    shell.clearNotice('stall');
+    shell.toast('处理引擎已恢复响应', 'ok', 3000);
+  });
+  ['process:done', 'process:error', 'boot:ready', 'boot:error', 'results:dropped', 'run:closed'].forEach(function (n) {
+    bus.on(n, function () { shell.clearNotice('stall'); });
+  });
+
+  // results:dropped: the engine restarted after running out of memory (or a failure of Pyodide)
+  bus.on('results:dropped', function (p) {
+    p = p || {};
+    var mem = p.code === 'E_MEM' || p.reason === 'E_MEM';
+    shell.notice('dropped', {
+      kind: 'warn',
+      text: (p.message_zh || (mem ? '内存不足，处理引擎已重新启动。之前的处理结果已清除。' : '处理引擎发生严重错误，已重新启动。之前的处理结果已清除。')) +
+            ' ' + (S.KEPT_ZH || ''),
+      doc: mem ? {href: 'troubleshooting#e_mem', label: '内存不足时怎么办'} : {href: 'troubleshooting#e_py', label: '关于内部错误'},
+      actions: [{label: '去「处理」页', id: 'notice-dropped-process', onClick: function () { shell.show('process'); }}]
+    });
+  });
+  // run:closed: the restarted engine could not open the run again
+  bus.on('run:closed', function (p) {
+    p = p || {};
+    shell.clearNotice('dropped');
+    var P = LCMS.ui.process;
+    var file = P && P.state && P.state.file;
+    var acts = [];
+    if (file && typeof P.openFile === 'function') {
+      acts.push({label: '重新读入数据文件', id: 'notice-closed-reopen', primary: true, title: '再次读入已选择的文件：' + (file.name || ''),
+                 onClick: function (b) {
+                   b.disabled = true;
+                   P.openFile('处理引擎重新启动后重新读入数据').then(function (info) {
+                     if (info) shell.clearNotice('closed'); else b.disabled = false;
+                   }, function () { b.disabled = false; });
+                 }});
+    }
+    acts.push({label: '去「处理」页', id: 'notice-closed-process', onClick: function () { shell.show('process'); }});
+    shell.notice('closed', {
+      kind: 'warn',
+      text: (p.message_zh || '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。') +
+            '「自由浏览」和「二维图」仍可查看已读入的数据；处理需要先重新读入文件。' + (S.KEPT_ZH || ''),
+      detail: p.detail ? String(p.detail) : '',
+      actions: acts
+    });
+    setStatus('st-run', '数据：需重新读入', 'warn', '处理引擎中已没有打开的数据文件（' + (p.after || 'restart') + '）');
+    updateRunChip();
+  });
+  bus.on('run:opened', function () { shell.clearNotice('closed'); shell.clearNotice('dropped'); });
+  bus.on('process:done', function () { shell.clearNotice('dropped'); });
+
+  // boot:warning (the assets could not be checked, the raw-data view was not updated, ...): a
+  // toast, unless it is the first half of run:closed (always emitted right after it)
+  var pendingWarning = null;
+  bus.on('boot:warning', function (p) {
+    pendingWarning = p || {};
+    var mine = pendingWarning;
+    setTimeout(function () {
+      if (pendingWarning !== mine) return;
+      pendingWarning = null;
+      shell.toast(mine.message_zh || '处理引擎给出了一条警告', 'warn', 8000);
+    }, 0);
+  });
+  bus.on('run:closed', function () { pendingWarning = null; });
+
   // ------------------------------------------------------------------ status bar
   function setStatus(id, text, kind, title) {
     var el = document.getElementById(id);
@@ -193,8 +376,9 @@
     var chip = document.getElementById('run-chip');
     if (!chip) return;
     var r = S.runInfo;
-    chip.textContent = r ? (r.name || r.file) + (S.bundle ? ' · ' + S.speciesText(S.bundle, true) : S.stale ? ' · 需重新处理' : ' · 未处理') : '未打开数据';
-    chip.title = r ? (S.bundle ? '方法：' + ((S.bundle.method && S.bundle.method.name) || '—') + '\n' + S.speciesText(S.bundle)
+    chip.textContent = r ? (r.name || r.file) + (S.runClosed ? ' · 需重新读入' : S.bundle ? ' · ' + S.speciesText(S.bundle, true) : S.stale ? ' · 需重新处理' : ' · 未处理') : '未打开数据';
+    chip.title = r ? (S.runClosed ? S.runClosed.message_zh
+      : S.bundle ? '方法：' + ((S.bundle.method && S.bundle.method.name) || '—') + '\n' + S.speciesText(S.bundle)
       : S.stale ? S.stale.reason_zh : '') : '';
   }
   function updateSaveState() {
@@ -247,7 +431,7 @@
 
   // ------------------------------------------------------------------ shortcuts
   document.addEventListener('keydown', function (e) {
-    if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-6]$/.test(e.code)) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code) && Number(e.code.slice(5)) <= TABS.length) {
       shell.show(TABS[Number(e.code.slice(5)) - 1].name);
       e.preventDefault();
       return;
@@ -271,6 +455,8 @@
     p = p || {};
     shell.toast((p.kind === 'csv' ? '已导出数据：' : '已保存图片：') + (p.saved_as || p.filename || ''), 'ok');
   });
+  // the save dialog closed without saving: nothing was written
+  LCMS.bus.on('plot:export-cancelled', function () { shell.toast('已取消，未保存文件', 'info', 2500); });
   LCMS.bus.on('plot:export-error', function (p) {
     p = p || {};
     shell.toast(p.message_zh || (p.kind === 'csv' ? '数据导出失败' : '图片导出失败'), 'error', 8000);

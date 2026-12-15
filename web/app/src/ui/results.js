@@ -1,6 +1,8 @@
 /* lcmsdeconv web page: the 结果 page (run notes, the species table with judgements and review
  * marks, the UV / TIC peak tables) and the two side columns of the 审阅 page: the species list
- * (#review-list) and the verdict panel (#review-panel), with the review keyboard. */
+ * (#review-list) and the verdict panel (#review-panel), with the review keyboard. The panel's
+ * 「在二维图中查看」 emits 'heatmap:show' {species_id, kind}. A 'species:select' from any source
+ * (the table, the list, the 2D map's marks and legend) selects the species here. */
 (function () {
   'use strict';
 
@@ -18,6 +20,7 @@
   var R = LCMS.ui.results = {
     sort: {key: null, desc: false, queue: false},
     autoAdvance: true,
+    heatmapKind: 'mz',    // map type of 「在二维图中查看」 ('mz' | 'neutral'), kept while the page is open
     init: init,
     orderedRows: orderedRows,
     reviewIds: reviewIds,
@@ -651,6 +654,16 @@
     prev.addEventListener('click', function () { step(-1); });
     next.addEventListener('click', function () { step(1); });
     add(h('div', {class: 'prevnext', style: {marginTop: '6px'}}, prev, next));
+
+    // 「在二维图中查看」: the 二维图 tab, zoomed to this species on the map type chosen beside it
+    var hmKind = h('select', {id: 'review-heatmap-kind', 'aria-label': '二维图类型', title: '在二维图中查看时使用的图类型'},
+      h('option', {value: 'mz'}, 'm/z × 时间'), h('option', {value: 'neutral'}, '中性质量 × 时间'));
+    hmKind.value = R.heatmapKind === 'neutral' ? 'neutral' : 'mz';
+    hmKind.addEventListener('change', function () { R.heatmapKind = hmKind.value; });
+    var hmBtn = h('button', {type: 'button', id: 'review-heatmap',
+                             title: '在「二维图」页放大到该物种：m/z 图上是各电荷态，中性质量图上是物种的质量'}, '在二维图中查看');
+    hmBtn.addEventListener('click', function () { bus.emit('heatmap:show', {species_id: id, kind: hmKind.value}); });
+    add(h('div', {class: 'hm-goto'}, hmBtn, hmKind));
 
     // verdict
     var auto = h('input', {type: 'checkbox', id: 'review-auto'});

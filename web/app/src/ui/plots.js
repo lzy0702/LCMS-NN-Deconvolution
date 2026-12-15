@@ -268,7 +268,8 @@
     ".lp-btn:disabled{opacity:.5;cursor:default}",
     ".lp-menu{position:absolute;right:0;top:100%;z-index:30;background:" + cssVar("--bg") + ";border:1px solid " + cssVar("--line-strong") + ";border-radius:4px;box-shadow:0 4px 12px " + cssVar("--shadow-md") + ";padding:4px 0;min-width:150px}",
     ".lp-menu button{display:block;width:100%;text-align:left;font:12px/1.6 " + FONT_FAMILY + ";padding:2px 12px;border:0;background:none;cursor:pointer;color:" + cssVar("--fg") + "}",
-    ".lp-menu button:hover{background:" + cssVar("--hover") + "}",
+    ".lp-menu button:hover,.lp-menu button:focus{background:" + cssVar("--hover") + "}",
+    ".lp-menu button:focus-visible{outline:2px solid " + cssVar("--accent") + ";outline-offset:-2px}",
     ".lp-canvas{position:relative;width:100%}",
     ".lp-canvas .uplot{font-family:" + FONT_FAMILY + "}",
     ".lp-canvas .u-select{background:" + cssVar("--plot-select") + "}",
@@ -576,11 +577,57 @@
       b.addEventListener("click", function (ev) { ev.stopPropagation(); onClick(b, ev); });
       return b;
     }
-    var menu = null;
-    function closeMenu() {
+    // 保存图片 ▾ opens a menu (a menu button): Enter, Space or the down arrow open it with the
+    // focus on its first item; the arrows, Home and End move between the items; Escape closes it
+    // and gives the focus back to the button; Tab closes it and moves on.
+    var menu = null, menuButton = null;
+    function onDocClick(e) {
+      if (!menu) return;
+      if (menu.contains(e.target) || (menuButton && menuButton.contains(e.target))) return;   // the items and the button act themselves
+      closeMenu(false);
+    }
+    function closeMenu(refocus) {
       if (menu && menu.parentNode) menu.parentNode.removeChild(menu);
       menu = null;
-      document.removeEventListener("click", closeMenu, true);
+      document.removeEventListener("click", onDocClick, true);
+      if (menuButton) {
+        menuButton.setAttribute("aria-expanded", "false");
+        if (refocus === true && menuButton.isConnected) menuButton.focus();
+      }
+    }
+    function menuItems() { return menu ? Array.prototype.slice.call(menu.querySelectorAll('[role="menuitem"]')) : []; }
+    function focusItem(i) {
+      var items = menuItems();
+      if (!items.length) return;
+      items[(i % items.length + items.length) % items.length].focus();
+    }
+    function onMenuKey(e) {
+      var items = menuItems(), at = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") { e.preventDefault(); focusItem(at + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); focusItem(at < 0 ? -1 : at - 1); }
+      else if (e.key === "Home") { e.preventDefault(); focusItem(0); }
+      else if (e.key === "End") { e.preventDefault(); focusItem(-1); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+      else if (e.key === "Tab") closeMenu(false);
+    }
+    function openMenu(btn, first) {
+      menu = el("div", "lp-menu");
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", "保存图片的格式");
+      var item = function (label, title, kind) {
+        var b = button(label, title, function () { closeMenu(true); exporter(kind); });
+        b.setAttribute("role", "menuitem");
+        b.setAttribute("tabindex", "-1");
+        b.setAttribute("data-export", kind);
+        menu.appendChild(b);
+      };
+      item("SVG 矢量图", "可缩放的矢量图，适合报告", "svg");
+      item("PNG 图片（2 倍分辨率）", "位图，2 倍屏幕分辨率", "png");
+      menu.addEventListener("keydown", onMenuKey);
+      tools.appendChild(menu);
+      btn.setAttribute("aria-expanded", "true");
+      focusItem(first || 0);
+      setTimeout(function () { if (menu) document.addEventListener("click", onDocClick, true); }, 0);
     }
     function exporter(kind) {
       var ex = LCMS.ui.plotexport;
@@ -588,6 +635,7 @@
       return ex.save(plot, kind).catch(function () { /* reported by plotexport */ });
     }
     function renderTools() {
+      closeMenu(false);
       tools.innerHTML = "";
       (spec.tools || []).forEach(function (t) {
         var b = button(t.label, t.title, function (btn, ev) { t.onClick(plot, btn, ev); });
@@ -595,18 +643,18 @@
         if (t.id) b.setAttribute("data-tool", t.id);
         tools.appendChild(b);
       });
-      var save = button("保存图片 ▾", "保存为 SVG 或 PNG 图片（按当前缩放）。导出的图片始终为白底浅色样式，便于插入报告", function () {
-        if (menu) { closeMenu(); return; }
-        menu = el("div", "lp-menu");
-        menu.setAttribute("role", "menu");
-        var bs = button("SVG 矢量图", "可缩放的矢量图，适合报告", function () { closeMenu(); exporter("svg"); });
-        bs.setAttribute("data-export", "svg");
-        var bp = button("PNG 图片（2 倍分辨率）", "位图，2 倍屏幕分辨率", function () { closeMenu(); exporter("png"); });
-        bp.setAttribute("data-export", "png");
-        menu.appendChild(bs);
-        menu.appendChild(bp);
-        tools.appendChild(menu);
-        setTimeout(function () { document.addEventListener("click", closeMenu, true); }, 0);
+      var save = button("保存图片 ▾", "保存为 SVG 或 PNG 图片（按当前缩放）。导出的图片始终为白底浅色样式，便于插入报告", function (btn) {
+        if (menu) { closeMenu(true); return; }
+        openMenu(btn, 0);
+      });
+      menuButton = save;
+      save.setAttribute("aria-haspopup", "menu");
+      save.setAttribute("aria-expanded", "false");
+      save.addEventListener("keydown", function (e) {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        if (!menu) openMenu(save, e.key === "ArrowUp" ? -1 : 0);
+        else focusItem(e.key === "ArrowUp" ? -1 : 0);
       });
       save.setAttribute("data-tool", "save-image");
       var csv = button("导出数据", "导出图中各曲线的数据（CSV，按当前缩放）", function () { exporter("csv"); });
@@ -1068,7 +1116,10 @@
     // -------- public methods
     plot.update = function (patch, opts) {
       var keep = opts && opts.keepZoom ? plot.getXRange() : null;
-      Object.assign(spec, patch || {});
+      // a TIC plot with the background-ion switch: what the caller changes is the base the
+      // switch draws from (the series of all ions, the caller's tools and subtitle)
+      var tx = plot._tic && !plot._tic.applying && patch ? plot._tic : null;
+      if (tx) ["series", "tools", "subtitle"].forEach(function (k) { if (k in patch) tx.base[k] = patch[k] || (k === "subtitle" ? "" : []); });
       renderTitle();
       renderTools();
       renderLegend();
@@ -1079,6 +1130,7 @@
       } else if (plot.u) {
         plot.u.redraw(false);
       }
+      if (tx && tx.shown && ("series" in patch || "tools" in patch || "subtitle" in patch)) ticApply(plot);
       return plot;
     };
     plot.setSeries = function (series, opts) { return plot.update({ series: series || [] }, opts); };
@@ -1198,6 +1250,7 @@
 
     plot.destroy = function () {
       plot.destroyed = true;
+      closeMenu(false);
       cancelPendingClick();
       endNoteMode();
       if (ro) ro.disconnect();
@@ -1219,6 +1272,7 @@
     renderTools();
     renderLegend();
     build();
+    if (spec.id === "tic" && spec.ticSwitch !== false) ticAttach(plot);
     var lastW = currentWidth();
     var ro = null;
     if (window.ResizeObserver) {
@@ -1305,8 +1359,204 @@
     else if (forcedMq.addListener) forcedMq.addListener(onForced);
   }
 
+  // ---------------------------------------------------------------- TIC with background ions left out
+  // A TIC plot (spec.id "tic": the review's and the free viewer's) offers 全部离子 / 已排除背景离子 /
+  // 两者 where a TIC with the background ions of regions.tic_exclude left out exists for its
+  // polarity (spec.polarity, else the polarity of the result's trace it draws, else the run's
+  // only polarity). That trace is
+  //   - the result's own (bundle.chromatograms, key "tic_excluded:<polarity>"), while the list in
+  //     the settings (LCMS.store.ticExclude) gives the windows the result was processed with
+  //     (bundle.tic_exclude.polarities["+" | "-"].mz_windows), or where the page holds no list;
+  //   - else, before processing or after the list changed, the one computed from the open run with
+  //     the list (LCMS.view.tic({op: "trace", polarity, entries, kind: "tic"}));
+  //   - else the result's own where it has one (the list no longer gives windows for the polarity).
+  // A polarity the list leaves nothing out of gets no switch (the result has no such trace for it
+  // either). The choice is one for every TIC plot of the page; both traces by default.
+  // Recomputed on tic:exclude-changed, run:opened, process:done, results:cleared, run:closed.
+  var TICX = { mode: "both", cache: new Map(), timer: 0 };
+  var TIC_MODES = [
+    { id: "tic-all", mode: "all", label: "全部离子", title: "只显示全部离子的 TIC" },
+    { id: "tic-excluded", mode: "excluded", label: "已排除背景离子",
+      title: "只显示排除背景离子后的 TIC（处理时划分区域、积分 TIC 峰所用的 TIC）" },
+    { id: "tic-both", mode: "both", label: "两者", title: "同时显示全部离子和已排除背景离子的 TIC" },
+  ];
+  var TIC_EXCLUDED_COLOR = PALETTE[1];
+  var SCRIPT_SRC = (document.currentScript && document.currentScript.src) || "";
+  /** Promise of LCMSTic (tic_core.js): the page's, else loaded once from beside this file's folder. */
+  function ticCore() {
+    if (window.LCMSTic) return Promise.resolve(window.LCMSTic);
+    if (!LCMS._ticCoreLoading) {
+      var src = SCRIPT_SRC.replace(/ui\/plots\.js(?:[?#].*)?$/, "tic_core.js");
+      if (!SCRIPT_SRC || src === SCRIPT_SRC) return Promise.resolve(null);
+      LCMS._ticCoreLoading = new Promise(function (resolve) {
+        var s = document.createElement("script");
+        s.src = src;
+        s.onload = function () { resolve(window.LCMSTic || null); };
+        s.onerror = function () { LCMS._ticCoreLoading = null; resolve(null); };
+        (document.head || document.documentElement).appendChild(s);
+      });
+    }
+    return LCMS._ticCoreLoading;
+  }
+  function polSign(p) {
+    if (p === 1 || p === -1) return p;
+    if (p == null || p === "") return null;
+    if (typeof p === "string") return /^(neg|-)/i.test(p) ? -1 : /^(pos|\+)/i.test(p) ? 1 : null;
+    return p < 0 ? -1 : p > 0 ? 1 : null;
+  }
+  function pageBundle() { var s = LCMS.store; return s && s.bundle ? s.bundle : null; }
+  function pageList() { var s = LCMS.store; return s && Array.isArray(s.ticExclude) ? s.ticExclude : null; }
+  function ticPolarity(plot) {
+    var p = polSign(plot.spec.polarity);
+    if (p != null) return p;
+    var b = pageBundle(), s0 = plot._tic.base.series[0];
+    if (b && s0) {
+      var cs = b.chromatograms || [];
+      for (var i = 0; i < cs.length; i++) {
+        if (cs[i] && (cs[i].y === s0.y || cs[i].t === s0.x) && polSign(cs[i].polarity) != null) return polSign(cs[i].polarity);
+      }
+    }
+    var run = (LCMS.store && LCMS.store.runInfo) || (b && b.run);
+    var pols = run && run.polarities;
+    return pols && pols.length === 1 ? polSign(pols[0]) : null;
+  }
+  function bundleTrace(b, sign) {
+    var cs = (b && b.chromatograms) || [];
+    for (var i = 0; i < cs.length; i++) {
+      var c = cs[i];
+      if (!c || c.kind !== "tic" || !c.t || !c.t.length) continue;
+      if (c.key === "tic_excluded:" + sign || (c.excluded === true && polSign(c.polarity) === sign)) return c;
+    }
+    return null;
+  }
+  function processedWindows(T, b, sign) {
+    var te = b && b.tic_exclude;
+    if (!te) return [];
+    var p = te.polarities && te.polarities[sign < 0 ? "-" : "+"];
+    if (p && Array.isArray(p.mz_windows)) return p.mz_windows;
+    try { return T.windows(te.entries || [], sign); } catch (e) { return null; }
+  }
+  function sameWindows(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      var tol = 1e-9 * Math.max(1, Math.abs(+a[i].hi));
+      if (Math.abs(a[i].lo - b[i].lo) > tol || Math.abs(a[i].hi - b[i].hi) > tol) return false;
+    }
+    return true;
+  }
+  function fromBundle(c, note) {
+    var info = c.tic_exclude || {};
+    return { t: c.t, y: c.y, source: "bundle", note: note || "", removed_share: info.removed_share };
+  }
+  function computedTrace(sign, list, want) {
+    var v = LCMS.view;
+    if (!v || typeof v.tic !== "function") return Promise.resolve(null);
+    var src = typeof v.source === "function" ? v.source() : "";
+    var key = sign + "|" + src + "|" + JSON.stringify(want);
+    if (TICX.cache.has(key)) return TICX.cache.get(key);
+    var p = Promise.resolve().then(function () {
+      return v.tic({ op: "trace", polarity: sign, entries: list, kind: "tic" });
+    }).then(function (r) {
+      if (!r || !r.t || !r.t.length) return null;
+      return { t: r.t, y: r.y, source: "run", note: "按当前排除列表从数据计算（尚未重新处理）", removed_share: r.removed_share };
+    }, function () { TICX.cache.delete(key); return null; });
+    TICX.cache.set(key, p);
+    return p;
+  }
+  /** Promise of the TIC of a polarity with the background ions left out ({t, y, source:
+   *  "bundle" | "run", note, removed_share}), or null where there is none (see above). */
+  function excludedTrace(sign) {
+    var b = pageBundle(), list = pageList(), bx = b ? bundleTrace(b, sign) : null;
+    if (list === null) return Promise.resolve(bx ? fromBundle(bx) : null);
+    return ticCore().then(function (T) {
+      if (!T) return bx ? fromBundle(bx) : null;
+      var want;
+      try { want = T.windows(list, sign); } catch (e) { want = []; }
+      if (bx && sameWindows(want, processedWindows(T, b, sign))) return fromBundle(bx);
+      var old = bx ? fromBundle(bx, "处理时所用的排除列表（当前列表与之不同，重新处理后更新）") : null;
+      if (!want.length) return old;
+      return computedTrace(sign, list, want).then(function (r) { return r || old; });
+    });
+  }
+  function pct(v) { return v == null || !isFinite(v) ? "" : (100 * v).toFixed(v > 0 && v < 0.001 ? 3 : 1) + " %"; }
+  function ticAttach(plot) {
+    if (!plot._tic) {
+      plot._tic = { base: { series: plot.spec.series || [], tools: plot.spec.tools || [], subtitle: plot.spec.subtitle || "" },
+                    trace: null, gen: 0, applying: false, shown: false };
+    }
+    var t = plot._tic, gen = ++t.gen;
+    var sign = t.base.series.length ? ticPolarity(plot) : null;
+    var p = sign == null ? Promise.resolve(null) : excludedTrace(sign);
+    return p.then(function (x) {
+      if (plot.destroyed || gen !== t.gen) return null;
+      t.trace = x;
+      ticApply(plot);
+      return x;
+    }, function () { return null; });
+  }
+  function ticApply(plot) {
+    var t = plot._tic;
+    if (!t || plot.destroyed) return;
+    var base = t.base, x = t.trace, patch;
+    if (!x) {
+      if (!t.shown) return;
+      t.shown = false;
+      patch = { series: base.series, tools: base.tools, subtitle: base.subtitle };
+    } else {
+      var mode = TICX.mode;
+      var all = base.series.map(function (s) { return Object.assign({}, s, { label: "TIC（全部离子）", legendLabel: "全部离子" }); });
+      var ex = { label: "TIC（已排除背景离子）", legendLabel: "已排除背景离子", x: x.t, y: x.y, color: TIC_EXCLUDED_COLOR, width: 1.25 };
+      var tools = TIC_MODES.map(function (m) {
+        return { id: m.id, label: m.label, title: m.title, pressed: mode === m.mode, onClick: function () { setTicMode(m.mode); } };
+      });
+      var info = "已排除背景离子" + (x.removed_share != null && isFinite(x.removed_share) ? "（去除 " + pct(x.removed_share) + " 的离子流）" : "");
+      patch = {
+        series: mode === "all" ? all : mode === "excluded" ? [ex] : all.concat([ex]),
+        tools: (base.tools || []).concat(tools),
+        subtitle: [base.subtitle, info, x.note].filter(Boolean).join(" · "),
+      };
+      t.shown = true;
+    }
+    t.applying = true;
+    try { plot.update(patch, { keepZoom: true }); } finally { t.applying = false; }
+  }
+  /** Which TIC every TIC plot with the switch shows: "all" | "excluded" | "both". */
+  function setTicMode(mode) {
+    if (["all", "excluded", "both"].indexOf(mode) < 0) return false;
+    TICX.mode = mode;
+    allPlots.forEach(function (p) { if (!p.destroyed && p._tic && p._tic.trace) ticApply(p); });
+    return true;
+  }
+  /** Look the excluded traces up again (the list, the run or the result changed). */
+  function ticRefresh() {
+    clearTimeout(TICX.timer);
+    TICX.cache.clear();
+    var ps = [];
+    allPlots.forEach(function (p) { if (!p.destroyed && p._tic) ps.push(ticAttach(p)); });
+    return Promise.all(ps);
+  }
+  if (LCMS.bus && LCMS.bus.on) {
+    ["tic:exclude-changed", "run:opened", "process:done", "results:cleared", "run:closed"].forEach(function (name) {
+      LCMS.bus.on(name, function () {
+        // after the other listeners of the event (the store takes the new result first)
+        clearTimeout(TICX.timer);
+        TICX.cache.clear();
+        TICX.timer = setTimeout(ticRefresh, 0);
+      });
+    });
+  }
+
   LCMS.ui.plots = {
     create: create,
+    /** The TIC switch: mode(), setMode(m), refresh(), excludedTrace(polarity), core() (LCMSTic). */
+    tic: {
+      mode: function () { return TICX.mode; },
+      setMode: setTicMode,
+      refresh: ticRefresh,
+      excludedTrace: function (p) { var s = polSign(p); return s == null ? Promise.resolve(null) : excludedTrace(s); },
+      core: ticCore,
+      MODES: TIC_MODES,
+    },
     THEME_LIGHT: THEME_LIGHT,
     theme: screenTheme,
     resolveColor: resolveColor,

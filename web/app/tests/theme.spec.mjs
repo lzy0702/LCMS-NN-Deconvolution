@@ -4,7 +4,8 @@
 //
 //   node --test web/app/tests/theme.spec.mjs
 //
-// The page tests need tests/fixtures/mock_data.js (see ui.spec.mjs); without it they are skipped
+// The page tests need tests/fixtures/mock_data.js (see ui.spec.mjs), made when it is missing
+// (fixtures/ensure_fixtures.mjs); with LCMS_FIXTURES=skip and the file missing they are skipped
 // and say so. The plots test page and the source checks run without it.
 //
 // Environment:
@@ -18,15 +19,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fixtureSkip } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const SHOTS = process.env.THEME_SHOTS || '';
 const VIEW = { width: 1366, height: 768 };
-const FIXTURE = path.join(APP, 'tests', 'fixtures', 'mock_data.js');
-const NO_FIXTURE = fs.existsSync(FIXTURE) ? '' :
-  'tests/fixtures/mock_data.js is missing: write it with python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR';
+const NO_FIXTURE = fixtureSkip('mock_data');
 const HARNESS = pathToFileURL(path.join(HERE, 'plots_harness.html')).href;
 
 const DARK_SURFACE = [23, 25, 28];      // --plot-surface / --bg of the dark theme (#17191c)

@@ -404,6 +404,79 @@
     return true;
   };
 
+  // -------------------------------------------------- the engine lost what the page shows
+  // The review (verdicts, per-state verdicts, comments, 计入总量, notes, sample information) is
+  // held apart from the result in S.review: dropping the result never touches it, and it is
+  // matched to the result by species id again after the next processing.
+  S.KEPT_ZH = '审阅结论、备注和标注已保留。';
+
+  // results:dropped {reason: 'E_MEM' | 'fatal', code, op, message_zh}: the engine was restarted
+  // after running out of memory (or a failure of Pyodide itself); the result it held is gone.
+  S.dropped = null;   // {reason, code, op, message_zh, at} of the last such restart
+  bus.on('results:dropped', function (p) {
+    p = p || {};
+    S.dropped = {reason: p.reason || null, code: p.code || null, op: p.op || null,
+                 message_zh: p.message_zh || '', at: new Date()};
+    var why = p.code === 'E_MEM' || p.reason === 'E_MEM'
+      ? '内存不足，处理引擎已重新启动：原处理结果已清除，请重新处理。'
+      : '处理引擎发生严重错误并已重新启动：原处理结果已清除，请重新处理。';
+    S.dropResults(why + S.KEPT_ZH);
+  });
+
+  // run:closed {reason: 'reopen_failed', after, message_zh, detail}: the restarted engine could not
+  // open the run again (it holds no run and no result). The run's information, its fingerprint
+  // and the review stay in the page, so that choosing the same file again continues the review;
+  // the free viewer and the 2D map still show the run (the View worker keeps its data).
+  S.runClosed = null;  // {reason, after, message_zh, detail, at} until a run is opened again
+  bus.on('run:closed', function (p) {
+    p = p || {};
+    S.runClosed = {reason: p.reason || 'reopen_failed', after: p.after || null,
+                   message_zh: p.message_zh || '处理引擎已重新启动，但数据文件未能重新打开，请重新选择文件。',
+                   detail: p.detail || '', at: new Date()};
+    var why = '处理引擎已重新启动，但数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理。' + S.KEPT_ZH;
+    if (!S.dropResults(why) && S.stale) {
+      // the result went just before (results:dropped, a cancel): the pages now say what to do next
+      S.stale = {reason_zh: why, at: new Date()};
+      bus.emit('results:cleared', {reason_zh: why});
+    }
+  });
+  bus.on('run:opened', function () { S.runClosed = null; });
+
+  // -------------------------------------------------- ions left out of the TIC
+  // S.ticExclude: the regions.tic_exclude entries the settings now hold, when they differ from
+  // the method's (a list; [] = none), else null (then the 2D map falls back to the entries the
+  // result was processed with, bundle.tic_exclude.entries). The 2D map reads it when it asks for
+  // a map with 「隐藏已排除的离子」 on; 'tic:exclude-changed' {entries} tells it to ask again.
+  var TIC_KEY = 'regions.tic_exclude';
+  S.ticExclude = null;
+  /** The settings' value of regions.tic_exclude as a list of entries: a list, JSON text, or one
+   *  of the empty values the engine accepts ([], "[]", null, ""). null when it cannot be read. */
+  S.ticEntries = function (v) {
+    if (v === null || v === undefined || v === '') return [];
+    if (typeof v === 'string') {
+      try { v = JSON.parse(v); } catch (err) { return null; }
+      if (v === null || v === '') return [];
+    }
+    return Array.isArray(v) ? v.filter(function (e) { return e && typeof e === 'object'; }) : null;
+  };
+  function readTicExclude() {
+    var set = LCMS.ui.settings;
+    if (!set || typeof set.getOverrides !== 'function') return null;
+    var ov;
+    try { ov = set.getOverrides() || {}; } catch (err) { return null; }
+    if (!Object.prototype.hasOwnProperty.call(ov, TIC_KEY)) return null;
+    return S.ticEntries(ov[TIC_KEY]);
+  }
+  /** Take the entries now in the settings; tells the 2D map when they changed. */
+  S.syncTicExclude = function () {
+    var e = readTicExclude();
+    if (JSON.stringify(e) === JSON.stringify(S.ticExclude)) return false;
+    S.ticExclude = e;
+    bus.emit('tic:exclude-changed', {entries: e});
+    return true;
+  };
+  bus.on('settings:changed', function () { S.syncTicExclude(); });
+
   /** Species of a result as the table lists them: {listed, unlisted, total}. listed = the table's
    *  species rows (adduct form rows not counted); unlisted = species the table does not list on
    *  their own (in_table false: an adduct form marked apart, or below the listing floor). */

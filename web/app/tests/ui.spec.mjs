@@ -128,6 +128,47 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, name + '.png') });
 }
 
+/** Waits until the 二维图 tab holds a map (of `kind` when given) and asks for no other: the map
+ *  view debounces its requests by 120 ms. */
+async function settleMap(page, kind = null) {
+  await page.waitForTimeout(170);
+  await page.waitForFunction((k) => {
+    const i = LCMS.ui.shell.heatmap.inst;
+    const m = i && i.getMap();
+    return !!m && !i.state.busy && i.stats.responses === i.stats.requests && (!k || m.kind === k);
+  }, kind, { timeout: 20000 });
+  await page.waitForTimeout(30);
+}
+const mapOf = (page) => page.evaluate(() => {
+  const m = LCMS.ui.shell.heatmap.inst.getMap();
+  return m && { kind: m.kind, nonzero: m.nonzero, max: m.max, t0: m.t0, t1: m.t1, y0: m.y0, y1: m.y1, excluded_windows: m.excluded_windows || 0 };
+});
+/** RGB of a pixel of the 二维图 canvas (canvas pixels; the tests run at device scale 1). */
+const mapPixel = (page, x, y) => page.evaluate(([px, py]) =>
+  Array.from(document.querySelector('#heatmap-root [data-role=map]').getContext('2d').getImageData(px, py, 1, 1).data.slice(0, 3)), [x, y]);
+
+/** Collects the toasts shown from now on in window.__toasts ({text, kind}); they leave after a few seconds. */
+async function recordToasts(page) {
+  await page.evaluate(() => {
+    window.__toasts = [];
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
+      if (n.classList && n.classList.contains('toast')) {
+        window.__toasts.push({ text: n.textContent, kind: Array.from(n.classList).filter((c) => c !== 'toast')[0] || '' });
+      }
+    }))).observe(document.getElementById('toasts'), { childList: true });
+  });
+}
+const toasts = (page) => page.evaluate(() => window.__toasts.slice());
+
+/** Records the payloads of the named bus events in window.__ev[name]. */
+async function recordEvents(page, names) {
+  await page.evaluate((ns) => {
+    window.__ev = window.__ev || {};
+    ns.forEach((n) => { window.__ev[n] = []; LCMS.bus.on(n, (p) => window.__ev[n].push(JSON.parse(JSON.stringify(p === undefined ? null : p)))); });
+  }, names);
+}
+const eventsOf = (page, name) => page.evaluate((n) => window.__ev[n].slice(), name);
+
 async function saveDownload(page, trigger) {
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), trigger()]);
   const p = path.join(downloads, dl.suggestedFilename());
@@ -139,7 +180,7 @@ async function saveDownload(page, trigger) {
 uiTest('the page loads without errors, with its tabs, status bar and no outside request', async () => {
   const { page, ctx, errors, outside } = await openPage();
   const tabs = await page.$$eval('#tabs [role=tab]', (els) => els.map((e) => e.textContent));
-  assert.deepEqual(tabs, ['处理', '结果', '审阅', '自由浏览', '报告与导出', '说明']);
+  assert.deepEqual(tabs, ['处理', '结果', '审阅', '自由浏览', '二维图', '报告与导出', '说明']);
   await waitReady(page);
   assert.match(await page.textContent('#st-engine'), /就绪/);
   assert.equal(await page.isVisible('#pane-process'), true);

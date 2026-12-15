@@ -21,6 +21,9 @@
   </div>
 </header>
 
+<!-- engine notices (a stalled engine, a run closed, results dropped): ui/shell.js fills this -->
+<div id="notices" class="notices" aria-live="polite"></div>
+
 <main id="main">
   <!-- 处理 -->
   <section id="pane-process" class="pane" role="tabpanel" aria-labelledby="tab-process" hidden>
@@ -72,6 +75,11 @@
     <div id="viewer-root" class="viewer-root"></div>
   </section>
 
+  <!-- 二维图 (ui/heatmap.js, mounted on the first visit) -->
+  <section id="pane-heatmap" class="pane pane-full" role="tabpanel" aria-labelledby="tab-heatmap" hidden>
+    <div id="heatmap-root" class="heatmap-root"></div>
+  </section>
+
   <!-- 报告与导出 -->
   <section id="pane-export" class="pane" role="tabpanel" aria-labelledby="tab-export" hidden>
     <div id="export-root"></div>
@@ -99,6 +107,8 @@
 <script src="vendor/uplot/uPlot.iife.min.js"></script>
 <script src="src/boot.js"></script>
 <script src="src/bridge.js"></script>
+<script src="src/heatmap_core.js"></script>
+<script src="src/tic_core.js"></script>
 <script src="src/ui/store.js"></script>
 <script src="src/ui/shell.js"></script>
 <script src="docs.js"></script>
@@ -113,5 +123,6 @@
 <script src="src/ui/plotexport.js"></script>
 <script src="src/ui/review.js"></script>
 <script src="src/ui/viewer.js"></script>
+<script src="src/ui/heatmap.js"></script>
 </body>
 </html>

@@ -6,7 +6,11 @@
  * spectrum of the range (LCMS.view.spectrum, 显示用); a click on a spectrum peak, or an m/z typed with
  * its tolerance, adds an EIC (LCMS.view.eic) to the list drawn together. An overlay switch marks the
  * species of the result (RT windows on the traces, state m/z on the spectrum). Notes have scope
- * "viewer". Listens to run:opened, process:done, viewer:goto, note:changed, review:changed, note:new.
+ * "viewer". The peak clicked last on the spectrum can be added to the settings' list of ions left
+ * out of the TIC (regions.tic_exclude; 「从 TIC 中排除此离子」: m/z of the peak ± 0.05 Da, the
+ * polarity shown, one isotope peak; LCMS.ui.settings.addTicExclude, which emits
+ * tic:exclude-changed); the TIC plot then offers 全部离子 / 已排除背景离子 (plots.js).
+ * Listens to run:opened, process:done, viewer:goto, note:changed, review:changed, note:new.
  */
 (function () {
   "use strict";
@@ -27,7 +31,7 @@
 
   var st = {
     root: null, els: {}, plots: {}, chroms: [], polarity: null, show: { tic: true, bpc: true, uv: true },
-    uvAligned: true, speciesOverlay: false, eics: [], eicSeq: 0, spectrum: null, sel: null,
+    uvAligned: true, speciesOverlay: false, eics: [], eicSeq: 0, spectrum: null, sel: null, pick: null,
     loading: null, loadingFor: null, loadedFor: null, localNotes: [], lastBundle: null, layoutH: 0, gen: 0,
   };
   var NO_RUN = "尚未打开数据文件。在「处理」页选择 mzML / mzMLb 文件后，即可在这里浏览整个运行（处理前、处理中均可）。";
@@ -218,6 +222,9 @@
       // the viewer scrolls inside its own box (the page's pane around it does not scroll)
       ".vw-root{height:100%;overflow:auto;box-sizing:border-box}",
       ".vw-eicbar .vw-eict{font-weight:600;color:" + v("--fg") + ";font-size:13px}",
+      ".vw-pick{margin:-4px 0 6px 0}",
+      ".vw-pick .vw-pk{font-variant-numeric:tabular-nums}",
+      ".vw-pick .vw-ok{color:" + v("--ok-text") + "}",
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -270,6 +277,7 @@
       renderChroms(true);
       refreshEics();
       st.spectrum = null;
+      setPick(null);
       renderSpectrum();
     });
     st.els.bar = bar;
@@ -290,6 +298,24 @@
     body.appendChild(st.els.bpc);
     body.appendChild(st.els.uv);
     body.appendChild(st.els.spectrum);
+    // the peak clicked last on the spectrum: leave it out of the TIC
+    var pick = h("div", "vw-bar vw-pick");
+    pick.setAttribute("data-ctl", "pick");
+    pick.style.display = "none";
+    st.els.pickText = h("span", "vw-pk");
+    var exBtn = h("button", "vw-btn", "从 TIC 中排除此离子");
+    exBtn.type = "button";
+    exBtn.setAttribute("data-ctl", "tic-exclude-peak");
+    exBtn.title = "把该峰加入处理设置中的“从 TIC 中排除的离子”（m/z ± " + PICK_TOL_DA + " Da、当前极性、1 个同位素峰），用于流动相添加剂等一直存在的背景离子";
+    exBtn.addEventListener("click", function () { excludePick(); });
+    st.els.pickStatus = h("span", "vw-l");
+    st.els.pickStatus.setAttribute("role", "status");
+    pick.appendChild(h("span", "vw-l", "所选峰"));
+    pick.appendChild(st.els.pickText);
+    pick.appendChild(exBtn);
+    pick.appendChild(st.els.pickStatus);
+    st.els.pick = pick;
+    body.appendChild(pick);
     // EIC input row
     var er = h("div", "vw-bar vw-eicbar");
     er.appendChild(h("span", "vw-l vw-eict", "EIC"));
@@ -520,7 +546,7 @@
       return Object.assign({
         id: k, title: k === "tic" ? "TIC（总离子流色谱）" : "BPC（基峰色谱）", subtitle: polZh(st.polarity),
         x: { label: "保留时间", unit: "min", hideTitle: !last }, y: { label: k.toUpperCase(), unit: unit },
-        height: height, series: ser, syncKey: SYNC, notes: rtNotes(0), home: rtRangeAll(),
+        height: height, series: ser, syncKey: SYNC, notes: rtNotes(0), home: rtRangeAll(), polarity: st.polarity,
         emptyText: kinds.length ? "该极性没有 " + k.toUpperCase() : "请勾选 TIC 或 BPC",
         fileBase: base(k),
       }, chromHandlers(k));
@@ -695,11 +721,66 @@
       onClick: function (x, y, ev, plot) {
         var mz = peakNear(plot, x);
         if (st.els.mz) st.els.mz.value = mz.toFixed(4);
+        setPick(mz);
         addEic(mz, parseFloat(st.els.tol.value), st.els.unit.value, { reveal: true });
       },
       onNote: onNoteFor("spectrum"),
       fileBase: base("spectrum"),
     });
+  }
+
+  // ---------------------------------------------------------------- leave a peak out of the TIC
+  // 「从 TIC 中排除此离子」: the entry added to regions.tic_exclude for the peak clicked last.
+  var PICK_TOL_DA = 0.05;
+  function setPick(mz) {
+    st.pick = mz != null && isFinite(mz) ? { mz: mz, polarity: st.polarity } : null;
+    renderPick("");
+    applyOverlays();
+  }
+  function renderPick(status, bad) {
+    var el = st.els.pick;
+    if (!el) return;
+    el.style.display = st.pick ? "" : "none";
+    if (!st.pick) return;
+    st.els.pickText.textContent = "m/z " + fmt(st.pick.mz, 4) + "（" + polZh(st.pick.polarity) + "）";
+    st.els.pickStatus.textContent = status || "";
+    st.els.pickStatus.className = bad ? "vw-err" : status ? "vw-ok" : "vw-l";
+  }
+  /** The regions.tic_exclude entry for the peak at mz (the polarity shown): m/z ± 0.05 Da, one
+   *  isotope peak; named as the preset ion it matches, else by its m/z. */
+  function pickEntry(mz, polarity) {
+    var polName = pol(polarity) < 0 ? "negative" : "positive";
+    var set = LCMS.ui.settings;
+    var preset = set && typeof set.ticPresetFor === "function" ? set.ticPresetFor(mz, polName, PICK_TOL_DA) : null;
+    return {
+      entry: { mz: Math.round(mz * 1e5) / 1e5, tol: PICK_TOL_DA, tol_unit: "Da", polarity: polName, charge: 1, isotopes: 1,
+               label: preset && preset.label ? preset.label : "m/z " + fmt(mz, 4) },
+      preset: preset,
+    };
+  }
+  function excludePick() {
+    var p = st.pick;
+    if (!p) return null;
+    var set = LCMS.ui.settings;
+    if (!set || typeof set.addTicExclude !== "function") {
+      renderPick("本页没有处理设置，无法加入。", true);
+      return null;
+    }
+    var made = pickEntry(p.mz, p.polarity);
+    var r = set.addTicExclude([made.entry], { source: "viewer", covered: true });
+    if (!r || !r.ok) { renderPick((r && r.reason_zh) || "未能加入。", true); return r; }
+    var what = "m/z " + fmt(made.entry.mz, 4) + " ± " + PICK_TOL_DA + " Da";
+    var text;
+    if (r.added) {
+      text = "已加入“从 TIC 中排除的离子”（第 " + r.index + " 条：" + what + (made.preset ? "，与预设离子「" + made.preset.label + "」相符" : "") + "）。" +
+        (made.preset && (made.preset.entries || []).length > 1 ? "该预设另有 " + (made.preset.entries.length - 1) + " 条（如 M+4），可在设置的“预设”中一次加入全部条目。" : "") +
+        "重新处理后用于结果；TIC 图上可切换“全部离子 / 已排除背景离子”。";
+      if (LCMS.ui.toast) LCMS.ui.toast("已加入从 TIC 中排除的离子：" + what, "ok");
+    } else {
+      text = r.reason_zh || "该离子已在排除列表中。";
+    }
+    renderPick(text, false);
+    return r;
   }
 
   // ---------------------------------------------------------------- overlays
@@ -765,6 +846,9 @@
       });
     }
     if (st.plots.spectrum) {
+      if (st.pick && st.pick.polarity === st.polarity) {
+        spSticks.push({ x: st.pick.mz, color: P().COLORS.mark, dash: [2, 2], width: 1, from: 0, to: 1 });
+      }
       st.plots.spectrum.setOverlays({ sticks: spSticks, legendExtra: spLegend });
     }
   }
@@ -822,6 +906,7 @@
     st.eics = [];
     st.spectrum = null;
     st.sel = null;
+    st.pick = null;
     st.gen++;            // a reading of the previous run that is still under way is dropped
     st.loadedFor = null;
     st.loadingFor = null;
@@ -859,6 +944,12 @@
     setSpeciesOverlay: function (on) { st.speciesOverlay = !!on; if (st.els.overlayCb) st.els.overlayCb.checked = !!on; applyOverlays(); },
     plots: function () { return st.plots; },
     eics: function () { return st.eics.slice(); },
+    /** The peak clicked last on the spectrum ({mz, polarity}), or null; setPick(mz) chooses one. */
+    pick: function () { return st.pick ? { mz: st.pick.mz, polarity: st.pick.polarity } : null; },
+    setPick: setPick,
+    /** 「从 TIC 中排除此离子」 for the chosen peak: the settings' answer ({ok, added, ...}) or null. */
+    excludePick: excludePick,
+    pickEntry: function (mz, polarity) { return pickEntry(mz, polarity == null ? st.polarity : polarity).entry; },
     ready: function () { return st.loading || Promise.resolve(false); },
   };
 

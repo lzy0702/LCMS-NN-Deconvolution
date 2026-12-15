@@ -1,14 +1,20 @@
 /* lcmsdeconv web page: the processing settings panel. Rows come from the engine's settings
  * registry (one per method setting, plus the three run switches cli.*); grouped, collapsible,
  * advanced rows behind a switch, each with its help text and a link to the documentation.
- * Changed values are marked and become the overrides sent with 开始处理. */
+ * Changed values are marked and become the overrides sent with 开始处理.
+ * The list of ions left out of the TIC (regions.tic_exclude, editor "tic_exclude") is a small
+ * table with the row's presets, background-ion suggestions measured on the opened run
+ * (LCMS.view.tic op "suggest") and its JSON text; every change of the list sets
+ * LCMS.store.ticExclude (its valid entries) and emits tic:exclude-changed
+ * {entries, windows(polarity), all, invalid}. Errors the engine reports for the settings
+ * (E_METHOD, detail.errors) are shown on their rows, entries of the list on their own lines. */
 (function () {
   'use strict';
 
   var LCMS = window.LCMS;
   var U = LCMS.ui.util, bus = LCMS.bus, h = U.h;
 
-  var state = {rows: [], values: {}, invalid: {}, showAdvanced: false, query: '', open: {}};
+  var state = {rows: [], values: {}, invalid: {}, engine: {}, showAdvanced: false, query: '', open: {}};
   var root = null;
 
   function same(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
@@ -34,12 +40,23 @@
       state.rows = (Array.isArray(rows) ? rows : []).filter(function (r) { return !SHOWN_ELSEWHERE[r.key]; });
       state.values = {};
       state.invalid = {};
+      state.engine = {};
+      tx.panel = '';
+      tx.clearArm = false;
+      tx.jsonText = null;
+      tx.jsonErr = '';
       state.rows.forEach(function (r) { state.values[r.key] = r.value === undefined ? null : r.value; });
+      if (ticRow()) validateTic();
       draw();
       emit();
+      publishTic(true);
     },
     /** Empty the settings; `text` replaces the default hint (e.g. while a method is read). */
-    clear: function (text) { state.rows = []; state.values = {}; renderEmpty(text); },
+    clear: function (text) {
+      state.rows = []; state.values = {}; state.invalid = {}; state.engine = {};
+      renderEmpty(text);
+      publishTic(true);
+    },
     rows: function () { return state.rows; },
     values: function () { return Object.assign({}, state.values); },
     /** Method settings that differ from the method: {"dotted.path": value}. */
@@ -70,18 +87,69 @@
     /** Put back the method's values (one key, or all). */
     reset: function (key) {
       state.rows.forEach(function (r) {
-        if (!key || r.key === key) { state.values[r.key] = r.value; delete state.invalid[r.key]; }
+        if (!key || r.key === key) {
+          state.values[r.key] = r.value; delete state.invalid[r.key]; delete state.engine[r.key];
+          if (isTic(r)) validateTic();
+        }
       });
       draw();
       emit();
+      publishTic();
     },
     set: function (key, value) {
       if (!(key in state.values)) return false;
       state.values[key] = value;
+      delete state.engine[key];
+      if (key === TIC_KEY) validateTic();
       draw();
       emit();
+      if (key === TIC_KEY) publishTic();
       return true;
-    }
+    },
+
+    /** Show the errors of a rejected process() (E_METHOD: detail.errors [{key, message_zh,
+     *  message_en}]) on their rows; regions.tic_exclude's "第 N 条" on that entry's line.
+     *  Returns how many were placed on a row. */
+    showEngineErrors: function (err) {
+      var list = err && err.detail && Array.isArray(err.detail.errors) ? err.detail.errors : [];
+      state.engine = {};
+      var placed = 0, first = null;
+      list.forEach(function (e) {
+        var row = e && state.rows.find(function (r) { return r.key === e.key; });
+        if (!row) return;
+        var zh = String(e.message_zh || e.message || ''), en = String(e.message_en || e.message || '');
+        var m = /第\s*(\d+)\s*条/.exec(zh);
+        (state.engine[row.key] = state.engine[row.key] || []).push({zh: zh, en: en, index: m ? Number(m[1]) - 1 : null});
+        state.open['group:' + (row.group_zh || '其他')] = true;
+        if (row.advanced) state.showAdvanced = true;
+        placed++;
+        if (!first) first = row.key;
+      });
+      draw();
+      var el = first && root && root.querySelector('.set-row[data-key="' + CSS.escape(first) + '"]');
+      if (el && el.scrollIntoView) el.scrollIntoView({block: 'nearest'});
+      return placed;
+    },
+    clearEngineErrors: function () {
+      if (!Object.keys(state.engine).length) return;
+      state.engine = {};
+      draw();
+    },
+    /** The rows' errors from the engine: {key: [{zh, en, index}]}. */
+    engineErrors: function () { return JSON.parse(JSON.stringify(state.engine)); },
+
+    /** regions.tic_exclude: the list as it stands (every entry, valid or not). */
+    ticExclude: function () { return ticList().map(function (e) { return Object.assign({}, e); }); },
+    setTicExclude: function (list) { return settings.set(TIC_KEY, Array.isArray(list) ? list : []); },
+    /** Add entries to regions.tic_exclude (presets, suggestions, the viewer's 「从 TIC 中排除此离子」).
+     *  An entry is left out where the list already holds it (same m/z within 0.001, the same
+     *  polarity), or with opts.covered where its m/z already lies in the list's windows.
+     *  -> {ok, added, skipped, full, index (1-based, first added), reason_zh} */
+    addTicExclude: function (entries, opts) { return addTic(entries, opts || {}); },
+    /** Run the background-ion search on the opened run and show it under the list. */
+    suggestTic: function () { tx.panel = 'suggest'; paintPanel(); return runSuggest(); },
+    /** The preset of the row whose ion lies at mz (± tolDa, default 0.05) for polarity, or null. */
+    ticPresetFor: function (mz, polarity, tolDa) { return presetFor(mz, polarity, tolDa); }
   };
 
   function emit() {
@@ -94,6 +162,7 @@
   }
 
   function display(row, v) {
+    if (isTic(row)) return Array.isArray(v) && v.length ? v.length + ' 条' : '空（不排除）';
     if (v === null || v === undefined) return '（未设）';
     if (row.type === 'bool') return v ? '是' : '否';
     if (row.type === 'choice' && Array.isArray(row.choices)) {
@@ -106,8 +175,10 @@
 
   function control(row) {
     var key = row.key, v = state.values[key];
+    if (isTic(row)) return ticEditor(row);
     var set = function (nv, invalidText) {
       if (invalidText) state.invalid[key] = invalidText; else delete state.invalid[key];
+      delete state.engine[key];
       state.values[key] = nv;
       refreshRow(key);
       emit();
@@ -228,6 +299,34 @@
     return h('span', {class: 'row', style: {flex: '1 1 auto'}}, t, row.unit ? h('span', {class: 'muted'}, row.unit) : null);
   }
 
+  function labelEl(row, changed) {
+    return h('label', {class: 'set-label', for: 'set-' + row.key.replace(/[^a-z0-9]+/gi, '-'), title: row.help_zh || ''},
+      changed ? h('span', {class: 'dot', title: '已修改（方法中为 ' + display(row, row.value) + '）'}, '●') : null,
+      row.label_zh || row.key,
+      row.advanced ? h('span', {class: 'adv'}, '高级') : null);
+  }
+  function metaEl(row, changed, q) {
+    var resetBtn = changed ? h('button', {type: 'button', class: 'small', title: '恢复为方法中的值：' + display(row, row.value)}, '恢复') : null;
+    if (resetBtn) resetBtn.addEventListener('click', function () { settings.reset(row.key); });
+    return h('div', {class: 'set-meta'}, resetBtn, q,
+      row.doc ? h('a', {href: '#doc:' + row.doc, dataset: {doc: row.doc}, class: 'small', title: '打开说明文档'}, '说明') : null);
+  }
+  // under the control: the value's own fault, then what the engine said about the row
+  function notesEl(row) {
+    var box = h('div', {class: 'set-notes'});
+    if (state.invalid[row.key] && !isTic(row)) box.appendChild(h('span', {class: 'error-text small'}, state.invalid[row.key]));
+    (state.engine[row.key] || []).forEach(function (e) {
+      if (isTic(row) && e.index !== null) return;   // on the entry's own line
+      box.appendChild(errLine({zh: tidy(e.zh), en: e.en, engine: true}));
+    });
+    return box.firstChild ? box : null;
+  }
+  function errLine(e) {
+    return h('div', {class: 'error-text small set-err'}, (e.engine ? '处理程序：' : '') + e.zh,
+      e.en && e.en !== e.zh ? h('span', {class: 'faint tx-en'}, ' (' + e.en + ')') : null);
+  }
+  function tidy(zh) { return String(zh || '').replace(/^[a-z_.]+[：:]\s*/i, ''); }
+
   function rowEl(row) {
     var changed = !same(state.values[row.key], row.value);
     var helpId = 'help-' + row.key.replace(/[^a-z0-9]+/gi, '-');
@@ -242,19 +341,32 @@
       help.hidden = !state.open[row.key];
       q.setAttribute('aria-expanded', state.open[row.key] ? 'true' : 'false');
     });
-    var resetBtn = changed ? h('button', {type: 'button', class: 'small', title: '恢复为方法中的值：' + display(row, row.value)}, '恢复') : null;
-    if (resetBtn) resetBtn.addEventListener('click', function () { settings.reset(row.key); });
-    var lab = h('label', {class: 'set-label', for: 'set-' + row.key.replace(/[^a-z0-9]+/gi, '-'), title: row.help_zh || ''},
-      changed ? h('span', {class: 'dot', title: '已修改（方法中为 ' + display(row, row.value) + '）'}, '●') : null,
-      row.label_zh || row.key,
-      row.advanced ? h('span', {class: 'adv'}, '高级') : null);
-    return h('div', {class: 'set-row' + (changed ? ' changed' : ''), dataset: {key: row.key}},
-      lab,
-      h('div', {class: 'set-ctl'}, control(row),
-        state.invalid[row.key] ? h('span', {class: 'error-text small'}, state.invalid[row.key]) : null),
-      h('div', {class: 'set-meta'}, resetBtn, q,
-        row.doc ? h('a', {href: '#doc:' + row.doc, dataset: {doc: row.doc}, class: 'small', title: '打开说明文档'}, '说明') : null),
+    var el = h('div', {class: 'set-row' + (changed ? ' changed' : '') + (isTic(row) ? ' tx-row' : '') +
+                         (state.engine[row.key] ? ' engine-bad' : ''), dataset: {key: row.key}},
+      labelEl(row, changed),
+      h('div', {class: 'set-ctl'}, control(row), notesEl(row)),
+      metaEl(row, changed, q),
       help);
+    el._q = q;
+    return el;
+  }
+  // the row's marks (changed dot, 恢复, its notes) after an edit that keeps the control
+  function updateRowChrome(key) {
+    var el = root && root.querySelector('.set-row[data-key="' + CSS.escape(key) + '"]');
+    var row = state.rows.find(function (r) { return r.key === key; });
+    if (!el || !row) return;
+    var changed = !same(state.values[key], row.value);
+    el.classList.toggle('changed', changed);
+    el.classList.toggle('engine-bad', !!state.engine[key]);
+    var lab = el.querySelector(':scope > .set-label'), meta = el.querySelector(':scope > .set-meta');
+    if (lab) el.replaceChild(labelEl(row, changed), lab);
+    if (meta) el.replaceChild(metaEl(row, changed, el._q), meta);
+    var ctl = el.querySelector(':scope > .set-ctl');
+    var old = ctl && ctl.querySelector(':scope > .set-notes');
+    var notes = notesEl(row);
+    if (old) ctl.removeChild(old);
+    if (notes && ctl) ctl.appendChild(notes);
+    updateHead();
   }
 
   function refreshRow(key) {
