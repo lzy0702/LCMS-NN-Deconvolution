@@ -68,7 +68,8 @@ the fit tries walking its centre down:
    centre is measured from the raw spectrum (a mean shift per charge state, the median over
    them) and must lie within half an envelope sigma (at least 0.5 Da) of the landing.
 4. The candidate is refitted at the landing, and the walk is taken where that refit explains at
-   least 1 % more of the spectrum than the fit at the candidate's own mass.
+   least 1 % more of the spectrum than the fit at the candidate's own mass (a relative gain: at
+   least 1.01 times what that fit explains).
 
 The landing is the candidate's mass less the adduct steps, and the candidate's mass is the
 decoder's reading: on the four public Orbitrap runs the 18 walks taken land 0.02 to 0.72 Da
@@ -267,8 +268,10 @@ hold the decoding's steps. The guards add:
   `shared_evidence_own_columns` keeps it without the adduct columns held), `otherwise` (what
   the rule would have made of it with the freed columns held: `flagged` or `dropped`, with the
   elution test as it came out, not run again on the freed columns), `centre`, `columns` (each
-  freed column: charge, label, coefficient) and `holders` (for each, the charge, the stronger
-  species' mass, its form and the form's offset from the centre in spacings).
+  freed column: charge, label, coefficient) and `holders` (one entry for each stronger adduct
+  column the guard no longer lets hold a freed column: the charge, the stronger species' mass,
+  its form and the form's offset from the centre in spacings; a freed column can have more
+  than one).
 
 ## Related settings
 

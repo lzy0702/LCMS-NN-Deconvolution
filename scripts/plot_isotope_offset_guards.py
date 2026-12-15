@@ -55,18 +55,18 @@ land = M_W - ADD
 if ZH:  # plain "-" throughout: the font has no Unicode minus
     T = {
         "sum": "加和谱",
-        "form": f"较强物种的 +DIPEA 加合形式（{M_F:.1f} Da）",
+        "form": f"较强物种的 +DIPEA 加合物形式（{M_F:.1f} Da）",
         "weak": f"比它低一个同位素的弱物种（{M_W:.1f} Da）",
         "apart": "两个包络中心相差 1.003 Da",
-        "window": f"共享证据窗口：该加合形式两侧各两个包络 σ（{2 * sigma:.1f} Da）",
+        "window": f"共享证据窗口：该加合物形式两侧各两个包络 σ（{2 * sigma:.1f} Da）",
         "xlabel": "中性质量（Da）",
-        "title_a": "(a) 弱物种的每个同位素峰都落在该加合形式的某个峰上",
+        "title_a": "(a) 弱物种的每个同位素峰都落在该加合物形式的某个峰上",
         "base": f"较强物种的基础包络（{M_S:.1f} Da）",
         "landing": f"落点：{M_W:.1f} - DIPEA = {land:.1f} Da，\n比中心低 1.003 Da：在游走窗口内，\n"
-                   "在守卫范围外：拒绝游走",
-        "walk": f"游走窗口（灰带）：\n距中心半个包络 σ\n（{0.5 * sigma:.1f} Da）以内",
-        "guard": f"游走守卫（蓝带）：\n不到 {ISOTOPE_WALK_OFFSET:g} 个间距\n"
-                 f"（{ISOTOPE_WALK_OFFSET * SP:.2f} Da）",
+                   "超出守卫允许的距离：拒绝游走",
+        "walk": f"游走窗口（灰带）：\n距中心半个包络 σ\n即 {0.5 * sigma:.1f} Da 以内",
+        "guard": f"游走守卫（蓝带）：\n距中心不到 {ISOTOPE_WALK_OFFSET:g} 个间距\n"
+                 f"即 {ISOTOPE_WALK_OFFSET * SP:.2f} Da",
         "title_b": "(b) 向下游走一个 DIPEA 后，弱物种落在离基础包络中心一个同位素处",
     }
     family, walk_x = "WenQuanYi Zen Hei", 4.2
