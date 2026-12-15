@@ -147,6 +147,8 @@
     if (!st.file) why.push('未选择数据文件');
     else if (st.opening) why.push('正在读取数据文件');
     else if (!S.runInfo || st.openErr) why.push('数据文件未能读取');
+    // run:closed: the restarted engine holds no run (the page still shows the one read before)
+    else if (S.runClosed) why.push('需重新读入数据文件');
     if (!st.method) why.push('未选择方法');
     if (st.settingsLoading) why.push('正在读取设置');
     if (LCMS.ui.settings && LCMS.ui.settings.invalid().length) why.push('有设置值无效');
@@ -192,6 +194,7 @@
     }).catch(function (err) {
       finish();
       st.err = err;
+      if (err && err.code === 'E_CANCELLED') st.lastText = '处理已取消';
       // settings the engine refused: each shown on its row (entries of a list on their own line)
       if (err && err.code === 'E_METHOD' && setx && setx.showEngineErrors) setx.showEngineErrors(err);
       if (!st.emittedErr) {
@@ -269,7 +272,8 @@
     stop.addEventListener('click', cancel);
     var chips = h('span', {class: 'ready-list'},
       chip(st.engine === 'ready', st.engine === 'error', st.engine === 'ready' ? '引擎就绪' : st.engine === 'error' ? '引擎启动失败' : '引擎启动中' + bootFrac()),
-      chip(!!(S.runInfo && st.file && !st.openErr && !st.opening), !!st.openErr, st.opening ? '正在读取数据' : st.file ? (st.openErr ? '数据读取失败' : '数据已读入') : '未选数据'),
+      chip(!!(S.runInfo && st.file && !st.openErr && !st.opening && !S.runClosed), !!st.openErr || !!(S.runClosed && !st.opening),
+           st.opening ? '正在读取数据' : st.file ? (st.openErr ? '数据读取失败' : S.runClosed ? '需重新读入数据' : '数据已读入') : '未选数据'),
       chip(!!st.method && !st.settingsLoading, false, st.method ? '方法：' + (st.method.title_zh || st.method.name) : '未选方法'));
     var prog = h('div', {class: 'prog', id: 'process-progress'});
     bar.appendChild(go);
@@ -431,6 +435,14 @@
     }
     var r = S.runInfo;
     if (!r || !st.file) return;
+    if (S.runClosed) {
+      // the engine was restarted and could not open the run again: the information below is the
+      // one read before; processing needs the file read in again
+      var again = h('button', {type: 'button', class: 'small primary', id: 'btn-run-reopen', title: '再次读入已选择的文件：' + (st.file.name || '')}, '重新读入数据文件');
+      again.addEventListener('click', function () { openFile('处理引擎重新启动后重新读入数据'); });
+      box.appendChild(h('div', {class: 'notice warn', id: 'run-closed-note'},
+        '处理引擎重新启动后未能重新打开这个数据文件。下面是先前读入时的信息；处理前请重新读入。 ', again));
+    }
     var pol = (r.polarities || []).map(function (p) { return p > 0 ? '正' : '负'; }).join(' / ') || '—';
     var dl = h('dl', {class: 'kv'},
       h('dt', null, '名称'), h('dd', null, r.name || '—'),
@@ -482,6 +494,15 @@
 
   bus.on('settings:changed', function () { drawBar(); });
   bus.on('run:opened', function () { drawRunInfo(); drawBar(); });
+  // the engine holds no run: 开始处理 waits for the file to be read in again
+  bus.on('run:closed', function () { drawRunInfo(); drawBar(); });
+  // a result cleared (data read in again, engine restarted): '处理完成：…' no longer holds
+  bus.on('results:cleared', function () {
+    if (st.busy || st.err || !st.lastText) return;
+    st.lastText = '';
+    st.lastTextEn = '';
+    drawProgress();
+  });
 
   // ?mock=1&autorun=1: open a stand-in file and process it at once (development and tests)
   var autorunDone = false;

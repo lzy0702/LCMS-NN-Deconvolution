@@ -1234,6 +1234,13 @@ uiTest('results dropped (out of memory) and a run not opened again: the result g
   assert.deepEqual(await page.$$eval('#notice-closed button:not(.en-close)', (b) => b.map((x) => x.id)), ['notice-closed-reopen', 'notice-closed-process']);
   assert.match(await page.textContent('#run-chip'), /需重新读入/);
   assert.ok(!(await toasts(page)).some((t) => /未能重新打开/.test(t.text)), 'the warning before run:closed is not a toast as well');
+  // the process page: 开始处理 waits for the file to be read in again, and says so
+  await page.click('#tab-process');
+  assert.equal(await page.isDisabled('#btn-process'), true, '开始处理 disabled while the engine holds no run');
+  assert.match(await page.getAttribute('#btn-process', 'title'), /需重新读入数据文件/);
+  assert.match(await page.textContent('#process-bar .ready-list'), /需重新读入数据/);
+  assert.match(await page.textContent('#run-closed-note'), /未能重新打开这个数据文件[\s\S]*重新读入数据文件/);
+  assert.match(await page.textContent('#process-progress'), /处理已取消/);
   await page.click('#tab-results');
   assert.match(await page.textContent('#results-empty'), /数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理[\s\S]*去「处理」页重新读入数据/);
   await shot(page, '20_run_closed');
@@ -1250,9 +1257,17 @@ uiTest('results dropped (out of memory) and a run not opened again: the result g
   assert.match(await page.textContent('#run-chip'), /需重新处理/);
   await page.click('#tab-process');
   await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  assert.equal(await page.$('#run-closed-note'), null, 'the run information no longer asks for the file');
+  assert.doesNotMatch(await page.textContent('#process-bar .ready-list'), /需重新读入数据/);
   await page.click('#btn-process');
   await page.waitForFunction(() => LCMS.store.bundle && LCMS.ui.shell.current === 'results', null, { timeout: 20000 });
   assert.deepEqual(await review(), kept);
+  // reading the file in again clears the result: '处理完成' is no longer said
+  await page.click('#tab-process');
+  assert.match(await page.textContent('#process-progress'), /处理完成/);
+  await page.evaluate(() => LCMS.ui.process.openFile('已重新读入数据文件'));
+  await page.waitForFunction(() => !LCMS.store.bundle && !document.getElementById('btn-process').disabled);
+  assert.doesNotMatch(await page.textContent('#process-progress'), /处理完成/);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

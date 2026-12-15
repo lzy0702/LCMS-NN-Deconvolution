@@ -378,6 +378,44 @@ test('a double-click only resets the zoom: the click action does not run', async
   await t.close();
 });
 
+test('free viewer: a scan or a time range whose points all have zero intensity says it has no signal', async () => {
+  const t = await open('viewer');
+  const { page } = t;
+  await page.waitForFunction(() => LCMS.ui.viewer.plots().spectrum && LCMS.ui.viewer.plots().spectrum.table[0].length > 0);
+  // a gap of the run: every scan holds two points of zero intensity
+  await page.evaluate(() => {
+    const zero = () => ({ mz: Float64Array.from([569.941, 569.9455]), y: new Float64Array(2) });
+    LCMS.view.scanAt = (rt) => Promise.resolve(Object.assign({ index: 7, rt }, zero()));
+    LCMS.view.spectrum = () => Promise.resolve(Object.assign({ scans: 18 }, zero()));
+  });
+  const sel = '#viewer-root .lp-plot[data-plot="spectrum"]';
+  const state = () => page.evaluate((s) => {
+    const p = LCMS.ui.viewer.plots().spectrum, e = document.querySelector(s + ' .lp-empty');
+    return { n: p.table[0].length, shown: !!e && getComputedStyle(e).display !== 'none', text: e ? e.textContent : '',
+             title: document.querySelector(s + ' .lp-t').textContent, svg: LCMS.ui.plotexport.plotToSVG(p) };
+  }, sel);
+  await page.evaluate(() => LCMS.ui.viewer.showScan(0.5));
+  let s = await state();
+  assert.match(s.title, /扫描 #7/);
+  assert.deepEqual([s.n, s.shown, s.text], [0, true, '该扫描没有信号'], 'single scan of zeros: the message, no flat line');
+  assert.ok(s.svg.includes('该扫描没有信号'), 'the exported image says it too');
+  await page.evaluate(() => LCMS.ui.viewer.showRange(0.4, 0.6));
+  s = await state();
+  assert.match(s.title, /显示用平均谱/);
+  assert.deepEqual([s.n, s.shown, s.text], [0, true, '该时间范围没有信号'], 'averaged range of zeros');
+  // a click on the empty spectrum takes no peak
+  const sb = await overBox(page, sel);
+  await page.mouse.click(sb.x + sb.width * 0.5, sb.y + sb.height * 0.5);
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.viewer.eics()), [], 'no EIC from a click on an empty spectrum');
+  // a scan without any point says the same
+  await page.evaluate(() => { LCMS.view.scanAt = (rt) => Promise.resolve({ index: 8, rt, mz: new Float64Array(0), y: new Float64Array(0) }); return LCMS.ui.viewer.showScan(0.7); });
+  s = await state();
+  assert.deepEqual([s.n, s.shown, s.text], [0, true, '该扫描没有信号']);
+  await noProblems(t);
+  await t.close();
+});
+
 test('free viewer at 1366x768: the spectrum is in view; no open run says so', async () => {
   const t = await open('viewer', '&store=1');
   const { page } = t;

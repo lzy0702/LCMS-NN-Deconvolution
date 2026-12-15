@@ -689,6 +689,11 @@
     var r = runInfo();
     return (r && r.scan_kind) || null;
   }
+  /** True when some intensity is above zero (a finite, positive value). */
+  function hasSignal(y) {
+    for (var i = 0; i < (y ? y.length : 0); i++) if (y[i] > 0) return true;
+    return false;
+  }
   // nearest local maximum within a few pixels of the click
   function peakNear(plot, x) {
     var u = plot.u;
@@ -711,14 +716,18 @@
       delete st.plots.spectrum;
     }
     var sp = st.spectrum;
+    // a scan (or range) whose points all have zero intensity is shown as empty, with the message,
+    // not as a flat line on a 0–1 axis a few thousandths of an m/z wide
+    var signal = !!(sp && sp.mz.length && hasSignal(sp.y));
     st.plots.spectrum = P().create(st.els.spectrum, {
       id: "spectrum", title: sp ? sp.title : "质谱", subtitle: sp ? polZh(st.polarity) + (sp.kind === "range" ? " · 仅供显示，软件判别用的是各物种的窗口谱" : "") : "单击色谱选择时间",
       x: { label: "m/z", unit: "", digits: 4 }, y: { label: "强度", unit: "" },
       height: layout().spectrum,
-      series: sp && sp.mz.length ? [P().spectrumSeries(sp.kind === "range" ? "平均谱" : "单次扫描", sp.mz, sp.y, scanKind())] : [],
+      series: signal ? [P().spectrumSeries(sp.kind === "range" ? "平均谱" : "单次扫描", sp.mz, sp.y, scanKind())] : [],
       notes: specNotes(),
-      emptyText: sp ? "该扫描没有数据" : "单击上方色谱选择时间",
+      emptyText: !sp ? "单击上方色谱选择时间" : sp.kind === "range" ? "该时间范围没有信号" : "该扫描没有信号",
       onClick: function (x, y, ev, plot) {
+        if (!(plot.table[0] || []).length || !isFinite(x)) return;   // nothing drawn: no peak to take
         var mz = peakNear(plot, x);
         if (st.els.mz) st.els.mz.value = mz.toFixed(4);
         setPick(mz);

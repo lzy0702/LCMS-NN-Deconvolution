@@ -400,6 +400,35 @@ fxTest('neutral map: automatic display threshold at the 90th percentile, at most
   await t.close();
 });
 
+fxTest('colour bar and sliders start at a millionth of the strongest cell: floating-point residue is not their low end', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  // the next maps carry one residue cell (as sums of cancelling terms leave them)
+  await page.evaluate(() => {
+    const st = window.HARNESS.inst.state, get = st.getMap;
+    st.getMap = (req) => Promise.resolve(get(req)).then((m) => { m.grid[0] = 1.54e-14; m.min = 1.54e-14; return m; });
+  });
+  await page.evaluate(() => window.HARNESS.inst.redraw(true));
+  await settle(page);
+  const r = await page.evaluate(() => {
+    const m = window.HARNESS.inst.getMap();
+    return { min: m.min, max: m.max, labels: [...document.querySelectorAll('.hm-cbl span')].map((x) => x.textContent) };
+  });
+  assert.equal(r.min, 1.54e-14);
+  assert.doesNotMatch(r.labels[0], /e-1\d/, `lower label ${r.labels[0]}`);
+  close(+r.labels[0].replace('e', 'e+').replace('e+-', 'e-'), r.max * 1e-6, r.max * 1e-8, 'lower label = max / 10^6');
+  // the display-threshold slider at its low end: a millionth of the strongest cell
+  await page.focus('[data-ctl=floor-slider]');
+  await page.keyboard.press('Home');
+  const thr = await page.evaluate(() => window.HARNESS.inst.thresholds());
+  close(thr.floor, r.max * 1e-6, r.max * 1e-8, 'slider minimum');
+  const svg = await page.evaluate(() => window.HARNESS.inst.toSVG());
+  assert.ok(!/>1\.54e-14</.test(svg), 'no residue on the exported colour bar');
+  await noProblems(t);
+  await t.close();
+});
+
 // ------------------------------------------------------------------ species marks and legend
 const rgbOf = (hex) => `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})`;
 
@@ -702,6 +731,130 @@ fxTest('neutral map: a label is not put on or inside another species\' box; one 
     assert.ok(await page.evaluate((id) => window.HARNESS.inst.state.scene.labels.some((l) => String(l.id) === id), unlabelled),
       'the pointed species gets its label');
   }
+  await noProblems(t);
+  await t.close();
+});
+
+// labels in the scene that lie on another species' box or tick (with the boxes they are on)
+async function labelsOnOthers(page) {
+  return page.evaluate(() => {
+    const sc = window.HARNESS.inst.state.scene;
+    const marks = sc.items.filter((i) => !i.adduct).map((i) => (i.type === 'box'
+      ? { id: String(i.id), x0: i.x0, x1: i.x1, y0: i.y0, y1: i.y1 } : { id: String(i.id), x0: i.x0, x1: i.x1, y0: i.y - 1, y1: i.y + 1 }));
+    const on = [];
+    for (const l of sc.labels) {
+      const b = { x0: l.box.x, x1: l.box.x + l.box.w, y0: l.box.y, y1: l.box.y + l.box.h };
+      const o = marks.find((m) => m.id !== String(l.id) && b.x0 < m.x1 && b.x1 > m.x0 && b.y0 < m.y1 && b.y1 > m.y0);
+      if (o) on.push({ id: String(l.id), text: l.text, on: o.id });
+    }
+    const n = {};
+    sc.labels.forEach((l) => { n[l.id] = (n[l.id] || 0) + 1; });
+    return { on, n };
+  });
+}
+
+fxTest('m/z map: a charge label is not put on another species\' box; the selected species keeps its labels', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  await page.evaluate(() => window.HARNESS.inst.setView({ y0: 560, y1: 700 }));
+  await settle(page);
+  await page.mouse.move(5, 5);
+  // two species beside the main one, with its charge states: both places of each of its charge
+  // labels (right and left of its boxes) are on their boxes
+  const main = await page.evaluate(() => {
+    const b = window.HEATMAP_FIXTURE.bundle, id = String(b.species_order[0]), m = b.species[id];
+    const sp = Object.assign({}, b.species);
+    const side = (nid, a, z) => Object.assign({}, m, { id: nid, name: 'side ' + nid, percent: 0.01, percent_base: 0.01, rt_start: a, rt_end: z, rt_apex: (a + z) / 2 });
+    sp['901'] = side(901, m.rt_start - 0.3, m.rt_start - 0.03);
+    sp['902'] = side(902, m.rt_end + 0.03, m.rt_end + 0.3);
+    window.HARNESS.inst.setSpecies(Object.assign({}, b, { species: sp, species_order: b.species_order.concat([901, 902]) }));
+    return id;
+  });
+  await settle(page);
+  let r = await labelsOnOthers(page);
+  assert.deepEqual(r.on, [], 'no charge label on another species\' box');
+  assert.ok(!r.n[main], `the main species' labels, with no clear place, are left out (${r.n[main] || 0})`);
+  assert.ok(Object.keys(r.n).length >= 2, 'other species keep labels: ' + JSON.stringify(r.n));
+  // selected: its labels are drawn all the same
+  await page.evaluate((id) => window.HARNESS.inst.select(+id), main);
+  r = await labelsOnOthers(page);
+  assert.ok(r.n[main] >= 3, `the selected species' charge labels are shown (${r.n[main] || 0})`);
+  assert.ok(r.on.every((o) => o.id === main), 'only the selected species\' labels may lie on other boxes: ' + JSON.stringify(r.on.slice(0, 3)));
+  await noProblems(t);
+  await t.close();
+});
+
+fxTest('species with no cell above the display threshold: legend tag 低于显示阈值 and a count in the legend, also in the export; the plot keeps its size', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await page.mouse.move(5, 5);
+  await settle(page);
+  // the tagged species, checked against the map: no cell inside its drawn box above the threshold
+  const check = () => page.evaluate(() => {
+    const inst = window.HARNESS.inst, m = inst.getMap(), v = inst.getView(), g = inst.geometry(), floor = inst.thresholds().floor;
+    const tv = (px) => v.t0 + (px - g.left) / g.pw * (v.t1 - v.t0);
+    const yv = (py) => v.y0 + (g.top + g.ph - py) / g.ph * (v.y1 - v.y0);
+    const peak = {};
+    for (const it of inst.state.scene.items) {
+      if (it.type !== 'box' || it.adduct) continue;
+      const cx0 = Math.max(0, Math.floor((tv(it.x0) - m.t0) / (m.t1 - m.t0) * m.nx)), cx1 = Math.min(m.nx - 1, Math.floor((tv(it.x1) - m.t0) / (m.t1 - m.t0) * m.nx));
+      const cy0 = Math.max(0, Math.floor((yv(it.y1) - m.y0) / (m.y1 - m.y0) * m.ny)), cy1 = Math.min(m.ny - 1, Math.floor((yv(it.y0) - m.y0) / (m.y1 - m.y0) * m.ny));
+      let best = 0;
+      for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) best = Math.max(best, m.grid[y * m.nx + x]);
+      peak[it.id] = Math.max(peak[it.id] || 0, best);
+    }
+    const below = inst.belowFloor().sort();
+    const tags = [...document.querySelectorAll('li[data-species] .hm-below')].filter((x) => !x.hidden).map((x) => x.closest('li').dataset.species).sort();
+    const bn = document.querySelector('[data-role=below-note]');
+    return { floor, max: m.max, below, tags, peak, note: bn && !bn.hidden ? bn.textContent : '', plot: [document.querySelector('.hm-plot').clientWidth, document.querySelector('.hm-plot').clientHeight],
+      requests: inst.stats.requests, mapNote: document.querySelector('.hm-note').textContent };
+  });
+  let r = await check();
+  const first = r;
+  assert.deepEqual(r.tags, r.below, 'legend tags = the species judged below the threshold');
+  assert.equal(r.note === '', r.below.length === 0, 'the count in the legend only when some are tagged');
+  for (const [id, pk] of Object.entries(r.peak)) {
+    assert.equal(r.below.includes(String(id)), !(pk > r.floor), `species ${id}: peak ${pk} vs display threshold ${r.floor}`);
+  }
+  // a display threshold at half the strongest cell: the main species stays, most others are tagged
+  const main = await page.evaluate(() => String(window.HEATMAP_FIXTURE.bundle.species_order[0]));
+  await page.fill('[data-ctl=floor]', String(Math.round(r.max * 0.5)));
+  await page.press('[data-ctl=floor]', 'Enter');
+  r = await check();
+  assert.ok(!r.below.includes(main), 'the main species is above it');
+  assert.ok(r.below.length >= 3, `species tagged: ${r.below}`);
+  assert.deepEqual(r.tags, r.below);
+  for (const [id, pk] of Object.entries(r.peak)) assert.equal(r.below.includes(String(id)), !(pk > r.floor), `species ${id}`);
+  assert.match(r.note, new RegExp('当前显示阈值下有 ' + r.below.length + ' 个物种框内为空（标“低于显示阈值”），常见于只有一个电荷态的物种.*改看 m/z 图'));
+  // a threshold redraws, it does not change the layout (the plot keeps its size: no map fetched again)
+  assert.deepEqual(r.plot, first.plot, 'plot size');
+  assert.equal(r.requests, first.requests, 'no map fetched again');
+  assert.equal(r.mapNote, first.mapNote, 'the note above the map stays as it is');
+  const tip = await page.getAttribute('li[data-species] .hm-below:not([hidden])', 'title');
+  assert.match(tip, /调低显示阈值/);
+  const svg = await page.evaluate(() => window.HARNESS.inst.toSVG());
+  assert.ok(svg.includes('* 低于显示阈值：框内为空'), 'the exported legend marks them');
+  // the threshold at the bottom of its slider: none left
+  await page.focus('[data-ctl=floor-slider]');
+  await page.keyboard.press('Home');
+  r = await check();
+  assert.deepEqual(r.tags, r.below);
+  assert.ok(r.below.every((id) => !(r.peak[id] > r.floor)));
+  assert.equal(r.note === '', r.below.length === 0);
+  // the m/z map: the legend tags and the count follow its own threshold
+  await page.selectOption('[data-ctl=kind]', 'mz');
+  await settle(page);
+  assert.equal(await page.isVisible('.hm-note'), false);
+  await page.fill('[data-ctl=floor]', String(Math.round(await page.evaluate(() => window.HARNESS.inst.getMap().max) * 0.5)));
+  await page.press('[data-ctl=floor]', 'Enter');
+  r = await check();
+  assert.deepEqual(r.tags, r.below);
+  assert.ok(r.below.length >= 3, `m/z map, species tagged: ${r.below}`);
+  assert.match(r.note, /个物种框内为空（标“低于显示阈值”）；调低显示阈值即可看到。$/);
+  await shot(page, 'heatmap_light_below_floor.png');
   await noProblems(t);
   await t.close();
 });

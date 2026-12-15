@@ -83,9 +83,44 @@ Gram matrix as a sparse product (the templates are under 5 % filled) or with sci
 (`worker_entry.install_speedups`); everything else is the native code. A copy is installed
 only while the original's source still matches the hash it was written against (otherwise
 `boot` reports it under `speedups_skipped` and the page is slow but correct). Natively nothing
-is replaced. The numbers then differ from the native program's in their last digits (another
-summation order; 1e-10 relative or less on the test run), and forms the fit meets in another
-order are listed in that order.
+is replaced.
+
+### Agreement with the native program
+
+The page computes with other arithmetic than the native program, so its results agree closely
+but not bit for bit. In the page the Gram matrix is summed as a sparse product, numpy has no
+BLAS and WebAssembly brings its own math library: sums come out in another order and differ in
+their last bits. The native program's own order is not fixed either: OpenBLAS picks its kernels
+by CPU and thread count, which is why `tests/test_native_unchanged.py` compares its digests only
+where the arithmetic canaries match the machine they were recorded on. Measured on nine
+synthetic runs (oligonucleotide, protein, peptide, mzMLb; the page's `results.json` export
+against `lcmsdeconv process`, species matched by mass):
+
+- Masses agree to 6e-11 Da or better (7e-13 Da on the most crowded peptide run), and `percent`
+  and `area` were equal on every run. On four runs where both decided alike, every number in
+  `results.json` agreed to 2e-10 relative or better.
+- A decision that sits on its threshold can go the other way. On the peptide runs an adduct
+  form's envelope counted 7 members in the page and 6 natively. The listed species had the same
+  masses, but each id after that candidate was one higher in the page (7 of 10 species on one
+  run). On two other runs two weak neighbours (4142.79 and 3819.27 Da) swapped ids, and the
+  `total_intensity` of 4142.79 Da differed by 0.48 % (14.63 in the page, 14.56 natively). A
+  weak species or form can equally be listed by only one of the two.
+- A deconvolved mass trace's peak table can have one row more or fewer (`m 2320.60`,
+  `m 15914.39`). The extra row is a piece of zero or residue area (about 1e-14) that a valley
+  split leaves, and the later rows of that table are numbered one apart; the other rows agree
+  to about 1e-12. The native program writes such rows as well (22 of the 227 peak rows of the
+  native golden runs), and which of them appear depends on the last bits of the trace, so a
+  floor on their height would change native outputs.
+
+A native run with `install_speedups()` differs from a plain one only in the last digits (up to
+2e-11 Da on the default synthetic oligonucleotide run) and keeps every id: the threshold cases
+come from the page's arithmetic as a whole, not from the replaced functions alone. Forms the fit
+meets in another order are listed in that order. Ids therefore do not cross-reference a page
+report with a native one; compare species by mass and retention time. Review verdicts, comments,
+notes and the inclusion choices are matched to species the same way, by polarity, mass and
+retention time, not by id (`lcmsdeconv.report.final.checked_review`, `S.reconcile()` in
+`src/ui/store.js`, described for users in `docs/export.md#review-matching`), so a different
+numbering does not move them to another species.
 
 ## mzMLb in Pyodide
 
