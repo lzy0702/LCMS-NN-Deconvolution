@@ -96,21 +96,24 @@ where the arithmetic canaries match the machine they were recorded on. Measured 
 synthetic runs (oligonucleotide, protein, peptide, mzMLb; the page's `results.json` export
 against `lcmsdeconv process`, species matched by mass):
 
-- Masses agree to 6e-11 Da or better (7e-13 Da on the most crowded peptide run), and `percent`
-  and `area` were equal on every run. On four runs where both decided alike, every number in
+- Masses agree to 6e-11 Da or better (7e-13 Da on one peptide run), and `percent` and `area`
+  were equal on every run. On four of these runs, compared field by field, every number in
   `results.json` agreed to 2e-10 relative or better.
-- A decision that sits on its threshold can go the other way. On the peptide runs an adduct
-  form's envelope counted 7 members in the page and 6 natively. The listed species had the same
-  masses, but each id after that candidate was one higher in the page (7 of 10 species on one
-  run). On two other runs two weak neighbours (4142.79 and 3819.27 Da) swapped ids, and the
+- A decision that sits on its threshold can go the other way. On one peptide run the page made
+  one candidate more than the native program at a step near its threshold; that candidate is
+  not listed in the end. Ids follow the order candidates are found, so the listed species had
+  the same masses but each later id was one higher in the page (7 of 10 species), also where a
+  text quotes an id (an adduct form "on the envelope of 7" in the page, "of 6" natively). On
+  two other runs two weak neighbours (4142.79 and 3819.27 Da) swapped ids, and the
   `total_intensity` of 4142.79 Da differed by 0.48 % (14.63 in the page, 14.56 natively). A
-  weak species or form can equally be listed by only one of the two.
+  weak species or form listed by only one of the two was not seen on these runs, but is
+  possible.
 - A deconvolved mass trace's peak table can have one row more or fewer (`m 2320.60`,
   `m 15914.39`). The extra row is a piece of zero or residue area (about 1e-14) that a valley
   split leaves, and the later rows of that table are numbered one apart; the other rows agree
-  to about 1e-12. The native program writes such rows as well (22 of the 227 peak rows of the
-  native golden runs), and which of them appear depends on the last bits of the trace, so a
-  floor on their height would change native outputs.
+  to about 1e-12. The native program writes such rows as well (24 of the 227 peak rows of the
+  native golden runs, 15 of them of height 0), and which of them appear depends on the last
+  bits of the trace, so a floor on their height would change native outputs.
 
 A native run with `install_speedups()` differs from a plain one only in the last digits (up to
 2e-11 Da on the default synthetic oligonucleotide run) and keeps every id: the threshold cases
