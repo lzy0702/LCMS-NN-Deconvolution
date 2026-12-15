@@ -377,9 +377,11 @@
     var spec = plot.spec;
     var xs = plot.table[0] || [];
     var vis = plot.visibleSeries ? plot.visibleSeries() : [];
+    // x column: "保留时间 (min)"; y columns: series label, the quantity where it says more, the unit
     var header = [plots.axisTitle(spec.x) || "x"].concat(vis.map(function (o) {
-      var yTitle = plots.axisTitle(spec.y);
-      return (o.s.label ? o.s.label + " " : "") + yTitle;
+      var col = o.s.label || spec.y.label || "y";
+      if (spec.y.label && o.s.label && spec.y.label !== o.s.label) col += " " + spec.y.label;
+      return spec.y.unit ? col + " (" + spec.y.unit + ")" : col;
     }));
     var lines = [header.map(csvCell).join(",")];
     if (vis.length === 1 && vis[0].s.rawX && plot.u) {

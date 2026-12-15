@@ -182,7 +182,7 @@ test('SVG, PNG and CSV export of the review plots', async () => {
   const csv = await exportFrom(page, tic, 'csv');
   assert.match(csv.filename, /_tic\.csv$/);
   const lines = csv.text.replace(/^﻿/, '').split('\r\n').filter(Boolean);
-  assert.equal(lines[0], '保留时间 (min),TIC TIC (counts)');
+  assert.equal(lines[0], '保留时间 (min),TIC (counts)');
   const expected = await page.evaluate(() => {
     const p = LCMS.ui.review.plots().tic, xs = p.table[0], r = p.getXRange();
     return xs.filter((x) => x >= r[0] && x <= r[1]).length;
@@ -258,13 +258,13 @@ test('notes: 添加标注, the A shortcut event, the list and zoom to a note', a
   await page.waitForFunction(() => LCMS.store.review.notes.length === 3);
   const n3 = await page.evaluate(() => LCMS.store.review.notes[2]);
   assert.equal(n3.plot, 'tic');
+  const svg = await exportFrom(page, eic, 'svg');
+  assert.ok(svg.text.includes('疑似共洗脱') && svg.text.includes('基线抬高'), 'RT notes drawn on the EIC export');
   // the list shows the notes; clicking one zooms to it
   assert.equal(await page.locator('#review-plots .rv-notes li').count(), 3);
   await page.click('#review-plots .rv-notes li[data-note="' + n1.id + '"]');
   const r = await page.evaluate(() => LCMS.ui.review.plots().eic.getXRange());
   assert.ok(r[0] < n1.x && r[1] > n1.x, 'zoomed to the note');
-  const svg = await exportFrom(page, eic, 'svg');
-  assert.ok(svg.text.includes('疑似共洗脱') && svg.text.includes('基线抬高'), 'RT notes drawn on the EIC export');
   // delete
   await page.click('#review-plots .rv-notes li[data-note="' + n3.id + '"] .rv-del');
   await page.waitForFunction(() => LCMS.store.review.notes.length === 2);
@@ -294,15 +294,16 @@ test('free viewer: scan on click, averaged spectrum on Shift+drag, EIC from a pe
   const sb = await overBox(page, '#viewer-root .lp-plot[data-plot="spectrum"]');
   await page.mouse.click(sb.x + peak.left, sb.y + peak.top);
   await page.waitForFunction(() => LCMS.ui.viewer.eics().length === 1);
-  const e1 = await page.evaluate(() => LCMS.ui.viewer.eics()[0]);
+  const eics = () => page.evaluate(() => LCMS.ui.viewer.eics().map((e) => ({ mz: e.mz, lo: e.lo, hi: e.hi, n: e.y.length })));
+  const e1 = (await eics())[0];
   assert.ok(Math.abs(e1.mz - peak.x) / peak.x < 1e-4, `EIC at the peak: ${e1.mz} vs ${peak.x}`);
-  assert.ok(e1.y.length > 0);
+  assert.ok(e1.n > 0);
   await page.fill('#viewer-root [data-ctl="eic-mz"]', '928.1');
   await page.fill('#viewer-root [data-ctl="eic-tol"]', '0.05');
   await page.selectOption('#viewer-root [data-ctl="eic-unit"]', 'Da');
   await page.click('#viewer-root [data-ctl="eic-add"]');
   await page.waitForFunction(() => LCMS.ui.viewer.eics().length === 2);
-  const e2 = await page.evaluate(() => LCMS.ui.viewer.eics()[1]);
+  const e2 = (await eics())[1];
   assert.ok(Math.abs(e2.lo - 928.05) < 1e-9 && Math.abs(e2.hi - 928.15) < 1e-9);
   assert.equal(await page.locator('#viewer-root .vw-eic').count(), 2);
   const csv = await exportFrom(page, '#viewer-root .lp-plot[data-plot="eic"]', 'csv');
