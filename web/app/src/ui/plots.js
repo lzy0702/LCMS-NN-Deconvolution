@@ -274,7 +274,9 @@
     ".lp-canvas .uplot{font-family:" + FONT_FAMILY + "}",
     ".lp-canvas .u-select{background:" + cssVar("--plot-select") + "}",
     ".lp-plot.lp-notemode .u-over{cursor:crosshair}",
-    ".lp-empty{position:absolute;left:0;right:0;top:40%;text-align:center;color:" + cssVar("--plot-ink-2") + ";font-size:13px;pointer-events:none}",
+    // above the uPlot canvas, which comes later in the box and is filled with the plot surface
+    // (below the note-mode hint, the tooltip and the prompt)
+    ".lp-empty{position:absolute;z-index:10;left:0;right:0;top:40%;text-align:center;color:" + cssVar("--plot-ink-2") + ";font-size:13px;pointer-events:none}",
     ".lp-tip{position:absolute;z-index:20;pointer-events:none;background:" + cssVar("--plot-tip-bg") + ";border:1px solid " + cssVar("--line-strong") + ";border-radius:4px;padding:3px 7px;font-size:12px;line-height:1.45;box-shadow:0 2px 6px " + cssVar("--shadow-sm") + ";white-space:nowrap;display:none;color:" + cssVar("--plot-ink") + "}",
     ".lp-tip .lp-tx{color:" + cssVar("--plot-ink-2") + "}",
     ".lp-tip .lp-sw,.lp-legend .lp-sw{display:inline-block;vertical-align:middle;margin-right:4px}",

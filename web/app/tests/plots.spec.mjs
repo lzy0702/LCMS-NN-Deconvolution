@@ -66,6 +66,24 @@ async function drag(page, box, f0, f1, opts = {}) {
   await page.mouse.up();
   if (opts.shift) await page.keyboard.up('Shift');
 }
+// Whether a plot's empty-state text is the topmost element at the text's centre. The uPlot canvas
+// comes later in the plot's box and is filled with the plot surface, so the text is hidden unless it
+// is stacked above it. Hit testing skips elements with pointer-events:none, so the text takes
+// pointer events for the check only (that does not change the painting order).
+async function emptyOnTop(page, plotSel) {
+  return page.evaluate((s) => {
+    const e = document.querySelector(s + ' .lp-empty');
+    if (!e || getComputedStyle(e).display === 'none') return 'not shown';
+    e.scrollIntoView({ block: 'center' });
+    const rg = document.createRange();
+    rg.selectNodeContents(e);
+    const r = rg.getBoundingClientRect(), pe = e.style.pointerEvents;
+    e.style.pointerEvents = 'auto';
+    const top = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)[0];
+    e.style.pointerEvents = pe;
+    return top && (top === e || e.contains(top)) ? 'on top' : 'under ' + (top ? top.className || top.tagName : 'nothing');
+  }, plotSel);
+}
 async function lastSaved(page) { return page.evaluate(() => window.HARNESS.saved[window.HARNESS.saved.length - 1] || null); }
 async function exportFrom(page, plotSel, kind) {
   const n = await page.evaluate(() => window.HARNESS.saved.length);
@@ -113,6 +131,7 @@ test('plots draw with no point, one point, lines and sticks', async () => {
   assert.equal(r.lineLen, 5000);
   assert.equal(r.sticksSvg, 1);
   assert.equal(r.canvases, 4);
+  assert.equal(await emptyOnTop(t.page, '#unit-root > div:first-child .lp-plot'), 'on top', 'the empty text is drawn above the plot surface');
   await noProblems(t);
   await t.close();
 });
@@ -398,11 +417,13 @@ test('free viewer: a scan or a time range whose points all have zero intensity s
   let s = await state();
   assert.match(s.title, /扫描 #7/);
   assert.deepEqual([s.n, s.shown, s.text], [0, true, '该扫描没有信号'], 'single scan of zeros: the message, no flat line');
+  assert.equal(await emptyOnTop(page, sel), 'on top', 'the message is drawn above the plot surface');
   assert.ok(s.svg.includes('该扫描没有信号'), 'the exported image says it too');
   await page.evaluate(() => LCMS.ui.viewer.showRange(0.4, 0.6));
   s = await state();
   assert.match(s.title, /显示用平均谱/);
   assert.deepEqual([s.n, s.shown, s.text], [0, true, '该时间范围没有信号'], 'averaged range of zeros');
+  assert.equal(await emptyOnTop(page, sel), 'on top', 'the range message is drawn above the plot surface');
   // a click on the empty spectrum takes no peak
   const sb = await overBox(page, sel);
   await page.mouse.click(sb.x + sb.width * 0.5, sb.y + sb.height * 0.5);
