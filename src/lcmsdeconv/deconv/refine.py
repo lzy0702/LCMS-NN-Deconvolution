@@ -1725,7 +1725,8 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     It leaves base columns of a stronger species, which that species' own envelopes put there,
     columns at other charges (charge misreadings) and the component's own adduct columns as
     they are. Each component the guard keeps that the rule would have dropped is recorded in
-    ``trace`` (outcome ``isotope_offset``, with its centre and the columns it freed).
+    ``trace`` (outcome ``isotope_offset``, with its centre, the columns it freed and, for each,
+    the stronger species, form and offset in spacings that no longer holds it).
     """
     from .decode import ISOTOPE_SPACING, envelope_geometry
     from .mono import resolved_charges
@@ -1740,10 +1741,10 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     # (mz, half-width, coef) of each kept component's columns, and the component
     kept_cols: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     # the isotope offset guard: (charge, neutral average mass of the form; inf for a base
-    # column) of each kept component's columns, in step with kept_cols
+    # column, label) of each kept component's columns, in step with kept_cols
     guard = (isotope_guard and instrument is not None and raw_mz is not None
              and raw_int is not None and np.size(raw_mz) > 0)
-    kept_forms: list[tuple[np.ndarray, np.ndarray]] = []
+    kept_forms: list[tuple[np.ndarray, np.ndarray, list]] = []
     avg_of = {s.label: s.avg_mass for s in library.states() if s.label}
     lo_off, hi_off = ISOTOPE_SHARED_OFFSET
     owners: list[Component] = []
@@ -1777,6 +1778,7 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                     else:
                         centre = found_c
             guard_freed: dict[tuple[int, str], float] = {}
+            freed_by: dict[tuple[int, str], list] = {}
             for z, lab, v in cols:
                 mz = (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
                 on_own = z in own_res and (not lab or lab == "base")
@@ -1787,11 +1789,15 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                         # a stronger species' form about one isotope spacing from where this
                         # component's envelopes are centred lies on its isotope comb, not on
                         # its envelope
-                        kz, kform = kept_forms[j]
+                        kz, kform, klab = kept_forms[j]
                         off = np.abs(kform - centre) / ISOTOPE_SPACING
                         away = hit & (kz == z) & (off >= lo_off) & (off <= hi_off)
                         if away.any():
                             off_comb = True
+                            freed_by.setdefault((z, lab), []).extend(
+                                [int(z), round(float(owners[j].mass), 2), klab[i],
+                                 round(float((kform[i] - centre) / ISOTOPE_SPACING), 2)]
+                                for i in np.flatnonzero(away))
                             hit = hit & ~away
                     if hit.any():
                         shared += v
@@ -1809,7 +1815,9 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                               "outcome": "isotope_offset", "mass": float(c.mass),
                               "centre": float(centre),
                               "columns": [[int(z), lab or "base", round(float(v), 3)]
-                                          for (z, lab), v in sorted(guard_freed.items())]})
+                                          for (z, lab), v in sorted(guard_freed.items())],
+                              "holders": [h for k in sorted(guard_freed)
+                                          for h in freed_by.get(k, [])]})
             if (total > 0 and shared >= shared_fraction * total and own_elution > 0
                     and frames is not None):
                 # the columns whose ions elute apart from every stronger component of the region
@@ -1896,7 +1904,7 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
             if guard:
                 kept_forms.append((zs.astype(int), np.array(
                     [c.mass + _avg_shift(lab, avg_of, library) if lab and lab != "base"
-                     else np.inf for _z, lab, _v in cols])))
+                     else np.inf for _z, lab, _v in cols]), [lab for _z, lab, _v in cols]))
             owners.append(c)
             base = [i for i, (_z, lab, _v) in enumerate(cols) if not lab or lab == "base"]
             top = max(base or range(len(cols)), key=lambda i: coef[i])
