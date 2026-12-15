@@ -159,6 +159,17 @@ def align_template(cand: Candidate, spectrum: np.ndarray, grid, instrument: Inst
 
 #: the spacing of an isotope comb (13C - 12C), Da
 ISOTOPE_DA = 1.0033548
+#: ``deconvolution.isotope_offset_guard``: where the instrument resolves the isotopes, an
+#: envelope about one isotope spacing from another lies on its isotope comb peak for peak and
+#: only where each is centred tells them apart. The adduct walk takes no landing this many
+#: spacings or more from the lighter envelope's measured centre (:func:`_recenter_base`): right
+#: walks of forms read off land up to 0.72 Da from it, a walk onto a lighter species' form one
+#: isotope off lands 0.9 Da from it
+ISOTOPE_WALK_OFFSET = 0.8
+#: and a stronger species' adduct column at the same charge, placed at its average mass, between
+#: these many spacings from where a weaker species' envelopes are centred (one is the nearest
+#: whole number) holds none of its evidence (:func:`drop_shared_evidence`)
+ISOTOPE_SHARED_OFFSET = (0.5, 1.5)
 
 
 def _align_charges(mass: float, charges, grid, instrument: InstrumentModel | None,
@@ -587,6 +598,7 @@ def refine_frame(
     singly_charged_ok: bool = True,
     parts: dict | None = None,
     walks: list | None = None,
+    isotope_guard: bool = False,
 ) -> tuple[list[Component], float, np.ndarray]:
     """Greedy weighted-NNLS fit of candidates, strongest first.
 
@@ -618,6 +630,11 @@ def refine_frame(
     (:func:`_merge_same_mass`, :func:`_merge_adduct_components`) carry a merged component's
     parts into the one they keep (:func:`_carry_parts`), each still where its own fit placed it.
     Passing nothing leaves the computation unchanged.
+
+    ``isotope_guard`` (``deconvolution.isotope_offset_guard``) holds the adduct walk to landings
+    less than four fifths of an isotope spacing from the lighter envelope's centre where the
+    instrument resolves the isotopes (:func:`_recenter_base`); each walk it refuses is recorded
+    in ``trace`` (stage ``walk``, outcome ``isotope_offset``).
     """
     residual = observed.astype(np.float64).copy() if residual is None else residual
     weights = fit_weights(observed, noise_sigma, grid.step,
@@ -726,12 +743,18 @@ def refine_frame(
             # lighter base form cannot be represented at all. Trying the centre one adduct
             # lower, and keeping it when it explains more with the same adduct model, recovers
             # the true neutral mass.
+            guarded: list | None = [] if isotope_guard else None
             moved, full2 = _recenter_base(
                 cand, full, residual, weights, grid, instrument, compound_class, states_full,
                 library, mz_range, raw_mz=raw_mz, raw_int=raw_int, noise_sigma=noise_sigma,
                 resolution=resolution, grid_mz=grid_mz, forms_of=forms, form_shifts=form_shifts,
-                ladder_of=ladder,
+                ladder_of=ladder, isotope_guard=isotope_guard, guarded=guarded,
             )
+            if guarded and trace is not None:
+                for g in guarded:
+                    trace.append({"pass": trace_pass, "stage": "walk",
+                                  "candidate": float(cand_mass0), "outcome": "isotope_offset",
+                                  "mass": g["landing"], "centre": g["centre"]})
             if moved is not cand:
                 walked_from.append(float(cand.mass))
                 cand, full = moved, full2
@@ -806,7 +829,8 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
                    states_full, library, mz_range, raw_mz=None, raw_int=None,
                    noise_sigma: float = 0.0, resolution: float = 30000.0, max_steps: int = 3,
                    min_ratio: float = 0.5, min_gain: float = 0.01, grid_mz=None,
-                   forms_of=None, form_shifts=(), ladder_of=None):
+                   forms_of=None, form_shifts=(), ladder_of=None, isotope_guard: bool = False,
+                   guarded: list | None = None):
     """Walk the candidate centre down the adduct ladder while the spectrum supports it.
 
     Returns ``(candidate, full_fit)``: the original pair when nothing better is found.
@@ -819,6 +843,14 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
     report a main component two sodium ions too light. The walk is then confirmed by refitting
     with the same adduct model at both centres and keeping the lighter one only if it explains
     more of the spectrum.
+
+    With ``isotope_guard``, where the instrument resolves the isotopes at half or more of the
+    walk's charge states, a landing four fifths of an isotope spacing or more from the lighter
+    envelope's measured centre is not taken: the candidate's envelopes then lie on a lighter
+    species' adduct form one isotope off, peak for peak, and the refit at the landing takes
+    their ions for that form (6979.72 Da walked one DIPEA step onto 6851.36 Da, landing 0.9 Da
+    off its centre, where right walks land within 0.7 Da). ``guarded``, when a list is passed,
+    receives a record of each landing the guard refuses.
     """
     if raw_mz is None or raw_mz.size == 0 or not cand.charges or full is None:
         return cand, full
@@ -827,7 +859,7 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
     deltas = sorted({d for d in library.avg_deltas().values() if d > 0})
     if not deltas:
         return cand, full
-    from .decode import envelope_geometry
+    from .decode import ISOTOPE_SPACING, envelope_geometry
 
     carrier = carrier_mass(grid.polarity)
     # the walk reads the candidate's own envelopes (:func:`own_charges`): a charge state whose
@@ -889,6 +921,11 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
                               resolution)
     if centre is None or abs(centre - mass) > max(0.5 * env_sigma, 0.5):
         return cand, full
+    if (isotope_guard and abs(centre - mass) >= ISOTOPE_WALK_OFFSET * ISOTOPE_SPACING
+            and _isotopes_resolved(mass, charges, instrument, grid.polarity)):
+        if guarded is not None:
+            guarded.append({"landing": float(mass), "centre": float(centre)})
+        return cand, full
     trial = Candidate(mass=mass, score=cand.score, charges=set(cand.charges),
                       intensity=cand.intensity, gate_charges=cand.gate_charges,
                       gate_failed=cand.gate_failed, observed_extra=cand.observed_extra)
@@ -930,6 +967,27 @@ def _envelope_centre(mass: float, charges, raw_mz, raw_int, polarity: int, compo
         if kw > 0 and abs(m - mass) <= env_sigma:
             ms.append(m)
     return float(np.median(ms)) if ms else None
+
+
+def _isotopes_resolved(mass: float, charges, instrument, polarity: int) -> bool:
+    """Whether the instrument resolves the isotopes of ``mass`` (spacing at least two peak
+    widths, :func:`lcmsdeconv.deconv.mono.resolved_charges`) at half or more of ``charges``."""
+    from .mono import resolved_charges
+
+    zs = sorted({int(z) for z in charges})
+    if not zs or instrument is None:
+        return False
+    return 2 * len(resolved_charges(mass, {z: 1.0 for z in zs}, instrument, polarity,
+                                    2.0)) >= len(zs)
+
+
+def _avg_shift(label: str, avg_of: dict, library) -> float:
+    """The average-mass shift of adduct state ``label`` (inf where the library cannot place it,
+    so that the isotope offset guard never frees a column on it)."""
+    if label in avg_of:
+        return avg_of[label]
+    state = library.state_of(label)
+    return float(state.avg_mass) if state is not None else np.inf
 
 
 def _set_mass(comp: Component, mass: float) -> None:
@@ -1606,7 +1664,9 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                          resolution: float = 30000.0, shared_fraction: float = 0.8,
                          trace: list | None = None, dropped: list | None = None,
                          own_states: int = 0, frames=None,
-                         own_elution: float = 0.0) -> list[Component]:
+                         own_elution: float = 0.0, isotope_guard: bool = False,
+                         raw_mz: np.ndarray | None = None, raw_int: np.ndarray | None = None,
+                         instrument: InstrumentModel | None = None) -> list[Component]:
     """Remove components whose envelopes a stronger component already explains.
 
     A charge misassignment reads a strong envelope as some other mass: charge 40 read as 39,
@@ -1649,8 +1709,26 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     drop, before ``own_states`` is looked at, and it abstains (the column stays shared) where
     none of the stronger components shows a profile or the library cannot place the column's
     label.
+
+    The window is two envelope sigmas wide, some 5 Da at 6.5 kDa, and where the instrument
+    resolves the isotopes a stronger species' adduct column one isotope spacing from a weaker
+    species' envelope lies on its isotope comb peak for peak: a species 0.9 Da above another's
+    potassium and tributylamine form is held by that form. With ``isotope_guard``
+    (``deconvolution.isotope_offset_guard``) and the summed spectrum in ``raw_mz`` /
+    ``raw_int``, a base column of the component at one of its measured charge states that the
+    instrument resolves (isotope spacing at least two peak widths) is not held by a stronger
+    species' adduct column at the same charge whose form, at its average mass, lies between
+    :data:`ISOTOPE_SHARED_OFFSET` spacings from where the component's envelopes are centred: the
+    median shift of its base envelopes at those charge states (:func:`_envelope_centre`). The
+    guard abstains for a component whose envelopes are not centred within half a spacing of its
+    mass (a reading of a stronger form has them on that form) or where no centre is measured.
+    It leaves base columns of a stronger species, which that species' own envelopes put there,
+    columns at other charges (charge misreadings) and the component's own adduct columns as
+    they are. Each component the guard keeps that the rule would have dropped is recorded in
+    ``trace`` (outcome ``isotope_offset``, with its centre and the columns it freed).
     """
-    from .decode import envelope_geometry
+    from .decode import ISOTOPE_SPACING, envelope_geometry
+    from .mono import resolved_charges
 
     if len(components) < 2:
         return components
@@ -1661,6 +1739,13 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     kept: list[Component] = []
     # (mz, half-width, coef) of each kept component's columns, and the component
     kept_cols: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    # the isotope offset guard: (charge, neutral average mass of the form; inf for a base
+    # column) of each kept component's columns, in step with kept_cols
+    guard = (isotope_guard and instrument is not None and raw_mz is not None
+             and raw_int is not None and np.size(raw_mz) > 0)
+    kept_forms: list[tuple[np.ndarray, np.ndarray]] = []
+    avg_of = {s.label: s.avg_mass for s in library.states() if s.label}
+    lo_off, hi_off = ISOTOPE_SHARED_OFFSET
     owners: list[Component] = []
     # (m/z, half-width) of each one's strongest base column, which shows where it elutes (its
     # strongest column of all may be an adduct column on another species), and their traces
@@ -1675,16 +1760,56 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
             held: set[tuple[int, str]] = set()
             holder: dict[tuple[int, str], int] = {}
             c_sigma = envelope_geometry(c.mass, c.compound_class)[0]
+            # the isotope offset guard: the component's resolved measured base charges, and
+            # where its envelopes are centred there; empty: the guard abstains
+            own_res: set[int] = set()
+            centre = 0.0
+            if guard:
+                measured = c.confirmed_charges
+                base_z = {z: 1.0 for z, lab, _v in cols if (not lab or lab == "base")
+                          and (measured is None or z in measured)}
+                own_res = set(resolved_charges(c.mass, base_z, instrument, polarity, 2.0))
+                if own_res:
+                    found_c = _envelope_centre(c.mass, sorted(own_res), raw_mz, raw_int,
+                                               polarity, c.compound_class, resolution)
+                    if found_c is None or abs(found_c - c.mass) > lo_off * ISOTOPE_SPACING:
+                        own_res = set()
+                    else:
+                        centre = found_c
+            guard_freed: dict[tuple[int, str], float] = {}
             for z, lab, v in cols:
                 mz = (c.mass + masses.get(lab or "base", 0.0) + z * carrier) / z
+                on_own = z in own_res and (not lab or lab == "base")
+                off_comb = False
                 for j, (kmz, khw, kcoef) in enumerate(kept_cols):
                     hit = (np.abs(kmz - mz) <= khw) & (kcoef >= v)
+                    if on_own and hit.any():
+                        # a stronger species' form about one isotope spacing from where this
+                        # component's envelopes are centred lies on its isotope comb, not on
+                        # its envelope
+                        kz, kform = kept_forms[j]
+                        off = np.abs(kform - centre) / ISOTOPE_SPACING
+                        away = hit & (kz == z) & (off >= lo_off) & (off <= hi_off)
+                        if away.any():
+                            off_comb = True
+                            hit = hit & ~away
                     if hit.any():
                         shared += v
                         held.add((z, lab))
                         holder[(z, lab)] = j
                         by[j] = by.get(j, 0.0) + v
                         break
+                else:
+                    if off_comb:
+                        guard_freed[(z, lab)] = v
+            if (guard_freed and trace is not None and total > 0
+                    and shared < shared_fraction * total
+                    <= shared + sum(guard_freed.values())):
+                trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                              "outcome": "isotope_offset", "mass": float(c.mass),
+                              "centre": float(centre),
+                              "columns": [[int(z), lab or "base", round(float(v), 3)]
+                                          for (z, lab), v in sorted(guard_freed.items())]})
             if (total > 0 and shared >= shared_fraction * total and own_elution > 0
                     and frames is not None):
                 # the columns whose ions elute apart from every stronger component of the region
@@ -1768,6 +1893,10 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
             hw = np.maximum(2.0 * env_sigma / zs, mz / max(resolution, 1.0))
             coef = np.array([v for _z, _lab, v in cols])
             kept_cols.append((mz, hw, coef))
+            if guard:
+                kept_forms.append((zs.astype(int), np.array(
+                    [c.mass + _avg_shift(lab, avg_of, library) if lab and lab != "base"
+                     else np.inf for _z, lab, _v in cols])))
             owners.append(c)
             base = [i for i, (_z, lab, _v) in enumerate(cols) if not lab or lab == "base"]
             top = max(base or range(len(cols)), key=lambda i: coef[i])

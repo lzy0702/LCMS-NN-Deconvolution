@@ -106,6 +106,12 @@ class DeconvParams:
     # own, once that component's elution profile is taken out is the component's own
     # (refine.own_elution_share; 0 = not tested; deconvolution.shared_evidence_elution sets 0.5)
     shared_evidence_own_elution: float = 0.0
+    # where the instrument resolves the isotopes, an envelope about one isotope spacing from
+    # another lies on its comb peak for peak: the adduct walk takes no landing that far from the
+    # lighter envelope's centre, and a stronger column that far from where a component's
+    # envelopes are centred holds none of its evidence (refine.ISOTOPE_OFFSET_BAND;
+    # deconvolution.isotope_offset_guard)
+    isotope_offset_guard: bool = False
     # an adduct state's columns of a component hold at most this many times the ratio the
     # region's strongest species shows for the state, times the component's base form; what
     # is beyond is counted as a species of its own (refine.bound_adduct_columns; 0 = no
@@ -374,6 +380,7 @@ def deconvolve_spectrum(
             known_masses=[c.mass for c in components], walked=walked,
             known_shifts=[c.mass * float(np.expm1(c.template_shift)) for c in components],
             singly_charged_ok=params.singly_charged_species, parts=parts, walks=walks,
+            isotope_guard=params.isotope_offset_guard,
         )
         if keep is not None:
             keep.setdefault("passes", []).append(list(new))
@@ -409,7 +416,9 @@ def deconvolve_spectrum(
                                       trace=trace, dropped=dropped,
                                       own_states=params.shared_evidence_own_states,
                                       frames=frames,
-                                      own_elution=params.shared_evidence_own_elution)
+                                      own_elution=params.shared_evidence_own_elution,
+                                      isotope_guard=params.isotope_offset_guard,
+                                      raw_mz=raw_mz, raw_int=raw_int, instrument=instrument)
     if params.coincident_by_evidence:
         # only the states of the types fitted here, and a column whose ions elute with its own
         # component and apart from the stronger one stays
