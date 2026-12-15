@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: data: 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob: data:; connect-src blob: data:; img-src blob: data:; font-src blob: data:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lcmsdeconv 环境探测</title>
+<style>
+  :root { --fg: #1d2329; --muted: #5b6670; --line: #d8dde2; --bg: #ffffff; --panel: #f6f8fa;
+          --ok: #1a7f37; --ok-bg: #dafbe1; --warn: #9a6700; --warn-bg: #fff8c5;
+          --bad: #cf222e; --bad-bg: #ffebe9; --info: #0969da; --info-bg: #ddf4ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.55 "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  p { margin: 6px 0; }
+  ul { margin: 6px 0; padding-left: 1.4em; }
+  .muted { color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 12px; font-weight: 600;
+          background: var(--panel); border: 1px solid var(--line); }
+  .s-pass { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+  .s-warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+  .s-fail { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
+  .s-info { color: var(--info); background: var(--info-bg); border-color: transparent; }
+  .s-wait { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { background: var(--panel); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td .detail { color: var(--muted); font-size: 12px; word-break: break-all; }
+  button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid #8c959f;
+           background: #f6f8fa; cursor: pointer; }
+  button:hover:not(:disabled) { background: #eef1f4; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #1a5fcc; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px;
+        overflow: auto; max-height: 420px; font: 12px/1.45 Consolas, "Courier New", monospace; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+  .result { margin-left: 6px; }
+  #privacy { font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>lcmsdeconv 环境探测</h1>
+  <p class="muted">版本 <span id="build">—</span> · 模式 <span id="mode">—</span></p>
+  <div class="box">
+    <p>本页只检查这台电脑上浏览器的运行环境，供离线网页版 lcmsdeconv 的开发参考。</p>
+    <p>它<strong>不读取任何数据文件</strong>，也<strong>不向任何地方发送信息</strong>：网页本身封锁了一切外部连接。检查结果只显示在本页，由您决定是否复制或保存后发回。</p>
+  </div>
+  <div class="bar">
+    <span id="summary" class="chip s-wait">正在检查…</span>
+    <span id="privacy" class="chip s-wait">正在确认外部连接已封锁…</span>
+  </div>
+
+  <h2>1. 自动检查</h2>
+  <table>
+    <thead><tr><th style="width:3em">#</th><th style="width:13em">项目</th><th style="width:5.5em">结果</th><th>说明</th></tr></thead>
+    <tbody id="checks"></tbody>
+  </table>
+
+  <h2>2. 资源加载与推理测试</h2>
+  <table>
+    <tbody id="perf"></tbody>
+  </table>
+
+  <section>
+    <h2>3. 多线程推理（共享内存可用时）</h2>
+    <p id="threads-off" class="muted">双击 index.html 打开时没有共享内存，本节不运行（预期如此）。如 IT 允许，可用文件夹中的 serve.ps1 在本机启动服务器后再打开本页，或从设置了 COOP/COEP 响应头的内网 HTTPS 服务器打开本页，本节即会测试多线程推理（见 README.txt）。</p>
+    <div id="threads-on" hidden>
+    <p class="muted">同一测试模型、同一输入，分别用不同线程数推理。各线程数的输出摘要应完全相同。</p>
+    <table>
+      <thead><tr><th>线程数</th><th>建立会话 (ms)</th><th>单次推理 (ms，中位数)</th><th>各次 (ms)</th><th>输出摘要 (SHA-256 前 16 位)</th></tr></thead>
+      <tbody id="threads"></tbody>
+    </table>
+    <p id="threads-note" class="muted"></p>
+    </div>
+  </section>
+
+  <h2>4. 文件保存测试（需要您点击）</h2>
+  <p class="muted">每个按钮只写入一个很小的测试文件（内容为一行说明文字），不读取任何已有文件。</p>
+  <ul class="muted">
+    <li>“另存为”测试：在对话框中选择一个可以随意写入的位置，例如桌面或“下载”文件夹。</li>
+    <li>选择文件夹测试：请先在桌面上新建一个空文件夹（例如“探测测试”），在对话框中选择这个新文件夹。浏览器不允许直接选择桌面、文档或“下载”文件夹本身（会提示“含有系统文件”）。浏览器询问是否允许查看和保存更改时，请选择允许。</li>
+  </ul>
+  <table>
+    <tbody>
+      <tr><td style="width:16em"><button id="btn-save" type="button">测试“另存为”对话框</button></td><td id="res-save" class="muted">未测试</td></tr>
+      <tr><td><button id="btn-dir" type="button">测试选择文件夹并写入</button></td><td id="res-dir" class="muted">未测试（请选择新建的空文件夹；会在其中写入测试文件，读回后删除）</td></tr>
+      <tr><td><button id="btn-download" type="button">测试下载</button></td><td id="res-download" class="muted">未测试</td></tr>
+    </tbody>
+  </table>
+
+  <h2>5. 后台计时测试（约 <span id="bg-dur">10 分钟</span>）</h2>
+  <p>点击“开始”后，请把本标签页放到后台：切换到其他标签页，或把浏览器最小化，去做别的事。约 <span id="bg-dur2">10 分钟</span>后回到本页查看结果。测试期间请不要关闭本页，也不要让电脑进入睡眠。</p>
+  <p class="muted">本测试检查浏览器在后台是否会暂停或明显推迟本页的计时器（处理大文件时需要页面在后台也持续运行）。</p>
+  <div class="bar">
+    <button id="btn-bg" type="button" class="primary">开始后台计时测试</button>
+    <span id="bg-status" class="muted">未开始</span>
+  </div>
+
+  <h2>6. 报告</h2>
+  <p>检查全部完成后，请点击“复制诊断信息”，把内容粘贴到邮件或聊天中发回；或点击“保存报告”，把下载的 JSON 文件发回。报告只含浏览器和操作系统版本、处理器线程数、内存大小、各项检查结果和计时，不含文件名、文件夹路径或任何数据。</p>
+  <div class="bar">
+    <button id="btn-copy" type="button" disabled>复制诊断信息</button>
+    <button id="btn-report" type="button" disabled>保存报告</button>
+    <span id="copy-status" class="muted"></span>
+  </div>
+  <p id="report-state" class="muted"></p>
+  <pre id="report">（检查完成后在此显示）</pre>
+</main>
+<script src="assets/manifest.js"></script>
+<script src="probe.js"></script>
+</body>
+</html>
