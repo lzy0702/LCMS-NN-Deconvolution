@@ -11,6 +11,7 @@
     init: function () {
       root = document.getElementById('results-filters');
       bus.on('process:done', draw);
+      bus.on('results:cleared', draw);
       bus.on('filters:changed', function (p) { if (!p || !p.fromBar) draw(); else updateCounts(); });
       bus.on('review:changed', updateCounts);
       bus.on('target:match', updateCounts);
@@ -174,7 +175,7 @@
     if (!b) return;
     var search = h('input', {type: 'search', id: 'flt-text', placeholder: '名称、质量、编号或备注', 'aria-label': '搜索'});
     search.value = S.filters.text || '';
-    search.addEventListener('input', U.debounce(function () { setF({text: search.value}); }, 200));
+    U.onText(search, function () { if (search.value !== (S.filters.text || '')) setF({text: search.value}); }, 200);
     var pols = {};
     Object.keys(b.species || {}).forEach(function (k) { pols[b.species[k].polarity] = true; });
     var bothPol = Object.keys(pols).length > 1;

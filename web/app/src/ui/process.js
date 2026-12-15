@@ -99,9 +99,18 @@
   }
 
   // -------------------------------------------------------------- run file
-  function openFile() {
+  /** Read the chosen file (again) with the UV CSV, aliases and polarity chosen. The engine starts
+   *  over on every opening: a result shown before is dropped (S.dropResults), so that nothing is
+   *  exported from a result the engine no longer holds. `why` says what changed. Refused while
+   *  processing runs (the inputs are disabled then). */
+  function openFile(why) {
     if (!st.file) return Promise.resolve(null);
     if (!LCMS.api || !LCMS.api.openRun) return Promise.resolve(null);
+    if (st.busy) return Promise.resolve(null);
+    if (S.bundle) {
+      S.dropResults((typeof why === 'string' && why ? why : '已重新读入数据文件') +
+                    '：引擎已重新读入数据，原处理结果已清除，请重新处理。审阅记录保留。');
+    }
     st.opening = true;
     st.openErr = null;
     drawInput();
@@ -161,6 +170,7 @@
     st.emittedErr = false;
     timer = setInterval(drawProgress, 500);
     drawBar();
+    drawInput();
     LCMS.ui.shell.setStatus('st-progress', '处理中…', 'busy');
     bus.emit('process:started', {method: st.method.name, overrides: opts.overrides});
     return LCMS.api.process(opts, onProgress).then(function (bundle) {
@@ -170,10 +180,11 @@
       bundle._elapsed_ms = bundle._elapsed_ms || t;
       S.setBundle(bundle);
       if (!st.emittedDone) bus.emit('process:done', {bundle: bundle});
-      var n = Object.keys(bundle.species || {}).length;
-      LCMS.ui.shell.toast('处理完成：' + n + ' 个物种，用时 ' + U.fmtTime(t), 'ok');
-      st.lastText = '处理完成：' + n + ' 个物种，用时 ' + U.fmtTime(t);
+      var n = S.speciesText(bundle);
+      LCMS.ui.shell.toast('处理完成：' + n + '，用时 ' + U.fmtTime(t), 'ok');
+      st.lastText = '处理完成：' + n + '，用时 ' + U.fmtTime(t);
       drawBar();
+      drawInput();
       LCMS.ui.shell.show('results');
       return bundle;
     }).catch(function (err) {
@@ -183,7 +194,12 @@
         bus.emit('process:error', {code: err && err.code, message_zh: U.errorText(err), detail: U.errorDetail(err)});
       }
       drawBar();
-      if (err && err.code === 'E_CANCELLED') LCMS.ui.shell.toast('处理已取消', 'warn');
+      drawInput();
+      if (err && err.code === 'E_CANCELLED') {
+        // the engine was restarted to cancel: it no longer holds an earlier result
+        if (S.bundle) S.dropResults('处理已取消，处理引擎已重新启动：原处理结果已清除，请重新处理。审阅记录保留。');
+        LCMS.ui.shell.toast('处理已取消', 'warn');
+      }
       return null;
     });
   }
@@ -313,17 +329,20 @@
     if (st.busy) LCMS.ui.shell.setStatus('st-progress', '处理中 ' + U.fmtTime(now - st.started) + ' · ' + st.lastText, 'busy');
   }
 
+  var BUSY_TITLE = '处理期间不能更改输入（会使引擎重新读入数据）';
   function filePick(label, accept, key, onPick, hint, id) {
     var inp = h('input', {type: 'file', accept: accept, id: id});
-    var btn = h('button', {type: 'button', class: 'small'}, st[key] ? '更换…' : '选择…');
-    btn.addEventListener('click', function () { inp.click(); });
+    var btn = h('button', {type: 'button', class: 'small', title: st.busy ? BUSY_TITLE : null}, st[key] ? '更换…' : '选择…');
+    btn.disabled = st.busy;
+    inp.disabled = st.busy;
+    btn.addEventListener('click', function () { if (!st.busy) inp.click(); });
     inp.addEventListener('change', function () {
       var f = inp.files && inp.files[0];
-      if (f) onPick(f);
+      if (f && !st.busy) onPick(f);
       inp.value = '';
     });
     var rm = st[key] ? h('button', {type: 'button', class: 'small link'}, '移除') : null;
-    if (rm) rm.addEventListener('click', function () { onPick(null); });
+    if (rm) { rm.disabled = st.busy; rm.addEventListener('click', function () { if (!st.busy) onPick(null); }); }
     return h('div', {class: 'file-pick'}, h('span', {class: 'lbl'}, label), btn, inp,
       st[key] ? h('span', {class: 'fname', title: st[key].name}, st[key].name) : h('span', {class: 'hint'}, hint || '未选择'), rm);
   }
@@ -340,13 +359,15 @@
     if (!box) return;
     U.clear(box);
     var main = h('input', {type: 'file', id: 'file-run', accept: '.mzML,.mzml,.mzMLb,.mzmlb,.xml,.h5'});
+    main.disabled = st.busy;
     main.addEventListener('change', function () {
       var f = main.files && main.files[0];
       if (f) setRunFile(f);
       main.value = '';
     });
-    var choose = h('button', {type: 'button', class: st.file ? '' : 'primary', id: 'btn-choose-run'}, st.file ? '更换数据文件…' : '选择 mzML / mzMLb 文件…');
-    choose.addEventListener('click', function () { main.click(); });
+    var choose = h('button', {type: 'button', class: st.file ? '' : 'primary', id: 'btn-choose-run', title: st.busy ? BUSY_TITLE : null}, st.file ? '更换数据文件…' : '选择 mzML / mzMLb 文件…');
+    choose.disabled = st.busy;
+    choose.addEventListener('click', function () { if (!st.busy) main.click(); });
     var dz = h('div', {class: 'dropzone', id: 'dropzone'},
       choose, main, ' ',
       st.file ? h('span', null, h('strong', {class: 'fname'}, st.file.name), ' ', h('span', {class: 'muted'}, sizeText(st.file.size)))
@@ -357,25 +378,32 @@
       e.preventDefault();
       dz.classList.remove('over');
       var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && st.busy) { LCMS.ui.shell.toast('正在处理：处理结束或取消后再更换数据文件', 'warn'); return; }
       if (f) setRunFile(f);
     });
     box.appendChild(dz);
+    if (st.busy) box.appendChild(h('p', {class: 'hint', id: 'input-locked'}, '正在处理：数据文件、UV 数据、名称别名和极性在处理结束（或取消）前不能更改。'));
     box.appendChild(h('p', {class: 'hint'}, '支持 mzML 和 mzMLb（gzip）。Thermo .raw、Waters .raw、Agilent .d 请先用 msconvert 转换（见「说明」）。'));
 
     box.appendChild(filePick('UV 数据（可选）', '.csv,.txt', 'uvFile', function (f) {
-      st.uvFile = f; drawInput(); if (st.file) openFile();
+      st.uvFile = f; drawInput(); if (st.file) openFile(f ? '已更换 UV 数据' : '已移除另附的 UV 数据');
     }, '未选择：使用文件内的 UV 色谱（如有）', 'file-uv'));
     box.appendChild(filePick('名称别名（可选）', '.txt,.tsv,.csv', 'aliasFile', function (f) {
       st.aliasFile = f;
-      if (!f) { st.aliasText = null; drawInput(); if (st.file) openFile(); return; }
-      f.text().then(function (t) { st.aliasText = t; drawInput(); if (st.file) openFile(); });
+      if (!f) { st.aliasText = null; drawInput(); if (st.file) openFile('已移除名称别名'); return; }
+      f.text().then(function (t) { st.aliasText = t; drawInput(); if (st.file) openFile('已更换名称别名'); });
     }, '每行「原名称<Tab>显示名称」；只在本页使用，不保存', 'file-alias'));
 
-    var pol = h('select', {id: 'assume-polarity'},
+    var pol = h('select', {id: 'assume-polarity', title: st.busy ? BUSY_TITLE : null},
       h('option', {value: ''}, '按文件标注（默认）'), h('option', {value: 'positive'}, '正离子 positive'),
       h('option', {value: 'negative'}, '负离子 negative'));
     pol.value = st.polarity;
-    pol.addEventListener('change', function () { st.polarity = pol.value; if (st.file) openFile(); });
+    pol.disabled = st.busy;
+    pol.addEventListener('change', function () {
+      if (st.busy) { pol.value = st.polarity; return; }
+      st.polarity = pol.value;
+      if (st.file) openFile('已更改未标极性扫描的解读');
+    });
     box.appendChild(h('div', {class: 'file-pick'}, h('span', {class: 'lbl'}, '未标极性的扫描按'), pol));
     drawRunInfo();
   }
@@ -383,7 +411,7 @@
   function setRunFile(f) {
     if (st.busy) return;
     st.file = f;
-    openFile();
+    openFile('已重新读入数据文件');
   }
 
   function drawRunInfo() {

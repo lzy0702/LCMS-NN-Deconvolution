@@ -31,7 +31,7 @@
     {kind: 'species_csv', zh: '物种表 species.csv', sub: '与本机程序输出同格式', primary: false}
   ];
 
-  var root = null, previewSeq = 0, last = null;
+  var root = null, previewSeq = 0, last = null, titleEd = null, analystEd = null;
   var exporter = LCMS.ui.exporter = {
     init: init,
     options: currentOptions,
@@ -106,9 +106,21 @@
         : Promise.resolve(true);
       return go.then(function (yes) {
         if (!yes) return null;
+        var obj;
+        try { obj = JSON.parse(text); } catch (err) {
+          // the browser's own JSON message is English: say it in Chinese, keep it as a detail
+          var m = /position (\d+)/.exec(String(err && err.message));
+          LCMS.ui.shell.showError('无法载入审阅文件', {
+            message_zh: '「' + file.name + '」不是有效的审阅文件（JSON 格式错误' + (m ? '，位置 ' + m[1] : '') +
+              '）。请选择本程序「保存审阅文件」保存的 .review.json 文件。',
+            message: String(err && err.message || err), detail: '文件 file: ' + file.name,
+            doc: 'export#review-file', doc_label_zh: '审阅文件的说明'});
+          return null;
+        }
         var res;
-        try { res = S.loadReview(text); } catch (err) {
-          LCMS.ui.shell.showError('无法载入审阅文件', {message_zh: err.message || String(err), detail: file.name});
+        try { res = S.loadReview(obj); } catch (err) {
+          LCMS.ui.shell.showError('无法载入审阅文件', {message_zh: err.message || String(err), detail: '文件 file: ' + file.name,
+                                                     doc: 'export#review-file', doc_label_zh: '审阅文件的说明'});
           return null;
         }
         var box = document.getElementById('review-file-msg');
@@ -162,9 +174,13 @@
   function preview() {
     var box = document.getElementById('export-preview');
     if (!box) return Promise.resolve(null);
-    if (!S.bundle) { U.clear(box).appendChild(h('p', {class: 'hint'}, '处理完成后在此预览最终结果。')); return Promise.resolve(null); }
+    if (!S.bundle) {
+      U.clear(box).appendChild(S.stale && LCMS.ui.results ? LCMS.ui.results.emptyNote() : h('p', {class: 'hint'}, '处理完成后在此预览最终结果。'));
+      return Promise.resolve(null);
+    }
     if (!LCMS.api || !LCMS.api.finalResults) return Promise.resolve(null);
     if (LCMS.ui.process && LCMS.ui.process.busy) { U.clear(box).appendChild(h('p', {class: 'hint'}, '正在处理，完成后预览。')); return Promise.resolve(null); }
+    S.flushAutosave();   // a comment still being typed goes in first
     var my = ++previewSeq;
     var status = document.getElementById('export-preview-status');
     if (status) status.textContent = '正在计算…';
@@ -264,7 +280,9 @@
     U.clear(el);
     if (!S.bundle) return;
     var c = LCMS.ui.filters.apply(null, S.defaultFilters()).counts;
-    if (c.unreviewed) {
+    if (!c.species) {
+      el.appendChild(h('div', {class: 'notice info'}, '本次处理未报告任何物种。'));
+    } else if (c.unreviewed) {
       var warnUn = c.warn - c.warnReviewed;
       el.appendChild(h('div', {class: 'notice warn'}, '未审 ' + c.unreviewed + ' 个物种' + (warnUn ? '（其中需关注 ' + warnUn + ' 个）' : '') + '。报告会把它们标为「未审」，不会隐藏。'));
     } else {
@@ -278,10 +296,13 @@
     U.clear(root);
     var title = h('input', {type: 'text', id: 'exp-title', style: {width: '100%'}});
     title.value = opts.title;
-    title.addEventListener('input', U.debounce(function () { opts.title = title.value; keepOptions(); }, 300));
+    titleEd = U.onText(title, function () { opts.title = title.value; keepOptions(); }, 300);
     var analyst = h('input', {type: 'text', id: 'exp-analyst', placeholder: '姓名或缩写', style: {width: '12em'}});
     analyst.value = opts.analyst || S.review.reviewer || '';
-    analyst.addEventListener('input', U.debounce(function () { opts.analyst = analyst.value; S.setAnalyst(analyst.value); }, 400));
+    analystEd = U.onText(analyst, function () {
+      opts.analyst = analyst.value;
+      if (analyst.value !== (S.review.reviewer || '')) S.setAnalyst(analyst.value);
+    }, 400);
     var which = h('select', {id: 'exp-species'},
       h('option', {value: 'default'}, '已审、需关注和含量前 20 的物种（默认）'), h('option', {value: 'all'}, '全部物种'),
       h('option', {value: 'confirmed'}, '只含已确认的物种'), h('option', {value: 'included'}, '只含计入总量的物种'),
@@ -306,6 +327,7 @@
           b.addEventListener('click', function () { exportKind(x.kind, b); });
           return b;
         })),
+        S.stale ? h('div', {class: 'notice warn', id: 'export-stale'}, S.stale.reason_zh) : null,
         h('div', {id: 'export-msg'}),
         h('p', {class: 'hint'}, '图片：「审阅」和「自由浏览」中的每张图都有「保存图片」（SVG 或 PNG）和「导出数据」（CSV）。')),
       reviewCard());
@@ -361,6 +383,11 @@
     draw();
     bus.on('process:done', function () { draw(); previewSoon(); });
     bus.on('run:opened', draw);
+    bus.on('results:cleared', function () { draw(); preview(); });
+    bus.on('review:flush', function () {
+      if (titleEd) titleEd.flush();
+      if (analystEd) analystEd.flush();
+    });
     bus.on('review:changed', function (p) {
       unreviewedNote();
       if (p && (p.loaded || p.restored)) draw();

@@ -285,28 +285,39 @@
     }
   }
 
-  function draw() {
-    if (!root) return;
-    U.clear(root);
-    if (!state.rows.length) return renderEmpty();
-    var adv = h('input', {type: 'checkbox'});
-    adv.checked = state.showAdvanced;
+  // The head (count, reset, advanced switch, search box) is built once per method and kept: only
+  // the rows below it are drawn again, so the search box keeps its focus and an input method's
+  // composition (pinyin) is not cut off.
+  var head = null;
+  function buildHead() {
+    var adv = h('input', {type: 'checkbox', id: 'set-show-advanced'});
     adv.addEventListener('change', function () { state.showAdvanced = adv.checked; draw(); });
-    var search = h('input', {type: 'search', placeholder: '查找设置…', 'aria-label': '查找设置'});
-    search.value = state.query;
-    search.addEventListener('input', U.debounce(function () {
-      state.query = search.value.trim();
+    var search = h('input', {type: 'search', id: 'set-search', placeholder: '查找设置…', 'aria-label': '查找设置'});
+    U.onText(search, function () {
+      var q = search.value.trim();
+      if (q === state.query) return;
+      state.query = q;
       draw();
-      var s = root.querySelector('input[type=search]');
-      if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
-    }, 200));
+    }, 200);
     var resetAll = h('button', {type: 'button', class: 'small set-reset-all'}, '全部恢复为方法值');
     resetAll.addEventListener('click', function () { settings.reset(); });
-    root.appendChild(h('div', {class: 'settings-head'},
+    var bar = h('div', {class: 'settings-head'},
       h('span', {class: 'set-count chip'}), resetAll,
       h('label', {class: 'switch'}, adv, h('span', {class: 'track'}), '显示高级设置'),
-      search));
-    root.appendChild(h('div', {class: 'hint set-changed-list'}));
+      search);
+    var list = h('div', {class: 'hint set-changed-list'});
+    root.appendChild(bar);
+    root.appendChild(list);
+    head = {bar: bar, list: list, adv: adv, search: search};
+  }
+
+  function draw() {
+    if (!root) return;
+    if (!state.rows.length) { head = null; return renderEmpty(); }
+    if (!head || !root.contains(head.bar)) { U.clear(root); buildHead(); }
+    else { while (head.list.nextSibling) root.removeChild(head.list.nextSibling); }
+    head.adv.checked = state.showAdvanced;
+    if (document.activeElement !== head.search && head.search.value.trim() !== state.query) head.search.value = state.query;
 
     var q = state.query.toLowerCase();
     var groups = [];

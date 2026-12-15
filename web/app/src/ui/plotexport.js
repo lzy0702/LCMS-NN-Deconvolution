@@ -8,6 +8,9 @@
  *   plotToCSV(plot)          -> string: the visible series (x and each y) inside the current x range,
  *                               UTF-8 with BOM, header naming the units.
  *   save(plot, "svg"|"png"|"csv") -> Promise: writes the file through LCMS.saveFile (or a download link).
+ *                               Bus events: plot:exported {kind, filename, plot, saved_as} when written,
+ *                               plot:export-cancelled {...} when the save dialog was closed without
+ *                               saving, plot:export-error {kind, filename, message_zh} on failure.
  *   fileName(plot, ext)      -> "<run>_<species>_<plot>.<ext>" from spec.fileBase.
  */
 (function () {

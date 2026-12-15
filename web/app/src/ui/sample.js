@@ -21,10 +21,13 @@
   var AA3 = {A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', E: 'Glu', Q: 'Gln', G: 'Gly', H: 'His', I: 'Ile',
              L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val'};
 
+  // ps_count '' = not given (a sequence then counts its '*'); extra_formula: a composition added
+  // to the formula, oligo or peptide (a conjugate, protecting group or modification; '-' parts
+  // remove atoms), sent only when filled in.
   var form = {
-    kind: 'formula', name: '', formula: '', sequence: '', backbone: 'dna', composition: {}, ps_count: 0,
+    kind: 'formula', name: '', formula: '', sequence: '', backbone: 'dna', composition: {}, ps_count: '',
     five_prime: 'OH', three_prime: 'OH', n_term: 'H', c_term: 'OH', disulfides: 0, mass: '', mass_kind: 'average',
-    tol: '', tolUnit: 'Da'
+    extra_formula: '', tol: '', tolUnit: 'Da'
   };
   var root = null, out = null, seq = 0, pending = false;
 
@@ -47,6 +50,16 @@
     compute: function () { return compute(); }
   };
 
+  function psGiven() {
+    var t = String(form.ps_count === null || form.ps_count === undefined ? '' : form.ps_count).trim();
+    if (t === '') return null;
+    var n = Number(t);
+    return isFinite(n) ? n : t;   // a bad entry goes to the engine, which says what is wrong
+  }
+
+  /** The form as a TargetSpec. Sequences go to the engine as typed (trimmed): its parsers read
+   *  separators, three-letter codes, end groups and position numbers (ASP-ARG-VAL,
+   *  H-DRVYIHPF-OH, Ac-DRVYIHPF-NH2, "1 DRVYIHPF 8", d(ACGT), A*C*G). */
   function toSpec() {
     var f = form, spec = {kind: f.kind};
     if (f.name.trim()) spec.name = f.name.trim();
@@ -54,9 +67,9 @@
       if (!f.formula.trim()) return null;
       spec.formula = f.formula.replace(/\s+/g, '');
     } else if (f.kind === 'oligo_sequence' || f.kind === 'peptide_sequence') {
-      var s = f.sequence.replace(/[\s\-]+/g, '');
+      var s = f.sequence.trim();
       if (!s) return null;
-      spec.sequence = f.kind === 'oligo_sequence' ? s.toUpperCase() : s;
+      spec.sequence = s;
     } else if (f.kind === 'oligo_composition' || f.kind === 'peptide_composition') {
       var letters = f.kind === 'oligo_composition' ? (f.backbone === 'rna' ? ['A', 'C', 'G', 'U'] : ['A', 'C', 'G', 'T']) : AA;
       var comp = {}, any = false;
@@ -75,13 +88,16 @@
       spec.backbone = f.backbone;
       spec.five_prime = f.five_prime;
       spec.three_prime = f.three_prime;
-      if (f.kind === 'oligo_composition') spec.ps_count = Number(f.ps_count) || 0;
+      var ps = psGiven();
+      if (f.kind === 'oligo_composition') spec.ps_count = ps === null ? 0 : ps;
+      else if (ps !== null) spec.ps_count = ps;   // checked by the engine against the '*' count
     }
     if (f.kind === 'peptide_sequence' || f.kind === 'peptide_composition') {
       spec.n_term = f.n_term;
       spec.c_term = f.c_term;
       spec.disulfides = Number(f.disulfides) || 0;
     }
+    if (f.kind !== 'mass' && String(f.extra_formula || '').trim()) spec.extra_formula = String(f.extra_formula).trim();
     return spec;
   }
 
@@ -94,7 +110,7 @@
     form.sequence = spec.sequence || '';
     form.backbone = spec.backbone || 'dna';
     form.composition = Object.assign({}, spec.composition || {});
-    form.ps_count = spec.ps_count || 0;
+    form.ps_count = spec.ps_count === undefined || spec.ps_count === null ? '' : String(spec.ps_count);
     form.five_prime = spec.five_prime || 'OH';
     form.three_prime = spec.three_prime || 'OH';
     form.n_term = spec.n_term || 'H';
@@ -102,6 +118,7 @@
     form.disulfides = spec.disulfides || 0;
     form.mass = spec.mass === undefined || spec.mass === null ? '' : String(spec.mass);
     form.mass_kind = spec.mass_kind || 'average';
+    form.extra_formula = spec.extra_formula || '';
     draw();
     compute();
   }
@@ -116,11 +133,16 @@
     fromSpec(spec);
   });
   bus.on('process:done', function () { if (root && toSpec()) compute(); });
+  // the result was dropped (input changed): its matches go with it
+  bus.on('results:cleared', function () {
+    if (!root || !out) return;
+    showResult(S.targetResult && JSON.stringify(S.targetResult._spec) === JSON.stringify(toSpec()) ? S.targetResult : null);
+  });
   bus.on('process:error', function () { if (pending) compute(); });
 
   function resetForm() {
-    form.name = ''; form.formula = ''; form.sequence = ''; form.composition = {}; form.ps_count = 0;
-    form.mass = ''; form.disulfides = 0;
+    form.name = ''; form.formula = ''; form.sequence = ''; form.composition = {}; form.ps_count = '';
+    form.mass = ''; form.disulfides = 0; form.extra_formula = '';
   }
 
   // -------------------------------------------------------------- form
@@ -132,11 +154,18 @@
   }
   var onEditSoon = U.debounce(onEdit, 350);
 
+  // text fields wait for an input method (pinyin) to commit before anything is computed
   function input(key, attrs) {
     var el = h('input', Object.assign({type: 'text'}, attrs || {}));
     el.value = form[key] === undefined || form[key] === null ? '' : form[key];
-    el.addEventListener('input', function () { form[key] = el.value; onEditSoon(); });
+    U.onText(el, function () { form[key] = el.value; onEditSoon(); }, 0);
     return el;
+  }
+  function seqBox(attrs) {
+    var ta = h('textarea', attrs);
+    ta.value = form.sequence;
+    U.onText(ta, function () { form.sequence = ta.value; onEditSoon(); seqInfo(); }, 0);
+    return ta;
   }
   function select(key, options, attrs) {
     var el = h('select', attrs || null);
@@ -175,19 +204,22 @@
         field('3′ 端', select('three_prime', [['OH', '羟基 OH'], ['phosphate', '磷酸 phosphate']], {id: 'sample-3p'}))));
     }
     if (k === 'oligo_sequence') {
-      var ta = h('textarea', {id: 'sample-sequence', class: 'seq-input', rows: 2, placeholder: form.backbone === 'rna' ? '例如 ACGU*U*A…' : '例如 A*C*G*T*TGCA…'});
-      ta.value = form.sequence;
-      ta.addEventListener('input', function () { form.sequence = ta.value; onEditSoon(); seqInfo(); });
+      var ta = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, placeholder: form.backbone === 'rna' ? '例如 ACGU*U*A…' : '例如 A*C*G*T*TGCA…'});
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 5′→3′'), ta));
       root.appendChild(h('p', {class: 'hint', id: 'sample-seqinfo'}));
-      root.appendChild(h('p', {class: 'hint'}, '两个碱基之间的 * 表示硫代磷酸酯（PS）连接；空格和连字符忽略。'));
+      var psq = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow', placeholder: '按 *'});
+      psq.value = form.ps_count;
+      psq.addEventListener('input', function () { form.ps_count = psq.value; onEditSoon(); });
+      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, 'PS 连接数'), psq,
+        h('span', {class: 'hint'}, '序列未用 * 标出硫代位置时填写；留空则按序列中的 * 计数')));
+      root.appendChild(h('p', {class: 'hint'}, '两个碱基之间的 * 表示硫代磷酸酯（PS）连接；空格、连字符和下划线忽略；也可写 d(ACGT) 或 dAdCdGdT。'));
     }
     if (k === 'oligo_composition') {
       var letters = form.backbone === 'rna' ? ['A', 'C', 'G', 'U'] : ['A', 'C', 'G', 'T'];
       var grid = h('div', {class: 'sample-grid'});
       letters.forEach(function (L) { grid.appendChild(compInput(L, L)); });
       var ps = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow'});
-      ps.value = form.ps_count || 0;
+      ps.value = form.ps_count === '' ? 0 : form.ps_count;
       ps.addEventListener('input', function () { form.ps_count = ps.value; onEditSoon(); });
       grid.appendChild(h('label', {title: '硫代磷酸酯连接数'}, 'PS', ps));
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '碱基数'), grid));
@@ -205,11 +237,10 @@
         })())));
     }
     if (k === 'peptide_sequence') {
-      var pt = h('textarea', {id: 'sample-sequence', class: 'seq-input', rows: 2, placeholder: '单字母序列，例如 GIVEQCCTSICSLYQLENYCN'});
-      pt.value = form.sequence;
-      pt.addEventListener('input', function () { form.sequence = pt.value; onEditSoon(); seqInfo(); });
+      var pt = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, placeholder: '例如 GIVEQCCTSICSLYQLENYCN、H-Asp-Arg-Val-OH 或 Ac-DRVYIHPF-NH2'});
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 N→C'), pt));
       root.appendChild(h('p', {class: 'hint', id: 'sample-seqinfo'}));
+      root.appendChild(h('p', {class: 'hint'}, '单字母或三字母代码（三字母用连字符或空格分隔，或首字母大写连写）；序列中写出的端基 H-/Ac- 和 -OH/-NH2 会被识别；位置编号忽略。'));
     }
     if (k === 'peptide_composition') {
       var g2 = h('div', {class: 'sample-grid'});
@@ -220,6 +251,12 @@
       var m = input('mass', {id: 'sample-mass', type: 'number', step: 'any', placeholder: '例如 7012.35', style: {width: '10em'}});
       root.appendChild(h('div', {class: 'row'}, field('期望质量', h('span', {class: 'row'}, m, 'Da')),
         field('质量类型', select('mass_kind', [['average', '平均质量'], ['mono', '单同位素质量']], {id: 'sample-masskind'}))));
+    }
+
+    // extra composition (formula, nucleic acid, peptide)
+    if (k !== 'mass') {
+      root.appendChild(field('附加组成', input('extra_formula', {id: 'sample-extra', class: 'seq-input', placeholder: '可选，例如 C2H4O 或 -H2O', style: {maxWidth: '16em'}}),
+        '可选：缀合物、保护基或序列写法表示不了的修饰，加到组成上（以 - 开头的部分减去）'));
     }
 
     // match tolerance
@@ -246,19 +283,29 @@
     return h('label', {title: title || ''}, h('span', {class: 'mono'}, label), el);
   }
 
+  /** A line under the sequence: residues and PS linkages. The engine's reading where it has
+   *  one for this spec, else a quick count for plain one-letter text; other notations
+   *  (three-letter codes, end groups, d(…)) wait for the engine. */
   function seqInfo() {
     var el = document.getElementById('sample-seqinfo');
     if (!el) return;
-    var s = form.sequence.replace(/[\s\-]+/g, '');
-    if (!s) { el.textContent = ''; return; }
+    var raw = form.sequence.trim();
+    if (!raw) { el.textContent = ''; return; }
+    var res = S.targetResult;
+    var det = res && res.ok !== false && res._spec && JSON.stringify(res._spec) === JSON.stringify(toSpec()) ? res.details || null : null;
     if (form.kind === 'oligo_sequence') {
+      if (det && det.n_residues) { el.textContent = det.n_residues + ' nt · PS ' + (det.ps_count || 0) + ' 个'; return; }
+      var s = raw.replace(/[\s\-_]+/g, '');
+      if (!/^[A-Za-z*]+$/.test(s) || /^[dD]/.test(s)) { el.textContent = '（由引擎解析）'; return; }
       var bases = s.replace(/\*/g, '');
       var ps = (s.match(/\*/g) || []).length;
       var bad = bases.replace(form.backbone === 'rna' ? /[ACGU]/gi : /[ACGT]/gi, '');
       el.textContent = bases.length + ' nt · PS ' + ps + ' 个' + (bad ? ' · 无法识别的字符：' + Array.from(new Set(bad.split(''))).join(' ') : '');
     } else {
-      var bad2 = s.replace(/[ACDEFGHIKLMNPQRSTVWY]/g, '');
-      el.textContent = s.length + ' 个氨基酸' + (bad2 ? ' · 无法识别的字符：' + Array.from(new Set(bad2.split(''))).join(' ') : '');
+      if (det && det.n_residues) { el.textContent = det.n_residues + ' 个氨基酸（' + (det.sequence || '') + '）'; return; }
+      var p = raw.replace(/\s+/g, '');
+      if (/^[ACDEFGHIKLMNPQRSTVWYU]+$/.test(p)) el.textContent = p.length + ' 个氨基酸';
+      else el.textContent = '（由引擎解析）';
     }
   }
 
@@ -282,6 +329,7 @@
       if (res) res._spec = spec;
       S.targetResult = res;
       showResult(res);
+      seqInfo();
       bus.emit('target:result', {spec: spec, result: res});
       if (res && res.ok !== false && S.bundle) return match(spec);
       return res;
@@ -364,7 +412,10 @@
     out.hidden = false;
     if (res.ok === false) {
       out.appendChild(h('p', {class: 'error-text'}, '无法计算理论值：'));
-      out.appendChild(h('ul', {class: 'error-text'}, (res.errors_zh || ['输入有误']).map(function (e) { return h('li', null, e); })));
+      out.appendChild(h('ul', {class: 'error-text'}, (res.errors_zh && res.errors_zh.length ? res.errors_zh : ['输入有误']).map(function (e) { return h('li', null, e); })));
+      if (res.warnings_zh && res.warnings_zh.length) {
+        out.appendChild(h('ul', {class: 'notice warn'}, res.warnings_zh.map(function (e) { return h('li', null, e); })));
+      }
       return;
     }
     out.appendChild(h('div', {class: 'masses'},
@@ -376,8 +427,9 @@
       res.description_zh ? h('span', {class: 'muted'}, res.description_zh) : null));
     var svg = patternSvg(res.pattern);
     if (svg) out.appendChild(svg);
-    if (res.errors_zh && res.errors_zh.length) {
-      out.appendChild(h('ul', {class: 'notice warn'}, res.errors_zh.map(function (e) { return h('li', null, e); })));
+    var notes = (res.errors_zh || []).concat(res.warnings_zh || []);
+    if (notes.length) {
+      out.appendChild(h('ul', {class: 'notice warn', id: 'sample-warnings'}, notes.map(function (e) { return h('li', null, e); })));
     }
     if (res.related && res.related.length) {
       var t = h('table', {class: 'grid static related'},

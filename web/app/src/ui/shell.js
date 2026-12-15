@@ -89,9 +89,14 @@
       h('h3', null, title || '出错了'),
       h('p', {class: 'error-text'}, U.errorText(err)),
       detail ? h('details', null, h('summary', null, '详细信息（Details）'), h('pre', null, detail)) : null,
-      err && err.code ? h('p', {class: 'muted small'}, '可在「说明」中查找错误代码 ', h('a', {href: '#doc:troubleshooting#' + String(err.code).toLowerCase(), dataset: {doc: 'troubleshooting#' + String(err.code).toLowerCase()}}, err.code), '。') : null,
+      err && err.doc ? h('p', {class: 'muted small'}, h('a', {href: '#doc:' + err.doc, dataset: {doc: err.doc}}, err.doc_label_zh || '查看说明'), '。') : null,
+      err && err.code && !err.doc ? h('p', {class: 'muted small'}, '可在「说明」中查找错误代码 ', h('a', {href: '#doc:troubleshooting#' + String(err.code).toLowerCase(), dataset: {doc: 'troubleshooting#' + String(err.code).toLowerCase()}}, err.code), '。') : null,
       h('div', {class: 'dialog-actions'}, close)));
     close.addEventListener('click', function () { dlg.close ? dlg.close() : dlg.removeAttribute('open'); });
+    // a documentation link in the dialog closes it on the way
+    Array.from(dlg.querySelectorAll('a[data-doc]')).forEach(function (a) {
+      a.addEventListener('click', function () { if (dlg.open && dlg.close) dlg.close(); });
+    });
     if (dlg.showModal) { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
     close.focus();
   };
@@ -150,10 +155,13 @@
   });
   bus.on('process:done', function (p) {
     var b = p && p.bundle;
-    var n = b && b.species ? Object.keys(b.species).length : 0;
-    setStatus('st-progress', '处理完成：' + n + ' 个物种', 'ok');
+    setStatus('st-progress', '处理完成：' + S.speciesText(b || {species: {}}), 'ok');
     updateRunChip();
     updateMemory();
+  });
+  bus.on('results:cleared', function (p) {
+    setStatus('st-progress', '需重新处理（原结果已清除）', 'warn', (p && p.reason_zh) || '');
+    updateRunChip();
   });
   bus.on('process:error', function (p) {
     setStatus('st-progress', p && p.code === 'E_CANCELLED' ? '处理已取消' : '处理失败：' + U.errorText(p), p && p.code === 'E_CANCELLED' ? 'warn' : 'bad');
@@ -185,8 +193,9 @@
     var chip = document.getElementById('run-chip');
     if (!chip) return;
     var r = S.runInfo;
-    chip.textContent = r ? (r.name || r.file) + (S.bundle ? ' · ' + Object.keys(S.bundle.species || {}).length + ' 个物种' : ' · 未处理') : '未打开数据';
-    chip.title = r ? '方法：' + ((S.bundle && S.bundle.method && S.bundle.method.name) || '—') : '';
+    chip.textContent = r ? (r.name || r.file) + (S.bundle ? ' · ' + S.speciesText(S.bundle, true) : S.stale ? ' · 需重新处理' : ' · 未处理') : '未打开数据';
+    chip.title = r ? (S.bundle ? '方法：' + ((S.bundle.method && S.bundle.method.name) || '—') + '\n' + S.speciesText(S.bundle)
+      : S.stale ? S.stale.reason_zh : '') : '';
   }
   function updateSaveState() {
     var el = document.getElementById('save-state');

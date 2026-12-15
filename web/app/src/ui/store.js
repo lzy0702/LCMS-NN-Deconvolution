@@ -153,6 +153,21 @@
     d.flush = function () { if (t) { clearTimeout(t); t = null; fn(); } };
     return d;
   };
+  /** A text field's input handler that waits while an input method (IME, e.g. pinyin) is
+   *  composing: fn runs `ms` after the last change, and once the composition is committed;
+   *  never with the uncommitted letters. Returns the debounced function (flush() runs a pending
+   *  call at once, except during a composition; composing() says whether one is open). */
+  U.onText = function (el, fn, ms) {
+    var composing = false;
+    var d = U.debounce(fn, ms || 0);
+    var flush0 = d.flush;
+    el.addEventListener('compositionstart', function () { composing = true; });
+    el.addEventListener('compositionend', function () { composing = false; d(); });
+    el.addEventListener('input', function (e) { if (composing || e.isComposing) return; d(); });
+    d.flush = function () { if (!composing) flush0(); };
+    d.composing = function () { return composing; };
+    return d;
+  };
   /** True when a keyboard event is typed into a text field (shortcut keys must not fire). */
   U.isTyping = function (e) {
     var t = e && e.target;
@@ -283,6 +298,7 @@
   }
 
   var S = LCMS.store = {
+    stale: null,          // {reason_zh, at} when the result shown before was cleared (input changed)
     runInfo: null,        // RunInfo of the open run
     runFile: null,        // the File chosen (never stored)
     fingerprint: null,
@@ -333,6 +349,7 @@
     if (same) return false;
     S.fingerprint = fp;
     S.bundle = null;
+    S.stale = null;
     S.match = null;
     S.selected = null;
     var review = newReview();
@@ -362,6 +379,7 @@
   S.setBundle = function (bundle) {
     if (!bundle || bundle === S.bundle) return false;
     S.bundle = bundle;
+    S.stale = null;
     S.basis = null;
     if (bundle.method && bundle.method.name) S.review.method = {name: bundle.method.name};
     if (!S.runInfo && bundle.run) S.setRun(bundle.run);
@@ -370,6 +388,42 @@
     return true;
   };
   bus.on('process:done', function (p) { if (p && p.bundle) S.setBundle(p.bundle); });
+
+  /** The engine no longer holds the result shown (the run was opened again, or processing was
+   *  cancelled and the engine restarted): drop it so that nothing exports or matches against it.
+   *  The review stays (same run, same fingerprint). Emits 'results:cleared' {reason_zh}. */
+  S.dropResults = function (reasonZh) {
+    if (!S.bundle) return false;
+    S.bundle = null;
+    S.match = null;
+    S.selected = null;
+    S.basis = null;
+    S.stale = {reason_zh: reasonZh || '输入已更改，原处理结果已清除，请重新处理。', at: new Date()};
+    bus.emit('results:cleared', {reason_zh: S.stale.reason_zh});
+    bus.emit('species:select', {species_id: null});   // the plots of the dropped result go
+    return true;
+  };
+
+  /** Species of a result as the table lists them: {listed, unlisted, total}. listed = the table's
+   *  species rows (adduct form rows not counted); unlisted = species the table does not list on
+   *  their own (in_table false: an adduct form marked apart, or below the listing floor). */
+  S.speciesCounts = function (bundle) {
+    var b = bundle || S.bundle;
+    if (!b) return {listed: 0, unlisted: 0, total: 0};
+    var sp = b.species || {};
+    var keys = Object.keys(sp);
+    var listed = (b.rows || []).filter(function (r) {
+      return r && !r.form_row && r.species_id !== null && r.species_id !== undefined;
+    }).length;
+    if (!(b.rows || []).length) listed = keys.filter(function (k) { return sp[k] && sp[k].in_table !== false; }).length;
+    var unlisted = keys.filter(function (k) { return sp[k] && sp[k].in_table === false; }).length;
+    return {listed: listed, unlisted: unlisted, total: keys.length};
+  };
+  /** "5 个物种（另有 2 个未单独列出）" */
+  S.speciesText = function (bundle, short) {
+    var c = S.speciesCounts(bundle);
+    return c.listed + ' 个物种' + (c.unlisted && !short ? '（另有 ' + c.unlisted + ' 个未单独列出）' : '');
+  };
   bus.on('species:select', function (p) {
     if (p && p.species_id !== undefined) S.selected = p.species_id;
   });
@@ -663,7 +717,12 @@
   var scheduleSave = U.debounce(function () {
     if (saveDraftNow()) bus.emit('review:autosaved', {at: new Date()});
   }, 300);
-  S.flushAutosave = function () { scheduleSave.flush(); };
+  /** Commit edits still waiting in a text field (the comment box: 'review:flush'), then write
+   *  the browser draft at once. Called before every save, export and final-results request. */
+  S.flushAutosave = function () {
+    bus.emit('review:flush', {});
+    scheduleSave.flush();
+  };
   S.drafts = function () {
     return storage.keys(DRAFT_PREFIX).map(function (k) {
       var raw = storage.get(k) || '';
@@ -677,9 +736,9 @@
   S.clearDrafts = function () {
     storage.keys(DRAFT_PREFIX).forEach(storage.remove);
   };
-  window.addEventListener('pagehide', function () { scheduleSave.flush(); });
+  window.addEventListener('pagehide', function () { S.flushAutosave(); });
   window.addEventListener('beforeunload', function (e) {
-    scheduleSave.flush();
+    S.flushAutosave();
     // with browser storage working the draft is kept; warn only when it is not
     if (S.dirty && storage.ok === false) {
       e.preventDefault();

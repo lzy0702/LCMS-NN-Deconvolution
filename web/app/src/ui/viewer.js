@@ -267,7 +267,9 @@
       st.spectrum = null;
       renderSpectrum();
     });
-    wrap.appendChild(h("div", "vw-hint", "单击色谱 = 该时刻的单次扫描谱 · Shift + 拖动 = 区间平均谱（显示用） · 拖动 = 缩放 · 双击 = 复原 · 单击质谱峰 = 提取 EIC"));
+    st.els.bar = bar;
+    st.els.hint = h("div", "vw-hint", "单击色谱 = 该时刻的单次扫描谱 · Shift + 拖动 = 区间平均谱（显示用） · 拖动 = 缩放 · 双击 = 复原 · 单击质谱峰 = 提取 EIC");
+    wrap.appendChild(st.els.hint);
     st.els.msg = h("div", "vw-msg");
     wrap.appendChild(st.els.msg);
     // chromatograms, then the spectrum they select (in view without scrolling), then the EICs
@@ -369,9 +371,13 @@
     var s = store();
     return !!(s && "runInfo" in s && !s.runInfo && !getBundle());
   }
+  // no run: the hint alone (no controls, no empty plots)
+  function showControls(on) {
+    ["bar", "hint", "body"].forEach(function (k) { if (st.els[k]) st.els[k].style.display = on ? "" : "none"; });
+  }
   function showNoRun() {
     message(NO_RUN);
-    if (st.els.body) st.els.body.style.display = "none";
+    showControls(false);
   }
   function load() {
     var v = view();
@@ -379,7 +385,7 @@
       showNoRun();
       return Promise.resolve(false);
     }
-    if (st.els.body) st.els.body.style.display = "";
+    showControls(true);
     var key = runName() + "|" + (runInfo() && runInfo().file);
     if (st.loadedFor === key && st.chroms.length) return Promise.resolve(true);
     if (st.loadingFor === key && st.loading) return st.loading;

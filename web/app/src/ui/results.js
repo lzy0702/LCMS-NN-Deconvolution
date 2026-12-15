@@ -67,6 +67,23 @@
     var el = h('span', {class: 'jb l-' + (j.level || 'info'), title: (U.LEVEL_ZH[j.level] || '') + '：' + t + (j.text_en ? '\n原文：' + j.text_en : '') + '\n代码：' + j.code}, shown);
     return el;
   }
+  /** The Chinese name of a judgement code: its heading in the documentation, else the start of
+   *  a note with that code in the result, else the code itself. */
+  function codeTitle(code) {
+    var t = LCMS.ui.docs && LCMS.ui.docs.titleForCode ? LCMS.ui.docs.titleForCode(code) : null;
+    if (t) return t;
+    var b = S.bundle, found = null;
+    if (b) {
+      Object.keys(b.species || {}).some(function (k) {
+        found = (b.species[k].judgements || []).find(function (j) { return j.code === code && j.text_zh; }) || null;
+        return !!found;
+      });
+      if (!found) found = (b.run_judgements || []).find(function (j) { return j.code === code && j.text_zh; }) || null;
+    }
+    if (found) return String(found.text_zh).split(/[：:（(]/)[0] || found.text_zh;
+    return code;
+  }
+  R.codeTitle = codeTitle;
   function vmark(verdict) {
     return h('span', {class: 'vmark' + (verdict ? ' v-' + verdict : ''), title: verdict ? U.VERDICT_ZH[verdict] : '未审阅',
                       'aria-label': verdict ? U.VERDICT_ZH[verdict] : '未审阅'}, verdict ? U.VERDICT_ICON[verdict] : '');
@@ -145,16 +162,16 @@
     var b = S.bundle;
     U.clear(box);
     if (!b) return;
-    var n = Object.keys(b.species || {}).length;
     var run = b.run || S.runInfo || {};
     var sw = b.software || {};
     box.appendChild(h('div', {class: 'summary-head'},
       h('span', {class: 'title'}, run.name || run.file || '运行'),
       h('span', null, '方法 ', h('strong', null, (b.method && b.method.name) || '—')),
-      h('span', null, n + ' 个物种'),
+      h('span', {id: 'results-count', title: '表中列出的物种数；「未单独列出」的是单独标出的加合物形式或低于列表下限的物种'}, S.speciesText(b)),
       basisControl(b),
       sw.version || sw.lcmsdeconv ? h('span', {class: 'muted'}, 'lcmsdeconv ' + (sw.version || sw.lcmsdeconv)) : null,
-      b._elapsed_ms ? h('span', {class: 'muted'}, '处理用时 ' + U.fmtTime(b._elapsed_ms)) : null));
+      b._elapsed_ms ? h('span', {class: 'muted'}, '处理用时 ' + U.fmtTime(b._elapsed_ms)) : null,
+      columnPicker()));
     var rj = b.run_judgements || [];
     if (rj.length) {
       // what needs attention stays open; the plain notices fold into one line (remembered)
@@ -208,16 +225,72 @@
     return h('span', {class: 'row'}, '含量基准', seg, (b.merged ? 'merged' : 'base') !== (merged ? 'merged' : 'base') ? h('span', {class: 'chip chip-info'}, '与处理时不同，仅显示') : null);
   }
 
-  function tableColumns() {
-    var b = S.bundle;
-    var cols = [{key: '_verdict', zh: '审阅', en: 'Review'}, {key: '_id', zh: '编号', en: 'ID', num: true}];
+  // Columns: what an analyst reads first (mass, RT, amount, the judgements) comes first; the
+  // area columns start hidden (column picker 「列」, kept per browser) so that the table fits a
+  // 1366 px screen.
+  var COLS_KEY = 'lcmsdeconv.web.columns-hidden';
+  var LEAD = ['name', 'mass', 'mass_mono', 'delta_vs_main', 'rt', 'rt_apex'];
+  var DEFAULT_HIDDEN = ['area', 'area_all_forms', 'area_merged'];
+  var hiddenCols = (function () {
+    try {
+      var v = JSON.parse(U.storage.get(COLS_KEY) || 'null');
+      if (Array.isArray(v)) return v.filter(function (x) { return typeof x === 'string'; });
+    } catch (err) { /* default */ }
+    return DEFAULT_HIDDEN.slice();
+  })();
+  function setHidden(key, hide) {
+    var i = hiddenCols.indexOf(key);
+    if (hide && i < 0) hiddenCols.push(key);
+    if (!hide && i >= 0) hiddenCols.splice(i, 1);
+    U.storage.set(COLS_KEY, JSON.stringify(hiddenCols));
+  }
+  /** Every column the table can show, in display order (hidden ones included). */
+  function allColumns() {
     var rowsNow = S.rows();
-    S.columns().forEach(function (c) { cols.push({key: c.key, zh: c.zh || c.en, en: c.en, num: isNumKey(c.key, rowsNow)}); });
-    cols.push({key: '_judge', zh: '判别意见', en: 'Judgements'});
+    var pk = primaryKey();
+    var src = S.columns().map(function (c) { return {key: c.key, zh: c.zh || c.en, en: c.en, num: isNumKey(c.key, rowsNow)}; });
+    var byKey = {};
+    src.forEach(function (c) { byKey[c.key] = c; });
+    var cols = [{key: '_verdict', zh: '审阅', en: 'Review', fixed: true}, {key: '_id', zh: '编号', en: 'ID', num: true, fixed: true}];
+    var used = {};
+    LEAD.concat([pk]).forEach(function (k) { if (byKey[k] && !used[k]) { cols.push(byKey[k]); used[k] = true; } });
+    cols.push({key: '_judge', zh: '判别意见', en: 'Judgements', fixed: true});
     if (S.match) cols.push({key: '_target', zh: '样品', en: 'Target'});
+    src.forEach(function (c) { if (!used[c.key]) cols.push(c); });
     cols.push({key: '_include', zh: '计入总量', en: 'Counted'});
     cols.push({key: '_comment', zh: '审阅备注', en: 'Comment'});
     return cols;
+  }
+  function tableColumns() {
+    return allColumns().filter(function (c) { return c.fixed || hiddenCols.indexOf(c.key) < 0; });
+  }
+  function columnPicker() {
+    var cols = allColumns().filter(function (c) { return !c.fixed; });
+    var nHidden = cols.filter(function (c) { return hiddenCols.indexOf(c.key) >= 0; }).length;
+    var det = h('details', {class: 'colpick', id: 'col-picker'},
+      h('summary', {title: '选择表中显示的列'}, '列' + (nHidden ? '（隐藏 ' + nHidden + '）' : '')));
+    var list = h('div', {class: 'colpick-list'});
+    cols.forEach(function (c) {
+      var cb = h('input', {type: 'checkbox', dataset: {col: c.key}});
+      cb.checked = hiddenCols.indexOf(c.key) < 0;
+      cb.addEventListener('change', function () {
+        setHidden(c.key, !cb.checked);
+        var n = cols.filter(function (x) { return hiddenCols.indexOf(x.key) >= 0; }).length;
+        det.querySelector('summary').textContent = '列' + (n ? '（隐藏 ' + n + '）' : '');
+        drawTable();
+      });
+      list.appendChild(h('label', {title: c.en || ''}, cb, ' ', c.zh));
+    });
+    var reset = h('button', {type: 'button', class: 'small link'}, '恢复默认');
+    reset.addEventListener('click', function () {
+      hiddenCols = DEFAULT_HIDDEN.slice();
+      U.storage.remove(COLS_KEY);
+      drawSummary();
+      drawTable();
+    });
+    list.appendChild(reset);
+    det.appendChild(list);
+    return det;
   }
 
   function drawTable() {
@@ -262,7 +335,7 @@
           var js = sp ? sp.judgements || [] : [];
           if (row.form_row) {
             var map = LCMS.ui.filters.codeLevels();
-            js = (row.judgement_codes || []).map(function (code) { return {code: code, level: map[code] || 'info', text_zh: code}; });
+            js = (row.judgement_codes || []).map(function (code) { return {code: code, level: map[code] || 'info', text_zh: codeTitle(code)}; });
           }
           // one line per row: the most serious judgement, then "+N" (all of them in its tooltip)
           var sorted = js.slice().sort(function (a, b2) { return (U.LEVEL_RANK[b2.level] || 0) - (U.LEVEL_RANK[a.level] || 0); });
@@ -283,7 +356,7 @@
           var v = row[c.key];
           td = h('td', {class: (c.num ? 'num ' : '') + 'c-' + c.key}, cellText(c.key, v, row));
           if (c.key === 'mass_mono' && (v === null || v === undefined) && row.mass_mono_reason) td.title = row.mass_mono_reason;
-          if ((c.key === 'adducts' || c.key === 'annotation') && td.textContent.length > 24) td.title = td.textContent;
+          if ((c.key === 'adducts' || c.key === 'annotation' || c.key === 'name') && td.textContent.length > 24) td.title = td.textContent;
           if (c.key === 'name' && !row.form_row) {
             var tm = !S.match ? null : tmark(row.species_id);
             if (tm) { td.appendChild(document.createTextNode(' ')); td.appendChild(tm); }
@@ -354,11 +427,26 @@
     });
   }
 
+  /** What the empty result pages say: nothing processed yet, or the result was cleared. */
+  function emptyNote(cls) {
+    if (S.stale) {
+      var go = h('button', {type: 'button', class: 'small primary'}, '去「处理」页重新处理');
+      go.addEventListener('click', function () { LCMS.ui.shell.show('process'); });
+      return h('div', {class: 'notice warn stale-note ' + (cls || '')}, S.stale.reason_zh, ' ', go);
+    }
+    return null;
+  }
+  R.emptyNote = emptyNote;
   function drawResults() {
     var has = !!S.bundle;
-    document.getElementById('results-empty').hidden = has;
+    var empty = document.getElementById('results-empty');
+    empty.hidden = has;
     document.getElementById('results-body').hidden = !has;
-    if (!has) return;
+    if (!has) {
+      U.clear(empty);
+      empty.appendChild(emptyNote() || document.createTextNode('尚无结果。请先在「处理」页选择数据文件和方法，然后开始处理。'));
+      return;
+    }
     drawSummary();
     drawTable();
     drawPeakTables();
@@ -369,9 +457,10 @@
     var box = document.getElementById('review-list');
     if (!box) return;
     var keepScroll = box.querySelector('.rl-items') ? box.querySelector('.rl-items').scrollTop : 0;
+    var hadFocus = document.activeElement && document.activeElement.id === 'rl-items';
     U.clear(box);
     if (!S.bundle) {
-      box.appendChild(h('div', {class: 'empty small'}, '处理完成后在此列出物种。'));
+      box.appendChild(S.stale ? emptyNote('small') : h('div', {class: 'empty small'}, '处理完成后在此列出物种。'));
       return;
     }
     var res = LCMS.ui.filters.apply();
@@ -414,6 +503,7 @@
     });
     box.appendChild(list);
     list.scrollTop = keepScroll;
+    if (hadFocus) list.focus({preventScroll: true});
     scrollSelIntoView();
   }
   function scrollSelIntoView() {
@@ -475,19 +565,64 @@
     S.setInclude(id, !S.effectiveInclude(id));
   }
 
+  // The comment box being edited: kept in place while the panel is redrawn for the same species
+  // (an input method's composition must not be cut off), and flushed before saves and exports.
+  var comment = {sid: null, ta: null, saver: null};
+  function flushComment() { if (comment.saver) comment.saver.flush(); }
+  R.flushComment = flushComment;
+
+  function commentSection(id, d) {
+    var ta = h('textarea', {id: 'review-comment', rows: 3, dataset: {sid: String(id)},
+                            placeholder: '写下审阅备注（Enter 进入，Esc 退出）'});
+    ta.value = (d && d.comment) || '';
+    var saver = U.onText(ta, function () {
+      if (!S.species(id)) return;
+      var cur = S.decision(id);
+      if (((cur && cur.comment) || '') !== ta.value) S.setComment(id, ta.value);
+    }, 400);
+    ta.addEventListener('blur', function () { saver.flush(); });
+    ta.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !e.isComposing && !saver.composing()) {
+        saver.flush(); ta.blur();
+        var l = document.getElementById('rl-items');
+        if (l) l.focus();
+        e.preventDefault();
+      }
+    });
+    comment = {sid: String(id), ta: ta, saver: saver};
+    return h('section', {class: 'comment-section'}, h('h4', null, '备注 ', h('kbd', null, 'Enter')), ta);
+  }
+
   function drawPanel() {
     var box = document.getElementById('review-panel');
     if (!box) return;
-    var active = document.activeElement;
-    var commentFocused = active && active.id === 'review-comment';
-    var caret = commentFocused ? [active.selectionStart, active.selectionEnd] : null;
-    U.clear(box);
     var id = S.selected;
     var sp = S.species(id);
-    if (!S.bundle) { box.appendChild(h('div', {class: 'empty small'}, '尚无结果。')); return; }
+    // the focused control comes back after the redraw (keyboard users keep their place)
+    var active = document.activeElement;
+    var focusSel = null;
+    if (active && active !== document.body && box.contains(active) && active.id !== 'review-comment') {
+      if (active.id) focusSel = '#' + CSS.escape(active.id);
+      else if (active.dataset && active.dataset.z) focusSel = '.states-table button[data-z="' + CSS.escape(active.dataset.z) + '"][data-v="' + CSS.escape(active.dataset.v || '') + '"]';
+    }
+    // the comment box of the same species stays where it is
+    var oldTa = comment.ta && box.contains(comment.ta) ? comment.ta : null;
+    var keep = oldTa && sp && comment.sid === String(id) ? oldTa.closest('section') : null;
+    if (oldTa && !keep) flushComment();
+    Array.from(box.childNodes).forEach(function (n) { if (n !== keep) box.removeChild(n); });
+    if (!keep) comment = {sid: null, ta: null, saver: null};
+    var placed = false;
+    var add = function (node) {
+      if (!node) return;
+      if (keep && !placed) box.insertBefore(node, keep); else box.appendChild(node);
+    };
+    if (!S.bundle) {
+      add(S.stale ? emptyNote('small') : h('div', {class: 'empty small'}, '尚无结果。'));
+      return;
+    }
     if (!sp) {
-      box.appendChild(h('div', {class: 'empty small'}, '从左侧列表选择一个物种（', h('kbd', null, 'J'), ' / ', h('kbd', null, 'K'), ' 或 ↑ / ↓）。'));
-      box.appendChild(keysHelp());
+      add(h('div', {class: 'empty small'}, '从左侧列表选择一个物种（', h('kbd', null, 'J'), ' / ', h('kbd', null, 'K'), ' 或 ↑ / ↓）。'));
+      add(keysHelp());
       return;
     }
     var d = S.decision(id);
@@ -495,33 +630,33 @@
     var massType = sp.mass_type === 'mono' ? '单同位素' : '平均';
     var nm = (sp.name || '').trim();
     var title = '#' + id + ' · ' + U.fmt(sp.mass, ',.2f') + ' Da';
-    box.appendChild(h('p', {class: 'sp-title', id: 'review-title'}, title, ' ', h('span', {class: 'muted small'}, '（' + massType + '）')));
-    if (nm && !/^[\d.,\s]+$/.test(nm)) box.appendChild(h('div', {class: 'sp-sub'}, nm));
+    add(h('p', {class: 'sp-title', id: 'review-title'}, title, ' ', h('span', {class: 'muted small'}, '（' + massType + '）')));
+    if (nm && !/^[\d.,\s]+$/.test(nm)) add(h('div', {class: 'sp-sub'}, nm));
     var pcts = [];
     if (sp.percent_base !== null && sp.percent_base !== undefined) pcts.push(U.fmt(sp.percent_base, '.3f') + ' %（基本形式）');
     if (sp.percent_merged !== null && sp.percent_merged !== undefined) pcts.push(U.fmt(sp.percent_merged, '.3f') + ' %（全部形式）');
-    box.appendChild(h('div', {class: 'sp-sub num'}, 'RT ' + U.fmt(sp.rt_apex, '.2f') + '（' + U.fmt(sp.rt_start, '.2f') + '–' + U.fmt(sp.rt_end, '.2f') + ' min）'));
-    if (pcts.length) box.appendChild(h('div', {class: 'sp-sub num'}, pcts.join(' / ')));
+    add(h('div', {class: 'sp-sub num'}, 'RT ' + U.fmt(sp.rt_apex, '.2f') + '（' + U.fmt(sp.rt_start, '.2f') + '–' + U.fmt(sp.rt_end, '.2f') + ' min）'));
+    if (pcts.length) add(h('div', {class: 'sp-sub num'}, pcts.join(' / ')));
     var others = [];
     if (sp.mass_mono && sp.mass_type !== 'mono') others.push('单同位素 ' + U.fmt(sp.mass_mono, ',.4f'));
     if (sp.mass_average && sp.mass_type === 'mono') others.push('平均 ' + U.fmt(sp.mass_average, ',.2f'));
     if (row.delta_vs_main !== undefined && row.delta_vs_main !== null) others.push('Δ主峰 ' + U.fmt(row.delta_vs_main, '+.3f'));
     others.push('极性 ' + (sp.polarity > 0 ? '正' : sp.polarity < 0 ? '负' : '—'));
-    box.appendChild(h('div', {class: 'sp-sub num'}, others.join(' · ')));
+    add(h('div', {class: 'sp-sub num'}, others.join(' · ')));
     var mt = matchFor(id);
-    if (mt) box.appendChild(h('div', {class: 'notice info small'}, '与样品信息相符：' + (mt.label_zh || '') + '，Δ ' + U.fmt(mt.delta_da, '+.3f') + ' Da（' + U.fmt(mt.delta_ppm, '+.1f') + ' ppm，' + (mt.basis === 'mono' ? '单同位素' : '平均质量') + '）'));
+    if (mt) add(h('div', {class: 'notice info small'}, '与样品信息相符：' + (mt.label_zh || '') + '，Δ ' + U.fmt(mt.delta_da, '+.3f') + ' Da（' + U.fmt(mt.delta_ppm, '+.1f') + ' ppm，' + (mt.basis === 'mono' ? '单同位素' : '平均质量') + '）'));
 
     var prev = h('button', {type: 'button', id: 'review-prev', title: '上一个（K 或 ↑）'}, '← 上一个');
     var next = h('button', {type: 'button', id: 'review-next', title: '下一个（J 或 ↓）'}, '下一个 →');
     prev.addEventListener('click', function () { step(-1); });
     next.addEventListener('click', function () { step(1); });
-    box.appendChild(h('div', {class: 'prevnext', style: {marginTop: '6px'}}, prev, next));
+    add(h('div', {class: 'prevnext', style: {marginTop: '6px'}}, prev, next));
 
     // verdict
     var auto = h('input', {type: 'checkbox', id: 'review-auto'});
     auto.checked = R.autoAdvance;
     auto.addEventListener('change', function () { R.autoAdvance = auto.checked; });
-    box.appendChild(h('section', null,
+    add(h('section', null,
       h('h4', null, '人工结论', d && d.verdict ? h('span', {class: 'chip ' + (d.verdict === 'confirmed' ? 'chip-ok' : d.verdict === 'rejected' ? 'chip-bad' : 'chip-info'), id: 'review-verdict'}, U.VERDICT_ZH[d.verdict]) : h('span', {class: 'chip', id: 'review-verdict'}, '未审阅')),
       verdictButtons(id, d),
       h('label', {class: 'switch small', style: {marginTop: '6px'}}, auto, h('span', {class: 'track'}), '给出结论后跳到下一个未审物种')));
@@ -530,11 +665,12 @@
     var inc = d && d.include_in_total !== null && d.include_in_total !== undefined ? d.include_in_total : null;
     var segInc = h('div', {class: 'seg', role: 'group', 'aria-label': '计入总量'});
     [[null, '默认'], [true, '计入'], [false, '不计入']].forEach(function (x) {
-      var b = h('button', {type: 'button', class: inc === x[0] ? 'on' : '', id: 'include-' + String(x[0])}, x[1]);
+      var b = h('button', {type: 'button', class: inc === x[0] ? 'on' : '', id: 'include-' + String(x[0]),
+                           'aria-pressed': inc === x[0] ? 'true' : 'false'}, x[1]);
       b.addEventListener('click', function () { S.setInclude(id, x[0]); });
       segInc.appendChild(b);
     });
-    box.appendChild(h('section', null, h('h4', null, '计入总量 ', h('kbd', null, 'T')),
+    add(h('section', null, h('h4', null, '计入总量 ', h('kbd', null, 'T')),
       h('div', {class: 'row'}, segInc, h('span', {class: 'small ' + (S.effectiveInclude(id) ? 'okline' : 'error-text'), id: 'include-effective'},
         S.effectiveInclude(id) ? '当前：计入' : '当前：不计入')),
       h('div', {class: 'hint'}, '默认：否决的物种不计入，其余计入。只用于「按审阅结果重算」的百分比，软件原始结果不变。')));
@@ -543,45 +679,44 @@
     var sts = states(sp);
     if (sts.length) {
       var tbl = h('table', {class: 'states-table'});
-      sts.forEach(function (s) {
-        var cv = d && d.charges ? d.charges[String(s.z)] : null;
+      sts.forEach(function (st) {
+        var cv = d && d.charges ? d.charges[String(st.z)] : null;
         var seg = h('div', {class: 'seg'});
         [['confirmed', '✔', '确认'], ['rejected', '✘', '否决'], ['uncertain', '?', '存疑']].forEach(function (x) {
-          var b = h('button', {type: 'button', class: 'v-' + x[0] + (cv === x[0] ? ' on' : ''), title: 'z=' + s.z + ' ' + x[2] + (cv === x[0] ? '（再点一次取消）' : ''),
-                               dataset: {z: String(s.z), v: x[0]}}, x[1]);
-          b.addEventListener('click', function () { S.setStateVerdict(id, s.z, cv === x[0] ? null : x[0]); });
+          var b = h('button', {type: 'button', class: 'v-' + x[0] + (cv === x[0] ? ' on' : ''), title: 'z=' + st.z + ' ' + x[2] + (cv === x[0] ? '（再点一次取消）' : ''),
+                               'aria-pressed': cv === x[0] ? 'true' : 'false', 'aria-label': 'z=' + st.z + ' ' + x[2],
+                               dataset: {z: String(st.z), v: x[0]}}, x[1]);
+          b.addEventListener('click', function () { S.setStateVerdict(id, st.z, cv === x[0] ? null : x[0]); });
           seg.appendChild(b);
         });
         tbl.appendChild(h('tr', null,
-          h('td', null, h('strong', null, 'z=' + s.z)),
-          h('td', {class: 'num'}, s.mz ? U.fmt(s.mz, '.3f') : ''),
-          h('td', {class: 'st-' + (s.status || ''), title: s.reason || ''}, (STATUS_ZH[s.status] || s.status || '') +
-            (s.check ? ' · ' + (CHECK_ZH[s.check] || s.check) : '')),
+          h('td', null, h('strong', null, 'z=' + st.z)),
+          h('td', {class: 'num'}, st.mz ? U.fmt(st.mz, '.3f') : ''),
+          h('td', {class: 'st-' + (st.status || ''), title: st.reason || ''}, (STATUS_ZH[st.status] || st.status || '') +
+            (st.check ? ' · ' + (CHECK_ZH[st.check] || st.check) : '')),
           h('td', {style: {textAlign: 'right'}}, seg)));
       });
-      box.appendChild(h('section', null, h('h4', null, '电荷态结论'), tbl));
+      add(h('section', null, h('h4', null, '电荷态结论'), tbl));
     }
 
     // judgements
     var js = (sp.judgements || []).slice().sort(function (a, b) { return (U.LEVEL_RANK[b.level] || 0) - (U.LEVEL_RANK[a.level] || 0); });
-    box.appendChild(h('section', null, h('h4', null, '软件判别意见'),
+    add(h('section', null, h('h4', null, '软件判别意见'),
       js.length ? h('ul', {class: 'judgements', id: 'review-judgements'}, js.map(function (j) {
         return h('li', {class: 'l-' + (j.level || 'info')},
-          h('span', {class: 'jb l-' + (j.level || 'info')}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en, ' ',
+          h('span', {class: 'jb l-' + (j.level || 'info'), title: '代码 ' + j.code}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en, ' ',
           h('a', {href: '#doc:' + docLinkFor(j.code), dataset: {doc: docLinkFor(j.code)}, class: 'small'}, '说明'),
           j.text_en && j.text_en !== j.text_zh ? h('div', {class: 'en'}, j.text_en) : null);
       })) : h('p', {class: 'hint'}, '没有判别意见。')));
 
-    // comment
-    var ta = h('textarea', {id: 'review-comment', rows: 3, placeholder: '写下审阅备注（Enter 进入，Esc 退出）'});
-    ta.value = (d && d.comment) || '';
-    var saveComment = U.debounce(function () { S.setComment(id, ta.value); }, 400);
-    ta.addEventListener('input', saveComment);
-    ta.addEventListener('blur', function () { saveComment.flush(); });
-    ta.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { saveComment.flush(); ta.blur(); var l = document.getElementById('rl-items'); if (l) l.focus(); e.preventDefault(); }
-    });
-    box.appendChild(h('section', null, h('h4', null, '备注 ', h('kbd', null, 'Enter')), ta));
+    // comment (kept in place when it is the same species' box)
+    if (keep) {
+      placed = true;
+      var want = (d && d.comment) || '';
+      if (document.activeElement !== oldTa && !comment.saver.composing() && oldTa.value !== want) oldTa.value = want;
+    } else {
+      add(commentSection(id, d));
+    }
 
     // notes
     var notes = S.notesFor(id);
@@ -593,13 +728,13 @@
       var where = (n.plot || '') + (Array.isArray(n.x) ? ' ' + U.fmt(n.x[0], '.3f') + '–' + U.fmt(n.x[1], '.3f') : n.x !== undefined && n.x !== null ? ' ' + U.fmt(n.x, '.3f') : '');
       return h('li', null, h('span', {class: 't'}, n.text || '（无文字）'), h('span', {class: 'faint small'}, where), del);
     }));
-    box.appendChild(h('section', null, h('h4', null, '标注 ' + notes.length + ' 条 ', addNote), notes.length ? nl : h('p', {class: 'hint'}, '按 N 在图上添加标注。'),
+    add(h('section', null, h('h4', null, '标注 ' + notes.length + ' 条 ', addNote), notes.length ? nl : h('p', {class: 'hint'}, '按 N 在图上添加标注。'),
       h('div', {id: 'review-note-form'})));
-    box.appendChild(keysHelp());
+    add(keysHelp());
 
-    if (commentFocused) {
-      ta.focus();
-      if (caret) ta.setSelectionRange(caret[0], caret[1]);
+    if (focusSel) {
+      var f = box.querySelector(focusSel);
+      if (f && document.activeElement !== f) f.focus({preventScroll: true});
     }
   }
 
@@ -630,14 +765,24 @@
   }
 
   // -------------------------------------------------------------- keyboard on the review page
+  // Letter and digit keys work wherever the focus is (except in text fields); Enter, Space and the
+  // arrow keys keep their own meaning on a focused control (buttons, links, menus, switches) and
+  // anywhere in the plots, so that a keyboard user can press any button (also the plots'
+  // 「保存图片」 menu). On the page itself and in the species list they move and open the comment.
+  var CONTROL_SEL = 'button, a[href], select, summary, input, textarea, [contenteditable=""], [contenteditable="true"], ' +
+    '[role=button], [role=menu], [role=menuitem], [role=checkbox], [role=switch], [role=radio], [role=tab], [role=slider], .lp-menu, .lp-tools';
   document.addEventListener('keydown', function (e) {
     if (!LCMS.ui.shell || LCMS.ui.shell.current !== 'review' || !S.bundle) return;
+    if (e.defaultPrevented || e.isComposing) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (U.isTyping(e)) return;
     var dlg = document.getElementById('error-dialog');
     if (dlg && dlg.open) return;
-    var id = S.selected;
+    var t = e.target && e.target.closest ? e.target : null;
     var k = e.key, code = e.code;
+    var nav = k === 'Enter' || k === ' ' || k === 'Spacebar' || /^Arrow/.test(k) || k === 'Home' || k === 'End' || k === 'PageUp' || k === 'PageDown';
+    if (nav && t && (t.closest(CONTROL_SEL) || t.closest('#review-plots'))) return;
+    var id = S.selected;
     var digit = /^(Digit|Numpad)[0-3]$/.test(code) ? Number(code.slice(-1)) : null;
     var handled = true;
     if (k === 'j' || k === 'J' || k === 'ArrowDown') step(1);
@@ -661,6 +806,8 @@
     bus.on('review:changed', redrawSoon);
     bus.on('target:match', function () { drawResults(); drawList(); drawPanel(); });
     bus.on('note:changed', function () { drawPanel(); });
+    bus.on('review:flush', flushComment);
+    bus.on('results:cleared', function () { drawResults(); drawList(); drawPanel(); });
     bus.on('species:select', function () {
       U.$$('#species-table tbody tr.sel').forEach(function (tr) { tr.classList.remove('sel'); });
       var tr = document.querySelector('#species-table tbody tr[data-sid="' + CSS.escape(String(S.selected)) + '"]:not(.form-row)');

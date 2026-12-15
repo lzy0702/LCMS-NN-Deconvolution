@@ -171,8 +171,43 @@
     return {mass: m, abundance: a};
   }
 
+  var AA3 = {ALA: 'A', ARG: 'R', ASN: 'N', ASP: 'D', CYS: 'C', GLN: 'Q', GLU: 'E', GLY: 'G', HIS: 'H', ILE: 'I',
+             LEU: 'L', LYS: 'K', MET: 'M', PHE: 'F', PRO: 'P', SER: 'S', THR: 'T', TRP: 'W', TYR: 'Y', VAL: 'V'};
+  /** A peptide sequence as the engine reads it (simplified): end groups H-/Ac- and -OH/-NH2,
+   *  position numbers, three-letter codes separated by '-', '_' or spaces, else one-letter codes. */
+  function peptideText(text) {
+    var s = String(text || '').replace(/(^|[^A-Za-z0-9])\d+(?=$|[^A-Za-z0-9])/g, '$1 ').trim();
+    s = s.replace(/\s*([-_])\s*/g, '$1');
+    var nTerm = null, cTerm = null, m;
+    if ((m = /^(H|Ac)[-_]/i.exec(s))) { nTerm = m[1].toLowerCase() === 'ac' ? 'acetyl' : 'H'; s = s.slice(m[0].length); }
+    if ((m = /[-_](OH|NH2)$/i.exec(s))) { cTerm = m[1].toLowerCase() === 'nh2' ? 'amide' : 'OH'; s = s.slice(0, m.index); }
+    var tokens = s.split(/[\s\-_]+/).filter(Boolean);
+    var res = [];
+    if (tokens.length >= 2 && tokens.every(function (t) { return t.length === 3 && AA3[t.toUpperCase()]; })) {
+      res = tokens.map(function (t) { return AA3[t.toUpperCase()]; });
+    } else {
+      var joined = tokens.join('');
+      if (/^[A-Z]{6,}$/.test(joined) && joined.length % 3 === 0 && joined.match(/.{3}/g).every(function (t) { return AA3[t]; })) {
+        throw '序列 \'' + joined + '\' 整段可以读作三字母代码，无法确定是单字母还是三字母代码：三字母代码请用连字符分隔';
+      }
+      res = joined.toUpperCase().split('');
+    }
+    return {residues: res, n_term: nTerm, c_term: cTerm};
+  }
+  /** "C2H4O", "-H2O" or "C2H4O-H2O": a composition to add (parts after '-' are removed). */
+  function extraFormula(text) {
+    var out = {};
+    String(text || '').replace(/\s+/g, '').split('-').forEach(function (part, i) {
+      if (!part) return;
+      add(out, parseFormula(part), i === 0 ? 1 : -1);
+    });
+    return out;
+  }
+
   function compute(spec) {
     var errs = [];
+    var warns = [];
+    var details = {};
     var comp = {}, desc = '', related = [];
     try {
       if (!spec || !spec.kind) throw '没有样品信息';
@@ -183,8 +218,12 @@
         var bb = spec.backbone === 'rna' ? 'rna' : 'dna';
         var counts = {}, n = 0, ps = 0;
         if (spec.kind === 'oligo_sequence') {
-          var s = String(spec.sequence || '').toUpperCase().replace(/\s+/g, '');
-          ps = (s.match(/\*/g) || []).length;
+          var s = String(spec.sequence || '').toUpperCase().replace(/[\s\-_]+/g, '');
+          var stars = (s.match(/\*/g) || []).length;
+          var given = spec.ps_count === undefined || spec.ps_count === null ? null : Number(spec.ps_count);
+          if (stars && given && given !== stars) throw '硫代连接数（ps_count = ' + given + '）与序列中 \'*\' 的个数（' + stars + '）不一致';
+          if (stars && given === 0) warns.push('序列中有 ' + stars + ' 个 \'*\'：按序列计硫代连接数（未采用填写的 0）。');
+          ps = stars || given || 0;
           s.replace(/\*/g, '').split('').forEach(function (L) {
             if (!NUC[bb][L]) throw '序列中有无法识别的碱基：' + L;
             counts[L] = (counts[L] || 0) + 1;
@@ -207,16 +246,19 @@
         if (spec.three_prime === 'phosphate') add(comp, {H: 1, P: 1, O: 3});
         add(comp, {O: -ps, S: ps});
         desc = n + ' nt ' + (bb === 'rna' ? 'RNA' : 'DNA') + (ps ? '，PS ' + ps + ' 个' : '');
+        details = {backbone: bb, n_residues: n, ps_count: ps};
         for (var k = 1; k <= Math.min(2, ps); k++) {
           related.push({label_zh: 'PS→PO ×' + k, delta: -k * (EL.S[0] - EL.O[0])});
         }
       } else if (spec.kind === 'peptide_sequence' || spec.kind === 'peptide_composition') {
-        var aa = {}, na = 0;
+        var aa = {}, na = 0, pt = null;
         if (spec.kind === 'peptide_sequence') {
-          String(spec.sequence || '').replace(/\s+/g, '').split('').forEach(function (L) {
+          pt = peptideText(spec.sequence);
+          pt.residues.forEach(function (L) {
             if (!AA[L]) throw '序列中有无法识别的氨基酸：' + L;
             aa[L] = (aa[L] || 0) + 1; na++;
           });
+          if (pt.n_term === 'H' && !pt.c_term) warns.push('开头的 \'H-\' 按 N 端游离氨基处理（不计为组氨酸）。');
         } else {
           Object.keys(spec.composition || {}).forEach(function (L) {
             if (!AA[L]) throw '没有氨基酸 ' + L;
@@ -226,8 +268,11 @@
         if (na < 1) throw '至少需要一个氨基酸';
         Object.keys(aa).forEach(function (L) { add(comp, parseFormula(AA[L]), aa[L]); });
         add(comp, {H: 2, O: 1});
-        if (spec.n_term === 'acetyl') add(comp, {C: 2, H: 2, O: 1});
-        if (spec.c_term === 'amide') add(comp, {N: 1, H: 1, O: -1});
+        var nT = spec.n_term === 'acetyl' || (pt && pt.n_term === 'acetyl') ? 'acetyl' : 'H';
+        var cT = spec.c_term === 'amide' || (pt && pt.c_term === 'amide') ? 'amide' : 'OH';
+        if (nT === 'acetyl') add(comp, {C: 2, H: 2, O: 1});
+        if (cT === 'amide') add(comp, {N: 1, H: 1, O: -1});
+        details = {n_residues: na, n_term: nT, c_term: cT, sequence: pt ? pt.residues.join('') : undefined};
         var ss = Number(spec.disulfides) || 0;
         if (ss * 2 > (aa.C || 0)) throw '二硫键数（' + ss + '）超过半胱氨酸数的一半';
         add(comp, {H: -2 * ss});
@@ -242,10 +287,16 @@
                 most_abundant_mass: null, pattern: {mass: [], abundance: []},
                 description_zh: '期望' + (isMono ? '单同位素' : '平均') + '质量（无分子式，不计算同位素分布）', related: []};
       } else throw '未知类型：' + spec.kind;
+      if (spec.extra_formula) {
+        add(comp, extraFormula(spec.extra_formula));
+        if (Object.keys(comp).some(function (e) { return comp[e] < 0; })) throw '加上附加组成后有元素的原子数为负：请检查附加组成。';
+        details.extra_formula = String(spec.extra_formula);
+        desc += '，另加组成 ' + spec.extra_formula;
+      }
     } catch (e) {
       errs.push(typeof e === 'string' ? e : String(e && e.message || e));
-      return {ok: false, errors_zh: errs, formula: '', mono_mass: null, average_mass: null, most_abundant_mass: null,
-              pattern: {mass: [], abundance: []}, description_zh: '', related: []};
+      return {ok: false, errors_zh: errs, warnings_zh: warns, formula: '', mono_mass: null, average_mass: null, most_abundant_mass: null,
+              pattern: {mass: [], abundance: []}, description_zh: '', related: [], details: {}};
     }
     var mm = masses(comp);
     var pat = pattern(comp, mm[0]);
@@ -255,8 +306,9 @@
       r.average_mass = mm[1] + r.delta;
       r.label_zh += '（计算值，仅供比对）';
     });
-    return {ok: true, errors_zh: [], formula: formulaText(comp), mono_mass: mm[0], average_mass: mm[1],
-            most_abundant_mass: pat.mass[mostI] || mm[0], pattern: pat, description_zh: desc + '（示例计算，近似值）', related: related};
+    return {ok: true, errors_zh: [], warnings_zh: warns, formula: formulaText(comp), mono_mass: mm[0], average_mass: mm[1],
+            most_abundant_mass: pat.mass[mostI] || mm[0], pattern: pat, description_zh: desc + '（示例计算，近似值）',
+            related: related, details: details};
   }
 
   function matchTarget(spec, tol) {

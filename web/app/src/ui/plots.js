@@ -24,7 +24,8 @@
  *   syncKey:  cursor and zoom group (plots with the same key share the cursor and the x zoom)
  *   home:     [a,b] initial x range and the first target of 重置缩放
  *   tools:    [{label, title?, onClick(plot, button), pressed?}]   extra toolbar buttons (left of the standard ones)
- *   onClick(x, y, event, plot)            single click on the plot area
+ *   onClick(x, y, event, plot)            single click on the plot area (runs after a short wait, and not
+ *                                         at all for a double-click, which resets the zoom)
  *   onRangeSelect(x0, x1, event, plot)    Shift + drag (zoom is plain drag)
  *   onNote({plot, x, y?, text}, plot)     a note was placed with 添加标注; return a Promise or nothing.
  *                                         Without it the note is kept on the plot only.

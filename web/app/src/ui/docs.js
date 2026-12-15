@@ -15,7 +15,8 @@
     open: open,
     pages: function () { return st.pages; },
     search: search,
-    anchorForCode: anchorForCode
+    anchorForCode: anchorForCode,
+    titleForCode: titleForCode
   };
 
   function loadPages() {
@@ -66,6 +67,24 @@
       st.codes = Object.assign({}, first, named);
     }
     return st.codes[String(code).toUpperCase()] || null;
+  }
+
+  /** The Chinese name of a judgement or error code: the text of the heading of its section
+   *  (anchorForCode), without a trailing "{#anchor}"; null when no page documents it. */
+  function titleForCode(code) {
+    var where = anchorForCode(code);
+    if (!where) return null;
+    if (!st.codeTitles) st.codeTitles = {};
+    if (where in st.codeTitles) return st.codeTitles[where];
+    var parts = where.split('#');
+    var page = pageById(parts[0]);
+    var title = null;
+    if (page && parts[1]) {
+      var hd = Array.from(fragment(page.html).querySelectorAll('h1, h2, h3, h4')).find(function (x) { return x.id === parts[1]; });
+      if (hd) title = hd.textContent.replace(/\s*\{#[^}]*\}\s*$/, '').trim() || null;
+    }
+    st.codeTitles[where] = title;
+    return title;
   }
 
   /** Split a page's html into sections by heading, for the search (cached). */
@@ -231,7 +250,7 @@
     if (!root) return;
     st.pages = loadPages();
     var q = h('input', {type: 'search', id: 'docs-search', placeholder: '搜索说明…', 'aria-label': '搜索说明'});
-    q.addEventListener('input', U.debounce(function () { st.query = q.value.trim(); drawSearch(); }, 200));
+    U.onText(q, function () { st.query = q.value.trim(); drawSearch(); }, 200);
     els.nav = h('nav', {class: 'docs-nav', 'aria-label': '说明目录'}, q, h('div', {id: 'docs-results', hidden: true}),
       h('div', {class: 'small muted', style: {margin: '8px 0 4px'}}, '目录'), h('ul', {id: 'docs-pages'}));
     els.content = h('div', {class: 'docs-content', id: 'docs-content'});
