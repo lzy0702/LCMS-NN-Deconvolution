@@ -1344,6 +1344,15 @@ presets, oligonucleotide sets):
    stronger species') is a species; one whose trace follows a stronger species' is that
    species' in-source loss; reading the stronger species as the lighter one's adduct form comes
    last and only where the adduct itself is evidenced on species that elute apart.
+   The user, after asking a colleague who works on peptides (2026-12-15, verbatim): "我向多肽专业的同事求证了，多肽的主峰确实容易出现强烈的源内裂解，占比会相当高，故我认为之前算法出现将正常的主成分判定为源内裂解产物的加合物是可能的"
+   (a peptide's main peak readily fragments in the source, and the share can be high, so the
+   earlier reading of a normal main component as an adduct of its own in-source product is a
+   failure the data can produce). For this rule it means the loss is not always the weaker
+   envelope: which of a co-eluting pair 17.03 or 18.01 Da apart is the parent is decided by
+   mass, not by strength. The heavier one is the parent, since a loss only takes mass away,
+   and "follows a stronger species' trace" above reads "follows the heavier species' trace"
+   for these pairs. Its share can be large, so whether it is folded into the parent's amount
+   or listed apart changes the parent's amount; that choice stays the user's.
 3. **Scoring.** Rows that are in-source losses or fragments of a reported species are counted
    as such, not as explained impurities.
 4. **A stated composition of the main component checks and breaks ties; it decides nothing
