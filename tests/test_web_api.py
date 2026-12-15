@@ -1,0 +1,322 @@
+"""The browser front end's session (lcmsdeconv.web.api.Session) and its result bundle.
+
+A small synthetic protein run is read and processed as ``lcmsdeconv process`` does it; the
+bundle's native files are compared with the command line's own outputs.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from lcmsdeconv.web.api import Session, WebError, apply_overrides, error_info, parse_aliases
+from lcmsdeconv.web.bundle import SCHEMA, plain
+
+METHOD = "rplc_pos_protein"
+
+RUN_INFO_KEYS = {"name", "file", "n_scans", "rt_range", "mz_range", "polarities", "ms_levels",
+                 "chromatograms", "estimated_mb", "notes_zh"}
+BUNDLE_KEYS = {"schema", "run", "method", "software", "merged", "columns", "rows", "species",
+               "chromatograms", "peak_tables", "run_judgements", "warnings", "warnings_zh",
+               "files", "timings"}
+SPECIES_KEYS = {"id", "name", "mass", "mass_type", "mass_mono", "mass_average", "polarity",
+                "rt_apex", "rt_start", "rt_end", "area", "area_all_forms", "percent_base",
+                "percent_merged", "charges_listed", "charges_unconfirmed", "charge_check",
+                "flags", "annotations", "adducts", "judgements", "view"}
+VIEW_KEYS = {"rt_window", "apex_rt", "states", "deconv_eic", "spectrum", "comb", "uv"}
+
+
+def _synth(out: Path, preset: str = "protein", seed: int = 3, peaks: int = 2,
+           minutes: float = 1.5) -> Path:
+    """A run as ``lcmsdeconv synth --preset protein --rate 1`` writes it."""
+    from lcmsdeconv.io.mzml_writer import write_mzml
+    from lcmsdeconv.synth.chromatography import generate_run
+    from lcmsdeconv.synth.compounds import ClassConfig
+    from lcmsdeconv.synth.config import SynthConfig
+
+    cfg = SynthConfig(classes=[ClassConfig("peptide", (8000.0, 150000.0))], mode="rplc",
+                      polarity=1)
+    run, _truth = generate_run(cfg, np.random.default_rng(seed), n_peaks=peaks,
+                               rt_range=(0.5, 0.5 + minutes), scan_rate_hz=1.0)
+    out.mkdir(parents=True, exist_ok=True)
+    return write_mzml(run, out / "run.mzML")
+
+
+def _yaml(session: Session, name: str = METHOD) -> str:
+    return next(m for m in session.methods() if m["name"] == name)["yaml"]
+
+
+@pytest.fixture(scope="module")
+def run_file(tmp_path_factory):
+    return _synth(tmp_path_factory.mktemp("web") / "protein")
+
+
+@pytest.fixture(scope="module")
+def processed(run_file):
+    s = Session()
+    info = s.open_run(str(run_file))
+    texts = []
+    bundle = s.process(_yaml(s), progress=texts.append)
+    return s, info, bundle, texts
+
+
+@pytest.fixture(scope="module")
+def native(run_file, tmp_path_factory):
+    """The command line's outputs for the same run and method."""
+    from click.testing import CliRunner
+
+    from lcmsdeconv.cli import main
+
+    out = tmp_path_factory.mktemp("native")
+    res = CliRunner().invoke(main, ["process", str(run_file), "--method", METHOD, "--out",
+                                    str(out), "--no-report", "--quiet"])
+    assert res.exit_code == 0, res.output
+    return out
+
+
+def _dumps(obj) -> str:
+    return json.dumps(obj, allow_nan=False, ensure_ascii=False)
+
+
+def test_methods_are_the_bundled_ones():
+    from lcmsdeconv.core.method import Method, bundled_methods
+
+    ms = Session().methods()
+    assert [m["name"] for m in ms] == bundled_methods()
+    for m in ms:
+        assert m["title"] and m["title_zh"] and m["yaml"]
+        assert any("一" <= c <= "鿿" for c in m["title_zh"])
+    check = Session().method_check(next(m["yaml"] for m in ms if m["name"] == METHOD))
+    assert check["ok"] and check["name"] == METHOD
+    assert check["yaml"] == Method.load(METHOD).to_yaml()
+    check = Session().method_check("name: [unclosed")
+    assert check["ok"] is False and check["errors"][0]["message_zh"]
+
+
+def test_settings_rows_hold_the_method_values():
+    s = Session()
+    rows = s.settings(_yaml(s))
+    assert rows and all("key" in r and "value" in r for r in rows)
+    _dumps(rows)
+
+
+def test_run_info_and_viewstore(processed, run_file):
+    from lcmsdeconv.io.mzml import read_mzml
+
+    s, info, _bundle, _texts = processed
+    assert RUN_INFO_KEYS <= set(info)
+    _dumps(info)
+    run = read_mzml(run_file)
+    assert info["n_scans"] == len(run.spectra)
+    assert info["polarities"] == [1] and info["ms_levels"] == [1]
+    assert {c["key"] for c in info["chromatograms"]} >= {"tic:1", "bpc:1"}
+    assert info["fingerprint"]["size"] == Path(run_file).stat().st_size
+
+    vs = s.viewstore()
+    n = len(run.spectra)
+    assert vs["rt"].dtype == np.float64 and vs["rt"].shape == (n,)
+    assert vs["pol"].dtype == np.int8 and vs["pol"].shape == (n,)
+    assert vs["off"].dtype == np.uint32 and vs["off"].shape == (n + 1,)
+    assert vs["mz"].dtype == np.float64 and vs["inten"].dtype == np.float32
+    assert int(vs["off"][-1]) == vs["mz"].size == vs["inten"].size
+    i = n // 2
+    a, b = int(vs["off"][i]), int(vs["off"][i + 1])
+    np.testing.assert_array_equal(vs["mz"][a:b], run.spectra[i].mz)
+    np.testing.assert_array_equal(vs["inten"][a:b], run.spectra[i].intensity)
+    tic = next(c for c in vs["chrom"] if c["key"] == "tic:1")
+    assert tic["t"].dtype == np.float64 and tic["y"].dtype == np.float64
+    np.testing.assert_array_equal(tic["y"], run.tic(1).intensity)
+
+
+def test_bundle_shape_and_json(processed):
+    _s, _info, bundle, texts = processed
+    assert BUNDLE_KEYS <= set(bundle)
+    assert bundle["schema"] == SCHEMA
+    _dumps(bundle)  # plain JSON: no NaN, no numpy
+    assert texts and any(t.startswith("deconvolving region") for t in texts)
+    assert bundle["method"]["name"] == METHOD and "deconvolution" in bundle["method"]["yaml"]
+    assert {"key", "en", "zh"} <= set(bundle["columns"][0])
+    assert bundle["rows"] and all({"species_id", "form_row", "judgement_codes"} <= set(r)
+                                  for r in bundle["rows"])
+    assert set(bundle["rows_by_basis"]) == {"base", "merged"}
+    for sid, sp in bundle["species"].items():
+        assert SPECIES_KEYS <= set(sp) and str(sp["id"]) == sid
+        assert VIEW_KEYS <= set(sp["view"])
+        for st in sp["view"]["states"]:
+            assert st["status"] in ("listed", "unconfirmed", "fitted")
+            assert st["mz_lo"] < st["mz"] < st["mz_hi"]
+            assert len(st["eic"]["t"]) == len(st["eic"]["y"]) <= 2000
+        assert len(sp["view"]["spectrum"]["mz"]) <= 4000
+    row_ids = {r["species_id"] for r in bundle["rows"] if r["species_id"] is not None}
+    assert row_ids <= {int(k) for k in bundle["species"]}
+    for ch in bundle["chromatograms"]:
+        assert len(ch["t"]) == len(ch["y"]) <= 20000
+    kinds = {t["kind"] for t in bundle["peak_tables"]}
+    assert kinds <= {"uv", "tic"} and "tic" in kinds
+    assert len(bundle["warnings_zh"]) == len(bundle["warnings"])
+    for j in bundle["run_judgements"]:
+        assert {"code", "level", "params", "text_en", "text_zh"} <= set(j)
+
+
+def test_native_files_are_what_process_writes(processed, native, tmp_path):
+    from lcmsdeconv.io.results import write_outputs
+
+    s, _info, bundle, _texts = processed
+    files = bundle["files"]
+    # byte for byte what write_outputs writes for the same result
+    written = write_outputs(s.result, tmp_path, report=False, provenance=False)
+    assert sorted(files) == sorted(p.name for p in written)
+    for p in written:
+        assert files[p.name] == p.read_bytes().decode("utf-8"), p.name
+    # and the command line's: the same files, the same text (results.json: but the timings)
+    assert sorted(files) == sorted(p.name for p in native.iterdir())
+    for name, text in files.items():
+        cli = (native / name).read_bytes().decode("utf-8")
+        if name == "results.json":
+            a, b = json.loads(text), json.loads(cli)
+            a.pop("timings"), b.pop("timings")
+            assert a == b
+        else:
+            assert text == cli, name
+
+
+def test_exports_of_the_native_files(processed):
+    s, _info, bundle, _texts = processed
+    name, mime, data = s.export("results_json")
+    assert name.endswith(".json") and mime == "application/json"
+    assert data == bundle["files"]["results.json"].encode("utf-8")
+    name, mime, data = s.export("species_csv")
+    assert name.endswith(".csv") and mime == "text/csv"
+    assert data == bundle["files"]["species.csv"].encode("utf-8")
+
+
+def test_overrides_change_the_method():
+    from lcmsdeconv.core.method import Method
+
+    m = Method.load(METHOD)
+    new = apply_overrides(m, {"quant.impurity_floor_pct": 5.0,
+                              "integration.uv.peak_width": 0.2})
+    assert new.quant.impurity_floor_pct == 5.0
+    assert new.integration["uv"].peak_width == 0.2
+    assert m.quant.impurity_floor_pct != 5.0  # the method given is left as it was
+    assert new.deconvolution.charge_range == m.deconvolution.charge_range
+    assert apply_overrides(m, {}) is m
+    with pytest.raises(WebError) as exc:
+        apply_overrides(m, {"quant.no_such_setting": 1})
+    assert exc.value.code == "E_METHOD"
+
+
+def test_process_with_overrides_and_switches(processed):
+    s, _info, first, _texts = processed
+    s2 = Session()
+    s2.open_run(s.path)
+    floor = 30.0
+    b = s2.process(_yaml(s2), overrides={"quant.impurity_floor_pct": floor,
+                                         "cli.merge_adduct_forms": True},
+                   rt_window=[0.6, None])
+    assert s2.method.quant.impurity_floor_pct == floor
+    assert f"impurity_floor_pct: {floor}" in b["method"]["yaml"]
+    summary = json.loads(b["files"]["results.json"])
+    assert summary["rt_window"] == [0.6, None]
+    assert summary["adduct_forms"]["merged"] is True and b["merged"] is True
+    assert summary["adduct_forms"]["set_by"] == "option"
+    assert all(r["percent"] >= floor for r in summary["impurities"] if r.get("percent"))
+    assert b["cli"]["merge_adduct_forms"] is True
+    _dumps(b)
+
+
+def test_polarity_refusal_is_reported(processed):
+    s, _info, _bundle, _texts = processed
+    with pytest.raises(Exception) as exc:
+        s.process(_yaml(s, "iprp_neg_oligo"))  # a negative method on a positive run
+    info = error_info(exc.value)
+    assert info["code"] == "E_POLARITY" and info["message_zh"]
+    _dumps(info)
+
+
+def test_errors_and_aliases(tmp_path):
+    s = Session()
+    with pytest.raises(WebError) as exc:
+        s.open_run(str(tmp_path / "missing.mzML"))
+    assert exc.value.code == "E_READ"
+    with pytest.raises(WebError):
+        s.viewstore()
+    a = parse_aliases("# names\nrun=Sample A\n\n")
+    assert len(a) == 1 and a.apply("run 1") == "Sample A 1"
+    with pytest.raises(WebError) as exc:
+        parse_aliases("no equals sign")
+    assert exc.value.code == "E_INPUT"
+
+
+def test_aliases_reach_the_bundle(processed):
+    s, _info, _bundle, _texts = processed
+    s2 = Session()
+    info = s2.open_run(s.path, aliases="run=Sample A")
+    assert info["name"] == "Sample A"
+    b = s2.process(_yaml(s2))
+    assert json.loads(b["files"]["results.json"])["run"] == "Sample A"
+    assert json.loads(b["files"]["results.json"])["alias_pairs"] == 1
+
+
+def test_uv_csv_is_added(processed, tmp_path):
+    s, _info, _bundle, _texts = processed
+    csv = tmp_path / "uv.csv"
+    t = np.linspace(0.5, 2.0, 50)
+    csv.write_text("time,abs\n" + "".join(f"{a},{np.exp(-(a - 1.2) ** 2 / 0.01)}\n" for a in t))
+    s2 = Session()
+    info = s2.open_run(s.path, uv_csv=str(csv))
+    assert any(c["key"] == "uv:UV" for c in info["chromatograms"])
+
+
+def test_plain_makes_json():
+    out = plain({1: np.float32(1.5), "a": (np.int64(2), float("nan")), "b": np.arange(3),
+                 "c": np.bool_(True), "d": {np.inf}})
+    assert out == {"1": 1.5, "a": [2, None], "b": [0, 1, 2], "c": True, "d": [None]}
+    _dumps(out)
+
+
+def test_target_and_match(processed):
+    pytest.importorskip("lcmsdeconv.chem.target")
+    s, _info, bundle, _texts = processed
+    main = bundle["species"][str(bundle["species_order"][0])]
+    spec = {"kind": "mass", "mass": main["mass"], "mass_kind": "average", "name": "main"}
+    t = s.target(spec)
+    assert t["ok"] and t["average_mass"] == pytest.approx(main["mass"])
+    m = s.match_target(spec)
+    assert m["best"] == main["id"]
+    _dumps(t), _dumps(m)
+
+
+def test_final_results_and_exports(processed):
+    pytest.importorskip("lcmsdeconv.report.final")
+    s, _info, bundle, _texts = processed
+    sid = str(bundle["species_order"][0])
+    review = {"schema": "lcmsdeconv.web.review/1", "run": {"name": bundle["run"]["name"]},
+              "decisions": {sid: {"verdict": "confirmed", "charges": {}, "comment": "ok",
+                                  "include_in_total": True}}, "notes": [], "sample": None}
+    final = s.final_results(review, {})
+    _dumps(final)
+    assert final["rows"]
+    name, mime, data = s.export("final_csv", review, {})
+    assert name.endswith(".csv") and data
+    name, mime, data = s.export("review_json", review, {})
+    assert json.loads(data.decode("utf-8"))["decisions"][sid]["verdict"] == "confirmed"
+
+
+def test_judgements_reach_species_and_rows(processed):
+    pytest.importorskip("lcmsdeconv.judgements")
+    pytest.importorskip("lcmsdeconv.i18n.zh")
+    _s, _info, bundle, _texts = processed
+    assert bundle["judgements_available"] is True
+    assert any(sp["judgements"] for sp in bundle["species"].values())
+    for r in bundle["rows"]:
+        if r["species_id"] is not None and not r["form_row"]:
+            sp = bundle["species"][str(r["species_id"])]
+            assert r["judgement_codes"] == list(dict.fromkeys(j["code"] for j in sp["judgements"]))
+    for sp in bundle["species"].values():
+        for j in sp["judgements"]:
+            assert j["level"] in ("info", "warn", "problem") and j["text_zh"] and j["code"]
+    assert bundle["run_judgements"]

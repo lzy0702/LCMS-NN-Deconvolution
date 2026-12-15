@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "comment": "Pinned inputs of web/build_app.py. Pyodide's core files and its own wheels are checked against these SHA-256 values and against the pinned pyodide-lock.json; the pure wheels come from PyPI only.",
+  "pyodide": {
+    "version": "314.0.8",
+    "python": "3.14.2",
+    "licence": "MPL-2.0",
+    "npm_tarball": "https://registry.npmjs.org/pyodide/-/pyodide-314.0.8.tgz",
+    "npm_integrity": "sha512-74Wq1kXOC+CCEzAfxuRAO701nAcCMLjf8NrwvWpu8S41dVMXwXmLQ05dYB+F4e46AdnGo0oq7YHSVUpHsoarLQ==",
+    "files": {
+      "pyodide.mjs": "1bb8cc14f9405aaa7cd4e00c12edd0a8539de9cc026618d6ee5a9663f367dc70",
+      "pyodide.asm.mjs": "22514b8be6980e28a02c8b1d6387ce8dfe666fc4edf8d547cff5dce29ff4d972",
+      "pyodide.asm.wasm": "e14d49ceca9b4a0e274ea918f3a898de2d3880b6e5573a6cfe1a2267ecc70329",
+      "python_stdlib.zip": "2bd3394a145bfbbe5bbc9d9d6ab9136abbb986c6fef6c142b3a2962227aa5c28",
+      "pyodide-lock.json": "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010"
+    },
+    "release_wheels": "https://github.com/pyodide/pyodide/releases/download/314.0.8/",
+    "packages": ["numpy", "scipy", "pandas", "lxml", "h5py", "pyyaml", "sqlalchemy", "six",
+                 "click", "jinja2", "matplotlib"]
+  },
+  "pypi": [
+    {"name": "pyteomics", "version": "5.0.2", "file": "pyteomics-5.0.2-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/b4/3d/75b1235336ca11e09869efe009cef62082610317841b20748c658a4791b2/pyteomics-5.0.2-py3-none-any.whl",
+     "sha256": "ecd4c846762e8ba71d562e58ff8a0f47c7d249d0f28a98648ee455c7121a5aba", "size": 264035,
+     "licence": "Apache-2.0", "purpose": "mzML and mzMLb reading"},
+    {"name": "psims", "version": "1.4.0", "file": "psims-1.4.0-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/d9/4e/adeb132bac046543fdf4751adadde1f4c2a92a61b35e8dd24124227a9a86/psims-1.4.0-py3-none-any.whl",
+     "sha256": "b87085dd7273b19d7fc674daa917598f6eb0e21fad788c132a392aa2e8529f6c", "size": 23905145,
+     "licence": "Apache-2.0", "purpose": "controlled vocabularies (repacked without two large vocabularies lcmsdeconv does not read)",
+     "drop": ["psims/controlled_vocabulary/vendor/gno.obo.gz", "psims/controlled_vocabulary/vendor/go.obo.gz"]},
+    {"name": "python-docx", "version": "1.2.0", "file": "python_docx-1.2.0-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl",
+     "sha256": "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7", "size": 252987,
+     "licence": "MIT", "purpose": "Word report"},
+    {"name": "reportlab", "version": "5.0.0", "file": "reportlab-5.0.0-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/a3/07/70085c17a369605f15e301d10ab902115019b1126c7253d964afc230c7d6/reportlab-5.0.0-py3-none-any.whl",
+     "sha256": "9d5a3affa84919e1111ede580031266a570e93b1ce388219621347965ff1d93c", "size": 1956710,
+     "licence": "BSD-3-Clause", "purpose": "PDF report"},
+    {"name": "charset-normalizer", "version": "3.5.3", "file": "charset_normalizer-3.5.3-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl",
+     "sha256": "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132", "size": 68878,
+     "licence": "MIT", "purpose": "required by reportlab"},
+    {"name": "openpyxl", "version": "3.1.5", "file": "openpyxl-3.1.5-py2.py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+     "sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2", "size": 250910,
+     "licence": "MIT", "purpose": "spreadsheet export"},
+    {"name": "et-xmlfile", "version": "2.0.0", "file": "et_xmlfile-2.0.0-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+     "sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa", "size": 18059,
+     "licence": "MIT", "purpose": "required by openpyxl"}
+  ],
+  "npm": [
+    {"name": "uplot", "version": "1.6.32", "licence": "MIT", "purpose": "plots (vendored in web/app/vendor/uplot)"}
+  ]
+}

@@ -1,0 +1,655 @@
+/* lcmsdeconv web page: the 结果 page (run notes, the species table with judgements and review
+ * marks, the UV / TIC peak tables) and the two side columns of the 审阅 page: the species list
+ * (#review-list) and the verdict panel (#review-panel), with the review keyboard. */
+(function () {
+  'use strict';
+
+  var LCMS = window.LCMS;
+  var U = LCMS.ui.util, bus = LCMS.bus, S = LCMS.store, h = U.h;
+
+  var FORMATS = {mass: ',.2f', mass_mono: ',.4f', mass_average: ',.2f', delta_vs_main: '+.3f', rt: '.3f',
+                 rt_apex: '.3f', area: ',.0f', area_all_forms: ',.0f', area_merged: ',.0f', percent: '.4f',
+                 percent_base: '.4f', percent_merged: '.4f', mass_spread_ppm: '.1f', unconfirmed_charge_share: '.3f'};
+  var PEAK_FORMATS = {rt: '.3f', start: '.3f', end: '.3f', area: ',.1f', height: ',.1f', width_half: '.4f',
+                      area_pct: '.3f', tailing: '.2f', reading_pct: '.3f'};
+  var STATUS_ZH = {listed: '已列出', unconfirmed: '未确认', fitted: '仅拟合'};
+  var CHECK_ZH = {reference: '参照态', confirmed: '已确认', 'not confirmed': '未确认', untested: '未检验'};
+
+  var R = LCMS.ui.results = {
+    sort: {key: null, desc: false, queue: false},
+    autoAdvance: true,
+    init: init,
+    orderedRows: orderedRows,
+    reviewIds: reviewIds,
+    select: select,
+    next: function () { step(1); },
+    prev: function () { step(-1); },
+    judgementDocLink: docLinkFor
+  };
+
+  // -------------------------------------------------------------- helpers
+  function primaryKey() { return S.isMerged() ? 'percent_merged' : 'percent_base'; }
+  function speciesOfRow(row, prevParent) {
+    if (row.species_id !== null && row.species_id !== undefined) return row.species_id;
+    return prevParent;
+  }
+  function docLinkFor(code) { return 'judgements#' + String(code || '').toLowerCase().replace(/_/g, '-'); }
+
+  function cellText(key, v, row) {
+    if (v === null || v === undefined || v === '') return '—';
+    if (key === 'adducts' && typeof v === 'object' && !Array.isArray(v)) {
+      var items = Object.keys(v).filter(function (k) { return k !== 'base' && v[k] > 0; })
+        .sort(function (a, b) { return v[b] - v[a]; });
+      if (!items.length) return '—';
+      return items.map(function (k) { return k + ' ' + U.fmt(100 * v[k], '.1f') + '%'; }).join('，');
+    }
+    if (key === 'name' && typeof v === 'string') return v.trim();
+    if (Array.isArray(v)) return v.join(', ');
+    if (typeof v === 'boolean') return v ? '是' : '否';
+    if (typeof v === 'object') return JSON.stringify(v);
+    if (typeof v === 'number') return U.fmt(v, FORMATS[key] || (Number.isInteger(v) ? ',.0f' : '.4f'));
+    return String(v);
+  }
+  function isNumKey(key, rows) {
+    if (FORMATS[key]) return true;
+    var r = (rows || []).find(function (x) { return x[key] !== null && x[key] !== undefined && x[key] !== ''; });
+    return !!r && typeof r[key] === 'number';
+  }
+
+  function badge(j, short) {
+    var t = j.text_zh || j.text_en || j.code;
+    var shown = short && t.length > 16 ? t.slice(0, 15) + '…' : t;
+    var el = h('span', {class: 'jb l-' + (j.level || 'info'), title: (U.LEVEL_ZH[j.level] || '') + '：' + t + (j.text_en ? '\n原文：' + j.text_en : '') + '\n代码：' + j.code}, shown);
+    return el;
+  }
+  function vmark(verdict) {
+    return h('span', {class: 'vmark' + (verdict ? ' v-' + verdict : ''), title: verdict ? U.VERDICT_ZH[verdict] : '未审阅',
+                      'aria-label': verdict ? U.VERDICT_ZH[verdict] : '未审阅'}, verdict ? U.VERDICT_ICON[verdict] : '');
+  }
+  function matchFor(id) {
+    var m = S.match;
+    if (!m || !m.matches) return null;
+    return m.matches.find(function (x) { return String(x.species_id) === String(id); }) || null;
+  }
+  function tmark(id) {
+    var x = matchFor(id);
+    if (!x) return null;
+    return h('span', {class: 'tmark', title: '与样品信息相符：' + (x.label_zh || '') + '，Δ ' + U.fmt(x.delta_da, '+.3f') + ' Da（' + U.fmt(x.delta_ppm, '+.1f') + ' ppm）'},
+             S.match.best !== null && String(S.match.best) === String(id) ? '样品' : '相关');
+  }
+
+  // -------------------------------------------------------------- ordering
+  /** The rows after the filters, in the table's order (form rows stay under their parent). */
+  function orderedRows() {
+    var res = LCMS.ui.filters.apply();
+    var rows = res.rows;
+    var sort = R.sort;
+    if (!sort.key && !sort.queue) return rows;
+    var groups = [];
+    rows.forEach(function (r) {
+      if (r.form_row && groups.length) groups[groups.length - 1].push(r);
+      else groups.push([r]);
+    });
+    var pk = primaryKey();
+    var keyf;
+    if (sort.queue) {
+      keyf = function (r) {
+        var l = LCMS.ui.filters.levelOf(r);
+        var p = r[pk] === null || r[pk] === undefined ? -1 : r[pk];
+        return [(l === 'warn' || l === 'problem') ? 0 : 1, -p];
+      };
+    } else {
+      var k = sort.key;
+      keyf = function (r) {
+        if (k === '_verdict') { var d = S.decision(r.species_id); return [d && d.verdict ? U.VERDICTS.indexOf(d.verdict) : 9]; }
+        if (k === '_judge') return [-(U.LEVEL_RANK[LCMS.ui.filters.levelOf(r)] || 0)];
+        if (k === '_target') return [matchFor(r.species_id) ? 0 : 1];
+        var v = k === '_id' ? r.species_id : r[k];
+        if (v && typeof v === 'object') v = JSON.stringify(v);
+        return [v === null || v === undefined || v === '' ? null : v];
+      };
+    }
+    var idx = groups.map(function (g, i) { return {g: g, i: i, k: keyf(g[0])}; });
+    idx.sort(function (a, b) {
+      for (var j = 0; j < a.k.length; j++) {
+        var x = a.k[j], y = b.k[j];
+        if (x === y) continue;
+        if (x === null) return 1;
+        if (y === null) return -1;
+        var c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'zh');
+        if (c) return sort.desc && !sort.queue ? -c : c;
+      }
+      return a.i - b.i;
+    });
+    var out = [];
+    idx.forEach(function (x) { out.push.apply(out, x.g); });
+    return out;
+  }
+  /** Species ids of the review list: the ordered rows without the form rows. */
+  function reviewIds() {
+    var ids = [];
+    orderedRows().forEach(function (r) {
+      if (!r.form_row && r.species_id !== null && r.species_id !== undefined) ids.push(r.species_id);
+    });
+    return ids;
+  }
+
+  // -------------------------------------------------------------- results page
+  function drawSummary() {
+    var box = document.getElementById('results-summary');
+    var b = S.bundle;
+    U.clear(box);
+    if (!b) return;
+    var n = Object.keys(b.species || {}).length;
+    var run = b.run || S.runInfo || {};
+    var sw = b.software || {};
+    box.appendChild(h('div', {class: 'summary-head'},
+      h('span', {class: 'title'}, run.name || run.file || '运行'),
+      h('span', null, '方法 ', h('strong', null, (b.method && b.method.name) || '—')),
+      h('span', null, n + ' 个物种'),
+      basisControl(b),
+      sw.version || sw.lcmsdeconv ? h('span', {class: 'muted'}, 'lcmsdeconv ' + (sw.version || sw.lcmsdeconv)) : null,
+      b._elapsed_ms ? h('span', {class: 'muted'}, '处理用时 ' + U.fmtTime(b._elapsed_ms)) : null));
+    var rj = b.run_judgements || [];
+    if (rj.length) {
+      box.appendChild(h('ul', {class: 'runj judgements', id: 'run-judgements'}, rj.map(function (j) {
+        return h('li', {class: 'l-' + (j.level || 'info')},
+          h('span', {class: 'jb l-' + (j.level || 'info')}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en,
+          ' ', h('a', {href: '#doc:' + docLinkFor(j.code), dataset: {doc: docLinkFor(j.code)}, class: 'small'}, '说明'),
+          j.text_en && j.text_en !== j.text_zh ? h('div', {class: 'en'}, j.text_en) : null);
+      })));
+    }
+    var wz = b.warnings_zh || [], we = b.warnings || [];
+    var nw = Math.max(wz.length, we.length);
+    if (nw) {
+      var list = h('ul', {class: 'runj'});
+      for (var i = 0; i < nw; i++) {
+        list.appendChild(h('li', null, wz[i] || we[i], we[i] && wz[i] && we[i] !== wz[i] ? h('div', {class: 'en'}, '原文：' + we[i]) : null));
+      }
+      box.appendChild(h('details', {class: 'warnings'}, h('summary', null, '运行警告 ' + nw + ' 条（点击展开）'), list));
+    }
+  }
+
+  /** 含量基准: the switch between the base-form and the all-forms (merged) table, where the
+   *  bundle holds both; display only, nothing is processed again. */
+  function basisControl(b) {
+    var merged = S.isMerged();
+    if (!b.rows_by_basis || !b.rows_by_basis.base || !b.rows_by_basis.merged) {
+      return h('span', null, '含量基准：', merged ? '全部形式（加合物形式已合并）' : '基本形式');
+    }
+    var seg = h('div', {class: 'seg', role: 'group', 'aria-label': '含量基准', id: 'basis-switch'});
+    [['base', '基本形式'], ['merged', '全部形式（合并）']].forEach(function (x) {
+      var on = (x[0] === 'merged') === merged;
+      var btn = h('button', {type: 'button', class: on ? 'on' : '', dataset: {basis: x[0]},
+                             title: x[0] === 'merged' ? '加合物形式并入其物种后的含量（只改变显示，不重新处理）' : '各物种基本形式的含量'}, x[1]);
+      btn.addEventListener('click', function () { S.setBasis(x[0]); });
+      seg.appendChild(btn);
+    });
+    return h('span', {class: 'row'}, '含量基准', seg, (b.merged ? 'merged' : 'base') !== (merged ? 'merged' : 'base') ? h('span', {class: 'chip chip-info'}, '与处理时不同，仅显示') : null);
+  }
+
+  function tableColumns() {
+    var b = S.bundle;
+    var cols = [{key: '_verdict', zh: '审阅', en: 'Review'}, {key: '_id', zh: '编号', en: 'ID', num: true}];
+    var rowsNow = S.rows();
+    S.columns().forEach(function (c) { cols.push({key: c.key, zh: c.zh || c.en, en: c.en, num: isNumKey(c.key, rowsNow)}); });
+    cols.push({key: '_judge', zh: '判别意见', en: 'Judgements'});
+    if (S.match) cols.push({key: '_target', zh: '样品', en: 'Target'});
+    cols.push({key: '_include', zh: '计入总量', en: 'Counted'});
+    cols.push({key: '_comment', zh: '审阅备注', en: 'Comment'});
+    return cols;
+  }
+
+  function drawTable() {
+    var wrap = document.getElementById('results-table-wrap');
+    var b = S.bundle;
+    if (!wrap) return;
+    if (!b) { U.clear(wrap); return; }
+    var scrollTop = wrap.scrollTop;
+    var focusedId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.rowkey;
+    var cols = tableColumns();
+    var thead = h('thead', null, h('tr', null, cols.map(function (c) {
+      var sortable = ['_comment', '_include'].indexOf(c.key) < 0;
+      var th = h('th', {class: (c.num ? 'num ' : '') + (R.sort.key === c.key ? 'sorted' + (R.sort.desc ? ' desc' : '') : ''),
+                        title: (c.en || '') + (sortable ? '\n点击排序' : ''), dataset: {key: c.key}, scope: 'col'}, c.zh);
+      if (sortable) {
+        th.addEventListener('click', function () {
+          if (R.sort.key !== c.key) R.sort = {key: c.key, desc: false, queue: false};
+          else if (!R.sort.desc) R.sort.desc = true;
+          else R.sort = {key: null, desc: false, queue: false};
+          bus.emit('results:sorted', {sort: R.sort});
+        });
+      }
+      return th;
+    })));
+    var rows = orderedRows();
+    var tbody = h('tbody');
+    var parent = null;
+    rows.forEach(function (row, i) {
+      if (!row.form_row) parent = row.species_id;
+      var sid = speciesOfRow(row, parent);
+      var d = !row.form_row && row.species_id !== null && row.species_id !== undefined ? S.decision(row.species_id) : null;
+      var sp = !row.form_row ? S.species(row.species_id) : null;
+      var tr = h('tr', {class: (row.form_row ? 'form-row ' : '') + (d && d.verdict === 'rejected' ? 'rejected ' : '') +
+                        (!row.form_row && String(S.selected) === String(row.species_id) ? 'sel' : ''),
+                        tabindex: '-1', dataset: {sid: sid === null || sid === undefined ? '' : String(sid), rowkey: 'r' + i}});
+      cols.forEach(function (c) {
+        var td;
+        if (c.key === '_verdict') td = h('td', {class: 'c-verdict'}, row.form_row ? null : vmark(d && d.verdict));
+        else if (c.key === '_id') td = h('td', {class: 'num'}, row.form_row ? (row.species_id !== null && row.species_id !== undefined ? '(' + row.species_id + ')' : '') : String(row.species_id === null || row.species_id === undefined ? '' : row.species_id));
+        else if (c.key === '_judge') {
+          td = h('td', {class: 'c-judge'});
+          var js = sp ? sp.judgements || [] : [];
+          if (row.form_row) {
+            var map = LCMS.ui.filters.codeLevels();
+            js = (row.judgement_codes || []).map(function (code) { return {code: code, level: map[code] || 'info', text_zh: code}; });
+          }
+          js.slice().sort(function (a, b2) { return (U.LEVEL_RANK[b2.level] || 0) - (U.LEVEL_RANK[a.level] || 0); })
+            .forEach(function (j) { td.appendChild(badge(j, true)); });
+        } else if (c.key === '_target') td = h('td', null, row.form_row ? null : tmark(row.species_id));
+        else if (c.key === '_include') {
+          var expl = d && d.include_in_total !== null && d.include_in_total !== undefined;
+          td = h('td', {class: expl ? '' : 'faint', title: expl ? '审阅设定' : '默认（否决的不计入）'},
+                 row.form_row ? null : (S.effectiveInclude(row.species_id) ? '计入' : '不计入'));
+        } else if (c.key === '_comment') td = h('td', {class: 'c-annotation'}, d && d.comment ? d.comment : '');
+        else {
+          var v = row[c.key];
+          td = h('td', {class: (c.num ? 'num ' : '') + 'c-' + c.key}, cellText(c.key, v, row));
+          if (c.key === 'mass_mono' && (v === null || v === undefined) && row.mass_mono_reason) td.title = row.mass_mono_reason;
+          if (c.key === 'adducts' && v && typeof v === 'object') td.title = cellText('adducts', v, row);
+          if (c.key === 'name' && !row.form_row) {
+            var tm = !S.match ? null : tmark(row.species_id);
+            if (tm) { td.appendChild(document.createTextNode(' ')); td.appendChild(tm); }
+          }
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    var table = h('table', {class: 'grid', id: 'species-table', 'aria-label': '物种表'}, thead, tbody);
+    if (!rows.length) {
+      tbody.appendChild(h('tr', null, h('td', {colspan: cols.length, class: 'muted', style: {textAlign: 'center', padding: '20px'}},
+        '没有符合筛选条件的物种。')));
+    }
+    U.clear(wrap).appendChild(table);
+    wrap.scrollTop = scrollTop;
+    var first = tbody.querySelector('tr.sel') || tbody.querySelector('tr[data-sid]');
+    if (first) first.tabIndex = 0;
+    if (focusedId) { var f = tbody.querySelector('tr[data-rowkey="' + focusedId + '"]'); if (f) { f.tabIndex = 0; f.focus(); } }
+
+    tbody.addEventListener('click', function (e) {
+      var tr = e.target.closest('tr[data-sid]');
+      if (!tr || !tr.dataset.sid || e.target.closest('a')) return;
+      openReview(tr.dataset.sid);
+    });
+    tbody.addEventListener('keydown', function (e) {
+      var tr = e.target.closest('tr');
+      if (!tr) return;
+      if (e.key === 'Enter') { if (tr.dataset.sid) openReview(tr.dataset.sid); e.preventDefault(); return; }
+      var nx = e.key === 'ArrowDown' ? tr.nextElementSibling : e.key === 'ArrowUp' ? tr.previousElementSibling : null;
+      if (e.key === 'Home') nx = tbody.firstElementChild;
+      if (e.key === 'End') nx = tbody.lastElementChild;
+      if (nx) { tr.tabIndex = -1; nx.tabIndex = 0; nx.focus(); e.preventDefault(); }
+    });
+  }
+
+  function openReview(sid) {
+    var id = Number(sid);
+    select(isFinite(id) && String(id) === String(sid) ? id : sid);
+    LCMS.ui.shell.show('review');
+  }
+
+  function drawPeakTables() {
+    var box = document.getElementById('peak-tables');
+    var b = S.bundle;
+    U.clear(box);
+    if (!b || !b.peak_tables || !b.peak_tables.length) return;
+    box.className = 'peak-tables';
+    box.appendChild(h('h3', null, '色谱峰表'));
+    b.peak_tables.forEach(function (t, i) {
+      var cols = t.columns || [];
+      var table = h('table', {class: 'grid static'},
+        h('thead', null, h('tr', null, cols.map(function (c) {
+          return h('th', {class: PEAK_FORMATS[c.key] || c.key === 'id' ? 'num' : '', title: c.en || ''}, c.zh || c.en);
+        }))),
+        h('tbody', null, (t.rows || []).map(function (r) {
+          return h('tr', null, cols.map(function (c) {
+            var v = r[c.key];
+            var num = typeof v === 'number';
+            return h('td', {class: num ? 'num' : ''}, v === null || v === undefined || v === '' ? '—'
+              : num ? U.fmt(v, PEAK_FORMATS[c.key] || (Number.isInteger(v) ? ',.0f' : '.3f')) : Array.isArray(v) ? v.join('; ') : String(v));
+          }));
+        })));
+      var det = h('details', {open: i === 0},
+        h('summary', null, (t.name || t.kind || '峰表') + ' · ' + (t.rows || []).length + ' 个峰' + (t.kind ? '（' + t.kind + '）' : '')),
+        h('div', {class: 'table-wrap'}, table));
+      box.appendChild(det);
+    });
+  }
+
+  function drawResults() {
+    var has = !!S.bundle;
+    document.getElementById('results-empty').hidden = has;
+    document.getElementById('results-body').hidden = !has;
+    if (!has) return;
+    drawSummary();
+    drawTable();
+    drawPeakTables();
+  }
+
+  // -------------------------------------------------------------- review list
+  function drawList() {
+    var box = document.getElementById('review-list');
+    if (!box) return;
+    var keepScroll = box.querySelector('.rl-items') ? box.querySelector('.rl-items').scrollTop : 0;
+    U.clear(box);
+    if (!S.bundle) {
+      box.appendChild(h('div', {class: 'empty small'}, '处理完成后在此列出物种。'));
+      return;
+    }
+    var res = LCMS.ui.filters.apply();
+    var c = res.counts;
+    var ids = reviewIds();
+    var unrev = h('input', {type: 'checkbox', id: 'rl-unreviewed'});
+    unrev.checked = S.filters.verdict === 'none';
+    unrev.addEventListener('change', function () { S.setFilters({verdict: unrev.checked ? 'none' : 'all'}); });
+    var pct = c.species ? Math.round(100 * c.reviewed / c.species) : 0;
+    box.appendChild(h('div', {class: 'rl-head'},
+      h('div', {class: 'row', style: {justifyContent: 'space-between'}},
+        h('strong', null, '物种 ', h('span', {id: 'rl-count'}, ids.length + ' / ' + c.species)),
+        h('label', {class: 'switch small', title: '只列出尚未给出结论的物种'}, unrev, h('span', {class: 'track'}), '只看未审')),
+      h('div', {class: 'small muted', id: 'rl-progress-text'}, '已审 ' + c.reviewed + '/' + c.species + ' · 需关注已审 ' + c.warnReviewed + '/' + c.warn),
+      h('div', {class: 'rl-progress'}, h('div', {style: {width: pct + '%'}})),
+      h('div', {class: 'small faint'}, '列表跟随「结果」页的筛选与排序')));
+    var list = h('div', {class: 'rl-items', id: 'rl-items', role: 'listbox', tabindex: '0', 'aria-label': '物种'});
+    var pk = primaryKey();
+    var rowById = {};
+    S.rows().forEach(function (r) { if (!r.form_row && r.species_id !== null && r.species_id !== undefined) rowById[String(r.species_id)] = r; });
+    ids.forEach(function (id) {
+      var r = rowById[String(id)] || {};
+      var sp = S.species(id) || {};
+      var d = S.decision(id);
+      var lvl = LCMS.ui.filters.levelOf(r);
+      var item = h('div', {class: 'rl-item' + (String(S.selected) === String(id) ? ' sel' : ''), role: 'option',
+                           'aria-selected': String(S.selected) === String(id) ? 'true' : 'false', dataset: {sid: String(id)}},
+        vmark(d && d.verdict),
+        h('span', {class: 'm'}, '#' + id + ' ', U.fmt(r.mass !== undefined ? r.mass : sp.mass, ',.2f')),
+        h('span', {class: 'pct'}, U.fmt(r[pk], '.2f') + ' %'),
+        h('span', {class: 'sub'}, h('span', {class: 'lvl-dot l-' + (lvl || 'none'), title: U.LEVEL_ZH[lvl] || '无判别意见'}), ' ',
+          'RT ' + U.fmt(r.rt !== undefined ? r.rt : sp.rt_apex, '.2f') + ' · z ' + (r.charges || (sp.charges_listed || []).join(',') || '—'),
+          d && d.comment ? ' · ✎' : '', ' ', tmark(id)));
+      list.appendChild(item);
+    });
+    if (!ids.length) list.appendChild(h('div', {class: 'empty small'}, '没有符合筛选条件的物种。'));
+    list.addEventListener('click', function (e) {
+      var it = e.target.closest('.rl-item');
+      if (it) select(it.dataset.sid);
+    });
+    box.appendChild(list);
+    list.scrollTop = keepScroll;
+    scrollSelIntoView();
+  }
+  function scrollSelIntoView() {
+    var it = document.querySelector('#rl-items .rl-item.sel');
+    if (it && it.scrollIntoView) it.scrollIntoView({block: 'nearest'});
+  }
+
+  function select(sid) {
+    if (sid === null || sid === undefined || sid === '') return;
+    var n = Number(sid);
+    var id = isFinite(n) && String(n) === String(sid) ? n : sid;
+    bus.emit('species:select', {species_id: id});
+  }
+  function step(dir) {
+    var ids = reviewIds();
+    if (!ids.length) return;
+    var i = ids.findIndex(function (x) { return String(x) === String(S.selected); });
+    var j = i < 0 ? (dir > 0 ? 0 : ids.length - 1) : Math.max(0, Math.min(ids.length - 1, i + dir));
+    if (j !== i) select(ids[j]);
+  }
+  function nextUnreviewed() {
+    var ids = reviewIds();
+    var i = ids.findIndex(function (x) { return String(x) === String(S.selected); });
+    for (var k = 1; k <= ids.length; k++) {
+      var id = ids[(i + k) % ids.length];
+      if (i + k >= ids.length) break;  // do not wrap around to the top
+      var d = S.decision(id);
+      if (!d || !d.verdict) return select(id);
+    }
+    step(1);
+  }
+
+  // -------------------------------------------------------------- review panel
+  function states(sp) {
+    var st = (sp.view && sp.view.states) || [];
+    if (st.length) return st;
+    var out = [];
+    (sp.charges_listed || []).forEach(function (z) { out.push({z: z, status: 'listed'}); });
+    (sp.charges_unconfirmed || []).forEach(function (z) { out.push({z: z, status: 'unconfirmed'}); });
+    return out;
+  }
+
+  function verdictButtons(id, d) {
+    var cur = d && d.verdict;
+    var defs = [['confirmed', '1', '确认'], ['rejected', '2', '否决'], ['uncertain', '3', '存疑'], [null, '0', '清除']];
+    return h('div', {class: 'verdict-btns'}, defs.map(function (x) {
+      var b = h('button', {type: 'button', class: (x[0] ? 'v-' + x[0] : '') + (x[0] && cur === x[0] ? ' on' : ''),
+                           id: 'verdict-' + (x[0] || 'clear'), 'aria-pressed': x[0] && cur === x[0] ? 'true' : 'false',
+                           title: x[2] + '（按 ' + x[1] + '）'}, h('kbd', null, x[1]), x[2]);
+      b.addEventListener('click', function () { decide(id, x[0]); });
+      return b;
+    }));
+  }
+  function decide(id, verdict) {
+    S.setDecision(id, verdict);
+    if (verdict && R.autoAdvance) nextUnreviewed();
+  }
+  function toggleInclude(id) {
+    S.setInclude(id, !S.effectiveInclude(id));
+  }
+
+  function drawPanel() {
+    var box = document.getElementById('review-panel');
+    if (!box) return;
+    var active = document.activeElement;
+    var commentFocused = active && active.id === 'review-comment';
+    var caret = commentFocused ? [active.selectionStart, active.selectionEnd] : null;
+    U.clear(box);
+    var id = S.selected;
+    var sp = S.species(id);
+    if (!S.bundle) { box.appendChild(h('div', {class: 'empty small'}, '尚无结果。')); return; }
+    if (!sp) {
+      box.appendChild(h('div', {class: 'empty small'}, '从左侧列表选择一个物种（', h('kbd', null, 'J'), ' / ', h('kbd', null, 'K'), ' 或 ↑ / ↓）。'));
+      box.appendChild(keysHelp());
+      return;
+    }
+    var d = S.decision(id);
+    var row = S.rows().find(function (r) { return !r.form_row && String(r.species_id) === String(id); }) || {};
+    var massType = sp.mass_type === 'mono' ? '单同位素' : '平均';
+    var nm = (sp.name || '').trim();
+    var title = '#' + id + ' · ' + U.fmt(sp.mass, ',.2f') + ' Da';
+    box.appendChild(h('p', {class: 'sp-title', id: 'review-title'}, title, ' ', h('span', {class: 'muted small'}, '（' + massType + '）')));
+    if (nm && !/^[\d.,\s]+$/.test(nm)) box.appendChild(h('div', {class: 'sp-sub'}, nm));
+    var pcts = [];
+    if (sp.percent_base !== null && sp.percent_base !== undefined) pcts.push(U.fmt(sp.percent_base, '.3f') + ' %（基本形式）');
+    if (sp.percent_merged !== null && sp.percent_merged !== undefined) pcts.push(U.fmt(sp.percent_merged, '.3f') + ' %（全部形式）');
+    box.appendChild(h('div', {class: 'sp-sub num'}, 'RT ' + U.fmt(sp.rt_apex, '.2f') + '（' + U.fmt(sp.rt_start, '.2f') + '–' + U.fmt(sp.rt_end, '.2f') + ' min）'));
+    if (pcts.length) box.appendChild(h('div', {class: 'sp-sub num'}, pcts.join(' / ')));
+    var others = [];
+    if (sp.mass_mono && sp.mass_type !== 'mono') others.push('单同位素 ' + U.fmt(sp.mass_mono, ',.4f'));
+    if (sp.mass_average && sp.mass_type === 'mono') others.push('平均 ' + U.fmt(sp.mass_average, ',.2f'));
+    if (row.delta_vs_main !== undefined && row.delta_vs_main !== null) others.push('Δ主峰 ' + U.fmt(row.delta_vs_main, '+.3f'));
+    others.push('极性 ' + (sp.polarity > 0 ? '正' : sp.polarity < 0 ? '负' : '—'));
+    box.appendChild(h('div', {class: 'sp-sub num'}, others.join(' · ')));
+    var mt = matchFor(id);
+    if (mt) box.appendChild(h('div', {class: 'notice info small'}, '与样品信息相符：' + (mt.label_zh || '') + '，Δ ' + U.fmt(mt.delta_da, '+.3f') + ' Da（' + U.fmt(mt.delta_ppm, '+.1f') + ' ppm，' + (mt.basis === 'mono' ? '单同位素' : '平均质量') + '）'));
+
+    var prev = h('button', {type: 'button', id: 'review-prev', title: '上一个（K 或 ↑）'}, '← 上一个');
+    var next = h('button', {type: 'button', id: 'review-next', title: '下一个（J 或 ↓）'}, '下一个 →');
+    prev.addEventListener('click', function () { step(-1); });
+    next.addEventListener('click', function () { step(1); });
+    box.appendChild(h('div', {class: 'prevnext', style: {marginTop: '6px'}}, prev, next));
+
+    // verdict
+    var auto = h('input', {type: 'checkbox', id: 'review-auto'});
+    auto.checked = R.autoAdvance;
+    auto.addEventListener('change', function () { R.autoAdvance = auto.checked; });
+    box.appendChild(h('section', null,
+      h('h4', null, '人工结论', d && d.verdict ? h('span', {class: 'chip ' + (d.verdict === 'confirmed' ? 'chip-ok' : d.verdict === 'rejected' ? 'chip-bad' : 'chip-info'), id: 'review-verdict'}, U.VERDICT_ZH[d.verdict]) : h('span', {class: 'chip', id: 'review-verdict'}, '未审阅')),
+      verdictButtons(id, d),
+      h('label', {class: 'switch small', style: {marginTop: '6px'}}, auto, h('span', {class: 'track'}), '给出结论后跳到下一个未审物种')));
+
+    // include in total
+    var inc = d && d.include_in_total !== null && d.include_in_total !== undefined ? d.include_in_total : null;
+    var segInc = h('div', {class: 'seg', role: 'group', 'aria-label': '计入总量'});
+    [[null, '默认'], [true, '计入'], [false, '不计入']].forEach(function (x) {
+      var b = h('button', {type: 'button', class: inc === x[0] ? 'on' : '', id: 'include-' + String(x[0])}, x[1]);
+      b.addEventListener('click', function () { S.setInclude(id, x[0]); });
+      segInc.appendChild(b);
+    });
+    box.appendChild(h('section', null, h('h4', null, '计入总量 ', h('kbd', null, 'T')),
+      h('div', {class: 'row'}, segInc, h('span', {class: 'small ' + (S.effectiveInclude(id) ? 'okline' : 'error-text'), id: 'include-effective'},
+        S.effectiveInclude(id) ? '当前：计入' : '当前：不计入')),
+      h('div', {class: 'hint'}, '默认：否决的物种不计入，其余计入。只用于「按审阅结果重算」的百分比，软件原始结果不变。')));
+
+    // charge states
+    var sts = states(sp);
+    if (sts.length) {
+      var tbl = h('table', {class: 'states-table'});
+      sts.forEach(function (s) {
+        var cv = d && d.charges ? d.charges[String(s.z)] : null;
+        var seg = h('div', {class: 'seg'});
+        [['confirmed', '✔', '确认'], ['rejected', '✘', '否决'], ['uncertain', '?', '存疑']].forEach(function (x) {
+          var b = h('button', {type: 'button', class: 'v-' + x[0] + (cv === x[0] ? ' on' : ''), title: 'z=' + s.z + ' ' + x[2] + (cv === x[0] ? '（再点一次取消）' : ''),
+                               dataset: {z: String(s.z), v: x[0]}}, x[1]);
+          b.addEventListener('click', function () { S.setStateVerdict(id, s.z, cv === x[0] ? null : x[0]); });
+          seg.appendChild(b);
+        });
+        tbl.appendChild(h('tr', null,
+          h('td', null, h('strong', null, 'z=' + s.z)),
+          h('td', {class: 'num'}, s.mz ? U.fmt(s.mz, '.3f') : ''),
+          h('td', {class: 'st-' + (s.status || ''), title: s.reason || ''}, (STATUS_ZH[s.status] || s.status || '') +
+            (s.check ? ' · ' + (CHECK_ZH[s.check] || s.check) : '')),
+          h('td', {style: {textAlign: 'right'}}, seg)));
+      });
+      box.appendChild(h('section', null, h('h4', null, '电荷态结论'), tbl));
+    }
+
+    // judgements
+    var js = (sp.judgements || []).slice().sort(function (a, b) { return (U.LEVEL_RANK[b.level] || 0) - (U.LEVEL_RANK[a.level] || 0); });
+    box.appendChild(h('section', null, h('h4', null, '软件判别意见'),
+      js.length ? h('ul', {class: 'judgements', id: 'review-judgements'}, js.map(function (j) {
+        return h('li', {class: 'l-' + (j.level || 'info')},
+          h('span', {class: 'jb l-' + (j.level || 'info')}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en, ' ',
+          h('a', {href: '#doc:' + docLinkFor(j.code), dataset: {doc: docLinkFor(j.code)}, class: 'small'}, '说明'),
+          j.text_en && j.text_en !== j.text_zh ? h('div', {class: 'en'}, j.text_en) : null);
+      })) : h('p', {class: 'hint'}, '没有判别意见。')));
+
+    // comment
+    var ta = h('textarea', {id: 'review-comment', rows: 3, placeholder: '写下审阅备注（Enter 进入，Esc 退出）'});
+    ta.value = (d && d.comment) || '';
+    var saveComment = U.debounce(function () { S.setComment(id, ta.value); }, 400);
+    ta.addEventListener('input', saveComment);
+    ta.addEventListener('blur', function () { saveComment.flush(); });
+    ta.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { saveComment.flush(); ta.blur(); var l = document.getElementById('rl-items'); if (l) l.focus(); e.preventDefault(); }
+    });
+    box.appendChild(h('section', null, h('h4', null, '备注 ', h('kbd', null, 'Enter')), ta));
+
+    // notes
+    var notes = S.notesFor(id);
+    var addNote = h('button', {type: 'button', class: 'small', id: 'review-add-note', title: '在图上添加标注（N）'}, '添加标注');
+    addNote.addEventListener('click', function () { newNote(id); });
+    var nl = h('ul', {class: 'notes-list', id: 'review-notes'}, notes.map(function (n) {
+      var del = h('button', {type: 'button', class: 'small link', title: '删除这条标注'}, '删除');
+      del.addEventListener('click', function () { S.removeNote(n.id); });
+      var where = (n.plot || '') + (Array.isArray(n.x) ? ' ' + U.fmt(n.x[0], '.3f') + '–' + U.fmt(n.x[1], '.3f') : n.x !== undefined && n.x !== null ? ' ' + U.fmt(n.x, '.3f') : '');
+      return h('li', null, h('span', {class: 't'}, n.text || '（无文字）'), h('span', {class: 'faint small'}, where), del);
+    }));
+    box.appendChild(h('section', null, h('h4', null, '标注 ' + notes.length + ' 条 ', addNote), notes.length ? nl : h('p', {class: 'hint'}, '按 N 在图上添加标注。'),
+      h('div', {id: 'review-note-form'})));
+    box.appendChild(keysHelp());
+
+    if (commentFocused) {
+      ta.focus();
+      if (caret) ta.setSelectionRange(caret[0], caret[1]);
+    }
+  }
+
+  function keysHelp() {
+    return h('section', {class: 'keys-help'},
+      h('kbd', null, 'J'), '/', h('kbd', null, '↓'), ' 下一个  ', h('kbd', null, 'K'), '/', h('kbd', null, '↑'), ' 上一个  ',
+      h('kbd', null, '1'), ' 确认  ', h('kbd', null, '2'), ' 否决  ', h('kbd', null, '3'), ' 存疑  ', h('kbd', null, '0'), ' 清除  ',
+      h('kbd', null, 'N'), ' 加标注  ', h('kbd', null, 'T'), ' 计入总量  ', h('kbd', null, 'Enter'), ' 写备注  ',
+      h('kbd', null, 'Ctrl'), '+', h('kbd', null, 'S'), ' 保存审阅文件');
+  }
+
+  /** N: ask the plot code for a note on the current plot; without plots, a text note on the species. */
+  function newNote(id) {
+    if (bus.has('note:new')) { bus.emit('note:new', {species_id: id}); return; }
+    var box = document.getElementById('review-note-form');
+    if (!box) return;
+    U.clear(box);
+    var inp = h('input', {type: 'text', id: 'review-note-text', placeholder: '标注文字，Enter 保存', style: {width: '100%'}});
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && inp.value.trim()) {
+        var sp = S.species(id) || {};
+        S.addNote({scope: 'species', species_id: id, plot: 'eic', x: [sp.rt_start, sp.rt_end], text: inp.value.trim()});
+        e.preventDefault();
+      } else if (e.key === 'Escape') { U.clear(box); e.preventDefault(); }
+    });
+    box.appendChild(inp);
+    inp.focus();
+  }
+
+  // -------------------------------------------------------------- keyboard on the review page
+  document.addEventListener('keydown', function (e) {
+    if (!LCMS.ui.shell || LCMS.ui.shell.current !== 'review' || !S.bundle) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (U.isTyping(e)) return;
+    var dlg = document.getElementById('error-dialog');
+    if (dlg && dlg.open) return;
+    var id = S.selected;
+    var k = e.key, code = e.code;
+    var digit = /^(Digit|Numpad)[0-3]$/.test(code) ? Number(code.slice(-1)) : null;
+    var handled = true;
+    if (k === 'j' || k === 'J' || k === 'ArrowDown') step(1);
+    else if (k === 'k' || k === 'K' || k === 'ArrowUp') step(-1);
+    else if (digit !== null && !e.shiftKey && id !== null && id !== undefined && S.species(id)) decide(id, [null, 'confirmed', 'rejected', 'uncertain'][digit]);
+    else if ((k === 'n' || k === 'N') && S.species(id)) newNote(id);
+    else if ((k === 't' || k === 'T') && S.species(id)) toggleInclude(id);
+    else if (k === 'Enter' && S.species(id)) { var ta = document.getElementById('review-comment'); if (ta) ta.focus(); }
+    else handled = false;
+    if (handled) e.preventDefault();
+  });
+
+  // -------------------------------------------------------------- wiring
+  var redrawSoon = U.debounce(function () { drawTable(); drawList(); drawPanel(); }, 30);
+  function init() {
+    bus.on('process:done', function () { drawResults(); drawList(); drawPanel(); });
+    bus.on('run:opened', function () { drawResults(); drawList(); drawPanel(); });
+    bus.on('filters:changed', function () { drawTable(); drawList(); });
+    bus.on('results:sorted', function () { drawTable(); drawList(); });
+    bus.on('basis:changed', function () { drawResults(); drawList(); drawPanel(); });
+    bus.on('review:changed', redrawSoon);
+    bus.on('target:match', function () { drawResults(); drawList(); drawPanel(); });
+    bus.on('note:changed', function () { drawPanel(); });
+    bus.on('species:select', function () {
+      U.$$('#species-table tbody tr.sel').forEach(function (tr) { tr.classList.remove('sel'); });
+      var tr = document.querySelector('#species-table tbody tr[data-sid="' + CSS.escape(String(S.selected)) + '"]:not(.form-row)');
+      if (tr) tr.classList.add('sel');
+      drawList();
+      drawPanel();
+    });
+    bus.on('tab:show', function (p) {
+      if (p && p.name === 'review' && S.bundle && (S.selected === null || S.selected === undefined)) {
+        var ids = reviewIds();
+        if (ids.length) select(ids[0]);
+      }
+      if (p && p.name === 'review') setTimeout(scrollSelIntoView, 0);
+    });
+    drawResults();
+    drawList();
+    drawPanel();
+  }
+})();

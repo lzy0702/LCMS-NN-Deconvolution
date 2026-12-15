@@ -1,0 +1,626 @@
+"""The browser front end's session: read a run, process it as ``lcmsdeconv process`` does, and
+hand back plain data (dicts and lists; numpy arrays only in :meth:`Session.viewstore`).
+
+The page's Python worker calls one :class:`Session`; pytest drives it natively. Processing goes
+the command line's way, in its order (``lcmsdeconv.cli.process``): the method is loaded from its
+file, the settings changed on the page are written into it, the analysis window set, a UV blank
+read, the run read with its UV CSV, run and method aliased together, then
+:func:`lcmsdeconv.process.process_run` with the polarity statement and the merge and split
+switches, and the outputs written by :func:`lcmsdeconv.io.results.write_outputs`. The default
+engine is the command line's default.
+
+Errors are raised as :class:`WebError` (``code``, ``message``, ``message_zh``, ``detail``);
+:func:`error_info` gives any exception in that shape (codes E_INPUT, E_POLARITY, E_METHOD,
+E_READ, E_MEM, E_PY).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import tempfile
+import time
+import traceback
+from pathlib import Path
+from typing import Any, Callable
+
+#: the bundled methods' names in Chinese (the method files' own description is kept beside)
+METHOD_TITLES_ZH = {
+    "hilic_glycan": "HILIC 正离子 ESI：释放的聚糖与糖肽",
+    "iprp_neg_oligo": "离子对反相（TEA/HFIP）负离子 ESI-ToF：寡核苷酸",
+    "orbitrap_iprp_neg_oligo": "离子对 LC（反相或 HILIC）负离子 Orbitrap 140k：寡核苷酸及其偶联物",
+    "orbitrap_topdown": "Orbitrap 或 FT-ICR：同位素分辨的完整蛋白",
+    "polymer_pos": "反相或 SEC 正离子 ESI：合成聚合物（PEG 等）",
+    "qtof_rplc_pos_peptide": "反相 LC 正离子 Q-TOF（全谱 profile）：合成多肽及其杂质",
+    "rda_iprp_neg_oligo": "离子对反相（三丙胺/HFIP）负离子 Waters RDa ToF（锁定质量）：寡核苷酸及其偶联物",
+    "rplc_pos_protein": "反相 LC 正离子 ESI-ToF：完整蛋白或多肽",
+    "sec_native": "体积排阻 LC 天然态 ESI：蛋白复合物与聚集体",
+    "small_molecule_switching": "反相 LC 正负极性切换：小分子",
+}
+
+#: the switches of ``lcmsdeconv process`` that the settings send among the method's keys
+CLI_KEYS = ("cli.merge_adduct_forms", "cli.split_isobaric_forms", "cli.rt_window",
+            "cli.assume_polarity")
+
+
+# ------------------------------------------------------------------ errors
+class WebError(Exception):
+    """An error the page shows: ``code`` (E_INPUT, E_POLARITY, E_METHOD, E_READ, E_MEM, E_PY),
+    the English ``message``, the Chinese ``message_zh`` and a ``detail`` (a traceback, the
+    run's polarity tags, ...)."""
+
+    def __init__(self, code: str, message: str, message_zh: str, detail: Any = ""):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.message_zh = message_zh
+        self.detail = detail
+
+    def to_dict(self) -> dict:
+        from .bundle import plain
+
+        return {"code": self.code, "message": self.message, "message_zh": self.message_zh,
+                "detail": plain(self.detail)}
+
+
+def error_info(exc: BaseException) -> dict:
+    """``exc`` as the page shows an error: ``{code, message, message_zh, detail}``."""
+    from ..core.method import PolaritySettingError
+    from ..core.polarity import PolarityError
+
+    if isinstance(exc, WebError):
+        return exc.to_dict()
+    if isinstance(exc, PolaritySettingError):  # a method file's polarity setting refused
+        return WebError("E_METHOD", str(exc),
+                        f"方法文件的极性设置（acquisition.polarity / assume_polarity）无法使用：{exc}",
+                        traceback.format_exc()).to_dict()
+    if isinstance(exc, PolarityError):
+        detail = {k: getattr(exc, k, None) for k in ("tags", "remedy", "remedies",
+                                                     "waters_function", "structure")}
+        return WebError("E_POLARITY", str(exc),
+                        "无法按当前极性设置处理本运行：部分扫描未标注极性、所述极性与文件矛盾，"
+                        "或方法的极性在运行中没有扫描。请在「极性」中说明未标注扫描的极性"
+                        "（正、负或按切换周期）或换用合适的方法。", detail).to_dict()
+    if isinstance(exc, MemoryError):
+        return WebError("E_MEM", str(exc) or "out of memory",
+                        "内存不足：请关闭其他标签页，或用「分析时间窗」只处理运行的一部分。",
+                        traceback.format_exc()).to_dict()
+    return WebError("E_PY", f"{type(exc).__name__}: {exc}",
+                    f"处理出错（{type(exc).__name__}）：{exc}",
+                    "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+                    ).to_dict()
+
+
+# ------------------------------------------------------------------ helpers
+def parse_aliases(text):
+    """Name aliases from the page: an alias file's text or typed lines (one OLD=NEW per line,
+    blank lines and lines starting with '#' skipped), or a list of "OLD=NEW" texts."""
+    from ..aliases import AliasError, Aliases
+
+    if not text:
+        return Aliases()
+    if isinstance(text, str):
+        lines = [ln.strip() for ln in text.lstrip("﻿").splitlines()]
+        lines = [ln for ln in lines if ln and not ln.startswith("#")]
+    else:
+        lines = [str(x) for x in text]
+    try:
+        return Aliases.parse(lines, source="alias")
+    except AliasError as exc:
+        raise WebError("E_INPUT", str(exc), f"名称别名无法使用：{exc}") from exc
+
+
+#: files up to this size are hashed whole; larger ones by their size, head and tail
+FINGERPRINT_FULL_BYTES = 64 << 20
+#: the bytes read from each end of a larger file
+FINGERPRINT_PART_BYTES = 8 << 20
+
+
+def file_fingerprint(path, chunk: int = 1 << 22) -> dict:
+    """``{size, sha256, basis}`` of a file (what a review file records of its run): the SHA-256
+    of the whole file (``basis`` "full") up to :data:`FINGERPRINT_FULL_BYTES`, else of its size
+    and its first and last :data:`FINGERPRINT_PART_BYTES` ("head_tail": reading a large file
+    again in the page takes long)."""
+    import os
+
+    size = os.path.getsize(path)
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        if size <= FINGERPRINT_FULL_BYTES:
+            while True:
+                b = f.read(chunk)
+                if not b:
+                    break
+                h.update(b)
+            return {"size": size, "sha256": h.hexdigest(), "basis": "full"}
+        h.update(str(size).encode("ascii"))
+        h.update(f.read(FINGERPRINT_PART_BYTES))
+        f.seek(size - FINGERPRINT_PART_BYTES)
+        h.update(f.read(FINGERPRINT_PART_BYTES))
+    return {"size": size, "sha256": h.hexdigest(), "basis": "head_tail"}
+
+
+def run_info(run, path=None, fingerprint: dict | None = None, aliases=None) -> dict:
+    """The RunInfo of a run read: ``{name, file, n_scans, rt_range, mz_range, polarities,
+    ms_levels, chromatograms, waters_functions?, estimated_mb, notes_zh, fingerprint,
+    polarity_tags, scan_kind}`` (names aliased where ``aliases`` are given)."""
+    import numpy as np
+
+    from ..views import chromatogram_key
+    from .bundle import plain
+
+    shown = aliases.apply if aliases else (lambda x: x)
+    spectra = run.spectra
+    rts = [s.rt for s in spectra]
+    mz_lo = [float(s.mz[0]) for s in spectra if s.mz.size]
+    mz_hi = [float(s.mz[-1]) for s in spectra if s.mz.size]
+    points = int(sum(s.mz.size for s in spectra))
+    chroms = []
+    for pol in run.polarities:
+        for kind in ("tic", "bpc"):
+            chroms.append({"key": chromatogram_key(kind, "", pol),
+                           "name": f"{kind.upper()}{'+' if pol > 0 else '-'}", "kind": kind,
+                           "unit": "counts", "polarity": int(pol)})
+    for name, ch in run.chromatograms.items():
+        kind = "uv" if ch.kind == "uv" else "other"
+        chroms.append({"key": chromatogram_key(kind, name), "name": name, "kind": kind,
+                       "unit": ch.unit, "polarity": None, "source_kind": ch.kind})
+    tags = run.polarity_tags()
+    notes = []
+    if not spectra:
+        notes.append("文件中没有 MS1 扫描" + ("，只能积分 UV 谱图。" if run.uv_traces() else "。"))
+    if tags["untagged"]:
+        notes.append(f"{tags['untagged']} 个 MS 扫描未标注极性：处理前需在「极性」中说明"
+                     "（正、负或按切换周期）。")
+    if len(run.polarities) > 1:
+        notes.append("正负极性切换采集。")
+    meta = run.meta or {}
+    info = {}
+    if "waters_functions" in meta:
+        counts = meta["waters_functions"]
+        info["waters_functions"] = [{"function": int(k), "ms1_scans": int(v),
+                                     "read": int(k) == int(meta.get("function", -1))}
+                                    for k, v in counts.items()]
+        notes.append(f"Waters 数据：读取功能 {meta.get('function')}（各功能 MS1 扫描数："
+                     + "，".join(f"{k}: {v}" for k, v in counts.items()) + "）。")
+    if meta.get("lockspray"):
+        notes.append(f"保留了 {len(meta['lockspray'])} 个锁定质量（lockspray）扫描，"
+                     "供方法的 acquisition.lock_mass_mz 校正使用。")
+    if not run.uv_traces():
+        notes.append("文件中没有 UV 谱图；如有单独导出的 UV，可另选 UV CSV 文件。")
+    profile = bool(spectra) and all(s.is_profile is not False for s in spectra)
+    if spectra and not profile:
+        notes.append("质谱为棒图（centroid）：电荷态的同位素峰检验需要 profile 谱图，将不进行。")
+    # the run's arrays, their copy for the views and the processing's working copies
+    estimated_mb = round(points * 12 * 3 / 1e6 + len(spectra) * 0.002, 1)
+    return plain({
+        "name": run.name,
+        "file": shown(Path(path).name) if path else run.name,
+        "n_scans": len(spectra),
+        "n_points": points,
+        "rt_range": [min(rts), max(rts)] if rts else None,
+        "mz_range": [min(mz_lo), max(mz_hi)] if mz_lo else None,
+        "polarities": [int(p) for p in run.polarities],
+        "polarity_tags": tags,
+        "ms_levels": sorted({int(s.ms_level) for s in spectra}) or [1],
+        "scan_kind": "profile" if profile else "centroid",
+        "chromatograms": chroms,
+        **info,
+        "estimated_mb": estimated_mb,
+        "notes_zh": notes,
+        "fingerprint": fingerprint,
+        "uv_traces": [c.name for c in run.uv_traces()],
+        "median_scan_points": int(np.median([s.mz.size for s in spectra])) if spectra else 0,
+    })
+
+
+def _method_from_text(text: str):
+    """A method from a method file's text, read as ``--method FILE`` reads it (the file's own
+    notes kept: ``load_warnings``). A bundled method's name is also taken."""
+    from ..core.method import Method, PolaritySettingError, bundled_method_path
+
+    text = text or ""
+    name = text.strip()
+    try:
+        if name and "\n" not in name and ":" not in name and bundled_method_path(name):
+            return Method.load(name)
+        with tempfile.TemporaryDirectory(prefix="lcmsdeconv-method-") as tmp:
+            path = Path(tmp) / "method.yaml"
+            path.write_text(text, encoding="utf-8")
+            return Method.load(path)
+    except PolaritySettingError:
+        raise
+    except Exception as exc:  # YAML or a setting refused
+        raise WebError("E_METHOD", f"method: {exc}", f"方法文件无法使用：{exc}",
+                       traceback.format_exc()) from exc
+
+
+def apply_overrides(method, overrides: dict | None):
+    """``method`` with the settings ``overrides`` ({"dotted.path": value}) written into its
+    file content (:meth:`Method.to_dict`) and read back (:meth:`Method.from_dict`), as an edited
+    method file would be; ``method`` itself is not changed. A key that names no setting is
+    refused. Where there is nothing to change, ``method`` itself."""
+    from ..core.method import Method
+
+    if not overrides:
+        return method
+    d = method.to_dict()
+    for key, value in overrides.items():
+        parts = str(key).split(".")
+        node = d
+        for p in parts[:-1]:
+            if not isinstance(node, dict) or p not in node:
+                raise WebError("E_METHOD", f"no setting {key}", f"方法中没有设置项 {key}")
+            node = node[p]
+        if not isinstance(node, dict) or parts[-1] not in node:
+            raise WebError("E_METHOD", f"no setting {key}", f"方法中没有设置项 {key}")
+        node[parts[-1]] = value
+    try:
+        new = Method.from_dict(d)
+    except Exception as exc:
+        raise WebError("E_METHOD", f"settings: {exc}", f"设置无法使用：{exc}",
+                       traceback.format_exc()) from exc
+    # what the file said of itself stays: the version that wrote it, its migration notes
+    new.written_by = method.written_by
+    new.load_warnings = list(getattr(method, "load_warnings", None) or ())
+    return new
+
+
+def _safe_name(name: str) -> str:
+    bad = '<>:"/\\|?*'
+    out = "".join("_" if (c in bad or ord(c) < 32) else c for c in str(name)).strip(" .")
+    return out or "run"
+
+
+def _window_end(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value.strip().lower() in ("none", "null", "open", ""):
+            return None
+        return float(value)
+    return float(value)
+
+
+# ------------------------------------------------------------------ the session
+class Session:
+    """One page's work: the run opened, the last result and its bundle."""
+
+    def __init__(self):
+        self.path: str | None = None
+        self.run = None  # as read, with its UV CSV; not aliased
+        self.shown_run = None  # aliased: what the page shows before processing
+        self.aliases = None
+        self.assume_polarity: str | None = None
+        self.info: dict | None = None
+        self.method = None
+        self.result = None
+        self.view_run = None  # as processing read it (polarities stated, lock mass corrected)
+        self.bundle: dict | None = None
+        self.timings: dict = {}
+
+    # -------------------------------------------------------------- methods and settings
+    def methods(self) -> list[dict]:
+        """The bundled methods: ``[{name, title, title_zh, description, yaml}]`` (the file's text,
+        comments kept)."""
+        from ..core.method import bundled_method_path, bundled_methods
+
+        out = []
+        for name in bundled_methods():
+            path = bundled_method_path(name)
+            text = path.read_text(encoding="utf-8") if path else ""
+            try:
+                import yaml
+
+                desc = (yaml.safe_load(text) or {}).get("description", "") or ""
+            except Exception:
+                desc = ""
+            desc = " ".join(str(desc).split())
+            title_zh = METHOD_TITLES_ZH.get(name)
+            try:  # the Chinese texts' own names for the bundled methods, where they have one
+                from ..i18n.zh import title_zh as zh_title
+
+                title_zh = zh_title(name, title_zh) or title_zh
+            except Exception:
+                pass
+            out.append({"name": name, "title": desc or name,
+                        "title_zh": title_zh or desc or name,
+                        "description": desc, "yaml": text})
+        return out
+
+    def method_check(self, method_yaml: str) -> dict:
+        """Whether a method file's text can be used: ``{ok, name, errors:[{message,
+        message_zh}], warnings, yaml}`` (``yaml``: the method as it would be saved)."""
+        try:
+            m = _method_from_text(method_yaml)
+        except Exception as exc:
+            e = error_info(exc)
+            return {"ok": False, "name": None,
+                    "errors": [{"message": e["message"], "message_zh": e["message_zh"]}],
+                    "warnings": [], "yaml": None}
+        return {"ok": True, "name": m.name, "errors": [],
+                "warnings": list(getattr(m, "load_warnings", None) or ()), "yaml": m.to_yaml()}
+
+    def settings(self, method_yaml: str) -> list[dict]:
+        """The settings rows of a method (:func:`lcmsdeconv.settings_meta.rows`); where that
+        module is missing, every setting of the method file as a plain row."""
+        from .bundle import plain
+
+        method = _method_from_text(method_yaml)
+        try:
+            from .. import settings_meta
+        except ImportError:
+            return plain(_plain_settings(method))
+        return plain(settings_meta.rows(method))
+
+    # -------------------------------------------------------------- the run
+    def open_run(self, path, uv_csv=None, aliases=None, assume_polarity=None) -> dict:
+        """Read a run (mzML, mzMLb; Thermo .raw where the reader is installed) as ``process``
+        reads it, with a UV trace from ``uv_csv`` (two-column CSV/TXT), and the name aliases
+        (:func:`parse_aliases`). Returns its RunInfo; the scans stay in the session for
+        :meth:`viewstore` and :meth:`process`."""
+        t0 = time.perf_counter()
+        self.aliases = parse_aliases(aliases)
+        self.assume_polarity = assume_polarity.lower() if assume_polarity else None
+        if self.assume_polarity not in (None, "positive", "negative", "cycle"):
+            raise WebError("E_INPUT", f"assume_polarity {assume_polarity!r}",
+                           "极性说明只能是 positive、negative 或 cycle")
+        path = str(path)
+        self.result = self.bundle = self.view_run = None
+        try:
+            if path.lower().endswith(".raw"):
+                from ..io.thermo import read_thermo_raw
+
+                run = read_thermo_raw(path)
+            else:
+                from ..io.mzml import read_mzml
+
+                run = read_mzml(path)
+        except MemoryError:
+            raise
+        except Exception as exc:
+            shown = self.aliases.apply(str(exc)) if self.aliases else str(exc)
+            low = shown.lower()
+            code = "E_INPUT" if ("blosc" in low or "filter" in low or "mzmlb" in low) else "E_READ"
+            raise WebError(code, shown, f"无法读取运行文件：{shown}",
+                           self.aliases.apply(traceback.format_exc()) if self.aliases
+                           else traceback.format_exc()) from exc
+        if uv_csv:
+            try:
+                from ..io.mzml import read_uv_csv
+
+                ch = read_uv_csv(uv_csv)
+            except Exception as exc:
+                raise WebError("E_READ", f"UV CSV: {exc}", f"无法读取 UV CSV 文件：{exc}",
+                               traceback.format_exc()) from exc
+            run.chromatograms[ch.name] = ch
+        self.path = path
+        self.run = run
+        self.shown_run = self.aliases.alias_run(run) if self.aliases else run
+        fp = None
+        try:
+            fp = file_fingerprint(path)
+        except OSError:
+            pass
+        self.timings = {"read_s": time.perf_counter() - t0}
+        self.info = run_info(self.shown_run, path, fingerprint=fp, aliases=self.aliases)
+        self.info["read_s"] = round(self.timings["read_s"], 3)
+        return self.info
+
+    def viewstore(self) -> dict:
+        """The opened run's scans and traces as arrays (:func:`lcmsdeconv.views.view_store`):
+        ``rt`` float64, ``pol`` int8, ``off`` uint32, ``mz`` float64, ``inten`` float32, ``kind``
+        and ``chrom`` (each trace's ``t`` and ``y`` float64)."""
+        from ..views import view_store
+
+        self._need_run()
+        return view_store(self.shown_run)
+
+    def _need_run(self):
+        if self.run is None:
+            raise WebError("E_INPUT", "no run opened", "请先打开运行文件")
+
+    # -------------------------------------------------------------- processing
+    def process(self, method_yaml: str, overrides: dict | None = None,
+                merge_adduct_forms: bool | None = None,
+                split_isobaric_forms: bool | None = None, rt_window=None,
+                progress: Callable[[str], Any] | None = None) -> dict:
+        """Process the opened run as ``lcmsdeconv process`` does (see the module text) and
+        return the bundle (:func:`lcmsdeconv.web.bundle.build_bundle`). ``overrides``: settings
+        by dotted path into the method file ({"deconvolution.charge_range": [2, 60]}), the
+        command line's switches as ``cli.*`` keys among them; ``merge_adduct_forms``
+        (--merge-adduct-forms / --no-merge-adduct-forms), ``split_isobaric_forms`` (False:
+        --no-isobaric-split; True: on whatever the method sets), ``rt_window`` ([start, end]
+        minutes, None for an open end: --rt-window). ``progress(text)`` receives processing's
+        progress texts."""
+        from ..core.method import rt_window_setting
+        from ..process import process_run
+        from .bundle import build_bundle
+
+        self._need_run()
+        t_all = time.perf_counter()
+        overrides = dict(overrides or {})
+        cli = {k: overrides.pop(k) for k in list(overrides) if k in CLI_KEYS}
+        if merge_adduct_forms is None and cli.get("cli.merge_adduct_forms") is not None:
+            merge_adduct_forms = bool(cli["cli.merge_adduct_forms"])
+        if split_isobaric_forms is None and cli.get("cli.split_isobaric_forms") is not None:
+            split_isobaric_forms = bool(cli["cli.split_isobaric_forms"])
+        if rt_window is None and cli.get("cli.rt_window"):
+            rt_window = cli["cli.rt_window"]
+        assume = self.assume_polarity
+        if cli.get("cli.assume_polarity"):
+            assume = str(cli["cli.assume_polarity"]).lower()
+
+        meth = _method_from_text(method_yaml)
+        meth = apply_overrides(meth, overrides)
+        if rt_window is not None:
+            try:
+                ends = list(rt_window)
+                if len(ends) != 2:
+                    raise ValueError("give a start and an end")
+                meth.regions.rt_window = rt_window_setting([_window_end(v) for v in ends])
+            except (TypeError, ValueError) as exc:
+                raise WebError("E_INPUT", f"rt_window: {exc}", f"分析时间窗无法使用：{exc}") from exc
+        blank_path = getattr(meth.acquisition, "uv_blank", None)
+        blank = None
+        if blank_path:
+            from ..io.mzml import read_uv_blank
+
+            try:
+                blank = read_uv_blank(blank_path)
+            except Exception as exc:
+                raise WebError("E_INPUT", f"UV blank {Path(str(blank_path)).name}: {exc}",
+                               "方法设定了 UV 空白运行（acquisition.uv_blank），但无法读取该文件；"
+                               "网页版请在设置中清除此项。", traceback.format_exc()) from exc
+        aliases = self.aliases
+        run = self.run
+        if aliases:
+            run, meth = aliases.alias_run(run), aliases.alias_method(meth, run)
+            if blank is not None:
+                blank = aliases.alias_run(blank)
+
+        t0 = time.perf_counter()
+        result = process_run(run, meth, model_path=None, progress=progress, provenance=False,
+                             assume_polarity=assume,
+                             merge_adduct_forms=(None if merge_adduct_forms is None
+                                                 else bool(merge_adduct_forms)),
+                             split_isobaric_forms=(None if split_isobaric_forms is None
+                                                   else bool(split_isobaric_forms)),
+                             uv_blank=blank)
+        result.alias_pairs = len(aliases) if aliases else 0
+        process_s = time.perf_counter() - t0
+        self.method, self.result = meth, result
+        if progress is not None:
+            progress("building the review views")
+        t0 = time.perf_counter()
+        self.view_run = analysed_run(run, meth, assume, result)
+        info = dict(self.info or run_info(run, self.path, aliases=aliases))
+        self.bundle = build_bundle(result, self.view_run, run_info=info,
+                                   method_yaml=meth.to_yaml(),
+                                   timings={**self.timings, "process_s": process_s})
+        self.bundle["timings"]["bundle_s"] = time.perf_counter() - t0
+        self.bundle["timings"]["session_process_s"] = time.perf_counter() - t_all
+        self.bundle["cli"] = {"merge_adduct_forms": merge_adduct_forms,
+                              "split_isobaric_forms": split_isobaric_forms,
+                              "rt_window": (None if rt_window is None
+                                            else [_window_end(v) for v in rt_window]),
+                              "assume_polarity": assume,
+                              "overrides": {k: v for k, v in (overrides or {}).items()}}
+        from .bundle import plain
+
+        self.bundle["cli"] = plain(self.bundle["cli"])
+        return self.bundle
+
+    def set_bundle(self, bundle: dict) -> None:
+        """Use a bundle made elsewhere (another worker, a saved session) for
+        :meth:`match_target`, :meth:`final_results` and :meth:`export`."""
+        self.bundle = bundle
+
+    def _need_bundle(self) -> dict:
+        if self.bundle is None:
+            raise WebError("E_INPUT", "no result: process the run first", "请先处理运行")
+        return self.bundle
+
+    # -------------------------------------------------------------- sample information
+    def target(self, spec: dict) -> dict:
+        """The target molecule's masses and pattern (:func:`lcmsdeconv.chem.target.compute`)."""
+        from ..chem.target import compute
+        from .bundle import plain
+
+        return plain(compute(spec))
+
+    def match_target(self, spec: dict, tol_da: float | None = None,
+                     tol_ppm: float | None = None) -> dict:
+        """The species of the last result that match the target or a related product
+        (:func:`lcmsdeconv.chem.target.match`)."""
+        from ..chem.target import match
+        from .bundle import plain
+
+        bundle = self._need_bundle()
+        return plain(match(spec, bundle["species"], tol_da=tol_da, tol_ppm=tol_ppm))
+
+    # -------------------------------------------------------------- results and exports
+    def final_results(self, review: dict | None, options: dict | None = None) -> dict:
+        """The final results: the software's values with the review's verdicts
+        (:func:`lcmsdeconv.report.final.final_results`)."""
+        from ..report.final import final_results
+        from .bundle import plain
+
+        return plain(final_results(self._need_bundle(), review or {}, options or {}))
+
+    def export(self, kind: str, review: dict | None = None,
+               options: dict | None = None) -> tuple[str, str, bytes]:
+        """A file to save: ``(filename, mime, bytes)``. ``results_json`` and ``species_csv`` are
+        the native files as ``process`` writes them; the others (review_json, final_json,
+        final_csv, xlsx, docx, pdf) come from :func:`lcmsdeconv.report.final.export`."""
+        bundle = self._need_bundle()
+        try:  # the stem every export of the run is named with
+            from ..report.final import run_stem
+
+            stem = run_stem(bundle)
+        except ImportError:
+            stem = _safe_name((bundle.get("run") or {}).get("name") or "run")
+        files = bundle.get("files") or {}
+        if kind == "results_json":
+            return f"{stem}_results.json", "application/json", files["results.json"].encode("utf-8")
+        if kind == "species_csv":
+            if "species.csv" not in files:
+                raise WebError("E_INPUT", "the run has no species table", "本运行没有物种表")
+            return f"{stem}_species.csv", "text/csv", files["species.csv"].encode("utf-8")
+        from ..report.final import export
+
+        name, mime, data = export(kind, bundle, review or {}, options or {})
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        return name, mime, bytes(data)
+
+
+def analysed_run(run, method, assume_polarity, result):
+    """The run as :func:`lcmsdeconv.process.process_run` analysed it: the polarity stated for
+    its untagged scans given to them and, where the method sets a lock mass and the result
+    records a correction, its m/z corrected (:func:`lcmsdeconv.io.lockmass.lock_mass_corrected`).
+    Read again, never changing ``run``."""
+    from ..core.method import analysis_window
+    from ..core.polarity import select_polarities
+
+    stated = (assume_polarity, "option") if assume_polarity is not None else (
+        getattr(method.acquisition, "assume_polarity", None), "method")
+    try:
+        out = select_polarities(run, method.acquisition.polarity, *stated).run
+    except Exception:
+        out = run
+    lock = getattr(method.acquisition, "lock_mass_mz", None)
+    if lock is not None and getattr(result, "lock_mass", None):
+        from ..io.lockmass import lock_mass_corrected
+
+        try:
+            out, _rec, _w = lock_mass_corrected(out, float(lock), rt_range=analysis_window(method))
+        except Exception:
+            pass
+    return out
+
+
+def _plain_settings(method) -> list[dict]:
+    """Every setting of a method file as a row (where the settings registry is missing)."""
+    from ..core.method import Method
+
+    values = method.to_dict()
+    defaults = Method().to_dict()
+    rows = []
+
+    def walk(node, dflt, prefix):
+        for k, v in node.items():
+            key = f"{prefix}{k}"
+            d = dflt.get(k) if isinstance(dflt, dict) else None
+            if isinstance(v, dict):
+                walk(v, d if isinstance(d, dict) else {}, key + ".")
+                continue
+            if key == "lcmsdeconv_version":
+                continue
+            kind = ("bool" if isinstance(v, bool) else "int" if isinstance(v, int)
+                    else "float" if isinstance(v, float) else "str")
+            rows.append({"key": key, "group_zh": key.split(".")[0], "label_zh": key,
+                         "help_zh": "", "type": kind, "value": v, "default": d,
+                         "doc": "", "advanced": True})
+
+    walk(values, defaults, "")
+    return rows

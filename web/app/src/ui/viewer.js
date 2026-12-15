@@ -1,0 +1,720 @@
+/*
+ * lcmsdeconv web: free viewer 「自由浏览」 (classic script; registers LCMS.ui.viewer).
+ *
+ * In #viewer-root: TIC/BPC and UV traces of the open run (LCMS.view.chromatograms) for one polarity;
+ * a click on a trace shows the scan at that time (LCMS.view.scanAt), Shift + drag shows the averaged
+ * spectrum of the range (LCMS.view.spectrum, 显示用); a click on a spectrum peak, or an m/z typed with
+ * its tolerance, adds an EIC (LCMS.view.eic) to the list drawn together. An overlay switch marks the
+ * species of the result (RT windows on the traces, state m/z on the spectrum). Notes have scope
+ * "viewer". Listens to run:opened, process:done, viewer:goto, note:changed, review:changed, note:new.
+ */
+(function () {
+  "use strict";
+  var LCMS = (window.LCMS = window.LCMS || {});
+  LCMS.ui = LCMS.ui || {};
+
+  var SYNC = "viewer-rt";
+  var RT_PLOTS = { tic: 1, bpc: 1, uv: 1, eic: 1, deconv: 1 };
+  var TRACE_COLORS = { tic: "#257de0", bpc: "#f47230" };
+  var UV_COLORS = ["#191919", "#6a4ce2", "#008a17", "#ec4647"];
+  var EIC_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+
+  var st = {
+    root: null, els: {}, plots: {}, chroms: [], polarity: null, show: { tic: true, bpc: true, uv: true },
+    uvAligned: true, speciesOverlay: false, eics: [], eicSeq: 0, spectrum: null, sel: null,
+    loading: null, loadedFor: null, localNotes: [], lastBundle: null,
+  };
+
+  function P() { return LCMS.ui.plots; }
+  function h(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function fmt(v, d) { return v == null || !isFinite(v) ? "—" : Number(v).toFixed(d); }
+  function pol(v) {
+    if (v === 1 || v === -1) return v;
+    if (v == null) return null;
+    if (typeof v === "string") return /^(neg|-)/i.test(v) ? -1 : 1;
+    return v < 0 ? -1 : 1;
+  }
+  function polZh(p) { return pol(p) < 0 ? "负离子" : "正离子"; }
+  function view() { return LCMS.view || null; }
+  function store() { return LCMS.store || null; }
+  function getBundle() { var s = store(); return (s && s.bundle) || st.lastBundle; }
+  function runInfo() {
+    var s = store();
+    var b = getBundle();
+    return (s && s.runInfo) || (b && b.run) || null;
+  }
+  function runName() { var r = runInfo(); return (r && r.name) || "run"; }
+  function base(plotId) {
+    var ex = LCMS.ui.plotexport;
+    var n = runName() + "_自由浏览_" + plotId;
+    return ex ? ex.sanitize(n) : n;
+  }
+  // The UV-to-MS delay the result draws UV traces with (UV time - delay = MS time), or null.
+  function uvDelay() {
+    var b = getBundle();
+    if (!b) return null;
+    var d = b.uv_delay;
+    if (d && d.delay_min != null && isFinite(d.delay_min) && d.delay_from !== "none") return +d.delay_min;
+    if (!b.species) return null;
+    var keys = Object.keys(b.species);
+    for (var i = 0; i < keys.length; i++) {
+      var v = b.species[keys[i]].view;
+      if (v && v.uv && v.uv.delay_min != null && isFinite(v.uv.delay_min) && v.uv.delay_from !== "none") return +v.uv.delay_min;
+    }
+    return null;
+  }
+  function uvDelayLabel() {
+    var b = getBundle();
+    return (b && b.uv_delay && b.uv_delay.label_zh) || "";
+  }
+
+  // ---------------------------------------------------------------- notes
+  function allNotes() {
+    var s = store();
+    var notes = s && s.review && Array.isArray(s.review.notes) ? s.review.notes : [];
+    return notes.concat(st.localNotes);
+  }
+  function viewerNotes() { return allNotes().filter(function (n) { return n.scope === "viewer"; }); }
+  function rtNotes(offset) {
+    return viewerNotes().filter(function (n) { return RT_PLOTS[n.plot]; }).map(function (n) {
+      return { id: n.id, x: Array.isArray(n.x) ? [n.x[0] + offset, n.x[1] + offset] : n.x + offset, text: n.text };
+    });
+  }
+  function specNotes() {
+    return viewerNotes().filter(function (n) { return n.plot === "spectrum"; })
+      .map(function (n) { return { id: n.id, x: n.x, y: n.y, text: n.text }; });
+  }
+  function uvOffset() { var d = uvDelay(); return d != null && !st.uvAligned ? d : 0; }
+  function onNoteFor(plotId) {
+    return function (note) {
+      var x = note.x;
+      if (plotId === "uv") {
+        var off = uvOffset();
+        x = Array.isArray(x) ? [x[0] - off, x[1] - off] : x - off;
+      }
+      var n = { scope: "viewer", plot: plotId, x: x, text: note.text };
+      if (note.y != null) n.y = note.y;
+      if (st.polarity != null) n.polarity = st.polarity;
+      var s = store();
+      if (s && typeof s.addNote === "function") s.addNote(n);
+      else { n.id = "v" + Date.now() + "-" + st.localNotes.length; st.localNotes.push(n); }
+      refreshNotes();
+    };
+  }
+  function removeNote(id) {
+    var s = store();
+    if (s && typeof s.removeNote === "function") s.removeNote(id);
+    st.localNotes = st.localNotes.filter(function (n) { return n.id !== id; });
+    refreshNotes();
+  }
+  function refreshNotes() {
+    if (!st.root) return;
+    if (st.plots.chrom) st.plots.chrom.setNotes(rtNotes(0));
+    if (st.plots.uv) st.plots.uv.setNotes(rtNotes(uvOffset()));
+    if (st.plots.eic) st.plots.eic.setNotes(rtNotes(0));
+    if (st.plots.spectrum) st.plots.spectrum.setNotes(specNotes());
+    renderNoteList();
+  }
+  function renderNoteList() {
+    var el = st.els.notes;
+    if (!el) return;
+    el.innerHTML = "";
+    var notes = viewerNotes();
+    el.appendChild(h("h4", null, "自由浏览标注（" + notes.length + "）"));
+    if (!notes.length) return;
+    var ul = h("ul");
+    notes.forEach(function (n) {
+      var li = h("li");
+      li.setAttribute("data-note", n.id || "");
+      var isSpec = n.plot === "spectrum";
+      var d = isSpec ? 3 : 2;
+      var where = Array.isArray(n.x) ? fmt(Math.min(n.x[0], n.x[1]), d) + "–" + fmt(Math.max(n.x[0], n.x[1]), d) : fmt(n.x, d);
+      li.appendChild(h("span", "vw-nk", (isSpec ? "[质谱] m/z " : "[" + (n.plot || "").toUpperCase() + "] RT ") + where + (isSpec ? "" : " min")));
+      li.appendChild(h("span", "vw-nt", n.text || ""));
+      var go = h("button", "vw-lnk", "跳转");
+      go.type = "button";
+      go.addEventListener("click", function (e) { e.stopPropagation(); zoomToNote(n); });
+      var del = h("button", "vw-lnk vw-del", "删除");
+      del.type = "button";
+      del.addEventListener("click", function (e) { e.stopPropagation(); removeNote(n.id); });
+      li.appendChild(go);
+      li.appendChild(del);
+      li.addEventListener("click", function () { zoomToNote(n); });
+      ul.appendChild(li);
+    });
+    el.appendChild(ul);
+  }
+  function zoomToNote(n) {
+    var isSpec = n.plot === "spectrum";
+    var plot = isSpec ? st.plots.spectrum : st.plots.chrom;
+    if (!plot) return;
+    var a, b;
+    if (Array.isArray(n.x)) {
+      a = Math.min(n.x[0], n.x[1]); b = Math.max(n.x[0], n.x[1]);
+      var pad = Math.max((b - a) * 0.6, isSpec ? 0.2 : 0.05);
+      a -= pad; b += pad;
+    } else {
+      var half = isSpec ? 2 : 0.5;
+      a = n.x - half; b = n.x + half;
+    }
+    plot.setXRange(a, b);
+  }
+
+  // ---------------------------------------------------------------- layout
+  function ensureCss() {
+    if (document.getElementById("lcms-viewer-css")) return;
+    var s = document.createElement("style");
+    s.id = "lcms-viewer-css";
+    var F = P().FONT_FAMILY;
+    s.textContent = [
+      ".vw{font-family:" + F + ";font-size:13px;color:#191919;padding:6px 10px 16px 10px;max-width:100%;box-sizing:border-box}",
+      ".vw-bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 6px 0;font-size:12px}",
+      ".vw-bar label{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}",
+      ".vw-bar select,.vw-bar input{font:12px " + F + ";padding:1px 4px;border:1px solid #c9ced3;border-radius:3px}",
+      ".vw-bar input[type=number]{width:96px}",
+      ".vw-bar .vw-g{display:inline-flex;gap:6px;align-items:center}",
+      ".vw-bar .vw-l{color:#666}",
+      ".vw-btn{font:12px/1.4 " + F + ";padding:1px 9px;border:1px solid #c9ced3;border-radius:4px;background:#fff;cursor:pointer;color:#1d2329}",
+      ".vw-btn:hover{background:#f1f3f5}",
+      ".vw-btn.vw-primary{background:#1f6feb;border-color:#1f6feb;color:#fff}",
+      ".vw-btn[aria-pressed=true]{background:#e3eefc;border-color:#7aa7e6;color:#0b3d80}",
+      ".vw-hint{color:#666;font-size:12px;margin:0 0 6px 0}",
+      ".vw-msg{color:#666;padding:20px 4px}",
+      ".vw-eics{display:flex;flex-wrap:wrap;gap:4px 6px;margin:0 0 4px 0;font-size:12px}",
+      ".vw-eic{display:inline-flex;align-items:center;gap:5px;padding:1px 4px 1px 8px;border:1px solid #c9ced3;border-radius:11px;background:#fff}",
+      ".vw-eic .vw-sw{display:inline-block;width:14px;height:3px;border-radius:1px}",
+      ".vw-eic button{border:0;background:none;cursor:pointer;color:#a33;font:12px " + F + ";padding:0 4px}",
+      ".vw-notes{margin-top:4px;font-size:12px}",
+      ".vw-notes h4{font-size:12px;margin:4px 0;color:#444;font-weight:600}",
+      ".vw-notes ul{list-style:none;margin:0;padding:0}",
+      ".vw-notes li{display:flex;gap:8px;align-items:center;padding:2px 4px;border-radius:4px;cursor:pointer}",
+      ".vw-notes li:hover{background:#f6f8fa}",
+      ".vw-nk{color:#666;white-space:nowrap}",
+      ".vw-nt{flex:1 1 auto}",
+      ".vw-lnk{border:0;background:none;cursor:pointer;color:#0b5cad;font:12px " + F + ";padding:0 4px}",
+      ".vw-del{color:#a33}",
+      ".vw-err{color:#a33;font-size:12px}",
+    ].join("\n");
+    document.head.appendChild(s);
+  }
+
+  function buildDom() {
+    var root = st.root;
+    root.innerHTML = "";
+    ensureCss();
+    var wrap = h("div", "vw");
+    root.appendChild(wrap);
+    var bar = h("div", "vw-bar");
+    // polarity
+    var pg = h("label");
+    pg.appendChild(h("span", "vw-l", "极性"));
+    var polSel = h("select");
+    polSel.setAttribute("data-ctl", "polarity");
+    pg.appendChild(polSel);
+    bar.appendChild(pg);
+    // traces
+    var tg = h("span", "vw-g");
+    tg.appendChild(h("span", "vw-l", "色谱"));
+    ["tic", "bpc", "uv"].forEach(function (k) {
+      var lab = h("label");
+      var cb = h("input");
+      cb.type = "checkbox";
+      cb.checked = st.show[k];
+      cb.setAttribute("data-ctl", "show-" + k);
+      cb.addEventListener("change", function () { st.show[k] = cb.checked; renderChroms(true); });
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(k.toUpperCase()));
+      tg.appendChild(lab);
+    });
+    bar.appendChild(tg);
+    var ovl = h("label");
+    var ovcb = h("input");
+    ovcb.type = "checkbox";
+    ovcb.checked = st.speciesOverlay;
+    ovcb.setAttribute("data-ctl", "species-overlay");
+    ovcb.addEventListener("change", function () { st.speciesOverlay = ovcb.checked; applyOverlays(); });
+    ovl.appendChild(ovcb);
+    ovl.appendChild(document.createTextNode("显示物种标记"));
+    ovl.title = "在色谱上标出结果中各物种的 RT 窗口，在质谱上标出该时间段内物种各电荷态的 m/z";
+    bar.appendChild(ovl);
+    wrap.appendChild(bar);
+    st.els.polSel = polSel;
+    st.els.overlayCb = ovcb;
+    polSel.addEventListener("change", function () {
+      st.polarity = +polSel.value;
+      st.eics.forEach(function (e) { e.stale = true; });
+      renderChroms(true);
+      refreshEics();
+      st.spectrum = null;
+      renderSpectrum();
+    });
+    wrap.appendChild(h("div", "vw-hint", "单击色谱 = 该时刻的单次扫描谱 · Shift + 拖动 = 区间平均谱（显示用） · 拖动 = 缩放 · 双击 = 复原 · 单击质谱峰 = 提取 EIC"));
+    st.els.msg = h("div", "vw-msg");
+    wrap.appendChild(st.els.msg);
+    st.els.chrom = h("div");
+    st.els.uv = h("div");
+    st.els.eic = h("div");
+    wrap.appendChild(st.els.chrom);
+    wrap.appendChild(st.els.uv);
+    // EIC input row
+    var er = h("div", "vw-bar");
+    var ml = h("label");
+    ml.appendChild(h("span", "vw-l", "m/z"));
+    var mz = h("input");
+    mz.type = "number";
+    mz.step = "any";
+    mz.min = "0";
+    mz.placeholder = "例如 1289.79";
+    mz.setAttribute("data-ctl", "eic-mz");
+    ml.appendChild(mz);
+    er.appendChild(ml);
+    var tl = h("label");
+    tl.appendChild(h("span", "vw-l", "±"));
+    var tol = h("input");
+    tol.type = "number";
+    tol.step = "any";
+    tol.min = "0";
+    tol.value = String(defaultTol().value);
+    tol.style.width = "64px";
+    tol.setAttribute("data-ctl", "eic-tol");
+    tl.appendChild(tol);
+    var unit = h("select");
+    unit.setAttribute("data-ctl", "eic-unit");
+    [["ppm", "ppm"], ["Da", "Da"]].forEach(function (o) {
+      var op = h("option", null, o[1]);
+      op.value = o[0];
+      unit.appendChild(op);
+    });
+    unit.value = defaultTol().unit;
+    tl.appendChild(unit);
+    er.appendChild(tl);
+    var add = h("button", "vw-btn vw-primary", "提取 EIC");
+    add.type = "button";
+    add.setAttribute("data-ctl", "eic-add");
+    var clr = h("button", "vw-btn", "清除全部 EIC");
+    clr.type = "button";
+    er.appendChild(add);
+    er.appendChild(clr);
+    var err = h("span", "vw-err");
+    er.appendChild(err);
+    st.els.mz = mz;
+    st.els.tol = tol;
+    st.els.unit = unit;
+    st.els.eicErr = err;
+    function submit() {
+      var v = parseFloat(mz.value);
+      if (!(v > 0)) { err.textContent = "请输入有效的 m/z"; return; }
+      err.textContent = "";
+      addEic(v, parseFloat(tol.value), unit.value);
+    }
+    add.addEventListener("click", submit);
+    mz.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") submit(); });
+    tol.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") submit(); });
+    clr.addEventListener("click", function () { st.eics = []; renderEics(); });
+    wrap.appendChild(er);
+    st.els.eicList = h("div", "vw-eics");
+    wrap.appendChild(st.els.eicList);
+    wrap.appendChild(st.els.eic);
+    st.els.spectrum = h("div");
+    wrap.appendChild(st.els.spectrum);
+    st.els.notes = h("div", "vw-notes");
+    wrap.appendChild(st.els.notes);
+  }
+
+  function defaultTol() {
+    var r = runInfo();
+    var kind = r && (r.instrument_kind || (r.instrument && r.instrument.kind)) || "";
+    if (/orbitrap|ft|icr/i.test(kind)) return { value: 10, unit: "ppm" };
+    if (/tof/i.test(kind)) return { value: 30, unit: "ppm" };
+    return { value: 20, unit: "ppm" };
+  }
+
+  // ---------------------------------------------------------------- data
+  function message(text) {
+    if (!st.els.msg) return;
+    st.els.msg.textContent = text || "";
+    st.els.msg.style.display = text ? "" : "none";
+  }
+  function load() {
+    var v = view();
+    if (!v || typeof v.chromatograms !== "function") {
+      message("尚未打开数据文件。在「处理」页选择 mzML / mzMLb 文件后，即可在这里浏览整个运行（处理前、处理中均可）。");
+      return Promise.resolve(false);
+    }
+    var key = runName() + "|" + (runInfo() && runInfo().file);
+    if (st.loadedFor === key && st.chroms.length) return Promise.resolve(true);
+    message("正在读取色谱…");
+    st.loading = Promise.resolve(v.chromatograms()).then(function (list) {
+      st.chroms = (list || []).filter(function (c) { return c && c.t && c.t.length; });
+      st.loadedFor = key;
+      var pols = [];
+      st.chroms.forEach(function (c) { var p = pol(c.polarity); if (p != null && pols.indexOf(p) < 0) pols.push(p); });
+      var ri = runInfo();
+      (ri && ri.polarities || []).forEach(function (p) { p = pol(p); if (pols.indexOf(p) < 0) pols.push(p); });
+      if (!pols.length) pols.push(1);
+      var sel = st.els.polSel;
+      sel.innerHTML = "";
+      pols.forEach(function (p) { var o = h("option", null, polZh(p)); o.value = String(p); sel.appendChild(o); });
+      if (st.polarity == null || pols.indexOf(st.polarity) < 0) st.polarity = pols[0];
+      sel.value = String(st.polarity);
+      message(st.chroms.length ? "" : "该文件没有色谱数据。");
+      renderChroms(false);
+      renderEics();
+      showApexScan();
+      return true;
+    }, function (err) {
+      message("读取色谱失败：" + ((err && (err.message_zh || err.message)) || err));
+      return false;
+    });
+    return st.loading;
+  }
+
+  function chromsOf(kind) {
+    return st.chroms.filter(function (c) {
+      if (c.kind !== kind) return false;
+      if (kind === "uv") return true;
+      return c.polarity == null || pol(c.polarity) === st.polarity;
+    });
+  }
+  function rtRangeAll() {
+    var lo = Infinity, hi = -Infinity;
+    st.chroms.forEach(function (c) { if (c.t.length) { lo = Math.min(lo, c.t[0]); hi = Math.max(hi, c.t[c.t.length - 1]); } });
+    return lo < hi ? [lo, hi] : null;
+  }
+
+  function chromHandlers(plotId) {
+    return {
+      onClick: function (x) { showScan(plotId === "uv" ? x - uvOffset() : x); },
+      onRangeSelect: function (a, b) {
+        var off = plotId === "uv" ? uvOffset() : 0;
+        showRange(a - off, b - off);
+      },
+      onNote: onNoteFor(plotId),
+    };
+  }
+
+  function renderChroms(keepZoom) {
+    if (!st.root || !st.els.chrom) return;
+    var plots = P();
+    var keep = keepZoom && st.plots.chrom ? st.plots.chrom.getXRange() : null;
+    ["chrom", "uv"].forEach(function (k) { if (st.plots[k]) { st.plots[k].destroy(); delete st.plots[k]; } });
+    if (!st.chroms.length) return;
+    var ms = [];
+    ["tic", "bpc"].forEach(function (k) {
+      if (!st.show[k]) return;
+      chromsOf(k).forEach(function (c) { ms.push({ label: k.toUpperCase(), x: c.t, y: c.y, color: TRACE_COLORS[k], width: 1.25, unit: c.unit }); });
+    });
+    var unit = ms.length && ms[0].unit ? ms[0].unit : "";
+    st.plots.chrom = plots.create(st.els.chrom, Object.assign({
+      id: "tic", title: "质谱色谱", subtitle: polZh(st.polarity) + " · " + (ms.map(function (s) { return s.label; }).join(" / ") || "未选择曲线"),
+      x: { label: "保留时间", unit: "min" }, y: { label: "强度", unit: unit },
+      height: 170, series: ms, syncKey: SYNC, notes: rtNotes(0),
+      emptyText: ms.length ? "该极性没有 TIC/BPC" : "请勾选 TIC 或 BPC",
+      fileBase: base("tic"),
+    }, chromHandlers("tic")));
+    var uvs = st.show.uv ? chromsOf("uv") : [];
+    st.els.uv.style.display = uvs.length ? "" : "none";
+    if (uvs.length) {
+      var d = uvDelay();
+      var known = d != null;
+      var aligned = known && st.uvAligned;
+      var ser = uvs.map(function (c, i) {
+        return { label: c.name || "UV", x: aligned ? Array.prototype.map.call(c.t, function (t) { return t - d; }) : c.t, y: c.y, color: UV_COLORS[i % UV_COLORS.length], width: 1.25, unit: c.unit };
+      });
+      var tools = known ? [
+        { id: "uv-aligned", label: "对齐", pressed: aligned, title: "按 UV→MS 延迟把 UV 移到 MS 时间轴",
+          onClick: function () { if (!st.uvAligned) { st.uvAligned = true; renderChroms(true); refreshOverlays(); } } },
+        { id: "uv-raw", label: "原始", pressed: !aligned, title: "显示 UV 检测器的原始时间",
+          onClick: function () { if (st.uvAligned) { st.uvAligned = false; renderChroms(true); refreshOverlays(); } } },
+      ] : [];
+      st.plots.uv = plots.create(st.els.uv, Object.assign({
+        id: "uv", title: "UV", subtitle: !known ? "无延迟信息，显示原始 UV 时间" : aligned ? "已按 UV→MS 延迟 " + fmt(d, 3) + " min 对齐" + (uvDelayLabel() ? "（" + uvDelayLabel() + "）" : "") : "原始 UV 时间（延迟 " + fmt(d, 3) + " min）",
+        x: { label: "保留时间", unit: "min" }, y: { label: "吸光度", unit: ser[0].unit || "mAU", min0: false },
+        height: 120, series: ser, syncKey: !known || aligned ? SYNC : null, notes: rtNotes(uvOffset()), tools: tools,
+        fileBase: base("uv"),
+      }, chromHandlers("uv")));
+    }
+    if (keep) st.plots.chrom.setXRange(keep[0], keep[1]);
+    applyOverlays();
+  }
+
+  function addEic(mz, tol, unit) {
+    var v = view();
+    if (!v || typeof v.eic !== "function") return Promise.resolve(null);
+    if (!(tol > 0)) tol = defaultTol().value;
+    unit = unit === "Da" ? "Da" : "ppm";
+    var half = unit === "ppm" ? mz * tol * 1e-6 : tol;
+    var e = { id: ++st.eicSeq, mz: mz, tol: tol, unit: unit, lo: mz - half, hi: mz + half,
+              color: EIC_COLORS[(st.eicSeq - 1) % EIC_COLORS.length], t: [], y: [], polarity: st.polarity };
+    st.eics.push(e);
+    return fetchEic(e).then(function () { renderEics(); return e; });
+  }
+  function fetchEic(e) {
+    return Promise.resolve(view().eic(e.lo, e.hi, { polarity: st.polarity })).then(function (r) {
+      e.t = (r && r.t) || [];
+      e.y = (r && r.y) || [];
+      e.polarity = st.polarity;
+      e.stale = false;
+    }, function (err) {
+      e.error = (err && (err.message_zh || err.message)) || String(err);
+    });
+  }
+  function refreshEics() {
+    var stale = st.eics.filter(function (e) { return e.stale; });
+    if (!stale.length) return Promise.resolve();
+    return Promise.all(stale.map(fetchEic)).then(renderEics);
+  }
+  function eicLabel(e) { return "m/z " + fmt(e.mz, 4) + " ± " + e.tol + " " + e.unit; }
+  function renderEics() {
+    var list = st.els.eicList;
+    if (!list) return;
+    list.innerHTML = "";
+    st.eics.forEach(function (e) {
+      var chip = h("span", "vw-eic");
+      chip.setAttribute("data-eic", String(e.id));
+      var sw = h("span", "vw-sw");
+      sw.style.background = e.color;
+      chip.appendChild(sw);
+      chip.appendChild(document.createTextNode(eicLabel(e) + (e.error ? "（失败）" : "")));
+      var x = h("button", null, "×");
+      x.type = "button";
+      x.title = "移除该 EIC";
+      x.addEventListener("click", function () { st.eics = st.eics.filter(function (o) { return o !== e; }); renderEics(); });
+      chip.appendChild(x);
+      list.appendChild(chip);
+    });
+    var keep = st.plots.eic ? st.plots.eic.getXRange() : (st.plots.chrom ? st.plots.chrom.getXRange() : null);
+    if (st.plots.eic) { st.plots.eic.destroy(); delete st.plots.eic; }
+    if (!st.chroms.length && !st.eics.length) return;
+    st.plots.eic = P().create(st.els.eic, Object.assign({
+      id: "eic", title: "EIC", subtitle: st.eics.length ? polZh(st.polarity) + " · " + st.eics.length + " 条" : "单击质谱峰或输入 m/z 提取",
+      x: { label: "保留时间", unit: "min" }, y: { label: "强度", unit: "" },
+      height: 150, syncKey: SYNC, notes: rtNotes(0), home: rtRangeAll(),
+      series: st.eics.filter(function (e) { return e.t && e.t.length; }).map(function (e) {
+        return { label: eicLabel(e), x: e.t, y: e.y, color: e.color, width: 1.25 };
+      }),
+      emptyText: "尚无 EIC",
+      fileBase: base("eic"),
+    }, chromHandlers("eic")));
+    if (keep) st.plots.eic.setXRange(keep[0], keep[1], { group: false });
+    applyOverlays();
+  }
+
+  function showApexScan() {
+    var tic = chromsOf("tic")[0] || chromsOf("bpc")[0];
+    if (!tic) { renderSpectrum(); return; }
+    var bi = 0;
+    for (var i = 1; i < tic.y.length; i++) if (tic.y[i] > tic.y[bi]) bi = i;
+    showScan(tic.t[bi]);
+  }
+  function showScan(rt) {
+    var v = view();
+    if (!v || typeof v.scanAt !== "function" || !isFinite(rt)) return Promise.resolve(null);
+    return Promise.resolve(v.scanAt(rt, { polarity: st.polarity })).then(function (r) {
+      if (!r) return null;
+      st.sel = { kind: "scan", rt: r.rt != null ? r.rt : rt };
+      st.spectrum = { mz: r.mz || [], y: r.y || [], title: "质谱：扫描 #" + r.index + " · RT " + fmt(st.sel.rt, 3) + " min",
+                      rt0: st.sel.rt, rt1: st.sel.rt, kind: "scan" };
+      renderSpectrum();
+      applyOverlays();
+      return r;
+    }, function (err) { message("读取扫描失败：" + ((err && (err.message_zh || err.message)) || err)); });
+  }
+  function showRange(a, b) {
+    var v = view();
+    if (!v || typeof v.spectrum !== "function") return Promise.resolve(null);
+    var lo = Math.min(a, b), hi = Math.max(a, b);
+    return Promise.resolve(v.spectrum(lo, hi, { polarity: st.polarity, maxPoints: 20000 })).then(function (r) {
+      if (!r) return null;
+      st.sel = { kind: "range", rt0: lo, rt1: hi };
+      st.spectrum = { mz: r.mz || [], y: r.y || [], kind: "range", rt0: lo, rt1: hi,
+                      title: "显示用平均谱 · RT " + fmt(lo, 3) + "–" + fmt(hi, 3) + " min（" + (r.scans != null ? r.scans : "?") + " 次扫描）" };
+      renderSpectrum();
+      applyOverlays();
+      return r;
+    }, function (err) { message("计算平均谱失败：" + ((err && (err.message_zh || err.message)) || err)); });
+  }
+  function scanKind() {
+    var r = runInfo();
+    return (r && r.scan_kind) || null;
+  }
+  // nearest local maximum within a few pixels of the click
+  function peakNear(plot, x) {
+    var u = plot.u;
+    var xs = plot.table[0] || [], ys = plot.table[1] || [];
+    if (!xs.length) return x;
+    var r = plot.getXRange();
+    var reach = (r[1] - r[0]) / Math.max(100, u.bbox.width / (window.devicePixelRatio || 1)) * 6;
+    var best = -1;
+    for (var i = 0; i < xs.length; i++) {
+      if (xs[i] < x - reach) continue;
+      if (xs[i] > x + reach) break;
+      if (best < 0 || ys[i] > ys[best]) best = i;
+    }
+    return best >= 0 ? xs[best] : x;
+  }
+  function renderSpectrum() {
+    if (!st.els.spectrum) return;
+    if (st.plots.spectrum) {
+      st.plots.spectrum.destroy();
+      delete st.plots.spectrum;
+    }
+    var sp = st.spectrum;
+    st.plots.spectrum = P().create(st.els.spectrum, {
+      id: "spectrum", title: sp ? sp.title : "质谱", subtitle: sp ? polZh(st.polarity) + (sp.kind === "range" ? " · 仅供显示，软件判别用的是各物种的窗口谱" : "") : "单击色谱选择时间",
+      x: { label: "m/z", unit: "", digits: 4 }, y: { label: "强度", unit: "" },
+      height: 210,
+      series: sp && sp.mz.length ? [P().spectrumSeries(sp.kind === "range" ? "平均谱" : "单次扫描", sp.mz, sp.y, scanKind())] : [],
+      notes: specNotes(),
+      emptyText: sp ? "该扫描没有数据" : "单击上方色谱选择时间",
+      onClick: function (x, y, ev, plot) {
+        var mz = peakNear(plot, x);
+        if (st.els.mz) st.els.mz.value = mz.toFixed(4);
+        addEic(mz, parseFloat(st.els.tol.value), st.els.unit.value);
+      },
+      onNote: onNoteFor("spectrum"),
+      fileBase: base("spectrum"),
+    });
+  }
+
+  // ---------------------------------------------------------------- overlays
+  function speciesList() {
+    var b = getBundle();
+    if (!b || !b.species) return [];
+    return Object.keys(b.species).map(function (k) { return b.species[k]; })
+      .filter(function (s) { return s && (s.polarity == null || pol(s.polarity) === st.polarity); });
+  }
+  function applyOverlays() {
+    var selWin = [], selSticks = [];
+    if (st.sel && st.sel.kind === "range") selWin.push({ x0: st.sel.rt0, x1: st.sel.rt1, color: "#191919", alpha: 0.08 });
+    if (st.sel && st.sel.kind === "scan") selSticks.push({ x: st.sel.rt, color: "#191919", dash: [2, 2], width: 1, from: 0, to: 1 });
+    var spWin = [], spMarks = [], spSticks = [];
+    if (st.speciesOverlay) {
+      speciesList().forEach(function (s) {
+        if (s.rt_start != null && s.rt_end != null) spWin.push({ x0: s.rt_start, x1: s.rt_end, color: "#00b894", alpha: 0.07 });
+        if (s.rt_apex != null) spMarks.push({ x: s.rt_apex, label: s.mass != null ? Number(s.mass).toFixed(1) : String(s.id), color: "#3d4852" });
+      });
+      var sp = st.spectrum;
+      if (sp) {
+        var lo = sp.rt0, hi = sp.rt1;
+        speciesList().forEach(function (s) {
+          if (s.rt_start == null || s.rt_end == null) return;
+          if (s.rt_end < lo || s.rt_start > hi) return;
+          var states = (s.view && s.view.states) || [];
+          states.forEach(function (x) {
+            if (x.mz == null) return;
+            var style = P().stateStyle(x.z, x.status);
+            spSticks.push({ x: x.mz, color: style.color, dash: style.dash, width: 1, from: 0, to: 1, labelAt: 0.02,
+                            label: (s.mass != null ? Number(s.mass).toFixed(1) : "#" + s.id) + " z=" + Math.abs(x.z) });
+          });
+        });
+      }
+    }
+    var legendRt = st.speciesOverlay && spWin.length ? [{ label: "物种 RT 窗口（虚线=峰顶，数字=质量 Da）", color: "#00b894", kind: "area", alpha: 0.1 }] : [];
+    if (st.plots.chrom) st.plots.chrom.setOverlays({ windows: spWin.concat(selWin), markers: spMarks, sticks: selSticks, legendExtra: legendRt });
+    if (st.plots.eic) st.plots.eic.setOverlays({ windows: spWin.concat(selWin), markers: spMarks, sticks: selSticks });
+    if (st.plots.uv) {
+      var off = uvOffset();
+      st.plots.uv.setOverlays({
+        windows: spWin.concat(selWin).map(function (w) { return Object.assign({}, w, { x0: w.x0 + off, x1: w.x1 + off }); }),
+        markers: spMarks.map(function (m) { return Object.assign({}, m, { x: m.x + off }); }),
+        sticks: selSticks.map(function (m) { return Object.assign({}, m, { x: m.x + off }); }),
+      });
+    }
+    if (st.plots.spectrum) {
+      st.plots.spectrum.setOverlays({ sticks: spSticks,
+        legendExtra: spSticks.length ? [{ label: "物种电荷态 m/z（实线=已列出，虚线=未确认，灰=仅拟合）", color: "#666666", kind: "stick" }] : [] });
+    }
+  }
+  function refreshOverlays() { applyOverlays(); }
+
+  // ---------------------------------------------------------------- public
+  function goto(p) {
+    p = p || {};
+    return (st.loading || load()).then(function () {
+      if (p.polarity != null && pol(p.polarity) !== st.polarity && st.els.polSel) {
+        st.polarity = pol(p.polarity);
+        st.els.polSel.value = String(st.polarity);
+        renderChroms(false);
+      }
+      var tasks = [];
+      if (p.rt != null && isFinite(p.rt)) {
+        var half = p.half_width != null ? p.half_width : 1;
+        if (st.plots.chrom) st.plots.chrom.setXRange(p.rt - half, p.rt + half);
+        tasks.push(showScan(p.rt));
+      }
+      if (p.mz != null && isFinite(p.mz)) tasks.push(addEic(+p.mz, parseFloat(st.els.tol.value), st.els.unit.value));
+      return Promise.all(tasks);
+    });
+  }
+  function isShown() { return !!(st.root && st.root.offsetParent !== null && st.root.getClientRects().length); }
+  function onNoteNew(p) {
+    if (!st.root || (p && p.scope === "species")) return;
+    if (!(p && p.scope === "viewer") && !isShown()) return;
+    var hv = P().hover();
+    var mine = function (pl) { return Object.keys(st.plots).some(function (k) { return st.plots[k] === pl; }); };
+    var plot = (hv && mine(hv.plot) ? hv.plot : null) || st.plots.chrom;
+    if (!plot) return;
+    var x = hv && hv.plot === plot ? hv.x : null;
+    if (x == null) { var r = plot.getXRange(); x = r ? (r[0] + r[1]) / 2 : 0; }
+    plot.promptNote(x, plot.spec.id === "spectrum" && hv && hv.plot === plot ? hv.y : null);
+  }
+
+  function init(root) {
+    var el = root || document.getElementById("viewer-root");
+    if (!el) return false;
+    if (st.root !== el) {
+      st.root = el;
+      buildDom();
+      renderNoteList();
+    }
+    load();
+    return true;
+  }
+  function reset() {
+    Object.keys(st.plots).forEach(function (k) { st.plots[k].destroy(); });
+    st.plots = {};
+    st.chroms = [];
+    st.eics = [];
+    st.spectrum = null;
+    st.sel = null;
+    st.loadedFor = null;
+    st.loading = null;
+    st.polarity = null;
+    if (st.root) { buildDom(); renderNoteList(); }
+  }
+
+  var wired = false;
+  function wire() {
+    if (wired || !LCMS.bus) return;
+    wired = true;
+    var bus = LCMS.bus;
+    bus.on("run:opened", function () { reset(); init(); });
+    bus.on("process:done", function (p) {
+      if (p && p.bundle) st.lastBundle = p.bundle;
+      if (!st.root) init(); else { load(); applyOverlays(); }
+    });
+    bus.on("viewer:goto", function (p) { if (!st.root) init(); goto(p); });
+    bus.on("tab:show", function (p) { if (p && p.name === "viewer") init(); });
+    bus.on("note:changed", function () { refreshNotes(); });
+    bus.on("review:changed", function () { refreshNotes(); });
+    bus.on("note:new", onNoteNew);
+  }
+
+  LCMS.ui.viewer = {
+    init: init, goto: goto, addEic: addEic, showScan: showScan, showRange: showRange, reset: reset,
+    setSpeciesOverlay: function (on) { st.speciesOverlay = !!on; if (st.els.overlayCb) st.els.overlayCb.checked = !!on; applyOverlays(); },
+    plots: function () { return st.plots; },
+    eics: function () { return st.eics.slice(); },
+    ready: function () { return st.loading || Promise.resolve(false); },
+  };
+
+  wire();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { wire(); init(); });
+  else setTimeout(function () { wire(); init(); }, 0);
+})();

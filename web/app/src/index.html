@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: data: 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob: data:; connect-src blob: data:; img-src blob: data:; font-src blob: data:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lcmsdeconv 离线网页版</title>
+<link rel="stylesheet" href="vendor/uplot/uPlot.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><strong>lcmsdeconv</strong> <span class="muted">离线网页版</span> <span id="mock-flag" class="chip chip-warn" hidden title="?mock=1：使用内置示例数据，不运行处理引擎">开发示例模式</span></div>
+  <nav id="tabs" class="tabs" role="tablist" aria-label="页面"></nav>
+  <div class="topbar-right">
+    <span id="run-chip" class="chip" title="">未打开数据</span>
+    <span id="save-state" class="chip"></span>
+  </div>
+</header>
+
+<main id="main">
+  <!-- 处理 -->
+  <section id="pane-process" class="pane" role="tabpanel" aria-labelledby="tab-process" hidden>
+    <div id="process-bar" class="actionbar"></div>
+    <div class="process-grid">
+      <div class="col">
+        <section class="card">
+          <h2><span class="step">1</span>数据文件</h2>
+          <div id="process-input"></div>
+          <div id="run-info"></div>
+        </section>
+        <section class="card">
+          <h2><span class="step">2</span>方法与处理设置</h2>
+          <div id="process-method"></div>
+          <div id="settings-root"></div>
+        </section>
+      </div>
+      <div class="col">
+        <section class="card">
+          <h2><span class="step">3</span>样品信息 <span class="muted small">（可选：目标分子，只用于比对与报告，不改变处理）</span></h2>
+          <div id="sample-root"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- 结果 -->
+  <section id="pane-results" class="pane" role="tabpanel" aria-labelledby="tab-results" hidden>
+    <div id="results-empty" class="empty">尚无结果。请先在「处理」页选择数据文件和方法，然后开始处理。</div>
+    <div id="results-body" hidden>
+      <div id="results-summary"></div>
+      <div id="results-filters" class="filters"></div>
+      <div id="results-table-wrap" class="table-wrap"></div>
+      <div id="peak-tables"></div>
+    </div>
+  </section>
+
+  <!-- 审阅 -->
+  <section id="pane-review" class="pane pane-full" role="tabpanel" aria-labelledby="tab-review" hidden>
+    <div class="review-layout">
+      <aside id="review-list" class="review-list" aria-label="物种列表"></aside>
+      <div id="review-plots" class="review-plots"></div>
+      <aside id="review-panel" class="review-panel" aria-label="审阅结论"></aside>
+    </div>
+  </section>
+
+  <!-- 自由浏览 -->
+  <section id="pane-viewer" class="pane pane-full" role="tabpanel" aria-labelledby="tab-viewer" hidden>
+    <div id="viewer-root" class="viewer-root"></div>
+  </section>
+
+  <!-- 报告与导出 -->
+  <section id="pane-export" class="pane" role="tabpanel" aria-labelledby="tab-export" hidden>
+    <div id="export-root"></div>
+  </section>
+
+  <!-- 说明 -->
+  <section id="pane-docs" class="pane pane-full" role="tabpanel" aria-labelledby="tab-docs" hidden>
+    <div id="docs-root" class="docs-root"></div>
+  </section>
+</main>
+
+<footer class="statusbar" aria-live="polite">
+  <span id="st-engine" class="st">引擎：未启动</span>
+  <span id="st-run" class="st">数据：未打开</span>
+  <span id="st-progress" class="st"></span>
+  <span class="grow"></span>
+  <span id="st-mem" class="st"></span>
+  <span id="st-store" class="st"></span>
+  <span id="st-privacy" class="st"></span>
+</footer>
+
+<dialog id="error-dialog" class="dialog"></dialog>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script src="vendor/uplot/uPlot.iife.min.js"></script>
+<script src="assets/manifest.js"></script>
+<script src="src/boot.js"></script>
+<script src="src/bridge.js"></script>
+<script src="src/ui/store.js"></script>
+<script src="src/ui/shell.js"></script>
+<script src="docs.js"></script>
+<script src="src/ui/settings.js"></script>
+<script src="src/ui/sample.js"></script>
+<script src="src/ui/process.js"></script>
+<script src="src/ui/filters.js"></script>
+<script src="src/ui/results.js"></script>
+<script src="src/ui/export.js"></script>
+<script src="src/ui/docs.js"></script>
+<script src="src/ui/plots.js"></script>
+<script src="src/ui/plotexport.js"></script>
+<script src="src/ui/review.js"></script>
+<script src="src/ui/viewer.js"></script>
+</body>
+</html>

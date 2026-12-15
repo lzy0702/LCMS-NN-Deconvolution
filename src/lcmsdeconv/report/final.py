@@ -1,0 +1,551 @@
+"""Final results: the software's species values together with an analyst's review, and the files
+they are exported to.
+
+:func:`final_results` joins a processed run (the browser bundle, ``lcmsdeconv.web.bundle/1``) and
+a review (``lcmsdeconv.web.review/1``): every species row keeps the software's values unchanged
+and gains the verdict, the comment, whether the species counts toward the total, and
+``percent_final``, the species' share recomputed over the species counted (labelled
+「按审阅结果重算」 wherever shown). :func:`export` writes the review file, the final results
+(JSON, CSV), the spreadsheet, the Word and PDF reports, and single figures (PNG, SVG).
+
+The rule of the recomputed percent (:data:`PERCENT_RULE_ZH`): the species' area on the run's
+primary basis (the base form's area, or with the adduct forms merged the all-forms area the
+merged percent is computed from) divided by the sum of those areas over the species counted,
+times 100. A rejected species is not counted unless the review says so; every other species
+(confirmed, uncertain, not reviewed) is counted unless the review says not; the review's
+explicit 「计入总量」 always wins. The software's own percents stay beside it, unchanged.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import math
+import unicodedata
+from datetime import datetime, timezone
+
+SCHEMA = "lcmsdeconv.web.final/1"
+REVIEW_SCHEMA = "lcmsdeconv.web.review/1"
+
+#: the verdicts as the documents name them (None: not reviewed)
+VERDICT_ZH = {"confirmed": "确认", "rejected": "否决", "uncertain": "存疑", None: "未审"}
+#: the order verdict counts are listed in
+VERDICT_ORDER = ("confirmed", "rejected", "uncertain", None)
+VERDICT_KEYS = {"confirmed": "confirmed", "rejected": "rejected", "uncertain": "uncertain",
+                None: "unreviewed"}
+
+#: what the percent_final column is called wherever shown
+PERCENT_FINAL_LABEL = "最终 %（按审阅结果重算）"
+
+PERCENT_RULE_ZH = (
+    "「最终 %（按审阅结果重算）」= 该物种在主要计量基准上的面积 ÷ 计入总量的各物种面积之和 × 100。"
+    "默认：否决的物种不计入，其余物种（确认、存疑、未审）计入；审阅中明确设定的「计入总量」优先。"
+    "软件给出的原始 % 不变，列在旁边。不计入的物种没有最终 %。")
+PERCENT_RULE_EN = (
+    "percent_final = the species' area on the primary basis / the sum of those areas over the "
+    "species counted x 100. By default a rejected species is not counted and every other "
+    "species (confirmed, uncertain, not reviewed) is; an explicit include_in_total in the review "
+    "wins. The software's percents are unchanged and listed beside it.")
+
+BASIS_ZH = {"base form": "基本形式", "all forms": "全部形式（加合物形式已合并）"}
+
+#: Chinese column labels for the species table's keys (the bundle's own ``zh`` labels win)
+COLUMN_ZH = {
+    "species_id": "物种编号", "id": "编号", "name": "物种", "mass": "质量 (Da)",
+    "mass_type": "质量类型", "mass_mono": "单同位素质量 (Da)", "mass_average": "平均质量 (Da)",
+    "mass_mono_reason": "无单同位素质量的原因", "delta_vs_main": "Δ主峰 (Da)",
+    "delta_type": "Δ 类型", "rt": "保留时间 (min)", "area": "面积（基本形式）",
+    "area_all_forms": "面积（全部形式）", "area_merged": "面积（合并）",
+    "percent": "含量 %（主）", "percent_base": "含量 %（基本形式）",
+    "percent_merged": "含量 %（全部形式）", "charges": "电荷态",
+    "charges_unconfirmed": "未确认电荷态", "unconfirmed_charge_share": "未确认电荷占量",
+    "charge_check": "同位素峰检验", "mass_spread_ppm": "质量偏差 (ppm)", "adducts": "加合物",
+    "isobaric_with_text": "同质量（加合物形式）", "annotation": "注释（原文）", "flags": "标记（原文）",
+    "n_adduct_forms": "加合物形式数", "n_forms_kept_out": "未计入合并量的形式数",
+    "form_row": "加合物形式子行",
+    # added by the final results
+    "verdict_zh": "审阅结论", "charge_verdicts_zh": "电荷态结论", "include_in_total_zh": "计入总量",
+    "include_source_zh": "计入依据", "percent_software": "软件 %（主要基准）",
+    "percent_final": PERCENT_FINAL_LABEL, "area_basis": "面积（主要基准）", "comment": "备注",
+    "judgements_zh": "判别意见", "judgements_en": "判别意见（英文原文）",
+    "target_match": "与样品信息比对", "target_basis": "比对质量类型",
+    "target_delta_da": "与理论值之差 (Da)", "target_delta_ppm": "与理论值之差 (ppm)",
+}
+
+#: the species columns used where the bundle names none
+DEFAULT_KEYS = ("id", "name", "mass", "mass_mono", "mass_average", "delta_vs_main", "rt", "area",
+                "area_all_forms", "area_merged", "percent_base", "percent_merged", "charges",
+                "mass_spread_ppm", "adducts", "annotation")
+
+#: the columns the final results add, in the order the CSV and the spreadsheet show them
+FINAL_KEYS = ("verdict_zh", "charge_verdicts_zh", "include_in_total_zh", "include_source_zh",
+              "percent_software", "percent_final", "comment", "judgements_zh", "judgements_en")
+TARGET_KEYS = ("target_match", "target_basis", "target_delta_da", "target_delta_ppm")
+
+MIME = {
+    "json": "application/json",
+    "csv": "text/csv;charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pdf": "application/pdf",
+    "png": "image/png",
+    "svg": "image/svg+xml",
+    "html": "text/html;charset=utf-8",
+}
+
+#: the kinds :func:`export` writes
+EXPORT_KINDS = ("review_json", "final_json", "final_csv", "xlsx", "docx", "pdf", "html",
+                "results_json", "species_csv", "figure_png", "figure_svg")
+
+
+# ------------------------------------------------------------------ helpers
+def _num(v) -> float | None:
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def primary_basis(bundle: dict, choice: str | None = None) -> dict:
+    """The run's primary amount basis: ``merged`` (the adduct forms merged into their parents),
+    ``basis`` ("base form" or "all forms"), its Chinese name, and the row keys of its area and
+    of the software's percent on it. ``choice`` ("base" or "merged") takes the other basis where
+    the bundle holds its rows (``rows_by_basis``); default: the bundle's own."""
+    merged = bool(bundle.get("merged"))
+    if choice in ("base", "merged") and choice in (bundle.get("rows_by_basis") or {}):
+        merged = choice == "merged"
+    basis = "all forms" if merged else "base form"
+    return {"merged": merged, "basis": basis, "basis_zh": BASIS_ZH[basis],
+            "area_key": "area_merged" if merged else "area",
+            "percent_key": "percent_merged" if merged else "percent_base"}
+
+
+def basis_table(bundle: dict, basis: dict) -> tuple[dict, list[dict]]:
+    """The species table on ``basis``: (a bundle-like mapping holding its ``columns``, its
+    rows). The bundle's own rows where the basis is the bundle's primary one."""
+    key = "merged" if basis["merged"] else "base"
+    if bool(bundle.get("merged")) != basis["merged"] and key in (bundle.get("rows_by_basis")
+                                                                  or {}):
+        cols = (bundle.get("columns_by_basis") or {}).get(key) or bundle.get("columns")
+        return {"columns": cols}, bundle["rows_by_basis"][key]
+    return bundle, bundle.get("rows") or []
+
+
+def _area(row: dict, basis: dict) -> float | None:
+    a = _num(row.get(basis["area_key"]))
+    if a is None and basis["merged"]:
+        a = _num(row.get("area_all_forms"))
+    return a
+
+
+def _percent_software(row: dict, basis: dict) -> float | None:
+    p = _num(row.get(basis["percent_key"]))
+    return _num(row.get("percent")) if p is None else p
+
+
+def species_of(bundle: dict, sid) -> dict:
+    """The bundle's species record for ``sid`` (an empty dict where it has none)."""
+    if sid is None:
+        return {}
+    return (bundle.get("species") or {}).get(str(sid)) or {}
+
+
+def decision_of(review: dict | None, sid) -> dict:
+    """The review's decision on species ``sid`` (keys as the review file has them, strings, or
+    as Python callers may give them, numbers)."""
+    if not review or sid is None:
+        return {}
+    decisions = review.get("decisions") or {}
+    return decisions.get(str(sid)) or decisions.get(sid) or {}
+
+
+def needs_attention(sp: dict) -> bool:
+    """Whether a species carries a judgement of the warn or problem level."""
+    return any(j.get("level") in ("warn", "problem") for j in sp.get("judgements") or ())
+
+
+def charge_verdicts_text(charges: dict | None) -> str:
+    """Per-state verdicts as text: "z=12 确认；z=31 否决"."""
+    if not charges:
+        return ""
+    items = []
+    for z, v in sorted(charges.items(), key=lambda kv: _zkey(kv[0])):
+        items.append(f"z={z} {VERDICT_ZH.get(v, v)}")
+    return "；".join(items)
+
+
+def _zkey(z):
+    try:
+        return (0, int(z))
+    except (TypeError, ValueError):
+        return (1, str(z))
+
+
+def adducts_text(v) -> str:
+    """A row's adduct shares as text, as species.csv writes them ("+Na 15.74%; +K 16.09%")."""
+    if isinstance(v, dict):
+        return "; ".join(f"{k} {100.0 * float(x):.2f}%" for k, x in v.items()
+                         if _num(x) is not None)
+    return "" if v is None else str(v)
+
+
+def cell_text(key: str, v) -> str:
+    """A value as the CSV and the documents show it (lists and dicts joined, True/False as
+    是/否, None empty)."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    if key == "adducts":
+        return adducts_text(v)
+    if isinstance(v, (list, tuple)):
+        return "; ".join(cell_text("", x) for x in v)
+    if isinstance(v, dict):
+        if "status" in v and key == "charge_check":
+            return str(v.get("status"))
+        return "; ".join(f"{k}: {cell_text('', x)}" for k, x in v.items())
+    if isinstance(v, float):
+        return "" if not math.isfinite(v) else repr(v)
+    return str(v)
+
+
+def bundle_columns(bundle: dict) -> list[dict]:
+    """The species table's columns as ``{key, en, zh}``: the bundle's, else the defaults."""
+    cols = bundle.get("columns") or [{"key": k, "en": k} for k in DEFAULT_KEYS]
+    out = []
+    for c in cols:
+        if isinstance(c, (list, tuple)):
+            c = {"key": c[0], "en": c[1] if len(c) > 1 else c[0]}
+        key = c.get("key")
+        out.append({"key": key, "en": c.get("en") or key,
+                    "zh": c.get("zh") or COLUMN_ZH.get(key) or c.get("en") or key})
+    return out
+
+
+def column_zh(key: str, bundle: dict | None = None) -> str:
+    if bundle is not None:
+        for c in bundle_columns(bundle):
+            if c["key"] == key:
+                return c["zh"]
+    return COLUMN_ZH.get(key, key)
+
+
+# ------------------------------------------------------------------ target
+def target_and_match(bundle: dict, review: dict | None, options: dict) -> tuple[dict | None,
+                                                                                dict | None]:
+    """The sample's theoretical values (TargetResult) and the species matching them
+    (MatchResult), where the review holds sample information; ``options`` may hand both in
+    (``target``, ``match``) or set the tolerances (``tol_da``, ``tol_ppm``)."""
+    spec = (review or {}).get("sample")
+    target = options.get("target")
+    match = options.get("match")
+    if not spec and not target and not match:
+        return None, None
+    try:
+        from ..chem import target as tmod
+    except ImportError:  # the module is not there: the matches are left out
+        tmod = None
+    if target is None and isinstance(match, dict):
+        target = match.get("target")
+    if target is None and spec and tmod is not None:
+        target = tmod.compute(spec)
+    if match is None and target and tmod is not None and target.get("ok"):
+        match = tmod.match(target, bundle.get("species") or {}, tol_da=options.get("tol_da"),
+                           tol_ppm=options.get("tol_ppm"))
+    return target, match
+
+
+def _match_by_species(match: dict | None) -> dict:
+    """The closest match of each species: the target's own before a related product's."""
+    out: dict = {}
+    for m in (match or {}).get("matches") or ():
+        sid = str(m.get("species_id"))
+        if sid not in out:
+            out[sid] = m
+    return out
+
+
+# ------------------------------------------------------------------ final results
+def final_results(bundle: dict, review: dict | None = None, options: dict | None = None) -> dict:
+    """The final results (``lcmsdeconv.web.final/1``) of ``bundle`` under ``review``.
+
+    ``rows``: every row of the bundle's species table with the software's values unchanged, plus
+    ``verdict`` (None: not reviewed), ``verdict_zh``, ``charge_verdicts`` and their text,
+    ``comment``, ``include_in_total`` (None for an adduct-form sub-row), ``include_source``
+    ("review" or "default"), ``area_basis``, ``percent_software``, ``percent_final`` (None where
+    not counted), the judgement texts, and with sample information the match columns
+    (``target_match``, ``target_basis``, ``target_delta_da``, ``target_delta_ppm``).
+    ``summary``: counts per verdict, species counted, the sums, who reviewed and when.
+    ``options``: ``now`` (the time written), ``reviewer`` (replaces the review's), ``basis``
+    ("base" or "merged": the other basis, where the bundle holds its rows), ``target``,
+    ``match``, ``tol_da``, ``tol_ppm``."""
+    options = dict(options or {})
+    review = review or {}
+    basis = primary_basis(bundle, options.get("basis"))
+    target, match = target_and_match(bundle, review, options)
+    by_species = _match_by_species(match)
+    rows: list[dict] = []
+    for src in basis_table(bundle, basis)[1]:
+        row = dict(src)
+        sid = row.get("species_id")
+        if sid is None and not row.get("form_row"):
+            sid = row.get("id")
+        form = bool(row.get("form_row"))
+        sp = species_of(bundle, sid)
+        dec = {} if form else decision_of(review, sid)
+        verdict = dec.get("verdict") if dec.get("verdict") in VERDICT_ZH else None
+        explicit = dec.get("include_in_total")
+        if form:
+            include, source = None, ""
+        elif isinstance(explicit, bool):
+            include, source = explicit, "review"
+        else:
+            include, source = verdict != "rejected", "default"
+        judg = [] if form else (sp.get("judgements") or [])
+        row.update({
+            "species_id": sid if not form else row.get("species_id"),
+            "row_kind": "form" if form else "species",
+            "verdict": verdict, "verdict_zh": "" if form else VERDICT_ZH[verdict],
+            "charge_verdicts": dict(dec.get("charges") or {}),
+            "charge_verdicts_zh": charge_verdicts_text(dec.get("charges")),
+            "comment": dec.get("comment") or "",
+            "decided_at": dec.get("decided_at") or "",
+            "include_in_total": include,
+            "include_in_total_zh": "" if include is None else ("是" if include else "否"),
+            "include_source": source,
+            "include_source_zh": {"review": "审阅设定", "default": "默认规则"}.get(source, ""),
+            "area_basis": None if form else _area(row, basis),
+            "percent_software": None if form else _percent_software(row, basis),
+            "percent_final": None,
+            "needs_attention": needs_attention(sp),
+            "judgements_zh": "；".join(j.get("text_zh") or "" for j in judg if j.get("text_zh")),
+            "judgements_en": "; ".join(j.get("text_en") or "" for j in judg if j.get("text_en")),
+        })
+        if match is not None:
+            m = None if form else by_species.get(str(sid))
+            row.update({"target_match": (m or {}).get("label_zh") or "",
+                        "target_basis": {"mono": "单同位素", "average": "平均"}.get(
+                            (m or {}).get("basis"), "") if m else "",
+                        "target_delta_da": (m or {}).get("delta_da"),
+                        "target_delta_ppm": (m or {}).get("delta_ppm")})
+        rows.append(row)
+    counted = [r for r in rows if r["include_in_total"] and r["area_basis"] is not None]
+    total = sum(r["area_basis"] for r in counted)
+    for r in counted:
+        r["percent_final"] = 100.0 * r["area_basis"] / total if total > 0 else None
+    species_rows = [r for r in rows if r["row_kind"] == "species"]
+    counts = {VERDICT_KEYS[v]: 0 for v in VERDICT_ORDER}
+    for r in species_rows:
+        counts[VERDICT_KEYS[r["verdict"]]] += 1
+    attention = [r for r in species_rows if r["needs_attention"]]
+    included = [r for r in species_rows if r["include_in_total"]]
+    summary = {
+        "n_species": len(species_rows),
+        "counts": counts,
+        "counts_zh": {VERDICT_ZH[v]: counts[VERDICT_KEYS[v]] for v in VERDICT_ORDER},
+        "n_reviewed": len(species_rows) - counts["unreviewed"],
+        "n_needs_attention": len(attention),
+        "n_needs_attention_reviewed": sum(1 for r in attention if r["verdict"] is not None),
+        "n_included": len(included),
+        "n_excluded": len(species_rows) - len(included),
+        "n_included_by_review": sum(1 for r in species_rows if r["include_source"] == "review"),
+        "area_total_included": total,
+        "sum_percent_software_included": sum(r["percent_software"] or 0.0 for r in included),
+        "sum_percent_final": sum(r["percent_final"] or 0.0 for r in included),
+        "basis": basis["basis"], "basis_zh": basis["basis_zh"],
+        "reviewer": options.get("reviewer") or review.get("reviewer") or "",
+        "review_created_at": review.get("created_at") or "",
+        "review_updated_at": review.get("updated_at") or "",
+        "generated_at": options.get("now") or now_iso(),
+    }
+    run = bundle.get("run") or {}
+    columns = bundle_columns(basis_table(bundle, basis)[0])
+    final_cols = [{"key": k, "en": k, "zh": COLUMN_ZH[k]} for k in
+                  (*FINAL_KEYS, *(TARGET_KEYS if match is not None else ()))]
+    return {
+        "schema": SCHEMA,
+        "run": {"name": run.get("name") or "", "file": run.get("file") or "",
+                "fingerprint": ((review.get("run") or {}).get("fingerprint")
+                                or run.get("fingerprint") or "")},
+        "method": {"name": (bundle.get("method") or {}).get("name") or ""},
+        "software": bundle.get("software") or {},
+        "basis": basis,
+        "columns": columns,
+        "final_columns": final_cols,
+        "rows": rows,
+        "summary": summary,
+        "sample": review.get("sample"),
+        "target": target,
+        "match": match,
+        "percent_label": PERCENT_FINAL_LABEL,
+        "percent_rule_zh": PERCENT_RULE_ZH,
+        "percent_rule_en": PERCENT_RULE_EN,
+    }
+
+
+# ------------------------------------------------------------------ files
+def final_json(final: dict) -> bytes:
+    return json.dumps(final, ensure_ascii=False, indent=2, default=_json_default).encode("utf-8")
+
+
+def _json_default(o):
+    try:
+        import numpy as np
+
+        if isinstance(o, np.integer):
+            return int(o)
+        if isinstance(o, np.floating):
+            return float(o)
+        if isinstance(o, np.ndarray):
+            return o.tolist()
+    except ImportError:  # pragma: no cover
+        pass
+    if isinstance(o, (bytes, bytearray)):
+        return None
+    raise TypeError(f"Not JSON serializable: {type(o)}")
+
+
+def csv_columns(final: dict) -> list[tuple[str, str]]:
+    """The final CSV's columns: (key, Chinese header): the species table's, then the review's."""
+    keys = [("species_id", COLUMN_ZH["species_id"])]
+    keys += [(c["key"], c["zh"]) for c in final["columns"] if c["key"] != "species_id"]
+    keys += [(c["key"], c["zh"]) for c in final["final_columns"]]
+    return keys
+
+
+def final_csv(final: dict) -> bytes:
+    """The final results as CSV: UTF-8 with a byte order mark (Excel then reads the Chinese),
+    Chinese headers, one row per species row (adduct-form sub-rows included, marked)."""
+    cols = csv_columns(final)
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow([h for _, h in cols])
+    for r in final["rows"]:
+        w.writerow([cell_text(k, r.get(k)) for k, _ in cols])
+    return ("﻿" + buf.getvalue()).encode("utf-8")
+
+
+def review_document(review: dict | None, bundle: dict, now: str | None = None) -> dict:
+    """The review as its file holds it (``lcmsdeconv.web.review/1``): the run named from the
+    bundle where the review does not name it, ``updated_at`` set."""
+    review = dict(review or {})
+    run = bundle.get("run") or {}
+    now = now or now_iso()
+    out = {"schema": REVIEW_SCHEMA,
+           "run": {"name": run.get("name") or "", "file": run.get("file") or "",
+                   "fingerprint": run.get("fingerprint") or ""} | dict(review.get("run") or {}),
+           "method": {"name": (bundle.get("method") or {}).get("name") or ""}
+           | dict(review.get("method") or {}),
+           "reviewer": review.get("reviewer") or "",
+           "created_at": review.get("created_at") or now,
+           "updated_at": now,
+           "sample": review.get("sample"),
+           "decisions": dict(review.get("decisions") or {}),
+           "notes": list(review.get("notes") or [])}
+    for k, v in review.items():
+        out.setdefault(k, v)
+    return out
+
+
+_BAD = set('<>:"/\\|?*')
+
+
+def safe_filename(name: str, fallback: str = "run") -> str:
+    """``name`` usable as a file name on Windows, macOS and Linux: characters a file name cannot
+    hold made '_', no trailing dots or spaces, at most 120 bytes."""
+    name = unicodedata.normalize("NFC", str(name or ""))
+    out = "".join("_" if (c in _BAD or ord(c) < 32) else c for c in name).strip().rstrip(". ")
+    data = out.encode("utf-8")[:120]
+    out = data.decode("utf-8", "ignore").rstrip(". ")
+    if not out or out.upper() in {"CON", "PRN", "AUX", "NUL"}:
+        return fallback
+    return out
+
+
+def run_stem(bundle: dict) -> str:
+    """The file name stem of the run's exports: the run's name without an mzML/mzMLb suffix."""
+    run = bundle.get("run") or {}
+    name = str(run.get("name") or run.get("file") or "run")
+    for suffix in (".mzMLb", ".mzML", ".mzml", ".mzmlb", ".raw", ".RAW"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return safe_filename(name)
+
+
+def export(kind: str, bundle: dict, review: dict | None = None,
+           options: dict | None = None) -> tuple[str, str, bytes]:
+    """One export of the run as ``(filename, mime, bytes)``.
+
+    Kinds: ``review_json`` (<run>.review.json), ``final_json`` (<run>_final.json), ``final_csv``
+    (<run>_final.csv), ``xlsx`` (<run>.xlsx), ``docx`` (<run>_report.docx), ``pdf``
+    (<run>_report.pdf), ``html`` (<run>_report.html: the same report as one page, the preview
+    and the print fallback), ``results_json`` and ``species_csv`` (the native outputs as processing
+    wrote them: <run>_results.json, <run>_species.csv), ``figure_png`` and ``figure_svg`` (one
+    figure: ``options["figure"]`` "overview", "eic" or "spectrum", with ``species_id`` for the
+    last two; <run>_<figure>[_<id>].png/.svg).
+
+    ``options`` (all optional): ``title``, ``reviewer``, ``now``, ``species_pages`` ("default":
+    reviewed, needing attention and the 20 largest; "all"; "none"; or a list of species ids),
+    ``max_species_pages``, ``figures`` (False: no figures in Word and PDF),
+    ``include_method_yaml``, ``versions`` (a mapping shown in the version section), ``target``,
+    ``match``, ``tol_da``, ``tol_ppm``, ``dpi``."""
+    options = dict(options or {})
+    stem = run_stem(bundle)
+    if kind == "review_json":
+        doc = review_document(review, bundle, options.get("now"))
+        data = json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8")
+        return f"{stem}.review.json", MIME["json"], data
+    if kind in ("results_json", "species_csv"):
+        name = "results.json" if kind == "results_json" else "species.csv"
+        text = (bundle.get("files") or {}).get(name)
+        if text is None:
+            raise ValueError(f"本次结果中没有 {name} / the bundle holds no {name}")
+        data = text.encode("utf-8") if isinstance(text, str) else bytes(text)
+        ext = "json" if kind == "results_json" else "csv"
+        return f"{stem}_{name.split('.')[0]}.{ext}", MIME[ext], data
+    if kind in ("figure_png", "figure_svg"):
+        from .figures import figure_bytes
+
+        fmt = kind.split("_")[1]
+        which = options.get("figure") or "overview"
+        sid = options.get("species_id")
+        target, _match = target_and_match(bundle, review, options)
+        data = figure_bytes(which, bundle, species_id=sid, fmt=fmt, review=review,
+                            target=target, match=_match, dpi=options.get("dpi"))
+        tail = f"_{which}" + (f"_{sid}" if sid is not None and which != "overview" else "")
+        return f"{stem}{tail}.{fmt}", MIME[fmt], data
+    final = final_results(bundle, review, options)
+    if kind == "final_json":
+        return f"{stem}_final.json", MIME["json"], final_json(final)
+    if kind == "final_csv":
+        return f"{stem}_final.csv", MIME["csv"], final_csv(final)
+    if kind == "xlsx":
+        from .xlsx_writer import write_xlsx
+
+        return f"{stem}.xlsx", MIME["xlsx"], write_xlsx(bundle, review, final, options)
+    if kind in ("docx", "pdf", "html"):
+        from .document import build_document
+
+        doc = build_document(bundle, review, options, final=final)
+        if kind == "docx":
+            from .docx_writer import write_docx
+
+            return f"{stem}_report.docx", MIME["docx"], write_docx(doc)
+        if kind == "html":
+            from .document import render_html
+
+            return f"{stem}_report.html", MIME["html"], render_html(doc).encode("utf-8")
+        from .pdf_writer import write_pdf
+
+        return f"{stem}_report.pdf", MIME["pdf"], write_pdf(doc)
+    raise ValueError(f"未知的导出类型 {kind!r} / unknown export kind {kind!r}; "
+                     f"one of {', '.join(EXPORT_KINDS)}")

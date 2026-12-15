@@ -1,0 +1,275 @@
+/* lcmsdeconv web page: the frame. Tabs, status bar, notices and error dialog, deep links
+ * (#review, #doc:page#anchor), global shortcuts; starts the page modules once the document is
+ * parsed. */
+(function () {
+  'use strict';
+
+  var LCMS = window.LCMS;
+  var U = LCMS.ui.util, bus = LCMS.bus, S = LCMS.store, h = U.h;
+
+  var TABS = [
+    {name: 'process', zh: '处理'},
+    {name: 'results', zh: '结果'},
+    {name: 'review', zh: '审阅'},
+    {name: 'viewer', zh: '自由浏览'},
+    {name: 'export', zh: '报告与导出'},
+    {name: 'docs', zh: '说明'}
+  ];
+  var shell = LCMS.ui.shell = {current: null, engine: 'idle', tabs: TABS};
+
+  // ------------------------------------------------------------------ tabs
+  function switchTo(name) {
+    if (!TABS.some(function (t) { return t.name === name; })) return false;
+    shell.current = name;
+    TABS.forEach(function (t) {
+      var tab = document.getElementById('tab-' + t.name);
+      var pane = document.getElementById('pane-' + t.name);
+      var on = t.name === name;
+      if (tab) {
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        tab.tabIndex = on ? 0 : -1;
+        tab.classList.toggle('active', on);
+      }
+      if (pane) pane.hidden = !on;
+    });
+    document.body.dataset.tab = name;
+    if (!/^#doc:/.test(location.hash) && location.hash !== '#' + name) {
+      try { history.replaceState(null, '', '#' + name); } catch (err) { /* file:// may refuse */ }
+    }
+    return true;
+  }
+  /** Show a tab; every module hears it as 'tab:show' {name}. */
+  shell.show = function (name, extra) {
+    bus.emit('tab:show', Object.assign({name: name}, extra || {}));
+  };
+  // registered at load time, so the tab is visible before later listeners (plots) run
+  bus.on('tab:show', function (p) { if (p && p.name && p.name !== shell.current) switchTo(p.name); });
+  bus.on('viewer:goto', function () { if (shell.current !== 'viewer') shell.show('viewer'); });
+
+  function buildTabs() {
+    var nav = document.getElementById('tabs');
+    if (!nav) return;
+    U.clear(nav);
+    TABS.forEach(function (t, i) {
+      var b = h('button', {type: 'button', role: 'tab', id: 'tab-' + t.name, class: 'tab',
+                           'aria-controls': 'pane-' + t.name, 'aria-selected': 'false',
+                           title: t.zh + '（Alt+' + (i + 1) + '）', dataset: {tab: t.name}}, t.zh);
+      b.addEventListener('click', function () { shell.show(t.name); });
+      nav.appendChild(b);
+    });
+    nav.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      var i = TABS.findIndex(function (t) { return t.name === shell.current; });
+      i = (i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
+      shell.show(TABS[i].name);
+      document.getElementById('tab-' + TABS[i].name).focus();
+      e.preventDefault();
+    });
+  }
+
+  // ------------------------------------------------------------------ notices and errors
+  shell.toast = function (text, kind, ms) {
+    var box = document.getElementById('toasts');
+    if (!box) return;
+    var el = h('div', {class: 'toast ' + (kind || 'info'), role: 'status'}, text);
+    box.appendChild(el);
+    setTimeout(function () { el.classList.add('leaving'); }, (ms || 4000) - 300);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, ms || 4000);
+  };
+  LCMS.ui.toast = shell.toast;
+
+  /** A modal error dialog: the Chinese message, and the code, English text and details below. */
+  shell.showError = function (title, err) {
+    var dlg = document.getElementById('error-dialog');
+    if (!dlg) { console.error(title, err); return; }
+    U.clear(dlg);
+    var detail = U.errorDetail(err);
+    var close = h('button', {type: 'button', class: 'primary'}, '关闭');
+    dlg.appendChild(h('div', {class: 'dialog-body'},
+      h('h3', null, title || '出错了'),
+      h('p', {class: 'error-text'}, U.errorText(err)),
+      detail ? h('details', null, h('summary', null, '详细信息（Details）'), h('pre', null, detail)) : null,
+      err && err.code ? h('p', {class: 'muted small'}, '可在「说明」中查找错误代码 ', h('a', {href: '#doc:troubleshooting#' + String(err.code).toLowerCase(), dataset: {doc: 'troubleshooting#' + String(err.code).toLowerCase()}}, err.code), '。') : null,
+      h('div', {class: 'dialog-actions'}, close)));
+    close.addEventListener('click', function () { dlg.close ? dlg.close() : dlg.removeAttribute('open'); });
+    if (dlg.showModal) { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+    close.focus();
+  };
+  LCMS.ui.showError = shell.showError;
+
+  /** A small yes/no question in the page's own dialog; resolves true or false. */
+  shell.ask = function (title, text, yes, no) {
+    return new Promise(function (resolve) {
+      var dlg = document.getElementById('error-dialog');
+      U.clear(dlg);
+      var by = h('button', {type: 'button', class: 'primary'}, yes || '确定');
+      var bn = h('button', {type: 'button'}, no || '取消');
+      dlg.appendChild(h('div', {class: 'dialog-body'}, h('h3', null, title), h('p', null, text),
+        h('div', {class: 'dialog-actions'}, bn, by)));
+      function done(v) { dlg.close(); resolve(v); }
+      by.addEventListener('click', function () { done(true); });
+      bn.addEventListener('click', function () { done(false); });
+      dlg.addEventListener('cancel', function onc() { dlg.removeEventListener('cancel', onc); resolve(false); });
+      dlg.showModal();
+      by.focus();
+    });
+  };
+
+  // ------------------------------------------------------------------ status bar
+  function setStatus(id, text, kind, title) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'st' + (kind ? ' st-' + kind : '');
+    if (title) el.title = title; else el.removeAttribute('title');
+  }
+  shell.setStatus = setStatus;
+
+  bus.on('boot:progress', function (p) {
+    shell.engine = 'booting';
+    var frac = p && p.total ? ' ' + p.done + '/' + p.total : '';
+    setStatus('st-engine', '引擎：正在启动' + frac + (p && p.stage ? '（' + p.stage + '）' : ''), 'busy');
+  });
+  bus.on('boot:ready', function (p) {
+    shell.engine = 'ready';
+    var v = (p && p.versions) || {};
+    var title = Object.keys(v).map(function (k) { return k + ' ' + v[k]; }).join('\n');
+    setStatus('st-engine', '引擎：就绪' + (v.lcmsdeconv ? '（lcmsdeconv ' + v.lcmsdeconv + '）' : ''), 'ok', title);
+  });
+  bus.on('boot:error', function (p) {
+    shell.engine = 'error';
+    setStatus('st-engine', '引擎：启动失败', 'bad', (p && (p.message_zh + '\n' + (p.detail || ''))) || '');
+  });
+  bus.on('run:opened', function (p) {
+    var r = p && p.runInfo;
+    if (!r) return;
+    setStatus('st-run', '数据：' + (r.name || r.file || '') + ' · ' + (r.n_scans || 0) + ' 次扫描', null,
+              'RT ' + U.fmt((r.rt_range || [])[0], '.2f') + '–' + U.fmt((r.rt_range || [])[1], '.2f') + ' min');
+    updateMemory();
+    updateRunChip();
+  });
+  bus.on('process:done', function (p) {
+    var b = p && p.bundle;
+    var n = b && b.species ? Object.keys(b.species).length : 0;
+    setStatus('st-progress', '处理完成：' + n + ' 个物种', 'ok');
+    updateRunChip();
+    updateMemory();
+  });
+  bus.on('process:error', function (p) {
+    setStatus('st-progress', p && p.code === 'E_CANCELLED' ? '处理已取消' : '处理失败：' + U.errorText(p), p && p.code === 'E_CANCELLED' ? 'warn' : 'bad');
+  });
+
+  function updateMemory() {
+    var parts = [];
+    var r = S.runInfo;
+    if (r && r.estimated_mb) parts.push('估计内存 ' + (r.estimated_mb >= 1024 ? U.fmt(r.estimated_mb / 1024, '.1f') + ' GB' : Math.round(r.estimated_mb) + ' MB'));
+    var pm = window.performance && performance.memory;
+    if (pm && pm.usedJSHeapSize) parts.push('页面 ' + Math.round(pm.usedJSHeapSize / 1048576) + ' MB');
+    setStatus('st-mem', parts.join(' · '), null,
+              '估计内存是处理这份数据所需的浏览器内存（不含页面本身）。处理期间请关闭其他大标签页，并保持本页在前台。');
+  }
+  shell.updateMemory = updateMemory;
+
+  function updateStorageStatus() {
+    if (U.storage.ok === false) {
+      setStatus('st-store', '浏览器存储不可用：审阅不会自动保存，请手动保存审阅文件', 'bad',
+                '原因 reason: ' + U.storage.reason);
+    } else {
+      setStatus('st-store', '审阅草稿自动保存在本机浏览器', null,
+                '每次修改后自动保存到本浏览器（按数据指纹区分），再次打开同一数据时恢复。正式记录请用「保存审阅文件」。');
+    }
+  }
+  bus.on('storage:status', updateStorageStatus);
+
+  function updateRunChip() {
+    var chip = document.getElementById('run-chip');
+    if (!chip) return;
+    var r = S.runInfo;
+    chip.textContent = r ? (r.name || r.file) + (S.bundle ? ' · ' + Object.keys(S.bundle.species || {}).length + ' 个物种' : ' · 未处理') : '未打开数据';
+    chip.title = r ? '方法：' + ((S.bundle && S.bundle.method && S.bundle.method.name) || '—') : '';
+  }
+  function updateSaveState() {
+    var el = document.getElementById('save-state');
+    if (!el) return;
+    var n = Object.keys(S.review.decisions).length + S.review.notes.length;
+    if (!S.runInfo) { el.textContent = ''; el.className = 'chip'; return; }
+    if (S.dirty) {
+      el.textContent = '● 审阅未保存到文件';
+      el.className = 'chip chip-warn';
+      el.title = U.storage.ok === false ? '浏览器存储不可用，请用 Ctrl+S 保存审阅文件' : '草稿已自动保存在本机浏览器；Ctrl+S 保存审阅文件';
+    } else if (S.savedAt) {
+      el.textContent = '审阅已保存 ' + U.clock(S.savedAt);
+      el.className = 'chip chip-ok';
+      el.title = '';
+    } else {
+      el.textContent = n ? '审阅草稿（本机）' : '尚无审阅记录';
+      el.className = 'chip';
+      el.title = '';
+    }
+  }
+  bus.on('review:changed', updateSaveState);
+  bus.on('review:saved', updateSaveState);
+  bus.on('review:changed', function (p) {
+    if (p && p.restored && S.restored) {
+      shell.toast('已恢复本机保存的审阅草稿：' + S.restored.count + ' 条结论、' + S.restored.notes + ' 条标注', 'ok', 6000);
+    }
+  });
+
+  // ------------------------------------------------------------------ deep links
+  function routeHash() {
+    var hsh = decodeURIComponent(location.hash || '');
+    if (/^#doc:/.test(hsh)) {
+      if (LCMS.ui.docs && LCMS.ui.docs.open) LCMS.ui.docs.open(hsh.slice(5));
+      else shell.show('docs');
+      return true;
+    }
+    var name = hsh.replace(/^#/, '');
+    if (TABS.some(function (t) { return t.name === name; })) { shell.show(name); return true; }
+    return false;
+  }
+  window.addEventListener('hashchange', routeHash);
+  // links written as <a data-doc="page#anchor"> open the documentation in place
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[data-doc]') : null;
+    if (!a) return;
+    e.preventDefault();
+    if (LCMS.ui.docs && LCMS.ui.docs.open) LCMS.ui.docs.open(a.dataset.doc);
+  });
+
+  // ------------------------------------------------------------------ shortcuts
+  document.addEventListener('keydown', function (e) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-6]$/.test(e.code)) {
+      shell.show(TABS[Number(e.code.slice(5)) - 1].name);
+      e.preventDefault();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 's' || e.key === 'S')) {
+      e.preventDefault();
+      if (LCMS.ui.exporter && LCMS.ui.exporter.saveReview) LCMS.ui.exporter.saveReview();
+    }
+  });
+
+  // ------------------------------------------------------------------ start
+  function start() {
+    buildTabs();
+    updateStorageStatus();
+    updateSaveState();
+    setStatus('st-privacy', '离线运行 · 页面禁止外部连接', 'ok',
+              '数据只在本机浏览器内处理；页面的安全策略禁止任何外部网络连接。');
+    if (LCMS.mock) {
+      var m = document.getElementById('mock-flag');
+      if (m) { m.hidden = false; }
+    }
+    ['settings', 'sample', 'process', 'filters', 'results', 'exporter', 'docs'].forEach(function (k) {
+      var mod = LCMS.ui[k];
+      if (mod && typeof mod.init === 'function') {
+        try { mod.init(); } catch (err) { console.error('init ' + k, err); }
+      }
+    });
+    if (!routeHash()) shell.show('process');
+    setInterval(updateMemory, 5000);
+    bus.emit('ui:ready', {});
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else setTimeout(start, 0);
+})();

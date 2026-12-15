@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- The page's policy, plus 'unsafe-inline' for scripts so that this test page can keep its set-up inline.
+     img-src (blob: data:) is the page's, so the PNG export is tested under the same rule. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: data: 'unsafe-inline' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob: data:; connect-src blob: data:; img-src blob: data:; font-src blob: data:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lcmsdeconv 图表测试页</title>
+<link rel="stylesheet" href="../vendor/uplot/uPlot.min.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; color: #191919;
+               font: 13px/1.5 "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  .bar { display: flex; gap: 8px; align-items: center; padding: 4px 10px; border-bottom: 1px solid #e1e4e8; height: 30px; box-sizing: border-box; }
+  .bar .t { font-weight: 600; }
+  .pane { display: none; height: calc(100% - 30px); }
+  .pane.on { display: flex; }
+  #review-list { width: 250px; flex: 0 0 250px; border-right: 1px solid #e1e4e8; overflow: auto; padding: 6px; box-sizing: border-box; }
+  #review-list button { display: block; width: 100%; text-align: left; font: 12px/1.5 inherit; margin: 0 0 3px 0; padding: 3px 6px;
+                        border: 1px solid #d0d5da; border-radius: 4px; background: #fff; cursor: pointer; }
+  #review-list button.sel { background: #e3eefc; border-color: #7aa7e6; }
+  #review-plots { flex: 1 1 auto; min-width: 0; overflow: auto; }
+  #review-panel { width: 230px; flex: 0 0 230px; border-left: 1px solid #e1e4e8; padding: 8px; box-sizing: border-box; color: #666; font-size: 12px; }
+  #viewer-root { flex: 1 1 auto; overflow: auto; }
+  #unit-root { flex: 1 1 auto; overflow: auto; padding: 8px; flex-direction: column; }
+  #unit-root > div { width: 100%; }
+</style>
+</head>
+<body>
+<div class="bar"><span class="t">图表测试页</span><span id="mode"></span><span id="status"></span></div>
+<section id="pane-review" class="pane">
+  <aside id="review-list"></aside>
+  <div id="review-plots"></div>
+  <aside id="review-panel">（审阅结论面板由页面的其他部分提供）</aside>
+</section>
+<section id="pane-viewer" class="pane"><div id="viewer-root"></div></section>
+<section id="pane-unit" class="pane"><div id="unit-root"></div></section>
+<script>
+"use strict";
+// ------------------------------------------------------------------ set-up
+// ?mode=review|viewer|unit  ?mock=1 (page's store.js + mock_api.js)  ?store=1 (page's store.js only)
+var Q = new URLSearchParams(location.search);
+var MODE = Q.get("mode") || "review";
+window.HARNESS = { saved: [], errors: [], ready: false };
+window.addEventListener("error", function (e) { HARNESS.errors.push(String(e.message || e)); });
+window.addEventListener("unhandledrejection", function (e) { HARNESS.errors.push("unhandled: " + (e.reason && e.reason.message || e.reason)); });
+document.getElementById("mode").textContent = "模式：" + MODE + (Q.get("mock") ? " · 示例数据" : " · 合成数据");
+document.getElementById("pane-" + MODE).classList.add("on");
+
+function loadScripts(list, done) {
+  if (!list.length) { done(); return; }
+  var s = document.createElement("script");
+  s.src = list[0];
+  s.onload = function () { loadScripts(list.slice(1), done); };
+  s.onerror = function () { HARNESS.errors.push("script failed: " + list[0]); loadScripts(list.slice(1), done); };
+  document.body.appendChild(s);
+}
+
+// ------------------------------------------------------------------ synthetic run (no real data)
+function makeBus() {
+  var m = new Map();
+  return {
+    on: function (n, f) { if (!m.has(n)) m.set(n, new Set()); m.get(n).add(f); },
+    off: function (n, f) { if (m.has(n)) m.get(n).delete(f); },
+    emit: function (n, p) { (m.get(n) ? Array.from(m.get(n)) : []).forEach(function (f) { try { f(p); } catch (e) { console.error(e); } }); },
+  };
+}
+var PROTON = 1.00727646688, C13 = 1.003355;
+function iso(mass) {   // Poisson isotope abundances (about one extra neutron per 1800 Da)
+  var lam = mass / 1800, out = [], p = Math.exp(-lam);
+  for (var k = 0; k < 40; k++) { if (k > 0) p = p * lam / k; out.push(p); if (k > lam && p < 1e-3) break; }
+  return out;
+}
+function gauss(x, mu, s) { var d = (x - mu) / s; return Math.exp(-0.5 * d * d); }
+function synthRun() {
+  var n = 1200, rt = new Float64Array(n);
+  for (var i = 0; i < n; i++) rt[i] = i / 60;
+  var species = [
+    { id: 1, name: "主峰 6503.2 Da", mono: 6500.1, rt: 9.2, w: 0.10, amp: 1.0, zs: [5, 6, 7, 8, 9, 10],
+      status: { 5: "listed", 6: "listed", 7: "listed", 8: "listed", 9: "unconfirmed", 10: "fitted" } },
+    { id: 2, name: "n-1 6194.0 Da", mono: 6191.0, rt: 8.85, w: 0.09, amp: 0.18, zs: [5, 6, 7, 8],
+      status: { 5: "listed", 6: "listed", 7: "unconfirmed", 8: "fitted" } },
+    { id: 3, name: "单电荷态 3024.6 Da", mono: 3022.6, rt: 6.4, w: 0.08, amp: 0.06, zs: [4], status: { 4: "listed" } },
+  ];
+  species.forEach(function (s) { s.ab = iso(s.mono); var t = 0; s.ab.forEach(function (a, k) { t += a * (s.mono + k * C13); }); s.avg = t / s.ab.reduce(function (a, b) { return a + b; }, 0); });
+  function mzOf(s, z, k) { return (s.mono + k * C13 - z * PROTON) / z; }
+  function elu(s, t) { return gauss(t, s.rt, s.w) * (1 + 0.25 * Math.max(0, t - s.rt) / s.w * gauss(t, s.rt + s.w, s.w)); }
+  function zShare(s, z) { var c = s.zs[Math.floor(s.zs.length / 2)]; return Math.exp(-0.5 * Math.pow((z - c) / 1.6, 2)); }
+  function noise(i) { var x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x); }
+  // spectrum of one scan-time range as a profile over [lo, hi]
+  function profile(t0, t1, lo, hi, step) {
+    var mz = [], y = [];
+    var nScan = 0, w = [];
+    for (var i = 0; i < n; i++) if (rt[i] >= t0 && rt[i] <= t1) nScan++;
+    species.forEach(function (s) { var a = 0; for (var i = 0; i < n; i++) if (rt[i] >= t0 && rt[i] <= t1) a += elu(s, rt[i]); w.push(nScan ? a / nScan : elu(s, t0)); });
+    for (var x = lo; x <= hi; x += step) {
+      var v = 30 * noise(Math.round(x * 1000));
+      species.forEach(function (s, si) {
+        if (w[si] < 1e-4) return;
+        s.zs.forEach(function (z) {
+          var c = mzOf(s, z, 0);
+          if (x < c - 1 || x > c + s.ab.length / z + 1) return;
+          var sig = c / 60000;
+          s.ab.forEach(function (a, k) { var m = mzOf(s, z, k); if (Math.abs(x - m) < 6 * sig) v += 4e5 * s.amp * w[si] * zShare(s, z) * a * gauss(x, m, sig); });
+        });
+      });
+      mz.push(x); y.push(v);
+    }
+    return { mz: mz, y: y, scans: nScan };
+  }
+  var tic = new Float64Array(n), bpc = new Float64Array(n), uv = new Float64Array(n);
+  for (var i = 0; i < n; i++) {
+    var v = 2e4 + 3e3 * noise(i), b = 900 + 300 * noise(i + 7), u = 0.4 * noise(i + 3) - 0.2;
+    species.forEach(function (s) {
+      var e = elu(s, rt[i]);
+      v += 2.2e7 * s.amp * e; b += 4e5 * s.amp * e;
+      u += 320 * s.amp * gauss(rt[i] + 0.05, s.rt, s.w * 1.15);
+    });
+    tic[i] = v; bpc[i] = b; uv[i] = u;
+  }
+  var chroms = [
+    { key: "tic:-1", name: "TIC", kind: "tic", unit: "counts", polarity: -1, t: rt, y: tic },
+    { key: "bpc:-1", name: "BPC", kind: "bpc", unit: "counts", polarity: -1, t: rt, y: bpc },
+    { key: "uv:UV 260 nm", name: "UV 260 nm", kind: "uv", unit: "mAU", polarity: null, t: rt, y: uv },
+  ];
+  var bundleSpecies = {};
+  species.forEach(function (s) {
+    var a = s.rt - 2.2 * s.w, b = s.rt + 2.8 * s.w;
+    var i0 = Math.max(0, Math.round((s.rt - 1.2) * 60)), i1 = Math.min(n - 1, Math.round((s.rt + 1.2) * 60));
+    var t = [], d = [];
+    for (var i = i0; i <= i1; i++) { t.push(rt[i]); d.push(2e7 * s.amp * elu(s, rt[i]) + 1e3 * noise(i)); }
+    var specParts = { mz: [], y: [] };
+    var states = s.zs.map(function (z) {
+      var c = (s.avg - z * PROTON) / z, half = 4 / z;
+      var part = profile(a, b, c - half - 2 / z, c + half + 2 / z, 0.004);
+      specParts.mz = specParts.mz.concat(part.mz); specParts.y = specParts.y.concat(part.y);
+      var ey = t.map(function (tt, k) { return 4e5 * s.amp * zShare(s, z) * elu(s, tt) + 200 * noise(k + z); });
+      return { z: z, mz: c, mz_lo: c - half, mz_hi: c + half, status: s.status[z], eic: { t: t, y: ey } };
+    });
+    // sort the joined window spectrum and cap it at 4000 points
+    var idx = specParts.mz.map(function (_, i) { return i; }).sort(function (p, q) { return specParts.mz[p] - specParts.mz[q]; });
+    var stride = Math.max(1, Math.ceil(idx.length / 4000));
+    var smz = [], sy = [];
+    for (var k = 0; k < idx.length; k += stride) { smz.push(specParts.mz[idx[k]]); sy.push(specParts.y[idx[k]]); }
+    var comb = s.zs.map(function (z) {
+      var top = 0; s.ab.forEach(function (x, k) { if (x > s.ab[top]) top = k; });
+      return { z: z, mz: mzOf(s, z, top), isotopes: s.ab.map(function (x, k) { return x > 0.05 * s.ab[top] ? mzOf(s, z, k) : null; }).filter(function (x) { return x != null; }) };
+    });
+    bundleSpecies[String(s.id)] = {
+      id: s.id, name: s.name, mass: s.avg, mass_type: "average", mass_mono: s.mono, mass_average: s.avg, polarity: -1,
+      rt_apex: s.rt, rt_start: a, rt_end: b, area: 1e7 * s.amp, percent_base: 100 * s.amp / 1.24,
+      charges_listed: s.zs.filter(function (z) { return s.status[z] === "listed"; }),
+      charges_unconfirmed: s.zs.filter(function (z) { return s.status[z] === "unconfirmed"; }),
+      charge_check: { states: s.zs.map(function (z) { return { z: z, status: s.status[z], reason_zh: s.status[z] === "listed" ? "同位素峰间距与 z 一致" : "强同位素峰中有信号的不足 60 %" }; }) },
+      judgements: [],
+      view: { rt_window: [a, b], apex_rt: s.rt, states: states, deconv_eic: { t: t, y: d },
+              spectrum: { mz: smz, y: sy, rt: [a, b] }, comb: comb,
+              uv: { t: Array.from(rt), y: Array.from(uv), name: "UV 260 nm", delay_min: -0.05 } },
+    };
+  });
+  var bundle = { schema: "lcmsdeconv.web.bundle/1", run: { name: "合成示例", file: "synthetic.mzML", polarities: [-1] },
+                 method: { name: "synthetic" }, species: bundleSpecies,
+                 chromatograms: chroms.map(function (c) { return Object.assign({}, c, { t: Array.from(c.t), y: Array.from(c.y) }); }) };
+  var viewApi = {
+    chromatograms: function () { return Promise.resolve(chroms); },
+    eic: function (lo, hi, o) {
+      var y = new Float64Array(n);
+      species.forEach(function (s) { s.zs.forEach(function (z) { s.ab.forEach(function (ab, k) {
+        var m = mzOf(s, z, k); if (m >= lo && m <= hi) for (var i = 0; i < n; i++) y[i] += 4e5 * s.amp * zShare(s, z) * ab * elu(s, rt[i]);
+      }); }); });
+      return Promise.resolve({ t: rt, y: y });
+    },
+    spectrum: function (a, b, o) { var p = profile(Math.min(a, b), Math.max(a, b), 600, 1700, 0.01); return Promise.resolve({ mz: Float64Array.from(p.mz), y: Float64Array.from(p.y), scans: p.scans }); },
+    scanAt: function (t, o) {
+      var i = Math.max(0, Math.min(n - 1, Math.round(t * 60)));
+      var p = profile(rt[i], rt[i], 600, 1700, 0.01);
+      return Promise.resolve({ index: i, rt: rt[i], mz: Float64Array.from(p.mz), y: Float64Array.from(p.y) });
+    },
+  };
+  var api = {
+    target: function (spec) {
+      var mass = spec.mass || 6500.1;
+      var ab = iso(mass), mx = Math.max.apply(null, ab);
+      return Promise.resolve({ ok: true, errors_zh: [], formula: null, mono_mass: mass, average_mass: mass + 3.6,
+                               pattern: { mass: ab.map(function (_, k) { return mass + k * C13; }), abundance: ab.map(function (a) { return a / mx; }) },
+                               name: spec.name || "" });
+    },
+  };
+  return { bundle: bundle, view: viewApi, api: api };
+}
+
+function useSynthetic() {
+  window.LCMS = window.LCMS || {};
+  LCMS.bus = LCMS.bus || makeBus();
+  var syn = synthRun();
+  LCMS.view = syn.view;
+  LCMS.api = Object.assign(LCMS.api || {}, syn.api);
+  if (!LCMS.store) {
+    LCMS.store = { bundle: null, sample: null, review: { notes: [] }, selected: null,
+      addNote: function (n) { n = Object.assign({ id: "n" + (this.review.notes.length + 1), created_at: new Date().toISOString() }, n); this.review.notes.push(n); LCMS.bus.emit("note:changed", { op: "add", note: n }); return n; },
+      removeNote: function (id) { this.review.notes = this.review.notes.filter(function (x) { return x.id !== id; }); LCMS.bus.emit("note:changed", { op: "remove" }); return true; },
+      setSample: function (s) { this.sample = s; LCMS.bus.emit("sample:changed", { target: s }); } };
+  }
+  HARNESS.synthetic = syn;
+  return syn;
+}
+function captureSaves() {
+  // record exported files instead of downloading them
+  LCMS.saveFile = function (data, filename, mime) {
+    var rec = { filename: filename, mime: mime };
+    HARNESS.saved.push(rec);
+    if (typeof data === "string") { rec.text = data; rec.size = data.length; return Promise.resolve(); }
+    var blob = data instanceof Blob ? data : new Blob([data], { type: mime });
+    rec.size = blob.size;
+    return blob.arrayBuffer().then(function (buf) {
+      var b = new Uint8Array(buf), s = "";
+      for (var i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+      rec.base64 = btoa(s);
+    });
+  };
+}
+function listSpecies() {
+  var b = LCMS.store && LCMS.store.bundle;
+  var el = document.getElementById("review-list");
+  el.innerHTML = "";
+  if (!b || !b.species) return;
+  Object.keys(b.species).forEach(function (k) {
+    var s = b.species[k];
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "#" + s.id + "  " + (s.mass != null ? Number(s.mass).toFixed(2) + " Da" : "") + "  RT " + Number(s.rt_apex).toFixed(2);
+    btn.setAttribute("data-species", String(s.id));
+    btn.addEventListener("click", function () {
+      Array.prototype.forEach.call(el.querySelectorAll("button"), function (x) { x.classList.toggle("sel", x === btn); });
+      LCMS.bus.emit("species:select", { species_id: s.id });
+    });
+    el.appendChild(btn);
+  });
+}
+
+// A View built from a viewstore (Session.viewstore() as plain lists), for tests with the sample runs.
+function viewFromStore(vs) {
+  var rt = Float64Array.from(vs.rt), pol = Int8Array.from(vs.pol), off = Uint32Array.from(vs.off);
+  var mz = Float64Array.from(vs.mz), inten = Float32Array.from(vs.inten);
+  var chrom = (vs.chrom || []).map(function (c) { return Object.assign({}, c, { t: Float64Array.from(c.t), y: Float64Array.from(c.y) }); });
+  function scansOf(p) { var out = []; for (var i = 0; i < rt.length; i++) if (p == null || pol[i] === p) out.push(i); return out; }
+  function lower(a, b, v) { var lo = a, hi = b; while (lo < hi) { var m = (lo + hi) >> 1; if (mz[m] < v) lo = m + 1; else hi = m; } return lo; }
+  return {
+    chromatograms: function () { return Promise.resolve(chrom); },
+    eic: function (lo, hi, o) {
+      var idx = scansOf(o && o.polarity), t = new Float64Array(idx.length), y = new Float64Array(idx.length);
+      idx.forEach(function (i, k) {
+        var j = lower(off[i], off[i + 1], lo), s = 0;
+        for (; j < off[i + 1] && mz[j] <= hi; j++) s += inten[j];
+        t[k] = rt[i]; y[k] = s;
+      });
+      return Promise.resolve({ t: t, y: y });
+    },
+    scanAt: function (t, o) {
+      var idx = scansOf(o && o.polarity), best = idx[0];
+      idx.forEach(function (i) { if (Math.abs(rt[i] - t) < Math.abs(rt[best] - t)) best = i; });
+      return Promise.resolve({ index: best, rt: rt[best], mz: mz.slice(off[best], off[best + 1]), y: Float64Array.from(inten.slice(off[best], off[best + 1])) });
+    },
+    spectrum: function (a, b, o) {
+      var idx = scansOf(o && o.polarity).filter(function (i) { return rt[i] >= a && rt[i] <= b; });
+      var bins = new Map();
+      idx.forEach(function (i) { for (var j = off[i]; j < off[i + 1]; j++) { var k = Math.round(Math.log(mz[j]) / 2e-6); var e = bins.get(k); if (e) { e[0] += mz[j] * inten[j]; e[1] += inten[j]; } else bins.set(k, [mz[j] * inten[j], inten[j]]); } });
+      var keys = Array.from(bins.keys()).sort(function (p, q) { return p - q; });
+      var outM = [], outY = [];
+      keys.forEach(function (k) { var e = bins.get(k); outM.push(e[1] > 0 ? e[0] / e[1] : Math.exp(k * 2e-6)); outY.push(e[1] / Math.max(1, idx.length)); });
+      return Promise.resolve({ mz: Float64Array.from(outM), y: Float64Array.from(outY), scans: idx.length });
+    },
+  };
+}
+// Load a sample bundle (and optionally its viewstore) as if processing had just finished.
+HARNESS.loadBundle = function (bundle, viewstore) {
+  if (viewstore) LCMS.view = viewFromStore(viewstore);
+  LCMS.store.bundle = null;
+  if (LCMS.store.setRun) LCMS.store.setRun(bundle.run);
+  LCMS.bus.emit("run:opened", { runInfo: bundle.run });
+  if (LCMS.store.setBundle) LCMS.store.setBundle(bundle); else LCMS.store.bundle = bundle;
+  LCMS.bus.emit("process:done", { bundle: bundle });
+  listSpecies();
+  return LCMS.ui.viewer && LCMS.ui.viewer.ready ? LCMS.ui.viewer.ready() : null;
+};
+
+var MOCK = Q.get("mock") === "1";
+var STORE = MOCK || Q.get("store") === "1";
+var pre = ["../vendor/uplot/uPlot.iife.min.js"];
+if (STORE) pre.push("../src/ui/store.js");
+loadScripts(pre, function () {
+  window.LCMS = window.LCMS || {};
+  var after = function () {
+    if (!MOCK) useSynthetic();
+    captureSaves();
+    loadScripts(["../src/ui/plots.js", "../src/ui/plotexport.js", "../src/ui/review.js", "../src/ui/viewer.js"], function () {
+      captureSaves();
+      LCMS.bus.on("process:done", function () { setTimeout(listSpecies, 0); });
+      var start = MOCK && HARNESS.mockStart ? HARNESS.mockStart() : Promise.resolve();
+      Promise.resolve(start).then(function () {
+        if (!MOCK) {
+          var b = HARNESS.synthetic.bundle;
+          if (LCMS.store.setRun) LCMS.store.setRun(b.run);
+          LCMS.bus.emit("run:opened", { runInfo: b.run });
+          if (LCMS.store.setBundle) LCMS.store.setBundle(b); else LCMS.store.bundle = b;
+          LCMS.bus.emit("process:done", { bundle: b });
+        }
+        listSpecies();
+        HARNESS.ready = true;
+        document.getElementById("status").textContent = "· 就绪";
+      });
+    });
+  };
+  if (MOCK) loadScripts(["../src/mock_api.js"], after); else after();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,455 @@
+/* lcmsdeconv web page: the 处理 page. Starts the engine when the page opens, reads the chosen
+ * mzML / mzMLb file (with an optional UV CSV and name aliases), loads the bundled methods and
+ * their settings, and runs the processing with progress, elapsed time and cancel. */
+(function () {
+  'use strict';
+
+  var LCMS = window.LCMS;
+  var U = LCMS.ui.util, bus = LCMS.bus, S = LCMS.store, h = U.h;
+  var METHOD_KEY = 'lcmsdeconv.web.method';
+
+  var st = {
+    engine: 'idle', bootErr: null, methods: [], method: null, file: null, uvFile: null, aliasFile: null,
+    aliasText: null, polarity: '', opening: false, openErr: null, busy: false, started: 0, lastAt: 0,
+    lastText: '', frac: null, err: null, emittedDone: false, emittedErr: false, settingsLoading: false
+  };
+  var els = {};
+  var timer = null;
+
+  var proc = LCMS.ui.process = {
+    get busy() { return st.busy; },
+    init: init,
+    start: start,
+    cancel: cancel,
+    openFile: openFile,
+    state: st
+  };
+
+  // -------------------------------------------------------------- engine
+  bus.on('boot:progress', function (p) {
+    if (st.engine !== 'ready') { st.engine = 'booting'; st.bootStage = p; drawBar(); }
+  });
+  bus.on('boot:ready', function () { st.engine = 'ready'; st.bootErr = null; drawBar(); });
+  bus.on('boot:error', function (p) { st.engine = 'error'; st.bootErr = p; drawBar(); });
+  bus.on('process:done', function () { st.emittedDone = true; });
+  bus.on('process:error', function () { st.emittedErr = true; });
+  bus.on('process:progress', function (p) { if (st.busy) onProgress(p); });
+
+  function boot() {
+    if (!LCMS.api || !LCMS.api.boot) {
+      st.engine = 'error';
+      st.bootErr = {code: 'E_INPUT', message_zh: '处理引擎的脚本未加载（src/bridge.js）。请确认文件夹已完整解压。'};
+      drawBar();
+      return;
+    }
+    st.engine = 'booting';
+    drawBar();
+    LCMS.api.boot().then(function (res) {
+      var heard = st.engine === 'ready';  // the engine side announced it already
+      st.engine = 'ready';
+      st.bootErr = null;
+      if (!heard) bus.emit('boot:ready', res || {});
+      drawBar();
+      loadMethods();
+    }, function (err) {
+      var heard = st.engine === 'error';
+      st.engine = 'error';
+      st.bootErr = err;
+      if (!heard) bus.emit('boot:error', {message_zh: U.errorText(err), detail: U.errorDetail(err)});
+      drawBar();
+    });
+  }
+
+  function loadMethods() {
+    return LCMS.api.methods().then(function (list) {
+      st.methods = Array.isArray(list) ? list : [];
+      var keep = U.storage.get(METHOD_KEY);
+      var pick = st.methods.find(function (m) { return m.name === keep; }) || st.methods[0] || null;
+      drawMethods();
+      if (pick) selectMethod(pick.name);
+      maybeAutorun();
+    }, function (err) {
+      showInlineError(els.method, '无法读取方法列表', err);
+    });
+  }
+
+  function selectMethod(name) {
+    var m = st.methods.find(function (x) { return x.name === name; });
+    st.method = m || null;
+    if (els.methodSel) els.methodSel.value = name;
+    drawMethodInfo();
+    if (!m) return Promise.resolve();
+    U.storage.set(METHOD_KEY, m.name);
+    st.settingsLoading = true;
+    drawBar();
+    return LCMS.api.settings(m.yaml).then(function (rows) {
+      st.settingsLoading = false;
+      if (LCMS.ui.settings) LCMS.ui.settings.render(rows);
+      drawBar();
+    }, function (err) {
+      st.settingsLoading = false;
+      if (LCMS.ui.settings) LCMS.ui.settings.render([]);
+      showInlineError(document.getElementById('settings-root'), '无法读取该方法的设置', err);
+      drawBar();
+    });
+  }
+
+  // -------------------------------------------------------------- run file
+  function openFile() {
+    if (!st.file) return Promise.resolve(null);
+    if (!LCMS.api || !LCMS.api.openRun) return Promise.resolve(null);
+    st.opening = true;
+    st.openErr = null;
+    drawInput();
+    drawBar();
+    var opts = {};
+    if (st.uvFile) opts.uvCsv = st.uvFile;
+    if (st.aliasText) opts.aliases = st.aliasText;
+    if (st.polarity) opts.assumePolarity = st.polarity;
+    var file = st.file;
+    return LCMS.api.openRun(file, opts).then(function (info) {
+      if (file !== st.file) return null;
+      st.opening = false;
+      S.runFile = file;
+      var already = S.runInfo === info;
+      S.setRun(info, file);
+      if (!already) bus.emit('run:opened', {runInfo: info});
+      drawInput();
+      drawBar();
+      return info;
+    }, function (err) {
+      if (file !== st.file) return null;
+      st.opening = false;
+      st.openErr = err;
+      drawInput();
+      drawBar();
+      return null;
+    });
+  }
+
+  // -------------------------------------------------------------- processing
+  function canStart() {
+    var why = [];
+    if (st.engine !== 'ready') why.push(st.engine === 'error' ? '引擎启动失败' : '引擎尚未就绪');
+    if (!st.file) why.push('未选择数据文件');
+    else if (st.opening) why.push('正在读取数据文件');
+    else if (!S.runInfo || st.openErr) why.push('数据文件未能读取');
+    if (!st.method) why.push('未选择方法');
+    if (st.settingsLoading) why.push('正在读取设置');
+    if (LCMS.ui.settings && LCMS.ui.settings.invalid().length) why.push('有设置值无效');
+    if (st.busy) why.push('正在处理');
+    return why;
+  }
+
+  function start() {
+    if (canStart().length) return Promise.resolve(null);
+    var setx = LCMS.ui.settings;
+    var opts = Object.assign({methodYaml: st.method.yaml, overrides: setx ? setx.getOverrides() : {}},
+                             setx ? setx.getRunOptions() : {});
+    st.busy = true;
+    st.err = null;
+    st.started = Date.now();
+    st.lastAt = st.started;
+    st.lastText = '开始处理…';
+    st.frac = null;
+    st.emittedDone = false;
+    st.emittedErr = false;
+    timer = setInterval(drawProgress, 500);
+    drawBar();
+    LCMS.ui.shell.setStatus('st-progress', '处理中…', 'busy');
+    bus.emit('process:started', {method: st.method.name, overrides: opts.overrides});
+    return LCMS.api.process(opts, onProgress).then(function (bundle) {
+      finish();
+      if (!bundle) throw {code: 'E_PY', message_zh: '处理没有返回结果'};
+      var t = Date.now() - st.started;
+      bundle._elapsed_ms = bundle._elapsed_ms || t;
+      S.setBundle(bundle);
+      if (!st.emittedDone) bus.emit('process:done', {bundle: bundle});
+      var n = Object.keys(bundle.species || {}).length;
+      LCMS.ui.shell.toast('处理完成：' + n + ' 个物种，用时 ' + U.fmtTime(t), 'ok');
+      st.lastText = '处理完成：' + n + ' 个物种，用时 ' + U.fmtTime(t);
+      drawBar();
+      LCMS.ui.shell.show('results');
+      return bundle;
+    }).catch(function (err) {
+      finish();
+      st.err = err;
+      if (!st.emittedErr) {
+        bus.emit('process:error', {code: err && err.code, message_zh: U.errorText(err), detail: U.errorDetail(err)});
+      }
+      drawBar();
+      if (err && err.code === 'E_CANCELLED') {
+        LCMS.ui.shell.toast('处理已取消', 'warn');
+        // the engine was restarted: read the file again so that it can be processed and browsed
+        openFile();
+      }
+      return null;
+    });
+  }
+  function finish() {
+    st.busy = false;
+    clearInterval(timer);
+    timer = null;
+  }
+  function cancel() {
+    if (!st.busy || !LCMS.api.cancel) return;
+    st.lastText = '正在取消…';
+    drawProgress();
+    LCMS.api.cancel();
+  }
+  function onProgress(p) {
+    if (!p) return;
+    if (typeof p === 'string') p = {text: p};
+    st.lastAt = Date.now();
+    if (p.text) st.lastText = p.text;
+    if (p.n) st.frac = Math.max(0, Math.min(1, (p.i || 0) / p.n));
+    if (p.stage) st.stage = p.stage;
+    drawProgress();
+  }
+
+  // -------------------------------------------------------------- drawing
+  function showInlineError(box, title, err) {
+    if (!box) return;
+    var detail = U.errorDetail(err);
+    box.appendChild(h('div', {class: 'notice bad'}, h('strong', null, title + '：'), U.errorText(err),
+      detail ? h('details', null, h('summary', {class: 'small'}, '详细信息（Details）'), h('pre', {class: 'mono small'}, detail)) : null));
+  }
+
+  function drawBar() {
+    var bar = els.bar;
+    if (!bar) return;
+    U.clear(bar);
+    var why = canStart();
+    var go = h('button', {type: 'button', class: 'primary', id: 'btn-process', title: why.length ? why.join('；') : '开始处理（Ctrl+Enter）'}, '开始处理');
+    go.disabled = why.length > 0;
+    go.addEventListener('click', start);
+    var stop = h('button', {type: 'button', id: 'btn-cancel', class: 'danger', title: '取消处理（处理引擎会重新启动）'}, '取消');
+    stop.disabled = !st.busy;
+    stop.addEventListener('click', cancel);
+    var chips = h('span', {class: 'ready-list'},
+      chip(st.engine === 'ready', st.engine === 'error', st.engine === 'ready' ? '引擎就绪' : st.engine === 'error' ? '引擎启动失败' : '引擎启动中' + bootFrac()),
+      chip(!!(S.runInfo && st.file && !st.openErr && !st.opening), !!st.openErr, st.opening ? '正在读取数据' : st.file ? (st.openErr ? '数据读取失败' : '数据已读入') : '未选数据'),
+      chip(!!st.method && !st.settingsLoading, false, st.method ? '方法：' + (st.method.title_zh || st.method.name) : '未选方法'));
+    var prog = h('div', {class: 'prog', id: 'process-progress'});
+    bar.appendChild(go);
+    bar.appendChild(stop);
+    bar.appendChild(prog);
+    bar.appendChild(chips);
+    drawProgress();
+    if (st.engine === 'error' && st.bootErr) {
+      var retry = h('button', {type: 'button', class: 'small'}, '重试启动');
+      retry.addEventListener('click', boot);
+      var box = h('div', {style: {flexBasis: '100%'}});
+      showInlineError(box, '处理引擎启动失败', st.bootErr);
+      box.firstChild.appendChild(retry);
+      bar.appendChild(box);
+    }
+    if (st.err && !st.busy) {
+      var eb = h('div', {style: {flexBasis: '100%'}});
+      if (st.err.code === 'E_CANCELLED') eb.appendChild(h('div', {class: 'notice warn'}, '处理已取消。'));
+      else {
+        showInlineError(eb, '处理失败', st.err);
+        if (st.err.code === 'E_POLARITY') eb.firstChild.appendChild(h('p', null, '请在左侧「未标极性的扫描按」中选择正离子或负离子后重新处理。'));
+        if (st.err.code === 'E_MEM') eb.firstChild.appendChild(h('p', null, '请关闭其他标签页后重试，或用「分析时间窗」只处理一部分。'));
+      }
+      bar.appendChild(eb);
+    }
+  }
+  function bootFrac() {
+    var p = st.bootStage;
+    return p && p.total ? ' ' + p.done + '/' + p.total : '';
+  }
+  function chip(ok, bad, text) {
+    return h('span', {class: 'chip ' + (ok ? 'chip-ok' : bad ? 'chip-bad' : '')}, ok ? '✓ ' : bad ? '✗ ' : '… ', text);
+  }
+
+  function drawProgress() {
+    var box = document.getElementById('process-progress');
+    if (!box) return;
+    U.clear(box);
+    if (!st.busy && !st.lastText) {
+      box.appendChild(h('div', {class: 'prog-text'}, '选好数据文件和方法后，点击「开始处理」。处理期间请保持本页在前台。'));
+      return;
+    }
+    var pb = h('div', {class: 'progress' + (st.busy && st.frac === null ? ' indet' : ''), role: 'progressbar',
+                       'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': st.frac === null ? '' : Math.round(st.frac * 100)}, h('div'));
+    if (st.frac !== null) pb.firstChild.style.width = (100 * st.frac).toFixed(1) + '%';
+    if (!st.busy) pb.firstChild.style.width = st.err ? '0%' : '100%';
+    box.appendChild(pb);
+    var now = Date.now();
+    var txt = st.busy
+      ? '已用 ' + U.fmtTime(now - st.started) + (st.frac !== null ? ' · ' + Math.round(st.frac * 100) + ' %' : '') +
+        ' · 最近进度 ' + Math.round((now - st.lastAt) / 1000) + ' 秒前 · ' + st.lastText
+      : st.lastText;
+    box.appendChild(h('div', {class: 'prog-text', id: 'process-progress-text', title: st.lastText}, txt));
+    if (st.busy) LCMS.ui.shell.setStatus('st-progress', '处理中 ' + U.fmtTime(now - st.started) + ' · ' + st.lastText, 'busy');
+  }
+
+  function filePick(label, accept, key, onPick, hint, id) {
+    var inp = h('input', {type: 'file', accept: accept, id: id});
+    var btn = h('button', {type: 'button', class: 'small'}, st[key] ? '更换…' : '选择…');
+    btn.addEventListener('click', function () { inp.click(); });
+    inp.addEventListener('change', function () {
+      var f = inp.files && inp.files[0];
+      if (f) onPick(f);
+      inp.value = '';
+    });
+    var rm = st[key] ? h('button', {type: 'button', class: 'small link'}, '移除') : null;
+    if (rm) rm.addEventListener('click', function () { onPick(null); });
+    return h('div', {class: 'file-pick'}, h('span', {class: 'lbl'}, label), btn, inp,
+      st[key] ? h('span', {class: 'fname', title: st[key].name}, st[key].name) : h('span', {class: 'hint'}, hint || '未选择'), rm);
+  }
+
+  function sizeText(b) {
+    if (b === undefined || b === null) return '';
+    if (b >= 1073741824) return U.fmt(b / 1073741824, '.2f') + ' GB';
+    if (b >= 1048576) return U.fmt(b / 1048576, '.1f') + ' MB';
+    return Math.max(1, Math.round(b / 1024)) + ' KB';
+  }
+
+  function drawInput() {
+    var box = els.input;
+    if (!box) return;
+    U.clear(box);
+    var main = h('input', {type: 'file', id: 'file-run', accept: '.mzML,.mzml,.mzMLb,.mzmlb,.xml,.h5'});
+    main.addEventListener('change', function () {
+      var f = main.files && main.files[0];
+      if (f) setRunFile(f);
+      main.value = '';
+    });
+    var choose = h('button', {type: 'button', class: st.file ? '' : 'primary', id: 'btn-choose-run'}, st.file ? '更换数据文件…' : '选择 mzML / mzMLb 文件…');
+    choose.addEventListener('click', function () { main.click(); });
+    var dz = h('div', {class: 'dropzone', id: 'dropzone'},
+      choose, main, ' ',
+      st.file ? h('span', null, h('strong', {class: 'fname'}, st.file.name), ' ', h('span', {class: 'muted'}, sizeText(st.file.size)))
+        : h('span', null, '或把文件拖放到这里'));
+    dz.addEventListener('dragover', function (e) { e.preventDefault(); dz.classList.add('over'); });
+    dz.addEventListener('dragleave', function () { dz.classList.remove('over'); });
+    dz.addEventListener('drop', function (e) {
+      e.preventDefault();
+      dz.classList.remove('over');
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) setRunFile(f);
+    });
+    box.appendChild(dz);
+    box.appendChild(h('p', {class: 'hint'}, '支持 mzML 和 mzMLb（gzip）。Thermo .raw、Waters .raw、Agilent .d 请先用 msconvert 转换（见「说明」）。'));
+
+    box.appendChild(filePick('UV 数据（可选）', '.csv,.txt', 'uvFile', function (f) {
+      st.uvFile = f; drawInput(); if (st.file) openFile();
+    }, '未选择：使用文件内的 UV 色谱（如有）', 'file-uv'));
+    box.appendChild(filePick('名称别名（可选）', '.txt,.tsv,.csv', 'aliasFile', function (f) {
+      st.aliasFile = f;
+      if (!f) { st.aliasText = null; drawInput(); if (st.file) openFile(); return; }
+      f.text().then(function (t) { st.aliasText = t; drawInput(); if (st.file) openFile(); });
+    }, '每行「原名称<Tab>显示名称」；只在本页使用，不保存', 'file-alias'));
+
+    var pol = h('select', {id: 'assume-polarity'},
+      h('option', {value: ''}, '按文件标注（默认）'), h('option', {value: 'positive'}, '正离子 positive'),
+      h('option', {value: 'negative'}, '负离子 negative'));
+    pol.value = st.polarity;
+    pol.addEventListener('change', function () { st.polarity = pol.value; if (st.file) openFile(); });
+    box.appendChild(h('div', {class: 'file-pick'}, h('span', {class: 'lbl'}, '未标极性的扫描按'), pol));
+    drawRunInfo();
+  }
+
+  function setRunFile(f) {
+    if (st.busy) return;
+    st.file = f;
+    openFile();
+  }
+
+  function drawRunInfo() {
+    var box = document.getElementById('run-info');
+    if (!box) return;
+    U.clear(box);
+    if (st.opening) { box.appendChild(h('p', {class: 'muted'}, '正在读取数据文件…')); return; }
+    if (st.openErr) {
+      showInlineError(box, '数据文件无法读取', st.openErr);
+      if (st.openErr.code === 'E_POLARITY') box.lastChild.appendChild(h('p', null, '请在上方「未标极性的扫描按」中选择正离子或负离子。'));
+      return;
+    }
+    var r = S.runInfo;
+    if (!r || !st.file) return;
+    var pol = (r.polarities || []).map(function (p) { return p > 0 ? '正' : '负'; }).join(' / ') || '—';
+    var dl = h('dl', {class: 'kv'},
+      h('dt', null, '名称'), h('dd', null, r.name || '—'),
+      h('dt', null, '扫描'), h('dd', null, (r.n_scans || 0) + ' 次 · MS 级别 ' + (r.ms_levels || []).join(', ') + ' · 极性 ' + pol),
+      h('dt', null, '保留时间'), h('dd', {class: 'num'}, U.fmt((r.rt_range || [])[0], '.2f') + ' – ' + U.fmt((r.rt_range || [])[1], '.2f') + ' min'),
+      h('dt', null, 'm/z 范围'), h('dd', {class: 'num'}, U.fmt((r.mz_range || [])[0], '.1f') + ' – ' + U.fmt((r.mz_range || [])[1], '.1f')),
+      h('dt', null, '色谱'), h('dd', null, (r.chromatograms || []).map(function (c) { return c.name || c.key; }).join('、') || '—'),
+      r.waters_functions && r.waters_functions.length ? h('dt', null, 'Waters 功能') : null,
+      r.waters_functions && r.waters_functions.length ? h('dd', null, r.waters_functions.map(function (w) { return typeof w === 'object' ? JSON.stringify(w) : w; }).join('、')) : null,
+      h('dt', null, '估计内存'), h('dd', null, r.estimated_mb ? (r.estimated_mb >= 1024 ? U.fmt(r.estimated_mb / 1024, '.2f') + ' GB' : Math.round(r.estimated_mb) + ' MB') : '—'));
+    box.appendChild(h('div', {class: 'runinfo', id: 'run-info-card'}, dl));
+    if (r.estimated_mb && r.estimated_mb > 3000) {
+      box.appendChild(h('div', {class: 'notice bad'}, '这份数据估计需要约 ' + U.fmt(r.estimated_mb / 1024, '.1f') + ' GB 内存，超过浏览器单个引擎约 3 GB 的上限，可能无法处理。可在设置中用「分析时间窗」只处理一部分。'));
+    } else if (r.estimated_mb && r.estimated_mb > 1500) {
+      box.appendChild(h('div', {class: 'notice warn'}, '这份数据较大（估计 ' + U.fmt(r.estimated_mb / 1024, '.1f') + ' GB）。处理期间请关闭其他大标签页。'));
+    }
+    (r.notes_zh || []).forEach(function (n) { box.appendChild(h('div', {class: 'notice info'}, n)); });
+    box.appendChild(h('p', {class: 'hint'}, '原始数据已读入：可以在「自由浏览」中查看色谱和质谱（处理期间也可以）。'));
+  }
+
+  function drawMethods() {
+    var box = els.method;
+    if (!box) return;
+    U.clear(box);
+    if (!st.methods.length) {
+      box.appendChild(h('p', {class: 'hint'}, st.engine === 'ready' ? '没有可用的方法。' : '引擎启动后列出方法…'));
+      return;
+    }
+    var sel = h('select', {id: 'method-select', 'aria-label': '方法'});
+    st.methods.forEach(function (m) {
+      sel.appendChild(h('option', {value: m.name}, (m.title_zh || m.title || m.name) + '（' + m.name + '）'));
+    });
+    sel.addEventListener('change', function () { selectMethod(sel.value); });
+    els.methodSel = sel;
+    box.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '方法'), sel));
+    box.appendChild(h('div', {id: 'method-info'}));
+    if (st.method) sel.value = st.method.name;
+  }
+  function drawMethodInfo() {
+    var box = document.getElementById('method-info');
+    if (!box) return;
+    U.clear(box);
+    var m = st.method;
+    if (!m) return;
+    if (m.title && m.title_zh && m.title !== m.title_zh) box.appendChild(h('p', {class: 'hint'}, m.title));
+    var pre = h('pre', {class: 'mono small', style: {maxHeight: '260px', overflow: 'auto', background: 'var(--panel)', padding: '6px'}}, m.yaml || '');
+    box.appendChild(h('details', null, h('summary', {class: 'small'}, '查看方法文件（YAML）'), pre));
+  }
+
+  bus.on('settings:changed', function () { drawBar(); });
+  bus.on('run:opened', function () { drawRunInfo(); drawBar(); });
+
+  // ?mock=1&autorun=1: open a stand-in file and process it at once (development and tests)
+  var autorunDone = false;
+  function maybeAutorun() {
+    if (autorunDone || !LCMS.mock || !/[?&]autorun=1(?:&|$)/.test(location.search)) return;
+    autorunDone = true;
+    st.file = new File(['mock'], 'demo_run.mzML', {type: 'application/xml'});
+    openFile().then(function () {
+      var wait = function () {
+        if (st.settingsLoading) return setTimeout(wait, 50);
+        start();
+      };
+      wait();
+    });
+  }
+
+  function init() {
+    els.bar = document.getElementById('process-bar');
+    els.input = document.getElementById('process-input');
+    els.method = document.getElementById('process-method');
+    drawBar();
+    drawInput();
+    drawMethods();
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && LCMS.ui.shell.current === 'process') {
+        e.preventDefault();
+        start();
+      }
+    });
+    boot();
+  }
+})();
