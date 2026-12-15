@@ -22,8 +22,8 @@ const HARNESS = pathToFileURL(path.join(HERE, 'heatmap_harness.html')).href;
 const SHOTS = process.env.HEATMAP_SHOT_DIR || '';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-const LIGHT_1 = '#2a78d6';   // first categorical colour, light theme
-const DARK_1 = '#3987e5';    // first categorical colour, dark theme
+const LIGHT_1 = '#0571e1';   // species colour 1, light theme (LCMSHeatmap.SPECIES_LIGHT[0])
+const DARK_1 = '#549efe';    // species colour 1, dark theme (LCMSHeatmap.SPECIES_DARK[0])
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -125,7 +125,8 @@ test('renders the m/z map and the neutral-mass map on linear and log mass axes',
       close(m.t0, v.t0, 1e-9, 'map time matches the view'); close(m.y1, v.y1, 1e-6 * v.y1, 'map mass matches the view');
       await setMarks(page, false);
       const px = await pixels(page);
-      assert.ok(px.drawn > 500, `${kind}/${ys}: map pixels drawn (${px.drawn})`);
+      // the neutral map's automatic display threshold is its 90th percentile: few, strong cells
+      assert.ok(px.drawn > (kind === 'neutral' ? 200 : 500), `${kind}/${ys}: map pixels drawn (${px.drawn})`);
       await setMarks(page, true);
       assert.equal(await page.locator(`[data-ctl=yscale] button[data-value=${ys}]`).getAttribute('aria-pressed'), 'true');
       const note = await page.locator('.hm-note').isVisible();
@@ -339,72 +340,337 @@ test('display and saturation thresholds (slider, number box, 自动) change the 
   await t.close();
 });
 
+test('neutral map: automatic display threshold at the 90th percentile; the display threshold stays below saturation, with a hint', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await settle(page);
+  const m = await page.evaluate(() => { const x = window.HARNESS.inst.getMap(); return { p50: x.p50, p75: x.p75, p90: x.p90, p995: x.p995 }; });
+  assert.ok(m.p50 < m.p90 && m.p90 < m.p995);
+  const thr = () => page.evaluate(() => window.HARNESS.inst.thresholds());
+  let v = await thr();
+  close(v.floor, m.p90, m.p90 * 1e-6, 'neutral display threshold = 90th percentile of the non-zero cells');
+  close(v.ceiling, m.p995, m.p995 * 1e-6, 'saturation threshold = 99.5th percentile');
+  const hint = page.locator('[data-role=threshold-hint]');
+  assert.equal(await hint.isVisible(), false, 'no hint at first');
+  // display threshold above the saturation threshold: the saturation threshold moves up
+  const hi = Math.round(m.p995 * 3);
+  await page.fill('[data-ctl=floor]', String(hi));
+  await page.press('[data-ctl=floor]', 'Enter');
+  v = await thr();
+  close(v.floor, hi, hi * 0.01, 'display threshold taken');
+  assert.ok(v.ceiling > v.floor, `saturation threshold moved above it (${v.ceiling} > ${v.floor})`);
+  assert.ok(await hint.isVisible());
+  assert.match(await hint.textContent(), /显示阈值须低于饱和阈值：已把饱和阈值调为/);
+  // saturation threshold below the display threshold: the display threshold moves down
+  const lo = Math.round(v.floor / 10);
+  await page.fill('[data-ctl=ceiling]', String(lo));
+  await page.press('[data-ctl=ceiling]', 'Enter');
+  v = await thr();
+  close(v.ceiling, lo, lo * 0.01, 'saturation threshold taken');
+  assert.ok(v.floor < v.ceiling, `display threshold moved below it (${v.floor} < ${v.ceiling})`);
+  assert.match(await hint.textContent(), /饱和阈值须高于显示阈值：已把显示阈值调为/);
+  // saturation threshold 0 refused
+  await page.fill('[data-ctl=ceiling]', '0');
+  await page.press('[data-ctl=ceiling]', 'Enter');
+  assert.deepEqual(await thr(), v, '0 refused');
+  assert.match(await hint.textContent(), /饱和阈值必须大于 0/);
+  // the sliders keep the order too
+  await page.focus('[data-ctl=floor-slider]');
+  await page.keyboard.press('End');
+  v = await thr();
+  assert.ok(v.floor < v.ceiling, `slider: display ${v.floor} < saturation ${v.ceiling}`);
+  // 自动: both back, hint gone
+  await page.click('[data-ctl=auto]');
+  v = await thr();
+  close(v.floor, m.p90, m.p90 * 1e-6, '自动'); close(v.ceiling, m.p995, m.p995 * 1e-6, '自动');
+  assert.equal(await hint.isVisible(), false, 'hint cleared');
+  await noProblems(t);
+  await t.close();
+});
+
 // ------------------------------------------------------------------ species marks and legend
-test('species marks use the palette in fixed slots; the legend hides species and moves colours', async () => {
+const rgbOf = (hex) => `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})`;
+
+test('every species has its own colour, in the order of the result table; hiding, zoom and theme keep it', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
   const info = await page.evaluate(() => {
-    const st = window.HARNESS.inst.state;
+    const inst = window.HARNESS.inst, st = inst.state;
     const drawn = {};
     st.marksDrawn.forEach((m) => { drawn[m.id] = (drawn[m.id] || 0) + 1; });
-    return { slots: window.HARNESS.inst.slots(), drawn, order: st.species.map((s) => ({ id: s.id, percent: s.percent, name: s.name })) };
+    return { idx: inst.colorIndices(), light: inst.colors('light'), dark: inst.colors('dark'), drawn,
+      order: window.HEATMAP_FIXTURE.bundle.species_order, pal: window.LCMSHeatmap.speciesColors(20),
+      species: st.species.map((s) => ({ id: s.id, percent: s.percent, name: s.name })) };
   });
-  // the 8 largest species hold colours 1-8 in order of amount
-  const ranked = info.order.slice().sort((a, b) => (b.percent || 0) - (a.percent || 0));
-  ranked.slice(0, 8).forEach((s, i) => assert.equal(info.slots[s.id], i, `slot of ${s.name}`));
-  const main = ranked[0].id;
-  const sw = page.locator(`li[data-species="${main}"] .hm-sw`);
-  assert.equal(await sw.getAttribute('data-slot'), '1');
-  assert.equal(await sw.evaluate((e) => getComputedStyle(e).backgroundColor), 'rgb(42, 120, 214)', 'legend swatch = first palette colour');
+  // colour index = place in species_order; colour = that entry of the theme's list
+  info.order.forEach((id, i) => assert.equal(info.idx[id], i, `colour index of species ${id}`));
+  for (const s of info.species) {
+    assert.equal(info.light[s.id], info.pal.light[info.idx[s.id]], `light colour of ${s.name}`);
+    assert.equal(info.dark[s.id], info.pal.dark[info.idx[s.id]], `dark colour of ${s.name}`);
+  }
+  assert.equal(new Set(Object.values(info.light)).size, info.species.length, 'no two species share a colour (light)');
+  assert.equal(new Set(Object.values(info.dark)).size, info.species.length, 'no two species share a colour (dark)');
+  // the legend: one swatch per species, numbered by colour index, nothing grey, no colour slots
+  const sws = await page.$$eval('li[data-species] .hm-sw', (els) => els.map((e) => ({ id: e.closest('li').getAttribute('data-species'), n: e.getAttribute('data-color'), bg: getComputedStyle(e).backgroundColor })));
+  assert.equal(sws.length, info.species.length, 'every species listed');
+  for (const w of sws) {
+    assert.equal(w.n, String(info.idx[w.id] + 1), `swatch number of ${w.id}`);
+    assert.equal(w.bg, rgbOf(info.light[w.id]), `swatch colour of ${w.id}`);
+  }
+  assert.equal(await page.locator('.hm-lmsg, button.hm-slot').count(), 0, 'no colour slots to give or take');
+  const main = String(info.order[0]);
+  assert.equal(info.light[main], LIGHT_1, 'the first species of the table has the first colour');
   let px = await pixels(page, [LIGHT_1]);
   assert.ok(px.near[0] > 100, `marks of the main species drawn in colour 1 (${px.near[0]} px)`);
+  const other = String(info.order.find((id) => String(id) !== main && info.drawn[id]));
+  const cOther = info.light[other];
+  const pOther = await pixels(page, [cOther]);
+  assert.ok(pOther.near[0] > 10, `another species drawn in its colour (${pOther.near[0]} px)`);
 
-  // a click on the name takes the colour back
-  await page.click(`li[data-species="${main}"] button.hm-slot`);
-  assert.equal(await sw.getAttribute('data-slot'), '');
-  px = await pixels(page, [LIGHT_1]);
-  assert.ok(px.near[0] < 10, `colour 1 gone from the map (${px.near[0]} px)`);
-
-  // a grey species with marks in view gets the lowest free colour (1)
-  const grey = info.order.find((s) => info.slots[s.id] == null && info.drawn[s.id]);
-  assert.ok(grey, 'a species without colour has marks in view');
-  await page.click(`li[data-species="${grey.id}"] button.hm-slot`);
-  assert.equal(await page.locator(`li[data-species="${grey.id}"] .hm-sw`).getAttribute('data-slot'), '1');
-  px = await pixels(page, [LIGHT_1]);
-  assert.ok(px.near[0] > 5, `the newly coloured species drawn in colour 1 (${px.near[0]} px)`);
-  // all 8 colours in use: the main species cannot get one
-  await page.click(`li[data-species="${main}"] button.hm-slot`);
-  assert.ok(await page.locator('.hm-lmsg').isVisible(), 'message when all 8 colours are used');
-  assert.match(await page.locator('.hm-lmsg').textContent(), /8 种颜色都已使用/);
-  // hide it with its checkbox
-  await page.locator(`li[data-species="${grey.id}"] input[type=checkbox]`).uncheck();
-  px = await pixels(page, [LIGHT_1]);
+  // hiding the main species changes no other colour
+  await page.locator(`li[data-species="${main}"] input[type=checkbox]`).uncheck();
+  await page.mouse.move(5, 5);   // off the legend row (pointing at a row dims the other species)
+  px = await pixels(page, [LIGHT_1, cOther]);
   assert.ok(px.near[0] < 10, `hidden species not drawn (${px.near[0]} px)`);
-  assert.ok(await page.locator(`li[data-species="${grey.id}"].hm-off`).count() === 1, 'hidden row marked');
-  const hidden = await page.evaluate((id) => window.HARNESS.inst.state.marksDrawn.filter((m) => String(m.id) === String(id)).length, grey.id);
-  assert.equal(hidden, 0, 'no hit boxes for a hidden species');
+  assert.ok(px.near[1] >= pOther.near[0] * 0.8, `the other species keeps its colour (${px.near[1]} px)`);
+  assert.deepEqual(await page.evaluate(() => window.HARNESS.inst.colorIndices()), info.idx, 'hiding moves no colour');
+  assert.equal(await page.locator(`li[data-species="${main}"].hm-off`).count(), 1, 'hidden row marked');
+  const hits = await page.evaluate((id) => window.HARNESS.inst.state.marksDrawn.filter((m) => String(m.id) === id).length, main);
+  assert.equal(hits, 0, 'no hit boxes for a hidden species');
+  await page.locator(`li[data-species="${main}"] input[type=checkbox]`).check();
 
-  // neutral map: boxes in the species' colours
-  await page.locator(`li[data-species="${grey.id}"] input[type=checkbox]`).check();
-  await page.selectOption('[data-ctl=kind]', 'neutral');
-  await page.mouse.move(5, 5);   // off the legend: pointing at a row dims the other species
+  // a zoom keeps the colours
+  const b = await plotBox(page);
+  await page.mouse.move(b.x + b.w * 0.5, b.y + b.h * 0.5);
+  await page.mouse.wheel(0, -300);
   await settle(page);
-  const second = ranked[1].id;
-  const c2 = await page.evaluate(() => window.LCMS.ui.heatmap.THEME_LIGHT.palette[1]);
+  assert.deepEqual(await page.evaluate(() => window.HARNESS.inst.colorIndices()), info.idx, 'zoom moves no colour');
+  assert.deepEqual(await page.evaluate(() => window.HARNESS.inst.colors('light')), info.light);
+
+  // theme switch: same index, the dark list
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(100);
+  assert.deepEqual(await page.evaluate(() => window.HARNESS.inst.colors()), info.dark, 'dark theme: same index, dark colour');
+  assert.equal(await page.locator(`li[data-species="${main}"] .hm-sw`).evaluate((e) => getComputedStyle(e).backgroundColor), rgbOf(DARK_1));
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await page.waitForTimeout(100);
+
+  // neutral map: boxes in the species' colours; pointing at a legend row dims the others
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await page.mouse.move(5, 5);
+  await settle(page);
+  const second = String(info.order[1]);
+  const c2 = info.light[second];
   px = await pixels(page, [c2]);
   assert.ok(px.near[0] > 30, `neutral-map box of the second species in colour 2 (${px.near[0]} px)`);
   await page.hover(`li[data-species="${main}"]`);
   const pDim = await pixels(page, [c2]);
   assert.ok(pDim.near[0] < px.near[0] / 2, `pointing at another species' row dims this one (${pDim.near[0]} < ${px.near[0]})`);
   await page.mouse.move(5, 5);
-  const labels = await page.evaluate(() => window.HARNESS.inst.state.marksDrawn.length);
-  assert.ok(labels >= 5, 'neutral boxes are hit targets');
-
-  // marks off: nothing in palette colours
+  assert.ok(await page.evaluate(() => window.HARNESS.inst.state.marksDrawn.length) >= 5, 'neutral boxes are hit targets');
   await setMarks(page, false);
   px = await pixels(page, [c2]);
   assert.ok(px.near[0] < 5, 'marks off');
+  await noProblems(t);
+  await t.close();
+});
+
+test('legend: a click on a name selects the species (species:select), a double click zooms to it', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  const sp = await page.evaluate(() => window.HARNESS.inst.state.species.find((s) => s.name === 'unknown -23076.5 Da'));
+  const id = String(sp.id);
+  await page.click(`li[data-species="${id}"] button.hm-name`);
+  let ev = await events(page, 'species:select');
+  assert.deepEqual(ev[ev.length - 1], { species_id: sp.id, id: sp.id, source: 'heatmap' });
+  assert.equal(await page.locator(`li[data-species="${id}"].hm-selrow`).count(), 1, 'row marked as selected');
+  await page.click(`li[data-species="${id}"] button.hm-name`);
+  assert.equal((await events(page, 'species:select')).length, ev.length, 'a second click on the selected species sends nothing');
+  const v0 = await view(page);
+  await page.dblclick(`li[data-species="${id}"] button.hm-name`);
+  await settle(page);
+  const v1 = await view(page);
+  assert.ok(v1.t1 - v1.t0 < (v0.t1 - v0.t0) * 0.8, `time range narrowed (${v0.t0}-${v0.t1} -> ${v1.t0}-${v1.t1})`);
+  assert.ok(v1.t0 <= sp.rt_apex && sp.rt_apex <= v1.t1, 'the species apex in view');
+  const mzs = sp.view.states.map((s) => s.mz);
+  assert.ok(v1.y0 <= Math.min(...mzs) && Math.max(...mzs) <= v1.y1 && v1.y1 - v1.y0 < v0.y1 - v0.y0, 'its charge states in view');
+  await noProblems(t);
+  await t.close();
+});
+
+test('more than 20 species: every one its own colour (fixed 20, then the extension), order from species_order', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  const res = await page.evaluate(() => {
+    const F = window.HEATMAP_FIXTURE, b = JSON.parse(JSON.stringify(F.bundle));
+    const base = b.species['8'];
+    b.species = {};
+    const ids = [];
+    for (let i = 0; i < 26; i++) {
+      const s = JSON.parse(JSON.stringify(base));
+      s.id = 100 + i; s.name = 'sp' + i; s.mass = base.mass + 40 * i; s.percent = 26 - i;
+      b.species[String(s.id)] = s; ids.push(s.id);
+    }
+    b.species_order = ids.slice().reverse();
+    window.LCMS.bus.emit('process:done', { bundle: b });
+    const inst = window.HARNESS.inst;
+    return { ids, idx: inst.colorIndices(), light: inst.colors('light'), dark: inst.colors('dark'), pal: window.LCMSHeatmap.speciesColors(26),
+      sw: Array.from(document.querySelectorAll('li[data-species] .hm-sw')).map((e) => getComputedStyle(e).backgroundColor) };
+  });
+  res.ids.slice().reverse().forEach((id, i) => {
+    assert.equal(res.idx[id], i, `colour index of ${id}`);
+    assert.equal(res.light[id], res.pal.light[i]); assert.equal(res.dark[id], res.pal.dark[i]);
+  });
+  assert.equal(new Set(Object.values(res.light)).size, 26, '26 colours, light');
+  assert.equal(new Set(Object.values(res.dark)).size, 26, '26 colours, dark');
+  assert.equal(res.sw.length, 26); assert.equal(new Set(res.sw).size, 26, 'legend swatches all different');
+  await settle(page);
+  await noProblems(t);
+  await t.close();
+});
+
+test('ramps 蓝绿黄 and 黑红黄 colour the map; species marks get a halo of the surface colour on them', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  const sceneInfo = () => page.evaluate(() => {
+    const sc = window.HARNESS.inst.state.scene;
+    const boxes = sc.items.filter((i) => i.type === 'box'), segs = sc.items.filter((i) => i.type === 'seg');
+    return { boxes: boxes.length, boxHalo: boxes.filter((i) => !i.nohalo).length, segs: segs.length, segHalo: segs.filter((i) => i.halo).length };
+  });
+  let s = await sceneInfo();
+  assert.ok(s.boxes > 10 && s.boxHalo === 0, `grey ramp: boxes without halo (${s.boxHalo} of ${s.boxes})`);
+  for (const [ramp, top, zh] of [['viridis', '#fde725', '蓝绿黄'], ['inferno', '#fcffa4', '黑红黄']]) {
+    const btn = page.locator(`[data-ctl=ramp] button[data-value=${ramp}]`);
+    assert.equal((await btn.textContent()).trim(), zh);
+    await btn.click();
+    assert.equal(await btn.getAttribute('aria-pressed'), 'true');
+    s = await sceneInfo();
+    assert.equal(s.boxHalo, s.boxes, `${ramp}: every box has a halo`);
+    assert.equal(s.segHalo, s.segs, `${ramp}: every tick has a halo`);
+    await setMarks(page, false);
+    const px = await pixels(page, [top]);
+    assert.ok(px.near[0] > 20, `${ramp}: saturated cells in the ramp's top colour (${px.near[0]} px)`);
+    const hue = await page.evaluate(() => {
+      const inst = window.HARNESS.inst, g = inst.geometry(), c = document.querySelector('[data-role=map]');
+      const d = c.getContext('2d').getImageData(g.left + 2, g.top + 2, g.pw - 4, g.ph - 4).data;
+      let col = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 60) col++;
+      return col;
+    });
+    assert.ok(hue > 300, `${ramp}: coloured cells (${hue} px)`);
+    await setMarks(page, true);
+    await shot(page, `heatmap_light_${ramp}_mz.png`);
+  }
+  await page.click('[data-ctl=ramp] button[data-value=gray]');
+  s = await sceneInfo();
+  assert.equal(s.boxHalo, 0, 'back to grey: no halo');
+  await noProblems(t);
+  const d = await open('?theme=dark');
+  await settle(d.page);
+  await d.page.click('[data-ctl=ramp] button[data-value=inferno]');
+  await d.page.selectOption('[data-ctl=kind]', 'neutral');
+  await settle(d.page);
+  await shot(d.page, 'heatmap_dark_inferno_neutral.png');
+  await d.page.click('[data-ctl=ramp] button[data-value=viridis]');
+  await d.page.selectOption('[data-ctl=kind]', 'mz');
+  await settle(d.page);
+  await shot(d.page, 'heatmap_dark_viridis_mz.png');
+  await noProblems(d);
+  await d.close();
+  await t.close();
+});
+
+test('m/z map: charge states closer than a box are drawn as short ticks beside the trace, boxes again after a zoom', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  const main = await page.evaluate(() => String(window.HEATMAP_FIXTURE.bundle.species_order[0]));
+  const mainItems = () => page.evaluate((id) => {
+    const sc = window.HARNESS.inst.state.scene;
+    const it = sc.items.filter((i) => String(i.id) === id);
+    return { boxes: it.filter((i) => i.type === 'box').map((i) => ({ y0: i.y0, y1: i.y1, x0: i.x0, x1: i.x1 })),
+      segs: it.filter((i) => i.type === 'seg').map((i) => ({ x0: i.x0, x1: i.x1, y: i.y, hit: !!i.hit })),
+      hits: window.HARNESS.inst.state.marksDrawn.filter((m) => String(m.id) === id).length };
+  }, main);
+  let m = await mainItems();
+  assert.ok(m.segs.length >= 10, `crowded high-charge states as ticks (${m.segs.length})`);
+  assert.ok(m.boxes.length >= 3, `separated states still as boxes (${m.boxes.length})`);
+  for (const s of m.segs) assert.ok(s.x1 - s.x0 <= 8, 'a tick is short');
+  // boxes never overlap each other
+  const bx = m.boxes.slice().sort((a, b) => a.y0 - b.y0);
+  for (let i = 1; i < bx.length; i++) assert.ok(bx[i].y0 >= bx[i - 1].y1, `boxes ${i - 1} and ${i} overlap`);
+  assert.equal(m.hits, m.boxes.length + m.segs.length / 2, 'one hit target per state');
+  await shot(page, 'heatmap_light_mz_ticks.png');
+  await page.evaluate(() => window.HARNESS.inst.setView({ y0: 560, y1: 700 }));
+  await settle(page);
+  m = await mainItems();
+  assert.equal(m.segs.length, 0, 'zoomed in: no ticks');
+  assert.ok(m.boxes.length >= 5, `zoomed in: boxes (${m.boxes.length})`);
+  await noProblems(t);
+  await t.close();
+});
+
+test('labels: the pointed or selected species first, then by amount (the main species keeps its label)', async () => {
+  const t = await open();
+  const { page } = t;
+  await settle(page);
+  await page.selectOption('[data-ctl=kind]', 'neutral');
+  await page.mouse.move(5, 5);
+  await settle(page);
+  const order = await page.evaluate(() => window.HEATMAP_FIXTURE.bundle.species_order.map(String));
+  const labels = () => page.evaluate(() => window.HARNESS.inst.state.scene.labels.map((l) => ({ id: String(l.id), text: l.text })));
+  let L = await labels();
+  assert.equal(L[0].id, order[0], 'the largest species placed first');
+  assert.ok(L[0].text.startsWith('main · '), L[0].text);
+  const pct = await page.evaluate(() => { const o = {}; window.HARNESS.inst.state.species.forEach((s) => { o[s.id] = s.percent || 0; }); return o; });
+  for (let i = 1; i < L.length; i++) assert.ok(pct[L[i - 1].id] >= pct[L[i].id], `label ${i} placed after a larger species`);
+  // select a small species next to the main one: its label goes first
+  const lys = await page.evaluate(() => String(window.HARNESS.inst.state.species.find((s) => /Lys loss/.test(s.name)).id));
+  await page.evaluate((id) => window.HARNESS.inst.select(+id), lys);
+  L = await labels();
+  assert.equal(L[0].id, lys, 'the selected species placed first');
+  assert.ok(L.some((l) => l.id === order[0]), 'the main species still labelled');
+  // the export places the same labels
+  const svg = await page.evaluate(() => window.HARNESS.inst.toSVG());
+  assert.ok(svg.includes('main · 28113.8 Da'), 'main label in the SVG');
+  await noProblems(t);
+  await t.close();
+});
+
+test('process:done takes the processed run: its polarity, fresh maps and the species', async () => {
+  const t = await open('?nobundle=1');
+  const { page } = t;
+  await settle(page);
+  const before = await page.evaluate(() => ({ pol: window.HARNESS.inst.getView().polarity, scans: window.HARNESS.inst.getMap().scans_used, legend: document.querySelectorAll('li[data-species]').length, req: window.HARNESS.inst.stats.requests }));
+  assert.equal(before.pol, 1); assert.equal(before.scans, 180); assert.equal(before.legend, 0);
+  // the processed run is negative (its polarity stated at processing): the store and the bundle say so
+  await page.evaluate(() => {
+    window.HARNESS.store.pol.fill(-1);
+    const b = JSON.parse(JSON.stringify(window.HEATMAP_FIXTURE.bundle));
+    b.run.polarities = [-1];
+    b.run.polarity_tags = { positive: 0, negative: b.run.n_scans, untagged: 0 };
+    Object.values(b.species).forEach((s) => { s.polarity = -1; });
+    window.LCMS.bus.emit('process:done', { bundle: b });
+  });
+  await settle(page);
+  const after = await page.evaluate(() => {
+    const inst = window.HARNESS.inst, m = inst.getMap();
+    return { pol: inst.getView().polarity, mapPol: m.polarity, scans: m.scans_used, max: m.max, legend: document.querySelectorAll('li[data-species]').length,
+      marks: inst.state.marksDrawn.length, req: inst.stats.requests, status: document.querySelector('[data-role=status]').textContent,
+      sel: document.querySelector('[data-ctl=polarity]').value };
+  });
+  assert.equal(after.pol, -1, 'polarity of the processed run');
+  assert.equal(after.mapPol, -1, 'a new map of that polarity');
+  assert.equal(after.scans, 180, 'all its scans'); assert.ok(after.max > 0);
+  assert.ok(after.req > before.req, 'map requested again');
+  assert.equal(after.legend, 11, 'species listed'); assert.ok(after.marks > 10, 'species marked');
+  assert.match(after.status, /180 次扫描/);
   await noProblems(t);
   await t.close();
 });
@@ -624,8 +890,8 @@ test('light and dark themes (screenshots at 1366x768); theme switch redraws', as
   await page.waitForTimeout(100);
   const corner = await page.evaluate(() => Array.from(document.querySelector('[data-role=map]').getContext('2d').getImageData(3, 3, 1, 1).data.slice(0, 3)));
   assert.deepEqual(corner, [0x17, 0x19, 0x1c], 'dark plot surface');
-  const c1 = await page.evaluate(() => window.HARNESS.inst.state.theme.palette[0]);
-  assert.equal(c1, DARK_1, 'dark palette');
+  const c1 = await page.evaluate(() => window.HARNESS.inst.colors()[window.HEATMAP_FIXTURE.bundle.species_order[0]]);
+  assert.equal(c1, DARK_1, 'dark species colours');
   await t.close();
 
   const d = await open('?theme=dark');

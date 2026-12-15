@@ -38,6 +38,10 @@
  *   setXRange(a, b, {group}), resetZoom(), getXRange(), getYRange(), fullXRange(), setHeight(h),
  *   startNote(), promptNote(x, y), visibleSeries(), table, destroy()}.
  * Export (SVG, PNG, CSV) lives in plotexport.js and reads the plot object only.
+ *
+ * Colours (color, barColor, ...) are references to the page's colour tokens, e.g. COLORS.trace,
+ * chargeColor(z) = "var(--plot-cat-N)", or withAlpha() of one; they are resolved when drawn, on
+ * screen in the current light or dark theme, in exported images always in THEME_LIGHT.
  */
 (function () {
   "use strict";
@@ -45,20 +49,140 @@
   LCMS.ui = LCMS.ui || {};
 
   var FONT_FAMILY = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
+
+  // ---------------------------------------------------------------- colours and themes
+  // Colours in plot specs are references to the page's colour tokens ("var(--plot-ink)",
+  // "var(--plot-cat-3)", or withAlpha() of one), resolved when a plot is drawn: on screen against
+  // the page's current theme (read from getComputedStyle), in exported images against THEME_LIGHT.
+  // A series therefore keeps its slot (and meaning) in both themes, and a theme switch only redraws.
+  //
+  // THEME_LIGHT: the light theme's token values. The export renderer always uses it (images and
+  // reports stay white with the light palette); on screen it is the fallback for a token the page
+  // does not define. The categorical palette (fixed order, never cycled; validated adjacent-pair
+  // order) is --plot-cat-1..8; the dark values are in app.css.
+  var THEME_LIGHT = Object.freeze({
+    "--plot-surface": "#ffffff", "--plot-ink": "#191919", "--plot-ink-2": "#666666", "--plot-grid": "#e7e7e7",
+    "--plot-axis": "#c2c2c2", "--plot-trace": "#191919", "--plot-grey": "#9c9c9c", "--plot-mark": "#3d4852",
+    "--plot-range": "#00a383", "--plot-note": "#7a4b00", "--plot-note-fill": "rgba(250,200,80,0.16)",
+    "--plot-note-line": "rgba(122,75,0,0.35)", "--plot-select": "rgba(37,125,224,0.10)", "--plot-window": "#257de0",
+    "--plot-label-bg": "rgba(255,255,255,0.88)", "--plot-tip-bg": "rgba(255,255,255,0.96)",
+    "--plot-cat-1": "#2a78d6", "--plot-cat-2": "#eb6834", "--plot-cat-3": "#1baf7a", "--plot-cat-4": "#eda100",
+    "--plot-cat-5": "#e87ba4", "--plot-cat-6": "#008300", "--plot-cat-7": "#6250d6", "--plot-cat-8": "#e34948",
+    // page tokens used by the plots' controls and panels (fallbacks where app.css is not loaded)
+    "--bg": "#ffffff", "--panel": "#f6f8fa", "--fg": "#1d2329", "--muted": "#5b6670", "--line": "#d8dde2",
+    "--line-soft": "#eceff2", "--line-strong": "#c3cad1", "--control-border": "#7d8791", "--hover": "#f0f4f8",
+    "--sel": "#dbeafe", "--sel-line": "#7aa7e8", "--accent": "#1f6feb", "--on-accent": "#ffffff", "--info": "#0969da",
+    "--bad": "#cf222e", "--warn-bg": "#fff8c5", "--warn-text": "#6b4a00",
+    "--shadow-sm": "rgba(0,0,0,0.08)", "--shadow-md": "rgba(0,0,0,0.12)",
+  });
+  function ref(name) { return "var(" + name + ")"; }
+  // The same references, by role (kept as COLORS for the modules that use them).
   var COLORS = {
-    ink: "#191919", ink2: "#666666", grid: "#e7e7e7", axis: "#c2c2c2", surface: "#ffffff",
-    grey: "#9c9c9c", note: "#7a4b00", noteFill: "rgba(250, 200, 80, 0.16)", select: "rgba(37,125,224,0.10)",
+    ink: ref("--plot-ink"), ink2: ref("--plot-ink-2"), grid: ref("--plot-grid"), axis: ref("--plot-axis"),
+    surface: ref("--plot-surface"), trace: ref("--plot-trace"), grey: ref("--plot-grey"), mark: ref("--plot-mark"),
+    range: ref("--plot-range"), note: ref("--plot-note"), noteFill: ref("--plot-note-fill"), noteLine: ref("--plot-note-line"),
+    select: ref("--plot-select"), window: ref("--plot-window"), labelBg: ref("--plot-label-bg"), tipBg: ref("--plot-tip-bg"),
   };
   // Colour-blind-safe categorical order (validated adjacent-pair order). A charge state's colour is
   // fixed by z, never by its rank among the states shown.
-  var PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+  var PALETTE = [1, 2, 3, 4, 5, 6, 7, 8].map(function (i) { return ref("--plot-cat-" + i); });
+  /** "var(--name, <light value>)" for CSS written by the plot modules. */
+  function cssVar(name) { return "var(" + name + "," + (THEME_LIGHT[name] || "currentColor") + ")"; }
+
+  function parseColor(c) {
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c || "");
+    if (m) {
+      var hx = m[1].length === 3 ? m[1].replace(/(.)/g, "$1$1") : m[1];
+      return [parseInt(hx.slice(0, 2), 16), parseInt(hx.slice(2, 4), 16), parseInt(hx.slice(4, 6), 16), 1];
+    }
+    m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(c || "");
+    if (m) return [+m[1], +m[2], +m[3], m[4] != null ? +m[4] : 1];
+    return null;
+  }
+  // rgba() of a colour with its alpha multiplied by a (named system colours are returned as they are)
+  function alphaOf(c, a) {
+    var p = parseColor(c);
+    if (!p) return c;
+    return "rgba(" + p[0] + "," + p[1] + "," + p[2] + "," + +(p[3] * a).toFixed(4) + ")";
+  }
+  var VAR_RE = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/;
+  var MIX_RE = /^color-mix\(\s*in srgb\s*,\s*(.+?)\s+([\d.]+)%\s*,\s*transparent\s*\)$/;
+  /** A colour of a plot spec as a concrete colour of `theme` (default: the screen's current theme). */
+  function resolveColor(c, theme) {
+    if (typeof c !== "string") return c;
+    var m = VAR_RE.exec(c);
+    if (m) {
+      var t = theme || screenTheme();
+      var v = t[m[1]];
+      if (v == null || v === "") v = m[2] != null ? resolveColor(m[2].trim(), t) : THEME_LIGHT[m[1]];
+      return v;
+    }
+    m = MIX_RE.exec(c);
+    if (m) return alphaOf(resolveColor(m[1], theme), +m[2] / 100);
+    return c;
+  }
+
+  var root = document.documentElement;
+  var forcedMq = null;
+  try { forcedMq = window.matchMedia ? window.matchMedia("(forced-colors: active)") : null; } catch (e) { forcedMq = null; }
+  function forced() { return !!(forcedMq && forcedMq.matches); }
+  function themeKey() { return (root.getAttribute("data-theme") || "") + (forced() ? "|forced" : ""); }
+  // A CSS system colour as rgb() (for the canvas), read through a probe element.
+  function systemColor(name) {
+    var host = document.body || root;
+    var p = document.createElement("span");
+    p.style.cssText = "position:absolute;display:none;color:" + name;
+    host.appendChild(p);
+    var v = getComputedStyle(p).color;
+    host.removeChild(p);
+    return v || name;
+  }
+  // Windows high contrast: plots in the system's colours (text colour on the window colour; marks of
+  // interest in the highlight colour). Charge states keep their labels and dash patterns.
+  function forcedTheme() {
+    var ink = systemColor("CanvasText"), bg = systemColor("Canvas"), hi = systemColor("Highlight");
+    var grey = systemColor("GrayText"), link = systemColor("LinkText");
+    var t = {
+      "--plot-surface": bg, "--plot-ink": ink, "--plot-ink-2": ink, "--plot-grid": grey, "--plot-axis": ink,
+      "--plot-trace": ink, "--plot-grey": grey, "--plot-mark": ink, "--plot-range": hi, "--plot-note": hi,
+      "--plot-note-fill": alphaOf(hi, 0.15), "--plot-note-line": hi, "--plot-select": alphaOf(hi, 0.25),
+      "--plot-window": hi, "--plot-label-bg": bg, "--plot-tip-bg": bg,
+    };
+    [ink, hi, link, grey, ink, hi, link, grey].forEach(function (c, i) { t["--plot-cat-" + (i + 1)] = c; });
+    return t;
+  }
+  var themeCache = null, themeCacheKey = null;
+  /** The screen's current theme: {"--token": value} read from the page's CSS (light values where missing). */
+  function screenTheme() {
+    var key = themeKey();
+    if (themeCache && key === themeCacheKey) return themeCache;
+    var t = {};
+    var cs = null;
+    try { cs = getComputedStyle(root); } catch (e) { cs = null; }
+    Object.keys(THEME_LIGHT).forEach(function (k) {
+      var v = cs ? cs.getPropertyValue(k).trim() : "";
+      t[k] = v || THEME_LIGHT[k];
+    });
+    if (forced()) Object.assign(t, forcedTheme());
+    themeCache = t;
+    themeCacheKey = key;
+    return t;
+  }
+  function col(c) { return resolveColor(c, screenTheme()); }
+  // uPlot takes colour functions: evaluated at every draw, so a redraw shows the current theme.
+  function themed(c) { return function () { return col(c); }; }
+
   var STATUS = {
     listed: { label_zh: "已列出", dash: null, width: 1.5 },
     unconfirmed: { label_zh: "未确认", dash: [5, 4], width: 1.25 },
     fitted: { label_zh: "仅拟合", dash: [2, 3], width: 1, grey: true },
   };
 
+  // Colour with opacity a: hex -> rgba(); a token reference -> color-mix() of it (resolved when drawn).
   function withAlpha(hex, a) {
+    if (typeof hex === "string" && (VAR_RE.test(hex) || MIX_RE.test(hex))) {
+      return "color-mix(in srgb, " + hex + " " + +(a * 100).toFixed(2) + "%, transparent)";
+    }
     var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
     if (!m) return hex;
     return "rgba(" + parseInt(m[1], 16) + "," + parseInt(m[2], 16) + "," + parseInt(m[3], 16) + "," + a + ")";
@@ -130,36 +254,36 @@
 
   // ---------------------------------------------------------------- styles
   var CSS = [
-    ".lp-plot{position:relative;margin:0 0 10px 0;font-family:" + FONT_FAMILY + ";color:" + COLORS.ink + ";min-width:0}",
+    ".lp-plot{position:relative;margin:0 0 10px 0;font-family:" + FONT_FAMILY + ";color:" + cssVar("--plot-ink") + ";min-width:0}",
     ".lp-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:22px;margin-bottom:0}",
     ".lp-title{flex:1 1 auto;min-width:120px;font-size:13px;line-height:1.3}",
     ".lp-title .lp-t{font-weight:600}",
-    ".lp-title .lp-sub{color:" + COLORS.ink2 + ";font-size:12px;margin-left:8px}",
+    ".lp-title .lp-sub{color:" + cssVar("--plot-ink-2") + ";font-size:12px;margin-left:8px}",
     ".lp-tools{display:flex;gap:4px;align-items:center;flex-wrap:wrap;position:relative}",
-    ".lp-btn{font:12px/1.3 " + FONT_FAMILY + ";padding:1px 7px;border:1px solid #c9ced3;border-radius:4px;background:#fff;color:#33393f;cursor:pointer;white-space:nowrap}",
-    ".lp-btn:hover{background:#f1f3f5}",
-    ".lp-btn[aria-pressed=true]{background:#e3eefc;border-color:#7aa7e6;color:#0b3d80}",
+    ".lp-btn{font:12px/1.3 " + FONT_FAMILY + ";padding:1px 7px;border:1px solid " + cssVar("--control-border") + ";border-radius:4px;background:" + cssVar("--bg") + ";color:" + cssVar("--fg") + ";cursor:pointer;white-space:nowrap}",
+    ".lp-btn:hover{background:" + cssVar("--hover") + "}",
+    ".lp-btn[aria-pressed=true]{background:" + cssVar("--sel") + ";border-color:" + cssVar("--sel-line") + ";color:" + cssVar("--fg") + "}",
     ".lp-btn:disabled{opacity:.5;cursor:default}",
-    ".lp-menu{position:absolute;right:0;top:100%;z-index:30;background:#fff;border:1px solid #c9ced3;border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,.12);padding:4px 0;min-width:150px}",
-    ".lp-menu button{display:block;width:100%;text-align:left;font:12px/1.6 " + FONT_FAMILY + ";padding:2px 12px;border:0;background:none;cursor:pointer;color:#1d2329}",
-    ".lp-menu button:hover{background:#f1f3f5}",
+    ".lp-menu{position:absolute;right:0;top:100%;z-index:30;background:" + cssVar("--bg") + ";border:1px solid " + cssVar("--line-strong") + ";border-radius:4px;box-shadow:0 4px 12px " + cssVar("--shadow-md") + ";padding:4px 0;min-width:150px}",
+    ".lp-menu button{display:block;width:100%;text-align:left;font:12px/1.6 " + FONT_FAMILY + ";padding:2px 12px;border:0;background:none;cursor:pointer;color:" + cssVar("--fg") + "}",
+    ".lp-menu button:hover{background:" + cssVar("--hover") + "}",
     ".lp-canvas{position:relative;width:100%}",
     ".lp-canvas .uplot{font-family:" + FONT_FAMILY + "}",
-    ".lp-canvas .u-select{background:" + COLORS.select + "}",
+    ".lp-canvas .u-select{background:" + cssVar("--plot-select") + "}",
     ".lp-plot.lp-notemode .u-over{cursor:crosshair}",
-    ".lp-empty{position:absolute;left:0;right:0;top:40%;text-align:center;color:" + COLORS.ink2 + ";font-size:13px;pointer-events:none}",
-    ".lp-tip{position:absolute;z-index:20;pointer-events:none;background:rgba(255,255,255,.96);border:1px solid #d0d5da;border-radius:4px;padding:3px 7px;font-size:12px;line-height:1.45;box-shadow:0 2px 6px rgba(0,0,0,.10);white-space:nowrap;display:none}",
-    ".lp-tip .lp-tx{color:" + COLORS.ink2 + "}",
+    ".lp-empty{position:absolute;left:0;right:0;top:40%;text-align:center;color:" + cssVar("--plot-ink-2") + ";font-size:13px;pointer-events:none}",
+    ".lp-tip{position:absolute;z-index:20;pointer-events:none;background:" + cssVar("--plot-tip-bg") + ";border:1px solid " + cssVar("--line-strong") + ";border-radius:4px;padding:3px 7px;font-size:12px;line-height:1.45;box-shadow:0 2px 6px " + cssVar("--shadow-sm") + ";white-space:nowrap;display:none;color:" + cssVar("--plot-ink") + "}",
+    ".lp-tip .lp-tx{color:" + cssVar("--plot-ink-2") + "}",
     ".lp-tip .lp-sw,.lp-legend .lp-sw{display:inline-block;vertical-align:middle;margin-right:4px}",
     ".lp-tip .lp-v{font-variant-numeric:tabular-nums;margin-left:6px}",
-    ".lp-legend{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:" + COLORS.ink2 + ";padding:2px 0 0 0}",
+    ".lp-legend{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:" + cssVar("--plot-ink-2") + ";padding:2px 0 0 0}",
     ".lp-legend .lp-li{cursor:default;white-space:nowrap;user-select:none}",
     ".lp-legend .lp-li.lp-ser{cursor:pointer}",
     ".lp-legend .lp-li.lp-off{opacity:.4;text-decoration:line-through}",
-    ".lp-hint{position:absolute;left:8px;top:4px;z-index:15;background:#fff8e1;border:1px solid #e8c770;border-radius:4px;padding:1px 8px;font-size:12px;color:#5c4400}",
-    ".lp-prompt{position:absolute;left:8px;right:8px;top:4px;z-index:25;display:flex;gap:6px;align-items:center;background:#fff;border:1px solid #7aa7e6;border-radius:5px;padding:4px 6px;box-shadow:0 3px 10px rgba(0,0,0,.15);font-size:12px}",
-    ".lp-prompt input{flex:1 1 auto;min-width:80px;font:12px/1.5 " + FONT_FAMILY + ";padding:2px 6px;border:1px solid #c9ced3;border-radius:3px}",
-    ".lp-prompt .lp-pl{color:" + COLORS.ink2 + ";white-space:nowrap}",
+    ".lp-hint{position:absolute;left:8px;top:4px;z-index:15;background:" + cssVar("--warn-bg") + ";border:1px solid " + cssVar("--plot-note-line") + ";border-radius:4px;padding:1px 8px;font-size:12px;color:" + cssVar("--warn-text") + "}",
+    ".lp-prompt{position:absolute;left:8px;right:8px;top:4px;z-index:25;display:flex;gap:6px;align-items:center;background:" + cssVar("--bg") + ";border:1px solid " + cssVar("--sel-line") + ";border-radius:5px;padding:4px 6px;box-shadow:0 3px 10px " + cssVar("--shadow-md") + ";font-size:12px}",
+    ".lp-prompt input{flex:1 1 auto;min-width:80px;font:12px/1.5 " + FONT_FAMILY + ";padding:2px 6px;border:1px solid " + cssVar("--control-border") + ";border-radius:3px;background:" + cssVar("--bg") + ";color:" + cssVar("--fg") + "}",
+    ".lp-prompt .lp-pl{color:" + cssVar("--plot-ink-2") + ";white-space:nowrap}",
   ].join("\n");
   function ensureCss() {
     if (document.getElementById("lcms-plots-css")) return;
@@ -184,7 +308,7 @@
     s.setAttribute("class", "lp-sw");
     var kind = item.kind || "line";
     if (kind === "text") { s.setAttribute("width", "0"); return s; }   // a note in the legend, no mark
-    var c = item.color || COLORS.ink;
+    var c = col(item.color || COLORS.ink);
     var shape;
     if (kind === "area") {
       shape = document.createElementNS(ns, "rect");
@@ -364,7 +488,7 @@
   function spectrumSeries(label, mz, y, scanKind, extra) {
     var style = spectrumStyle(mz, y, scanKind);
     var d = style === "line" ? profileWithGaps(mz, y) : { x: toArr(mz), y: toArr(y) };
-    var ser = { label: label, x: d.x, y: d.y, color: COLORS.ink, width: 1, style: style };
+    var ser = { label: label, x: d.x, y: d.y, color: COLORS.trace, width: 1, style: style };
     if (d.x.length !== mz.length) { ser.rawX = toArr(mz); ser.rawY = toArr(y); } // the data as given, for CSV
     return Object.assign(ser, extra || {});
   }
@@ -469,7 +593,7 @@
         if (t.id) b.setAttribute("data-tool", t.id);
         tools.appendChild(b);
       });
-      var save = button("保存图片 ▾", "保存为 SVG 或 PNG 图片（按当前缩放）", function () {
+      var save = button("保存图片 ▾", "保存为 SVG 或 PNG 图片（按当前缩放）。导出的图片始终为白底浅色样式，便于插入报告", function () {
         if (menu) { closeMenu(); return; }
         menu = el("div", "lp-menu");
         menu.setAttribute("role", "menu");
@@ -502,7 +626,7 @@
       if (ser.length >= 2) {
         ser.forEach(function (s, i) {
           if (s.legend === false) return;
-          items.push({ label: s.legendLabel || s.label, color: s.color || COLORS.ink, dash: s.dash || null, width: s.width,
+          items.push({ label: s.legendLabel || s.label, color: s.color || COLORS.trace, dash: s.dash || null, width: s.width,
                        kind: s.style === "sticks" ? "stick" : "line", seriesIdx: i + 1 });
         });
       }
@@ -548,19 +672,22 @@
     function notesAll() { return (spec.notes || []).concat(plot.localNotes); }
     function drawUnder(u) {
       var ctx = u.ctx, b = u.bbox;
+      // the plot's own surface (the canvas is otherwise transparent): the theme's --plot-surface
+      ctx.fillStyle = col(COLORS.surface);
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       clipToPlot(u, ctx);
       (spec.windows || []).forEach(function (w) {
         var a = u.valToPos(Math.min(w.x0, w.x1), "x", true), c = u.valToPos(Math.max(w.x0, w.x1), "x", true);
         if (!isFinite(a) || !isFinite(c)) return;
         ctx.globalAlpha = w.alpha != null ? w.alpha : 0.12;
-        ctx.fillStyle = w.color || "#257de0";
+        ctx.fillStyle = col(w.color || COLORS.window);
         ctx.fillRect(a, b.top, Math.max(1, c - a), b.height);
         ctx.globalAlpha = 1;
       });
       notesAll().forEach(function (n) {
         if (!Array.isArray(n.x)) return;
         var a = u.valToPos(Math.min(n.x[0], n.x[1]), "x", true), c = u.valToPos(Math.max(n.x[0], n.x[1]), "x", true);
-        ctx.fillStyle = COLORS.noteFill;
+        ctx.fillStyle = col(COLORS.noteFill);
         ctx.fillRect(a, b.top, Math.max(1, c - a), b.height);
       });
       ctx.restore();
@@ -572,16 +699,16 @@
       ctx.textAlign = "left";   // uPlot leaves the alignment of its last axis label set
       var w = ctx.measureText(text).width;
       if (opts.box) {
-        ctx.fillStyle = "rgba(255,255,255,0.88)";
+        ctx.fillStyle = col(COLORS.labelBg);
         ctx.fillRect(x - 2 * r, y - 1 * r, w + 4 * r, (opts.size || 11) * r + 3 * r);
         if (opts.border) {
-          ctx.strokeStyle = opts.border;
+          ctx.strokeStyle = col(opts.border);
           ctx.lineWidth = 1 * r;
           ctx.setLineDash([]);
           ctx.strokeRect(x - 2 * r, y - 1 * r, w + 4 * r, (opts.size || 11) * r + 3 * r);
         }
       }
-      ctx.fillStyle = opts.color || COLORS.ink;
+      ctx.fillStyle = col(opts.color || COLORS.ink);
       ctx.fillText(text, x, y);
       return w;
     }
@@ -595,7 +722,7 @@
         if (!(x >= b.left - 1 && x <= b.left + b.width + 1)) return;
         var y0 = b.top + (s.from != null ? s.from : 0) * b.height;
         var y1 = b.top + (s.to != null ? s.to : 1) * b.height;
-        ctx.strokeStyle = s.color || COLORS.ink;
+        ctx.strokeStyle = col(s.color || COLORS.ink);
         ctx.lineWidth = (s.width || 1) * r;
         ctx.setLineDash(s.dash ? s.dash.map(function (d) { return d * r; }) : []);
         ctx.beginPath();
@@ -620,7 +747,7 @@
       var env = spec.envelope;
       if (env && env.bars && env.bars.length) {
         var y0p = u.valToPos(Math.max(0, u.scales.y.min), "y", true);
-        ctx.strokeStyle = env.color || COLORS.ink;
+        ctx.strokeStyle = col(env.color || COLORS.ink);
         ctx.globalAlpha = 0.75;
         // bars closer than 8 px (whole spectrum of a large molecule): thin bars, no dots
         var dense = envelopeDense(env.bars, function (v) { return u.valToPos(v, "x", true); }, b.left, b.left + b.width, 8 * r);
@@ -635,7 +762,7 @@
           ctx.stroke();
           if (dense) return;
           ctx.lineWidth = 1.25 * r;
-          ctx.fillStyle = COLORS.surface;
+          ctx.fillStyle = col(COLORS.surface);
           ctx.beginPath();
           ctx.arc(x, y, 3 * r, 0, 2 * Math.PI);
           ctx.fill();
@@ -651,7 +778,7 @@
       placed.forEach(function (o) {
         var m = o.m, x = Math.round(o.x) + 0.5;
         if (x >= b.left && x <= b.left + b.width) {
-          ctx.strokeStyle = m.color || "#3d4852";
+          ctx.strokeStyle = col(m.color || COLORS.mark);
           ctx.lineWidth = 1 * r;
           ctx.setLineDash([3 * r, 2 * r]);
           ctx.beginPath();
@@ -663,14 +790,14 @@
         if (o.row < 0) return;
         var ly = b.top + b.height - (15 + o.row * 14) * r;
         if (m.x0 != null && m.x1 != null) {
-          ctx.strokeStyle = withAlpha(m.barColor || m.color || "#3d4852", 0.6);
+          ctx.strokeStyle = col(withAlpha(m.barColor || m.color || COLORS.mark, 0.6));
           ctx.lineWidth = 2 * r;
           ctx.beginPath();
           ctx.moveTo(Math.max(b.left, o.xa), ly + 6 * r);
           ctx.lineTo(Math.min(b.left + b.width, o.xb), ly + 6 * r);
           ctx.stroke();
         }
-        if (m.label && x >= b.left && x <= b.left + b.width) drawLabel(ctx, m.label, x + 3 * r, ly, { color: "#3d4852", box: true, size: 10 });
+        if (m.label && x >= b.left && x <= b.left + b.width) drawLabel(ctx, m.label, x + 3 * r, ly, { color: COLORS.mark, box: true, size: 10 });
       });
       // notes
       var noteRight = -1e9, noteRow = 0;
@@ -679,7 +806,7 @@
         var xa = u.valToPos(isRange ? Math.min(n.x[0], n.x[1]) : n.x, "x", true);
         var xb = isRange ? u.valToPos(Math.max(n.x[0], n.x[1]), "x", true) : xa;
         if (xb < b.left || xa > b.left + b.width) return;
-        ctx.strokeStyle = COLORS.note;
+        ctx.strokeStyle = col(COLORS.note);
         ctx.lineWidth = 1 * r;
         ctx.setLineDash(isRange ? [] : [4 * r, 3 * r]);
         ctx.beginPath();
@@ -693,7 +820,7 @@
         ctx.setLineDash([]);
         if (!isRange && n.y != null && isFinite(n.y)) {
           var yy = u.valToPos(n.y, "y", true);
-          ctx.fillStyle = COLORS.note;
+          ctx.fillStyle = col(COLORS.note);
           ctx.beginPath();
           ctx.arc(xa, yy, 3.5 * r, 0, 2 * Math.PI);
           ctx.fill();
@@ -703,7 +830,7 @@
         var lx = Math.max(b.left + 2 * r, xa + 3 * r);
         noteRow = lx < noteRight + 4 * r ? (noteRow + 1) % 3 : 0;
         var w = drawLabel(ctx, "▼ " + text, lx, b.top + b.height * 0.28 + noteRow * 15 * r,
-                          { color: COLORS.note, box: true, border: "rgba(122,75,0,0.35)" });
+                          { color: COLORS.note, box: true, border: COLORS.noteLine });
         noteRight = lx + w;
       });
       ctx.restore();
@@ -815,19 +942,19 @@
         },
         axes: [
           {
-            stroke: COLORS.ink2, font: "11px " + FONT_FAMILY, labelFont: "12px " + FONT_FAMILY,
+            stroke: themed(COLORS.ink2), font: "11px " + FONT_FAMILY, labelFont: "12px " + FONT_FAMILY,
             label: spec.x.hideTitle ? null : axisTitle(spec.x), labelSize: spec.x.hideTitle ? 0 : 18, labelGap: 0,
             size: spec.x.hideTitle ? 24 : 32, gap: 3, space: 64,
-            grid: { stroke: COLORS.grid, width: 1 }, ticks: { stroke: COLORS.axis, width: 1, size: 4 },
-            border: { show: true, stroke: COLORS.axis, width: 1 },
+            grid: { stroke: themed(COLORS.grid), width: 1 }, ticks: { stroke: themed(COLORS.axis), width: 1, size: 4 },
+            border: { show: true, stroke: themed(COLORS.axis), width: 1 },
             values: function (u, splits) { return tickLabels(splits); },
           },
           {
-            stroke: COLORS.ink2, font: "11px " + FONT_FAMILY, labelFont: "12px " + FONT_FAMILY,
+            stroke: themed(COLORS.ink2), font: "11px " + FONT_FAMILY, labelFont: "12px " + FONT_FAMILY,
             label: function (u) { return fitTitle(spec.y, u.bbox.height / (window.devicePixelRatio || 1)); },
             labelSize: 18, labelGap: 0, size: 50, gap: 3, space: 26,
-            grid: { stroke: COLORS.grid, width: 1 }, ticks: { stroke: COLORS.axis, width: 1, size: 4 },
-            border: { show: true, stroke: COLORS.axis, width: 1 },
+            grid: { stroke: themed(COLORS.grid), width: 1 }, ticks: { stroke: themed(COLORS.axis), width: 1, size: 4 },
+            border: { show: true, stroke: themed(COLORS.axis), width: 1 },
             values: function (u, splits) { return tickLabels(splits); },
           },
         ],
@@ -846,12 +973,12 @@
       ser.forEach(function (s, i) {
         var o = {
           label: s.label || "",
-          stroke: s.color || COLORS.ink,
+          stroke: themed(s.color || COLORS.trace),
           width: s.width != null ? s.width : 1.25,
           dash: s.dash || undefined,
           spanGaps: false,
           show: !plot._hidden[i + 1] && s.show !== false,
-          points: { show: s.points != null ? s.points : undefined, size: 5, fill: s.color || COLORS.ink },
+          points: { show: s.points != null ? s.points : undefined, size: 5, fill: themed(s.color || COLORS.trace), stroke: themed(s.color || COLORS.trace) },
         };
         if (s.style === "sticks") {
           o.paths = sticksPaths;
@@ -1012,6 +1139,12 @@
       spec.height = h;
       if (plot.u) plot.u.setSize({ width: currentWidth(), height: h });
     };
+    // the page's theme changed: legends and canvas in the new colours; zoom, hidden series,
+    // notes and the selection stay as they are
+    plot.refreshTheme = function () {
+      renderLegend();
+      if (plot.u) plot.u.redraw(false);
+    };
     plot.visibleSeries = function () {
       return (spec.series || []).map(function (s, i) { return { s: s, idx: i + 1 }; })
         .filter(function (o) { return plot.u && plot.u.series[o.idx] && plot.u.series[o.idx].show; });
@@ -1144,8 +1277,41 @@
     });
   }
 
+  // ---------------------------------------------------------------- theme changes
+  // Every live plot is redrawn in the new colours when the page's theme changes: on the bus event
+  // 'theme:changed' (LCMS.ui.theme), when <html data-theme> changes by any other means, and when
+  // Windows high contrast is switched on or off.
+  var appliedKey = themeKey();
+  function applyTheme(force) {
+    var key = themeKey();
+    if (!force && key === appliedKey) return;
+    appliedKey = key;
+    themeCache = null;
+    allPlots.forEach(function (p) {
+      if (p.destroyed || !p.refreshTheme) return;
+      try { p.refreshTheme(); } catch (e) { console.error("plot theme", e); }
+    });
+  }
+  if (LCMS.bus && LCMS.bus.on) LCMS.bus.on("theme:changed", function () { applyTheme(false); });
+  if (window.MutationObserver) {
+    new MutationObserver(function () { applyTheme(false); })
+      .observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  }
+  if (forcedMq) {
+    var onForced = function () { applyTheme(false); };
+    if (forcedMq.addEventListener) forcedMq.addEventListener("change", onForced);
+    else if (forcedMq.addListener) forcedMq.addListener(onForced);
+  }
+
   LCMS.ui.plots = {
     create: create,
+    THEME_LIGHT: THEME_LIGHT,
+    theme: screenTheme,
+    resolveColor: resolveColor,
+    cssVar: cssVar,
+    color: col,
+    /** Re-read the theme tokens and redraw every plot (after the page's stylesheet changed). */
+    refreshTheme: function () { applyTheme(true); },
     promptText: promptText,
     chargeColor: chargeColor,
     withAlpha: withAlpha,

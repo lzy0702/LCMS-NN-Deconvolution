@@ -276,9 +276,34 @@
     shell.toast(p.message_zh || (p.kind === 'csv' ? '数据导出失败' : '图片导出失败'), 'error', 8000);
   });
 
+  // ------------------------------------------------------------------ appearance (light / dark)
+  // A compact 外观 choice in the top bar: 跟随系统 · 浅色 · 深色 (LCMS.ui.theme keeps and applies it).
+  function buildThemePicker() {
+    var T = LCMS.ui.theme;
+    var box = document.querySelector('.topbar-right');
+    if (!T || !box || document.getElementById('theme-select')) return;
+    var sel = h('select', {id: 'theme-select', 'aria-label': '外观：跟随系统、浅色或深色'},
+      T.CHOICES.map(function (c) { return h('option', {value: c}, T.LABELS_ZH[c]); }));
+    var wrap = h('label', {class: 'theme-pick'}, h('span', null, '外观'), sel);
+    box.appendChild(wrap);
+    function sync() {
+      sel.value = T.get();
+      var sys = sel.querySelector('option[value="system"]');
+      if (sys) sys.textContent = T.LABELS_ZH.system + '（' + (T.systemDark() ? '深色' : '浅色') + '）';
+      wrap.title = '页面外观：跟随系统（按操作系统的浅色/深色设置）、浅色或深色。只改变屏幕显示；' +
+        '导出的图片和报告始终为白底浅色样式，便于插入报告。' +
+        (T.storageOk() === false ? '\n浏览器存储不可用：这一选择在关闭页面后不会保留，下次打开时跟随系统。' : '');
+    }
+    sel.addEventListener('change', function () { T.set(sel.value); sync(); });
+    bus.on('theme:changed', sync);
+    sync();
+    shell.themeSelect = sel;
+  }
+
   // ------------------------------------------------------------------ start
   function start() {
     buildTabs();
+    buildThemePicker();
     updateStorageStatus();
     updateSaveState();
     setStatus('st-privacy', '离线运行 · 页面禁止外部连接', 'ok',

@@ -124,6 +124,31 @@ def test_suggested_ions_match_a_hand_calculation():
     assert json.loads(json.dumps(ions)) == ions
 
 
+def test_documentation_lists_the_computed_entries():
+    """The Chinese documentation page (web/app/docs/tic_exclude.md): its preset table gives each
+    ion's computed m/z, and its blocks of entries to copy are the presets' entries, as JSON."""
+    import re
+    from pathlib import Path
+
+    page = Path(__file__).resolve().parents[1] / "web" / "app" / "docs" / "tic_exclude.md"
+    if not page.is_file():
+        pytest.skip("no web documentation")
+    text = page.read_text(encoding="utf-8")
+    ions = T.additive_ions()
+    rows = {r.split("|")[1].strip(): r.split("|")[6].strip()
+            for r in text.splitlines() if r.startswith("| ") and r.count("|") == 8}
+    for a in ions:
+        assert rows[a["label"]] == f"{a['mz']:.5f}", a["key"]
+    blocks = re.findall(r"```json\n(.*?)```", text, flags=re.S)
+    parsed = [json.loads("[" + b.strip().rstrip(",") + "]") if not b.lstrip().startswith("[")
+              else json.loads(b) for b in blocks]
+    by_pol = {pol: [e for a in ions if a["polarity"] == pol for e in a["entries"]]
+              for pol in ("positive", "negative")}
+    assert by_pol["positive"] in parsed and by_pol["negative"] in parsed
+    for entries in parsed:
+        assert T.tic_exclude_setting(entries)
+
+
 def test_no_bundled_method_lists_ions():
     from lcmsdeconv.core.method import bundled_methods
 

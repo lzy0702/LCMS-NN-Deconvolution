@@ -1,0 +1,582 @@
+// Tests of the light and dark appearance (ui/theme.js, the colour tokens of app.css, the plots'
+// theme handling) in headless Chromium on file://, with the development stand-in for the engine
+// (?mock=1) and the plots' test page.
+//
+//   node --test web/app/tests/theme.spec.mjs
+//
+// The page tests need tests/fixtures/mock_data.js (see ui.spec.mjs); without it they are skipped
+// and say so. The plots test page and the source checks run without it.
+//
+// Environment:
+//   PLAYWRIGHT_MODULE  path or name of the playwright module (default: "playwright")
+//   THEME_WORK_DIR     folder for the assembled page and the downloads (default: the system temp folder)
+//   THEME_SHOTS        folder for screenshots of every main view in both themes at 1366 x 768 (none when unset)
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP = path.resolve(HERE, '..');
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const SHOTS = process.env.THEME_SHOTS || '';
+const VIEW = { width: 1366, height: 768 };
+const FIXTURE = path.join(APP, 'tests', 'fixtures', 'mock_data.js');
+const NO_FIXTURE = fs.existsSync(FIXTURE) ? '' :
+  'tests/fixtures/mock_data.js is missing: write it with python web/app/tests/fixtures/make_mock_data.py SAMPLE_DIR';
+const HARNESS = pathToFileURL(path.join(HERE, 'plots_harness.html')).href;
+
+const DARK_SURFACE = [23, 25, 28];      // --plot-surface / --bg of the dark theme (#17191c)
+const LIGHT_SURFACE = [255, 255, 255];
+// the palettes of the two themes (slot order); exported images carry the light one only
+const LIGHT_CAT = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'];
+const DARK_CAT = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767'];
+
+function log(...a) { console.log('#', ...a); }
+function pageTest(name, fn) { return test(name, NO_FIXTURE ? { skip: NO_FIXTURE } : {}, fn); }
+
+/** The built folder's layout, assembled from the sources (as ui.spec.mjs does). */
+function makeSite(workDir = process.env.THEME_WORK_DIR || os.tmpdir()) {
+  fs.mkdirSync(workDir, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(workDir, 'lcms-theme-'));
+  for (const f of ['index.html', 'app.css']) fs.copyFileSync(path.join(APP, 'src', f), path.join(dir, f));
+  fs.symlinkSync(path.join(APP, 'src'), path.join(dir, 'src'), 'dir');
+  fs.symlinkSync(path.join(APP, 'tests'), path.join(dir, 'tests'), 'dir');
+  fs.symlinkSync(path.join(APP, 'vendor'), path.join(dir, 'vendor'), 'dir');
+  fs.copyFileSync(path.join(APP, 'tests', 'fixtures', 'docs_fixture.js'), path.join(dir, 'docs.js'));
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  for (const m of html.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+)"/g)) {
+    const p = path.join(dir, m[1]);
+    if (!fs.existsSync(p)) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ''); }
+  }
+  return dir;
+}
+
+let browser, site, url, downloads;
+before(async () => {
+  browser = await chromium.launch();
+  if (NO_FIXTURE) { log(NO_FIXTURE); return; }
+  site = makeSite();
+  url = pathToFileURL(path.join(site, 'index.html')).href;
+  downloads = path.join(site, '_downloads');
+  fs.mkdirSync(downloads, { recursive: true });
+  if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+});
+after(async () => {
+  if (browser) await browser.close();
+  if (site && !process.env.THEME_KEEP) fs.rmSync(site, { recursive: true, force: true });
+});
+
+async function newContext(opts = {}) {
+  return browser.newContext({ viewport: VIEW, acceptDownloads: true, locale: 'zh-CN', colorScheme: 'light', ...opts });
+}
+/** A page of `ctx`; collects console errors and page errors, and the 'theme:changed' events. */
+async function openPage(ctx, query = '?mock=1&fast=1') {
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + (e.stack || e.message)));
+  await page.goto(url + query);
+  await page.waitForFunction(() => window.LCMS && LCMS.ui && LCMS.ui.shell && LCMS.ui.shell.current && LCMS.bus);
+  await page.evaluate(() => {
+    window.__themeEvents = [];
+    LCMS.bus.on('theme:changed', (p) => window.__themeEvents.push(p));
+  });
+  return { page, errors };
+}
+const themeOf = (page) => page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+async function waitReady(page) {
+  await page.waitForFunction(() => LCMS.ui.process.state.engine === 'ready' && document.querySelectorAll('#method-select option').length > 0);
+  await page.waitForFunction(() => !LCMS.ui.process.state.settingsLoading && document.querySelectorAll('#settings-root .set-row').length > 0);
+}
+async function processRun(page, name = 'demo_oligo.mzML') {
+  await waitReady(page);
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.setInputFiles('#file-run', { name, mimeType: 'application/xml', buffer: Buffer.from('<mzML/> stand-in ' + name) });
+  await page.waitForSelector('#run-info-card');
+  await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  await page.click('#btn-process');
+  await page.waitForFunction(() => LCMS.store.bundle && LCMS.ui.shell.current === 'results', null, { timeout: 20000 });
+  await page.waitForSelector('#species-table tbody tr[data-sid]');
+}
+async function shot(page, name) {
+  if (!SHOTS) return;
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SHOTS, name + '.png') });
+}
+function hexRgb(h) { h = h.replace('#', ''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+
+// ------------------------------------------------------------------ contrast (WCAG 2.x relative luminance)
+function parseCss(c) {
+  c = String(c).trim();
+  let m = /^#([0-9a-f]{6})$/i.exec(c);
+  if (m) return [...hexRgb(m[1]), 1];
+  m = /^#([0-9a-f]{3})$/i.exec(c);
+  if (m) return [...hexRgb(m[1].replace(/(.)/g, '$1$1')), 1];
+  m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(c);
+  if (m) return [+m[1], +m[2], +m[3], m[4] != null ? +m[4] : 1];
+  throw new Error('colour not understood: ' + c);
+}
+function over(fg, bg) {   // alpha-composite fg over an opaque bg
+  const a = fg[3];
+  return [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a)).concat(1);
+}
+function lum(c) {
+  const l = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+  return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+}
+function contrast(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+
+// [foreground, background, minimum]: 4.5 body text, 3 component borders (WCAG 1.4.3, 1.4.11)
+const TEXT_PAIRS = [
+  ['--fg', '--bg'], ['--fg', '--panel'], ['--fg', '--panel-2'], ['--fg', '--hover'], ['--fg', '--sel'],
+  ['--fg', '--changed-bg'], ['--fg', '--mark-bg'],
+  ['--muted', '--bg'], ['--muted', '--panel'], ['--muted', '--panel-2'], ['--muted', '--hover'], ['--muted', '--sel'],
+  ['--faint', '--bg'], ['--faint', '--panel'], ['--faint', '--panel-2'],
+  ['--info', '--bg'], ['--info', '--panel'], ['--accent', '--bg'],
+  ['--on-accent', '--accent'], ['--on-accent', '--accent-dark'],
+  ['--ok', '--bg'], ['--warn', '--bg'], ['--bad', '--bg'], ['--unc', '--bg'],
+  ['--ok', '--panel'], ['--warn', '--panel'], ['--bad', '--panel'], ['--info', '--panel'],
+  ['--ok', '--ok-bg'], ['--warn', '--warn-bg'], ['--bad', '--bad-bg'], ['--info', '--info-bg'], ['--unc', '--unc-bg'],
+  ['--ok-text', '--ok-bg'], ['--warn-text', '--warn-bg'], ['--bad-text', '--bad-bg'], ['--info-text', '--info-bg'],
+  ['--on-status', '--ok'], ['--on-status', '--bad'], ['--on-status', '--unc'], ['--on-status', '--target'],
+  ['--derived', '--bg'], ['--unc', '--panel'],
+  ['--toast-fg', '--toast-bg'], ['--toast-status-fg', '--toast-ok'], ['--toast-status-fg', '--toast-warn'], ['--toast-status-fg', '--toast-bad'],
+  ['--plot-ink', '--plot-surface'], ['--plot-ink-2', '--plot-surface'], ['--plot-note', '--plot-surface'],
+  ['--plot-mark', '--plot-surface'],
+].map((p) => [...p, 4.5]);
+const BORDER_PAIRS = [
+  ['--control-border', '--bg'], ['--control-border', '--panel'], ['--control-border', '--panel-2'],
+  ['--accent', '--panel'], ['--plot-trace', '--plot-surface'], ['--plot-window', '--plot-surface'],
+].map((p) => [...p, 3]);
+
+// every token the page defines (the names from app.css), with its current computed value
+const TOKEN_NAMES = [...new Set((fs.readFileSync(path.join(APP, 'src', 'app.css'), 'utf8').match(/--[\w-]+(?=\s*:)/g) || []))];
+async function tokenValues(page) {
+  return page.evaluate((names) => {
+    const cs = getComputedStyle(document.documentElement);
+    const out = {};
+    for (const n of names) out[n] = cs.getPropertyValue(n).trim();
+    return out;
+  }, TOKEN_NAMES);
+}
+function checkContrast(tokens, label) {
+  const bad = [], rows = [];
+  for (const [f, b, min] of TEXT_PAIRS.concat(BORDER_PAIRS)) {
+    assert.ok(tokens[f] && tokens[b], `${label}: token ${!tokens[f] ? f : b} defined`);
+    const bg = over(parseCss(tokens[b]), [...hexRgb(tokens['--bg'] || '#ffffff'), 1]);
+    const fg = over(parseCss(tokens[f]), bg);
+    const r = contrast(fg, bg);
+    rows.push(`${f}/${b} ${r.toFixed(2)}`);
+    if (r < min) bad.push(`${f} on ${b}: ${r.toFixed(2)} < ${min}`);
+  }
+  return { bad, rows };
+}
+
+// ---------------------------------------------------------------------------------- source checks
+test('no hex colour left in the UI scripts outside the light theme constants', () => {
+  const dir = path.join(APP, 'src', 'ui');
+  const found = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    if (f === 'heatmap.js') continue;   // the heatmap module keeps its own fallbacks of the same tokens
+    let src = fs.readFileSync(path.join(dir, f), 'utf8');
+    if (f === 'plots.js') {
+      const a = src.indexOf('var THEME_LIGHT = Object.freeze({');
+      const b = src.indexOf('});', a);
+      assert.ok(a > 0 && b > a, 'THEME_LIGHT in plots.js');
+      src = src.slice(0, a) + src.slice(b);
+    }
+    src.split('\n').forEach((line, i) => {
+      const code = line.replace(/\/\/.*$/, '');
+      if (/#[0-9a-fA-F]{3,8}\b/.test(code) || /rgba?\(\s*\d/.test(code)) found.push(`${f}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});
+
+test('app.css: colours only in the token blocks', () => {
+  const css = fs.readFileSync(path.join(APP, 'src', 'app.css'), 'utf8');
+  const withoutTokens = css.replace(/:root(\[data-theme="dark"\])?\s*\{[^}]*\}/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const hex = withoutTokens.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d[^)]*\)/g) || [];
+  assert.deepEqual(hex, []);
+});
+
+// ---------------------------------------------------------------------------------- the page
+pageTest('the choice persists across reloads; the top bar control and theme:changed', async () => {
+  const ctx = await newContext();
+  const { page, errors } = await openPage(ctx);
+  assert.equal(await page.evaluate(() => LCMS.ui.theme.get()), 'system');
+  assert.equal(await themeOf(page), 'light');
+  assert.equal(await page.$eval('#theme-select', (s) => s.value), 'system');
+  assert.deepEqual(await page.$$eval('#theme-select option', (o) => o.map((x) => x.value)), ['system', 'light', 'dark']);
+  assert.match(await page.$eval('#theme-select option[value=system]', (o) => o.textContent), /跟随系统（浅色）/);
+  await page.selectOption('#theme-select', 'dark');
+  assert.equal(await themeOf(page), 'dark');
+  assert.equal(await page.evaluate(() => localStorage.getItem('lcms.theme')), 'dark');
+  assert.deepEqual(await page.evaluate(() => window.__themeEvents), [{ theme: 'dark', resolved: 'dark' }]);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(23, 25, 28)');
+  await page.reload();
+  await page.waitForFunction(() => window.LCMS && LCMS.ui.shell && LCMS.ui.shell.current);
+  assert.equal(await themeOf(page), 'dark');
+  assert.equal(await page.$eval('#theme-select', (s) => s.value), 'dark');
+  await page.evaluate(() => LCMS.ui.theme.set('light'));
+  await page.reload();
+  await page.waitForFunction(() => window.LCMS && LCMS.ui.shell && LCMS.ui.shell.current);
+  assert.equal(await themeOf(page), 'light');
+  assert.equal(await page.evaluate(() => LCMS.ui.theme.get()), 'light');
+  assert.equal(await page.evaluate(() => { try { LCMS.ui.theme.set('blue'); return 'set'; } catch (e) { return 'refused'; } }), 'refused');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+pageTest('storage that throws: the page works and follows the system', async () => {
+  const ctx = await newContext({ colorScheme: 'dark' });
+  await ctx.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('storage refused', 'SecurityError'); } });
+  });
+  const { page, errors } = await openPage(ctx);
+  assert.equal(await page.evaluate(() => LCMS.ui.theme.get()), 'system');
+  assert.equal(await themeOf(page), 'dark');
+  assert.equal(await page.evaluate(() => LCMS.ui.theme.storageOk()), false);
+  // a choice still applies for this visit, without an error
+  await page.selectOption('#theme-select', 'light');
+  assert.equal(await themeOf(page), 'light');
+  assert.match(await page.$eval('.theme-pick', (e) => e.title), /浏览器存储不可用/);
+  await page.reload();
+  await page.waitForFunction(() => window.LCMS && LCMS.ui.shell && LCMS.ui.shell.current);
+  assert.equal(await themeOf(page), 'dark', 'back to the system theme after a reload');
+  assert.deepEqual(errors.filter((e) => !/storage/i.test(e)), []);
+  await ctx.close();
+});
+
+pageTest('"system" follows the operating system, also when it changes while the page is open', async () => {
+  const ctx = await newContext({ colorScheme: 'light' });
+  const { page, errors } = await openPage(ctx);
+  assert.equal(await themeOf(page), 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'dark');
+  assert.deepEqual(await page.evaluate(() => window.__themeEvents), [{ theme: 'system', resolved: 'dark' }]);
+  assert.match(await page.$eval('#theme-select option[value=system]', (o) => o.textContent), /跟随系统（深色）/);
+  assert.equal(await page.evaluate(() => LCMS.ui.theme.token('--bg')), '#17191c');
+  // an explicit choice is not overridden by the system
+  await page.selectOption('#theme-select', 'light');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(100);
+  assert.equal(await themeOf(page), 'light');
+  await page.selectOption('#theme-select', 'system');
+  assert.equal(await themeOf(page), 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+pageTest('no flash: the theme is set before the first paint', async () => {
+  for (const [scheme, stored, expect] of [['dark', null, 'dark'], ['light', 'dark', 'dark'], ['dark', 'light', 'light']]) {
+    const ctx = await newContext({ colorScheme: scheme });
+    await ctx.addInitScript((st) => {
+      try { if (st) localStorage.setItem('lcms.theme', st); else localStorage.removeItem('lcms.theme'); } catch (e) { /* the test notes it */ }
+      window.__first = {};
+      new MutationObserver((recs, obs) => {
+        if (document.body && !window.__first.body) {
+          window.__first.body = document.documentElement.getAttribute('data-theme');
+          obs.disconnect();
+        }
+      }).observe(document, { childList: true, subtree: true });
+      requestAnimationFrame(() => {
+        window.__first.frame = document.documentElement.getAttribute('data-theme');
+        window.__first.bg = document.body ? getComputedStyle(document.body).backgroundColor : null;
+      });
+    }, stored);
+    const page = await ctx.newPage();
+    await page.goto(url + '?mock=1&fast=1');
+    await page.waitForFunction(() => window.__first && window.__first.frame);
+    const first = await page.evaluate(() => window.__first);
+    log('first paint', scheme, stored, JSON.stringify(first));
+    assert.equal(first.body, expect, 'data-theme when <body> is parsed');
+    assert.equal(first.frame, expect, 'data-theme at the first frame');
+    if (first.bg) assert.equal(first.bg, expect === 'dark' ? 'rgb(23, 25, 28)' : 'rgb(255, 255, 255)');
+    await ctx.close();
+  }
+});
+
+pageTest('contrast of the token pairs in both themes (WCAG AA)', async () => {
+  const ctx = await newContext();
+  const { page } = await openPage(ctx);
+  const report = {};
+  for (const th of ['light', 'dark']) {
+    await page.evaluate((t) => LCMS.ui.theme.set(t), th);
+    const tokens = await tokenValues(page);
+    const { bad, rows } = checkContrast(tokens, th);
+    report[th] = rows;
+    log(th, rows.join(' | '));
+    assert.deepEqual(bad, [], th);
+    // the categorical palette against the plot surface (graphical objects): reported, not asserted
+    const surf = parseCss(tokens['--plot-surface']);
+    log(th, 'palette on surface', [1, 2, 3, 4, 5, 6, 7, 8].map((i) => contrast(parseCss(tokens['--plot-cat-' + i]), surf).toFixed(2)).join(' '));
+  }
+  // the export theme is the page's light theme
+  await page.evaluate(() => LCMS.ui.theme.set('light'));
+  const light = await tokenValues(page);
+  const exp = await page.evaluate(() => LCMS.ui.plots.THEME_LIGHT);
+  const norm = (v) => parseCss(v).map((x) => +x.toFixed(3)).join(',');
+  for (const k of Object.keys(exp)) assert.equal(norm(light[k]), norm(exp[k]), 'THEME_LIGHT ' + k + ' = app.css light value');
+  await ctx.close();
+});
+
+/** Pixels of a plot's canvas: the corner outside the plot area, and the most common colour along
+ * the top of the plot area outside its shaded windows and note ranges (where only the surface and
+ * grid lines are drawn). */
+async function canvasSurface(page, plotSel) {
+  return page.evaluate((sel) => {
+    const root = document.querySelector(sel);
+    const plot = LCMS.ui.plots.all().find((p) => !p.destroyed && p.el === root);
+    const u = plot.u, ctx = u.ctx, b = u.bbox;
+    const corner = Array.from(ctx.getImageData(2, 2, 1, 1).data);
+    const shaded = (plot.spec.windows || []).map((w) => [w.x0, w.x1])
+      .concat((plot.spec.notes || []).concat(plot.localNotes || []).filter((n) => Array.isArray(n.x)).map((n) => n.x))
+      .map(([a, c]) => [u.valToPos(Math.min(a, c), 'x', true) - 2, u.valToPos(Math.max(a, c), 'x', true) + 2]);
+    const count = new Map();
+    const y = Math.round(b.top + 3);
+    const row = ctx.getImageData(Math.round(b.left), y, Math.round(b.width), 1).data;
+    for (let i = 0; i < row.length; i += 4) {
+      const x = b.left + i / 4;
+      if (shaded.some(([a, c]) => x >= a && x <= c)) continue;
+      const k = row[i] + ',' + row[i + 1] + ',' + row[i + 2] + ',' + row[i + 3];
+      count.set(k, (count.get(k) || 0) + 1);
+    }
+    const top = [...count.entries()].sort((a, c) => c[1] - a[1])[0];
+    return { corner, mode: top ? top[0].split(',').map(Number) : null, sampled: top ? [...count.values()].reduce((a, c) => a + c, 0) : 0 };
+  }, plotSel);
+}
+
+pageTest('switching while zoomed in the review keeps zoom, selection and notes; plots redraw in the theme', async () => {
+  const ctx = await newContext();
+  const { page, errors } = await openPage(ctx);
+  await processRun(page, 'demo_oligo.mzML');
+  const sid = await page.evaluate(() => Object.values(LCMS.store.bundle.species).sort((a, b) => (b.area || 0) - (a.area || 0))[0].id);
+  await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sid);
+  await page.waitForSelector('#review-plots [data-plot="spectrum"] .u-over');
+  const plotsShown = await page.$$eval('#review-plots .lp-plot', (p) => p.map((x) => x.dataset.plot));
+  log('review plots', plotsShown.join(', '));
+  // zoom the spectrum by dragging, pick a charge state, add a note on the TIC
+  const box = await page.locator('#review-plots [data-plot="spectrum"] .u-over').boundingBox();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+  await page.mouse.down();
+  for (let k = 1; k <= 6; k++) await page.mouse.move(box.x + box.width * (0.3 + 0.3 * k / 6), box.y + box.height * 0.5);
+  await page.mouse.up();
+  const chip = page.locator('#review-plots .rv-chip').first();
+  if (await chip.count()) await chip.click();
+  const before = await page.evaluate(() => {
+    const ps = Object.fromEntries(LCMS.ui.plots.all().filter((p) => !p.destroyed && p.el.closest('#review-plots')).map((p) => [p.spec.id, p]));
+    return {
+      ranges: Object.fromEntries(Object.entries(ps).map(([k, p]) => [k, p.getXRange()])),
+      hidden: Object.fromEntries(Object.entries(ps).map(([k, p]) => [k, JSON.stringify(p._hidden)])),
+      selected: String(LCMS.store.selected),
+      pressed: Array.from(document.querySelectorAll('#review-plots .rv-chip[aria-pressed=true]')).map((b) => b.dataset.z),
+      notes: LCMS.store.review.notes.length,
+      tab: LCMS.ui.shell.current,
+    };
+  });
+  await shot(page, 'review_zoomed_light');
+  const lightPx = await canvasSurface(page, '#review-plots [data-plot="tic"]');
+  assert.deepEqual(lightPx.corner.slice(0, 3), LIGHT_SURFACE);
+  assert.deepEqual(lightPx.mode.slice(0, 3), LIGHT_SURFACE);
+  await page.selectOption('#theme-select', 'dark');
+  await page.waitForTimeout(150);
+  const after = await page.evaluate(() => {
+    const ps = Object.fromEntries(LCMS.ui.plots.all().filter((p) => !p.destroyed && p.el.closest('#review-plots')).map((p) => [p.spec.id, p]));
+    return {
+      ranges: Object.fromEntries(Object.entries(ps).map(([k, p]) => [k, p.getXRange()])),
+      hidden: Object.fromEntries(Object.entries(ps).map(([k, p]) => [k, JSON.stringify(p._hidden)])),
+      selected: String(LCMS.store.selected),
+      pressed: Array.from(document.querySelectorAll('#review-plots .rv-chip[aria-pressed=true]')).map((b) => b.dataset.z),
+      notes: LCMS.store.review.notes.length,
+      tab: LCMS.ui.shell.current,
+    };
+  });
+  assert.deepEqual(after, before, 'zoom, selection, notes and tab unchanged by the switch');
+  for (const id of plotsShown) {
+    const px = await canvasSurface(page, `#review-plots [data-plot="${id}"]`);
+    assert.deepEqual(px.corner.slice(0, 3), DARK_SURFACE, id + ': canvas outside the plot area');
+    if (px.sampled > 20) assert.deepEqual(px.mode.slice(0, 3), DARK_SURFACE, id + ': plot area');
+    log(id, 'plot area pixels sampled', px.sampled);
+  }
+  const tokenSurface = await page.evaluate(() => LCMS.ui.theme.token('--plot-surface'));
+  assert.deepEqual(hexRgb(tokenSurface), DARK_SURFACE);
+  // the plot colours follow: the first charge-state colour on screen is the dark palette's
+  const resolved = await page.evaluate(() => LCMS.ui.plots.color(LCMS.ui.plots.chargeColor(1)));
+  assert.equal(resolved, DARK_CAT[0]);
+  await shot(page, 'review_zoomed_dark');
+  await page.selectOption('#theme-select', 'light');
+  const back = await canvasSurface(page, '#review-plots [data-plot="tic"]');
+  assert.deepEqual(back.corner.slice(0, 3), LIGHT_SURFACE);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+pageTest('an image saved in the dark theme is white with the light palette', async () => {
+  const ctx = await newContext({ colorScheme: 'dark' });
+  const { page, errors } = await openPage(ctx);
+  await processRun(page, 'demo_oligo.mzML');
+  const sid = await page.evaluate(() => Object.values(LCMS.store.bundle.species).sort((a, b) => (b.area || 0) - (a.area || 0))[0].id);
+  await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sid);
+  await page.waitForSelector('#review-plots [data-plot="spectrum"] .u-over');
+  assert.equal(await themeOf(page), 'dark');
+  assert.match(await page.getAttribute('#review-plots [data-plot="spectrum"] [data-tool="save-image"]', 'title'), /白底浅色/);
+  // through the button: the downloaded SVG
+  const [dl] = await Promise.all([
+    page.waitForEvent('download', { timeout: 15000 }),
+    (async () => {
+      await page.click('#review-plots [data-plot="spectrum"] [data-tool="save-image"]');
+      await page.click('#review-plots [data-plot="spectrum"] [data-export="svg"]');
+    })(),
+  ]);
+  const file = path.join(downloads, 'dark_' + dl.suggestedFilename());
+  await dl.saveAs(file);
+  const svg = fs.readFileSync(file, 'utf8');
+  assert.match(svg, /<rect x="0" y="0" width="\d+" height="\d+" fill="#ffffff"\/>/, 'white background');
+  const lower = svg.toLowerCase();
+  for (const c of DARK_CAT.concat(['#17191c', '#e6e8eb', '#a9b2bb', '#d9dde1'])) assert.ok(!lower.includes(c), 'no dark colour ' + c);
+  assert.ok(!/var\(--/.test(svg) && !/color-mix/.test(svg), 'colours resolved');
+  const usedLight = LIGHT_CAT.filter((c) => lower.includes(c));
+  log('light palette colours in the SVG:', usedLight.join(' '));
+  assert.ok(usedLight.length >= 1, 'charge-state colours of the light palette');
+  // the PNG: white corners, and the plot area mostly white
+  const png = await page.evaluate(async () => {
+    const plot = LCMS.ui.plots.all().find((p) => !p.destroyed && p.spec.id === 'spectrum' && p.el.closest('#review-plots'));
+    const blob = await LCMS.ui.plotexport.plotToPNG(plot, 2);
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(bmp, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let white = 0, dark = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4 * 11) {
+      n++;
+      if (d[i] === 255 && d[i + 1] === 255 && d[i + 2] === 255) white++;
+      if (d[i] < 40 && d[i + 1] < 40 && d[i + 2] < 40 && Math.abs(d[i] - 23) < 3 && Math.abs(d[i + 2] - 28) < 3) dark++;
+    }
+    return { corner: Array.from(ctx.getImageData(1, 1, 1, 1).data), white: white / n, darkSurface: dark / n, w: c.width, h: c.height };
+  });
+  log('PNG', JSON.stringify(png));
+  assert.deepEqual(png.corner, [255, 255, 255, 255]);
+  assert.ok(png.white > 0.6, 'mostly white');
+  assert.equal(png.darkSurface, 0, 'no dark surface pixels');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+pageTest('every main view in both themes (screenshots)', async () => {
+  const ctx = await newContext();
+  const { page, errors } = await openPage(ctx);
+  await waitReady(page);
+  for (const th of ['light', 'dark']) {
+    await page.evaluate((t) => LCMS.ui.theme.set(t), th);
+    // process page, settings, sample information
+    await page.evaluate(() => LCMS.ui.shell.show('process'));
+    await shot(page, `${th}_01_process`);
+  }
+  await processRun(page, 'demo_oligo.mzML');
+  // sample information with a result
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.fill('#sample-sequence', 'A*C*G*T*ACGTACGTACGT');
+  await page.waitForFunction(() => document.getElementById('sample-average'));
+  const sid = await page.evaluate(() => Object.values(LCMS.store.bundle.species).sort((a, b) => (b.area || 0) - (a.area || 0))[0].id);
+  for (const th of ['light', 'dark']) {
+    await page.evaluate((t) => LCMS.ui.theme.set(t), th);
+    await page.evaluate(() => LCMS.ui.shell.show('process'));
+    await page.evaluate(() => { document.getElementById('pane-process').scrollTop = 0; });
+    await shot(page, `${th}_02_process_run`);
+    await page.evaluate(() => {
+      const g = document.querySelector('#settings-root details.set-group');
+      if (g) g.open = true;
+      const q = document.querySelector('#settings-root .set-row .qbtn');
+      if (q && q.getAttribute('aria-expanded') !== 'true') q.click();
+      document.getElementById('settings-root').scrollIntoView();
+    });
+    await shot(page, `${th}_03_settings`);
+    await page.evaluate(() => document.getElementById('sample-root').scrollIntoView());
+    await shot(page, `${th}_04_sample`);
+    // results with a filter set
+    await page.evaluate(() => LCMS.ui.shell.show('results'));
+    await page.selectOption('#flt-level', 'warn');
+    await page.waitForTimeout(300);
+    await shot(page, `${th}_05_results_filtered`);
+    await page.click('#flt-reset');
+    // review with its four plots and a verdict
+    await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sid);
+    await page.waitForSelector('#review-plots [data-plot="spectrum"] .u-over');
+    await shot(page, `${th}_06_review`);
+    // free viewer
+    await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+    await page.waitForTimeout(500);
+    await shot(page, `${th}_07_viewer`);
+    await page.evaluate(() => LCMS.ui.shell.show('export'));
+    await shot(page, `${th}_08_export`);
+    await page.evaluate(() => LCMS.ui.shell.show('docs'));
+    await page.waitForSelector('#docs-article');
+    await shot(page, `${th}_09_docs`);
+    // a toast and the error dialog
+    await page.evaluate(() => { LCMS.ui.toast('已保存图片：示例.svg', 'ok', 8000); LCMS.ui.showError('无法读取文件', { code: 'E_READ', message_zh: '文件不是 mzML。', detail: 'not mzML' }); });
+    await shot(page, `${th}_10_dialog`);
+    await page.keyboard.press('Escape');
+  }
+  const plotsShown = await page.$$eval('#review-plots .lp-plot', (p) => p.map((x) => x.dataset.plot));
+  log('review plots', plotsShown.join(', '));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// ---------------------------------------------------------------------------------- the plots' test page
+test('plots test page: plots follow data-theme with the page stylesheet, and fall back to light without it', async () => {
+  const ctx = await browser.newContext({ viewport: VIEW });
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  page.on('pageerror', (e) => problems.push(e.message));
+  await page.goto(HARNESS + '?mode=review');
+  await page.waitForFunction(() => window.HARNESS && window.HARNESS.ready, null, { timeout: 15000 });
+  await page.click('[data-species="1"]');
+  await page.waitForSelector('#review-plots .lp-plot[data-plot="tic"] .u-over');
+  const sel = '#review-plots .lp-plot[data-plot="tic"]';
+  // without app.css: light fallbacks
+  let px = await canvasSurface(page, sel);
+  assert.deepEqual(px.corner.slice(0, 3), LIGHT_SURFACE);
+  // the page's stylesheet, then the dark theme
+  await page.addStyleTag({ content: fs.readFileSync(path.join(APP, 'src', 'app.css'), 'utf8') });
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(100);
+  let sampled = 0;
+  for (const id of ['uv', 'tic', 'eic', 'spectrum']) {
+    if (!(await page.$(`#review-plots .lp-plot[data-plot="${id}"] .u-over`))) continue;
+    px = await canvasSurface(page, `#review-plots .lp-plot[data-plot="${id}"]`);
+    assert.deepEqual(px.corner.slice(0, 3), DARK_SURFACE, id);
+    if (px.sampled > 20) { assert.deepEqual(px.mode.slice(0, 3), DARK_SURFACE, id); sampled++; }
+  }
+  assert.ok(sampled >= 1, 'plot area sampled in at least one plot');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'harness_dark.png') });
+  // the export from the dark page stays light
+  const svg = await page.evaluate(() => LCMS.ui.plotexport.plotToSVG(LCMS.ui.plots.all().find((p) => !p.destroyed)));
+  assert.match(svg, /fill="#ffffff"\/>/);
+  assert.ok(!svg.toLowerCase().includes('#17191c'));
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await page.waitForTimeout(100);
+  px = await canvasSurface(page, sel);
+  assert.deepEqual(px.corner.slice(0, 3), LIGHT_SURFACE);
+  // Windows high contrast: the system's colours
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.waitForTimeout(150);
+  const forced = await page.evaluate(() => LCMS.ui.plots.theme()['--plot-ink']);
+  log('forced colours: --plot-ink ->', forced);
+  assert.match(forced, /^rgb/);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});

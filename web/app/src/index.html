@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: data: 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob: data:; connect-src blob: data:; img-src blob: data:; font-src blob: data:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<!-- light/dark appearance: sets <html data-theme> before the first paint (a file, as the policy allows no inline script) -->
+<script src="src/ui/theme.js"></script>
 <title>lcmsdeconv 离线网页版</title>
 <link rel="stylesheet" href="vendor/uplot/uPlot.min.css">
 <link rel="stylesheet" href="app.css">

@@ -383,13 +383,13 @@
     svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', '理论同位素分布');
     var base = document.createElementNS(NS, 'line');
     base.setAttribute('x1', 0); base.setAttribute('x2', W); base.setAttribute('y1', H - 10); base.setAttribute('y2', H - 10);
-    base.setAttribute('stroke', '#c3cad1');
+    base.setAttribute('class', 'pt-base');   // colours: app.css (.pattern-svg)
     svg.appendChild(base);
     p.mass.forEach(function (m, i) {
       var x = (m - lo) / (hi - lo) * W, y = (H - 12) * (1 - p.abundance[i] / top) + 1;
       var l = document.createElementNS(NS, 'line');
       l.setAttribute('x1', x); l.setAttribute('x2', x); l.setAttribute('y1', H - 10); l.setAttribute('y2', y);
-      l.setAttribute('stroke', '#0a7f88'); l.setAttribute('stroke-width', 2);
+      l.setAttribute('class', 'pt-bar'); l.setAttribute('stroke-width', 2);
       var t = document.createElementNS(NS, 'title');
       t.textContent = U.fmt(m, ',.4f') + ' Da · ' + U.fmt(100 * p.abundance[i] / top, '.1f') + ' %';
       l.appendChild(t);
@@ -398,7 +398,7 @@
     [lo + pad, hi - pad].forEach(function (m, j) {
       var t = document.createElementNS(NS, 'text');
       t.setAttribute('x', j ? W - 2 : 2); t.setAttribute('y', H - 1); t.setAttribute('font-size', 9.5);
-      t.setAttribute('fill', '#5b6670'); t.setAttribute('text-anchor', j ? 'end' : 'start');
+      t.setAttribute('class', 'pt-lbl'); t.setAttribute('text-anchor', j ? 'end' : 'start');
       t.textContent = U.fmt(m, ',.2f');
       svg.appendChild(t);
     });

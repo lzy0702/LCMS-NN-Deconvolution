@@ -761,6 +761,14 @@
     light: { gray: ['#e3e3e3', '#8c8c8c', '#191919'], blue: ['#dcebfa', '#3f86d8', '#0b2f5e'] },
     dark: { gray: ['#30343a', '#8d949c', '#f0f2f4'], blue: ['#1b3350', '#3f8be6', '#d3e6ff'] }
   };
+  // Multi-hue ramps, the same in both themes, lightness rising with intensity (perceptually ordered):
+  // 蓝绿黄 (viridis) and 黑红黄 (inferno), ten stops each.
+  var MULTI_RAMPS = {
+    viridis: ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'],
+    inferno: ['#000004', '#1b0c41', '#4a0c6b', '#781c6d', '#a52c60', '#cf4446', '#ed6925', '#fb9b06', '#f7d13d', '#fcffa4']
+  };
+  var RAMP_NAMES = ['gray', 'blue', 'viridis', 'inferno'];
+  function isMultiHue(ramp) { return Object.prototype.hasOwnProperty.call(MULTI_RAMPS, ramp); }
   function hexRgb(h) {
     var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(h || '').trim());
     return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [0, 0, 0];
@@ -768,6 +776,7 @@
   function rampStops(opts) {
     opts = opts || {};
     if (opts.stops && opts.stops.length >= 2) return opts.stops.slice();
+    if (isMultiHue(opts.ramp)) return MULTI_RAMPS[opts.ramp].slice();
     var th = RAMPS[opts.theme === 'dark' ? 'dark' : 'light'];
     return (th[opts.ramp === 'blue' ? 'blue' : 'gray']).slice();
   }
@@ -828,6 +837,159 @@
     return out;
   }
 
+  // ------------------------------------------------------------------ species colours (OKLab)
+  // For normal colour vision (the 2D map does not aim at colour-blind safety): every species has its
+  // own colour, index = the species' place in the result's species_order. The first 20 are fixed;
+  // index i has the same OKLCH hue in both themes, the light variant inside L 0.45-0.70 (chroma >=
+  // 0.12) for the white or grey map, the dark one inside L 0.62-0.85 (chroma >= 0.10), its lightness
+  // following the light one's place in the band within 0.07. They were picked by a farthest-point
+  // search in OKLab (both themes scored together, each colour then moved to its own best place) and
+  // checked on white, grey, black and the dark surface. Smallest OKLab distance (x100) between two of
+  // the first 12: 15.3 light, 15.4 dark; of all 20: 11.0 light, 11.1 dark (speciesStats()).
+  var SPECIES_LIGHT = ['#0571e1', '#19bb04', '#d40237', '#d62bcf', '#116c09', '#be9a11', '#833a6e', '#3aa7d8', '#dd7d90', '#810ace',
+    '#089772', '#9f6202', '#c00e84', '#7c5af4', '#8f5cac', '#7d8916', '#71b16a', '#de6907', '#d374d6', '#4648a1'];
+  var SPECIES_DARK = ['#549efe', '#3aeb2b', '#fe294c', '#fe61f5', '#21a215', '#dab94e', '#b5689d', '#81d4fe', '#fe93a8', '#a94bfc',
+    '#5eb999', '#bd7e30', '#e82da3', '#b1aaf1', '#c07ae8', '#99a730', '#85d87c', '#ff8739', '#fbabfd', '#6f71fb'];
+  var SPECIES_BANDS = {
+    light: { L0: 0.45, L1: 0.70, C0: 0.12, C1: 0.26 },
+    dark: { L0: 0.62, L1: 0.85, C0: 0.10, C1: 0.26 }
+  };
+  var L_STEP = 0.0125, L_FOLLOW = 0.07;
+
+  function lin(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  function delin(x) { return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055; }
+  // OKLab [L, a, b] of a #rrggbb colour
+  function oklab(hex) {
+    var c = hexRgb(hex), r = lin(c[0]), g = lin(c[1]), b = lin(c[2]);
+    var l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    var m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    var s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+  }
+  // #rrggbb of OKLCH (L, C, hue in degrees), or null outside sRGB
+  function oklchHex(L, C, hDeg) {
+    var h = hDeg * Math.PI / 180, a = C * Math.cos(h), b = C * Math.sin(h);
+    var l = L + 0.3963377774 * a + 0.2158037573 * b, m = L - 0.1055613458 * a - 0.0638541728 * b, s = L - 0.0894841775 * a - 1.2914855480 * b;
+    l = l * l * l; m = m * m * m; s = s * s * s;
+    var rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+    var out = '#';
+    for (var i = 0; i < 3; i++) {
+      if (rgb[i] < -1e-4 || rgb[i] > 1 + 1e-4) return null;
+      var v = Math.round(Math.min(1, Math.max(0, delin(rgb[i]))) * 255);
+      out += (v < 16 ? '0' : '') + v.toString(16);
+    }
+    return out;
+  }
+  function labDist(p, q) {
+    var d0 = p[0] - q[0], d1 = p[1] - q[1], d2 = p[2] - q[2];
+    return Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) * 100;
+  }
+  function deltaE(a, b) { return labDist(oklab(a), oklab(b)); }
+  // smallest distance between two of the first n colours of list: {de, i, j}
+  function minDeltaE(list, n) {
+    n = Math.min(n == null ? list.length : n, list.length);
+    var labs = list.slice(0, n).map(oklab), best = { de: Infinity, i: -1, j: -1 };
+    for (var i = 0; i < n; i++) {
+      for (var j = i + 1; j < n; j++) {
+        var d = labDist(labs[i], labs[j]);
+        if (d < best.de) best = { de: d, i: i, j: j };
+      }
+    }
+    return best;
+  }
+
+  // More colours than the fixed list: the same farthest-point rule, run on a grid of candidates
+  // (hue every 2 degrees, L every 0.0125, chroma every 0.01) inside each theme's band; the next
+  // colour is the hue whose best light and dark candidates (dark lightness following the light one)
+  // lie farthest from every colour so far, the smaller of the two distances counting.
+  var ext = null;
+  function candidates(band) {
+    var hue = [], Lm = [], lab = [], hex = [];
+    for (var h = 0; h < 360; h += 2) {
+      for (var L = band.L0; L <= band.L1 + 1e-9; L += L_STEP) {
+        for (var C = band.C0; C <= band.C1 + 1e-9; C += 0.01) {
+          var x = oklchHex(L, C, h);
+          if (!x) break;
+          var p = oklab(x), ch = Math.sqrt(p[1] * p[1] + p[2] * p[2]);
+          if (p[0] < band.L0 || p[0] > band.L1 || ch < band.C0) continue;
+          hue.push(h); Lm.push(p[0]); lab.push(p); hex.push(x);
+        }
+      }
+    }
+    return { hue: hue, L: Lm, lab: lab, hex: hex, min: new Float64Array(hex.length).fill(Infinity) };
+  }
+  function extState() {
+    if (ext) return ext;
+    var cl = candidates(SPECIES_BANDS.light), cd = candidates(SPECIES_BANDS.dark);
+    ext = { light: SPECIES_LIGHT.slice(), dark: SPECIES_DARK.slice(), cl: cl, cd: cd };
+    for (var i = 0; i < SPECIES_LIGHT.length; i++) note(ext.cl, oklab(SPECIES_LIGHT[i])), note(ext.cd, oklab(SPECIES_DARK[i]));
+    return ext;
+  }
+  function note(c, p) {
+    for (var k = 0; k < c.hex.length; k++) { var d = labDist(c.lab[k], p); if (d < c.min[k]) c.min[k] = d; }
+  }
+  function extendOne(E) {
+    var cl = E.cl, cd = E.cd, nb = Math.round((SPECIES_BANDS.dark.L1 - SPECIES_BANDS.dark.L0) / L_STEP) + 2;
+    var bestScore = -1, bestL = -1, bestD = -1;
+    var bucketMax = new Float64Array(nb), bucketArg = new Int32Array(nb);
+    var i = 0, j = 0, nL = cl.hex.length, nD = cd.hex.length;
+    var span = (SPECIES_BANDS.dark.L1 - SPECIES_BANDS.dark.L0) / (SPECIES_BANDS.light.L1 - SPECIES_BANDS.light.L0);
+    for (var h = 0; h < 360; h += 2) {
+      var i0 = i, j0 = j;
+      while (i < nL && cl.hue[i] === h) i++;
+      while (j < nD && cd.hue[j] === h) j++;
+      if (i === i0 || j === j0) continue;
+      bucketMax.fill(-1);
+      for (var k = j0; k < j; k++) {
+        var bk = Math.round((cd.L[k] - SPECIES_BANDS.dark.L0) / L_STEP);
+        if (cd.min[k] > bucketMax[bk]) { bucketMax[bk] = cd.min[k]; bucketArg[bk] = k; }
+      }
+      for (var q = i0; q < i; q++) {
+        if (cl.min[q] <= bestScore) continue;
+        var t = SPECIES_BANDS.dark.L0 + (cl.L[q] - SPECIES_BANDS.light.L0) * span;
+        var b0 = Math.max(0, Math.ceil((t - L_FOLLOW - SPECIES_BANDS.dark.L0) / L_STEP - 1e-9));
+        var b1 = Math.min(nb - 1, Math.floor((t + L_FOLLOW - SPECIES_BANDS.dark.L0) / L_STEP + 1e-9));
+        for (var bb = b0; bb <= b1; bb++) {
+          if (bucketMax[bb] < 0) continue;
+          var sc = Math.min(cl.min[q], bucketMax[bb]);
+          if (sc > bestScore) { bestScore = sc; bestL = q; bestD = bucketArg[bb]; }
+        }
+      }
+    }
+    if (bestL < 0) {   // cannot happen with the bands above; keep the list growing all the same
+      E.light.push(SPECIES_LIGHT[E.light.length % SPECIES_LIGHT.length]);
+      E.dark.push(SPECIES_DARK[E.dark.length % SPECIES_DARK.length]);
+      return;
+    }
+    E.light.push(cl.hex[bestL]); E.dark.push(cd.hex[bestD]);
+    note(cl, cl.lab[bestL]); note(cd, cd.lab[bestD]);
+  }
+  // n species colours per theme (copies; index i is the same species in both lists)
+  function speciesColors(n) {
+    n = Math.max(0, Math.min(2000, Math.floor(+n) || 0));
+    if (n <= SPECIES_LIGHT.length) return { light: SPECIES_LIGHT.slice(0, n), dark: SPECIES_DARK.slice(0, n) };
+    var E = extState();
+    while (E.light.length < n) extendOne(E);
+    return { light: E.light.slice(0, n), dark: E.dark.slice(0, n) };
+  }
+  // smallest pairwise distances of the first 12 and 20 colours (and of n, when given), per theme
+  function speciesStats(n) {
+    var c = speciesColors(Math.max(20, n || 0)), out = {};
+    ['light', 'dark'].forEach(function (t) {
+      var list = c[t], labs = list.map(oklab);
+      out[t] = {
+        min12: minDeltaE(list, 12).de, min20: minDeltaE(list, 20).de,
+        L: [Math.min.apply(null, labs.map(function (p) { return p[0]; })), Math.max.apply(null, labs.map(function (p) { return p[0]; }))],
+        chromaMin: Math.min.apply(null, labs.map(function (p) { return Math.sqrt(p[1] * p[1] + p[2] * p[2]); }))
+      };
+      if (n) out[t]['min' + n] = minDeltaE(list, n).de;
+    });
+    return out;
+  }
+
   return {
     PROTON: PROTON,
     binMz: binMz,
@@ -836,7 +998,19 @@
     percentiles: percentiles,
     colorize: colorize,
     rampStops: rampStops,
+    isMultiHue: isMultiHue,
+    RAMP_NAMES: RAMP_NAMES,
     scalePos: scalePos,
+    speciesColors: speciesColors,
+    speciesStats: speciesStats,
+    SPECIES_LIGHT: SPECIES_LIGHT.slice(),
+    SPECIES_DARK: SPECIES_DARK.slice(),
+    SPECIES_BANDS: SPECIES_BANDS,
+    oklab: oklab,
+    oklchHex: oklchHex,
+    deltaE: deltaE,
+    minDeltaE: minDeltaE,
+    takeOutBaseline: takeOutBaseline,
     kindOf: kindOf,
     scanTable: scanTable,
     windowsOf: windowsOf,

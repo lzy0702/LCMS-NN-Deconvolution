@@ -10,15 +10,15 @@
 
 **单个离子**：m/z ± 容差，并可同时排除它的前几个同位素峰。
 
-| 字段 | 设置表中的列 | 含义 | 默认 |
-|---|---|---|---|
-| `mz` | m/z | 离子的 m/z（大于 0） | 必填 |
-| `tol` | 容差 | 窗口半宽（大于 0；ppm 时最多 1000，Da 时最多 5） | 10 |
-| `tol_unit` | 单位 | `ppm` 或 `Da` | `ppm` |
-| `polarity` | 极性 | `both`（两种极性）、`positive`（正离子）或 `negative`（负离子） | `both` |
-| `charge` | 电荷 | 1–10，决定同位素峰的间距 | 1 |
-| `isotopes` | 同位素峰数 | 0–3：同时排除 m/z + k × 1.0033548 / 电荷（k = 1…同位素峰数）处的同位素峰，每个峰用同样的容差（ppm 按该峰自身的 m/z 计算） | 0 |
-| `label` | 名称 | 显示在结果和报告中的名称（最多 80 个字符） | 无 |
+| 字段 | 含义 | 默认 |
+|---|---|---|
+| `mz` | 离子的 m/z（大于 0） | 必填 |
+| `tol` | 窗口半宽（大于 0；ppm 时最多 1000，Da 时最多 5） | 10 |
+| `tol_unit` | `ppm` 或 `Da` | `ppm` |
+| `polarity` | `both`（两种极性）、`positive`（正离子）或 `negative`（负离子） | `both` |
+| `charge` | 1–10，决定同位素峰的间距 | 1 |
+| `isotopes` | 0–3：同时排除 m/z + k × 1.0033548 / 电荷（k = 1…同位素峰数）处的同位素峰，每个峰用同样的容差（ppm 按该峰自身的 m/z 计算） | 0 |
+| `label` | 显示在结果和报告中的名称（最多 80 个字符） | 无 |
 
 **m/z 范围**：`mz_min` 到 `mz_max`（`mz_min` 须小于 `mz_max`），可加 `polarity` 和 `label`。
 
@@ -34,11 +34,15 @@ regions:
 
 条目有误时（未知的键、m/z 或容差不大于 0、`mz_min` 不小于 `mz_max`、电荷或同位素峰数超出范围），设置表在该行下给出中文说明，例如“regions.tic_exclude：第 2 条：mz_min（5）须小于 mz_max（2）”，并且不能开始处理。
 
-**容差怎么选。** 轮廓（profile）数据中一个峰有一定宽度：分辨率 20 000 时，m/z 500 处的峰半高宽约 25 mDa（50 ppm）。10 ppm 的窗口只盖住峰顶一小部分，排除不干净。下面的预设离子因此用 ± 0.05 Da：在分辨率约 10 000 以上、m/z 600 以下可盖住整个峰。质心（centroid）数据或分辨率更高时可用较窄的容差。“背景离子建议”给出的容差是按数据实测的峰宽（ppm）。
+**容差怎么选。** 轮廓（profile）数据中一个峰有一定宽度：分辨率 20 000 时，m/z 500 处的峰半高宽约 25 mDa（50 ppm）。10 ppm 的窗口只盖住峰顶一小部分，排除不干净。下面的预设离子因此用 ± 0.05 Da：在分辨率约 10 000 以上、m/z 600 以下可盖住整个峰。质心（centroid）数据或分辨率更高时可用较窄的容差。
+
+**同位素峰的位置。** `isotopes` 按 13C 的间距（1.0033548 / 电荷）放置同位素峰。含 Si、S、Cl、Br 的离子，其 M+2 及以后的同位素峰比这个位置轻，可达十几 mDa（硅氧烷 D5 的 M+2 轻 8 mDa、M+3 轻 11 mDa，在 m/z 371 处相当于 22 和 31 ppm）。这类离子请用 Da 为单位的容差（例如 ± 0.05 Da），不要用几个 ppm 的窄窗口。
 
 ## 常见添加剂离子（预设） {#presets}
 
-下表的 m/z 由分子式按单同位素元素质量计算（离子质量减去电子质量），不是手工输入的数值。同位素峰数为强度不低于单同位素峰 1 % 的同位素峰个数（最多 3）。这些只是建议：点“加入”后才进入设置，处理时不会自动使用。
+下表的 m/z 由分子式按单同位素元素质量计算（离子质量减去电子质量），不是手工输入的数值。同位素峰数为强度不低于单同位素峰 1 % 的同位素峰个数。一条条目最多带 3 个同位素峰；硅氧烷含 5–8 个 Si，M+4（以及 D7、D8 的 M+5）也超过 1 %，因此另有一条以该离子 M+4 峰的 m/z（由同位素分布计算）为中心的条目，名称为“… M+4”。排除一个硅氧烷时请两条都加上：漏掉 M+4 时，它在 TIC 中仍占该离子的 2–5 %，按 BPC 划分区域时还会成为基峰（见下面的测定示例）。
+
+这些只是建议，处理时不会自动使用。
 
 | 名称 | 化合物 | 离子 | 离子组成 | 极性 | m/z | 同位素峰数 |
 |---|---|---|---|---|---|---|
@@ -46,10 +50,10 @@ regions:
 | TEA 2M+H | 三乙胺质子化二聚体 | [2M+H]+ | C12H31N2+ | 正 | 203.24818 | 1 |
 | DIPEA | N,N-二异丙基乙胺（二丁胺同为 C8H19N） | [M+H]+ | C8H20N+ | 正 | 130.15903 | 1 |
 | TBA | 三丁胺 | [M+H]+ | C12H28N+ | 正 | 186.22163 | 1 |
-| siloxane D5 | 十甲基环五硅氧烷 | [M+H]+ | C10H31O5Si5+ | 正 | 371.10123 | 3 |
-| siloxane D6 | 十二甲基环六硅氧烷 | [M+H]+ | C12H37O6Si6+ | 正 | 445.12002 | 3 |
-| siloxane D7 | 十四甲基环七硅氧烷 | [M+H]+ | C14H43O7Si7+ | 正 | 519.13882 | 3 |
-| siloxane D8 | 十六甲基环八硅氧烷 | [M+H]+ | C16H49O8Si8+ | 正 | 593.15761 | 3 |
+| siloxane D5 | 十甲基环五硅氧烷 | [M+H]+ | C10H31O5Si5+ | 正 | 371.10123 | 3；另一条 375.09795（M+4） |
+| siloxane D6 | 十二甲基环六硅氧烷 | [M+H]+ | C12H37O6Si6+ | 正 | 445.12002 | 3；另一条 449.11696（M+4） |
+| siloxane D7 | 十四甲基环七硅氧烷 | [M+H]+ | C14H43O7Si7+ | 正 | 519.13882 | 3；另一条 523.13595（M+4、M+5） |
+| siloxane D8 | 十六甲基环八硅氧烷 | [M+H]+ | C16H49O8Si8+ | 正 | 593.15761 | 3；另一条 597.15492（M+4、M+5） |
 | DBP | 邻苯二甲酸二丁酯 | [M+H]+ | C16H23O4+ | 正 | 279.15909 | 2 |
 | DEHP | 邻苯二甲酸二(2-乙基己基)酯 | [M+H]+ | C24H39O4+ | 正 | 391.28429 | 2 |
 | DEHP+Na | 邻苯二甲酸二(2-乙基己基)酯钠加合离子 | [M+Na]+ | C24H38NaO4+ | 正 | 413.26623 | 2 |
@@ -63,11 +67,55 @@ regions:
 | acetate | 乙酸 | [M-H]- | C2H3O2− | 负 | 59.01385 | 1 |
 | acetate 2M-H | 乙酸二聚体 | [2M-H]- | C4H7O4− | 负 | 119.03498 | 1 |
 
-## 在网页中添加 {#adding}
+## 在网页中填写 {#adding}
 
-- **设置表**：“从 TIC 中排除的离子”一行是一个小表格（m/z、容差、单位、极性、同位素数、名称），可逐行添加、修改、删除，也可添加 m/z 范围。
-- **从质谱添加**：在“自由浏览”的质谱上选中一个峰，选“从 TIC 中排除此离子”，该峰的 m/z 即加入列表（之后可在设置表中修改容差）。
-- **背景离子建议**：软件在已读入的数据中查找在至少 90 % 的扫描中都出现、强度波动小（变异系数不超过 0.5）的 m/z 通道，按其占 TIC 的比例排序，最多列出 20 个；与预设离子相符的给出名称。处理完成后，与各物种电荷态 m/z 窗口重叠的通道不列出。每条有“加入”按钮。建议只是候选：加入前请在质谱上确认它确实是背景离子，而不是一直存在的样品离子。
+在“处理”页的设置表中，“区域”组的“从 TIC 中排除的离子”一行是一个文本框，内容为条目的 JSON 列表：整体放在方括号 `[ ]` 内，每条放在花括号 `{ }` 内，各条之间用逗号分隔，键名和文字用英文双引号。例如排除质子化的三乙胺和硅氧烷 D5（两条）：
+
+```json
+[{"mz": 102.12773, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "isotopes": 1, "label": "TEA"},
+ {"mz": 371.10123, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "isotopes": 3, "label": "siloxane D5"},
+ {"mz": 375.09795, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "isotopes": 0, "label": "siloxane D5 M+4"}]
+```
+
+清空文本框即不排除任何离子。条目有误时该行显示说明，不能开始处理。改动只用于这一次处理；所用的条目随结果保存（结果中的“设置与版本”，以及 results.json 的 `tic_exclude`）。
+
+下面是全部预设离子的条目，可整行复制到列表中（每行末尾的逗号用于分隔；列表最后一条后面不要逗号）。
+
+正离子：
+
+```json
+{"mz": 102.12773, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "TEA"},
+{"mz": 203.24818, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "TEA 2M+H"},
+{"mz": 130.15903, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "DIPEA"},
+{"mz": 186.22163, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "TBA"},
+{"mz": 371.10123, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 3, "label": "siloxane D5"},
+{"mz": 375.09795, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 0, "label": "siloxane D5 M+4"},
+{"mz": 445.12002, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 3, "label": "siloxane D6"},
+{"mz": 449.11696, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 0, "label": "siloxane D6 M+4"},
+{"mz": 519.13882, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 3, "label": "siloxane D7"},
+{"mz": 523.13595, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "siloxane D7 M+4"},
+{"mz": 593.15761, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 3, "label": "siloxane D8"},
+{"mz": 597.15492, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "siloxane D8 M+4"},
+{"mz": 279.15909, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 2, "label": "DBP"},
+{"mz": 391.28429, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 2, "label": "DEHP"},
+{"mz": 413.26623, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 2, "label": "DEHP+Na"}
+```
+
+负离子：
+
+```json
+{"mz": 166.99371, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "HFIP"},
+{"mz": 334.99469, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "HFIP 2M-H"},
+{"mz": 502.99567, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 2, "label": "HFIP 3M-H"},
+{"mz": 112.98559, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "TFA"},
+{"mz": 226.97845, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "TFA 2M-H"},
+{"mz": 44.9982, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "formate"},
+{"mz": 91.00368, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "formate 2M-H"},
+{"mz": 59.01385, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "acetate"},
+{"mz": 119.03498, "tol": 0.05, "tol_unit": "Da", "polarity": "negative", "charge": 1, "isotopes": 1, "label": "acetate 2M-H"}
+```
+
+加入前请在质谱上确认这些离子在您的数据中确实是一直存在的背景，而不是样品自身的离子。
 
 ## 处理时的作用 {#effects}
 
@@ -83,26 +131,29 @@ regions:
 
 ## 结果中的显示 {#outputs}
 
-- **色谱**：有条目时，“全部离子 / 已排除背景离子”切换显示两条 TIC（也可同时显示）。
-- **二维热图**：勾选“隐藏已排除的离子”时，窗口内的点不画出。
+- **TIC 峰表**：按排除后的 TIC 积分。
 - **results.json**：`tic_exclude` 记录所用条目，以及每种极性的窗口数和被排除的离子流比例（`removed_share`）；列表为空时没有这一项。
-- **报告**：本机程序的 HTML 报告在色谱图中用灰线画出全部离子的 TIC，并在图下说明排除了哪些离子、各占多少离子流（英文原文：“Background ions left out of the TIC.”）。
 - **警告**：窗口排除了某一极性一半以上的离子流时给出警告，例如“regions.tic_exclude 去除了正离子总离子流的 85.7 %：区域、TIC 峰和 UV 纯度的离子过量都按剩余部分读取；请确认没有窗口覆盖样品自身的离子。”（英文原文：“regions.tic_exclude leaves out 85.7 % of the positive ion current: the regions, the TIC peaks and the UV purity's ion excess are read on what remains; check that no window covers the sample's own ions”）。背景很强时这是正常的，但须确认窗口没有盖住样品离子。
+- **报告**：本机程序的 HTML 报告在色谱图中用灰线画出全部离子的 TIC，并在图下说明排除了哪些离子、各占多少离子流（英文原文：“Background ions left out of the TIC.”）。
 
 ## 注意事项 {#cautions}
 
 - 不要把样品自身的离子放进列表：被排除的离子不再出现在 TIC 中，按 TIC 找峰时可能漏掉含这些离子的组分。
 - 同分异构体共用一个 m/z：例如 C6H15N（三乙胺、己胺、N,N-二甲基丁胺）。
+- 排除硅氧烷时连同它的“M+4”条目一起加入；自己输入含 Si、S、Cl、Br 的离子时用 Da 容差（见[同位素峰的位置](#entries)）。
 - 背景随梯度变化很大时，排除后的 TIC 仍可能有起伏；可以加宽容差，或加入更多的同位素峰。
 
 ## 测定示例 {#measured}
 
-合成数据（`rplc_pos_protein`，两个蛋白，4 分钟，1 Hz）。背景为三乙胺、硅氧烷 D5–D7、DBP 和 DEHP，总强度为主峰顶点离子流的一半，扫描间波动 2 %：
+合成数据（`rplc_pos_protein`，两个蛋白，4 分钟，1 Hz，分辨率 20 000 的轮廓数据）。背景为三乙胺、硅氧烷 D5–D7、DBP 和 DEHP（各离子强度不低于 1 % 的同位素峰），总强度为主峰顶点离子流的一半，扫描间波动 2 %：
 
 | | TIC 噪声 | TIC 中位数 | 区域数 | 1.2 min 处的杂质（12 582 Da，约占 TIC 的 1 %） |
 |---|---|---|---|---|
 | 无背景 | 0 | 0 | 2 | 找到 |
 | 有背景，不排除 | 126 075 | 4.74e6 | 1 | 漏掉 |
-| 有背景，排除这 6 个预设离子 | 2 165 | 43 400 | 2 | 找到 |
+| 有背景，排除这 6 个预设离子的全部 9 条 | 42 | 40 | 2 | 找到 |
+| 同上，但只加每个离子的第一条（硅氧烷缺 M+4） | 2 165 | 43 400 | 2 | 找到 |
 
-排除的离子流占 86 %。在不含背景的标准合成数据（蛋白、肽、寡核苷酸；五个内置方法）上加入同极性的全部预设离子：区域、物种、含量和警告都不变，TIC 峰面积的变化不超过曲线高度的 3e-5。
+排除的离子流占 87 %。按 BPC 划分区域（`regions.source: bpc`）时：不排除得到 8 个区域，其中多数是噪声；排除全部 9 条后得到 2 个区域，杂质找到；只加第一条时，留下的硅氧烷 M+4 峰成为基线上的基峰，杂质漏掉。合成背景只含所列离子，排除后几乎没有剩余；实际数据中还有其他化学噪声，改善幅度会小一些。
+
+在不含背景的合成数据上（蛋白、肽、寡核苷酸三组标准数据用五个内置方法，另有一个寡核苷酸样品和两个正负极性切换的样品）加入同极性的全部预设条目：区域、物种、含量和警告都不变，只有 TIC 峰的面积和高度略有变化，标准数据上不超过 4e-5（相对值），极性切换的蛋白样品上为 5e-4（窗口内的离子流占 0.05 %）。

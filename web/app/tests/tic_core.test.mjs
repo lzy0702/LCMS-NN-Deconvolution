@@ -318,16 +318,61 @@ print(json.dumps({"n": len(st["rt"]), "N": int(st["off"][-1]), "presets": T.addi
     const s = T.suggest(store, 1, { presets: meta.presets });
     const keys = s.filter((x) => x.key).map((x) => x.key);
     console.log('     ' + s.length + ' suggestions in ' + s.ms.toFixed(0) + ' ms: ' + s.map((x) => (x.label || x.mz) + ' ' + (100 * x.share).toFixed(1) + '%').join(', '));
-    for (const k of meta.background) assert.ok(keys.includes(k), k + ' not suggested: ' + JSON.stringify(s));
-    assert.ok(s.length <= 20);
-    // nothing the proteins carry: every suggestion is a background ion or one of its isotope
-    // peaks (the siloxanes' M+4, beyond the three isotope peaks an entry covers, among them)
-    const bgm = meta.presets.filter((p) => meta.background.includes(p.key)).map((p) => p.mz);
-    s.forEach((x) => assert.ok(bgm.some((m) => x.mz - m > -0.05 && x.mz - m < 4.1), 'unexpected ' + x.mz));
-    const tr = T.trace(store, 1, s.map((x) => x.entry), 'tic');
+    // exactly the background ions, each named after its preset: nothing the proteins carry, and
+    // no isotope peak of a background ion apart (the siloxanes' M+4 and M+5 lie in their
+    // preset's second entry)
+    assert.deepEqual(keys.slice().sort(), meta.background, JSON.stringify(s));
+    assert.equal(s.length, meta.background.length);
+    const d5 = s.find((x) => x.key === 'd5'), d5p = meta.presets.find((p) => p.key === 'd5');
+    assert.equal(d5.entries.length, 2);
+    assert.deepEqual(d5.entries.map((e) => [e.mz, e.isotopes, e.label]), d5p.entries.map((e) => [e.mz, e.isotopes, e.label]));
+    assert.ok(d5.entries.every((e) => e.tol_unit === 'Da' && e.tol >= 0.05));
+    const tr = T.trace(store, 1, s.flatMap((x) => x.entries), 'tic');
     console.log('     the suggested entries leave out ' + (100 * tr.removed_share).toFixed(1) + ' % of the TIC');
     assert.ok(tr.removed_share > 0.5);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+pyTest('entries over both polarities: each scan gets its own polarity\'s windows, as in Python', () => {
+  // the hand case: a negative-only entry leaves the positive scans whole
+  const hand = storeOf([{ rt: 0.1, pol: 1, mz: [100, 200], y: [5, 1] }, { rt: 0.1, pol: -1, mz: [100, 200], y: [5, 1] },
+    { rt: 0.2, pol: 1, mz: [100, 200], y: [6, 2] }, { rt: 0.2, pol: -1, mz: [100, 200], y: [6, 2] }]);
+  const neg = [{ mz: 100, tol: 10, polarity: 'negative' }];
+  const h = T.trace(hand, null, neg, 'tic');
+  assert.deepEqual(Array.from(h.y), [6, 1, 8, 2]);
+  assert.deepEqual(h.windows_by_polarity['1'], []);
+  assert.equal(h.windows_by_polarity['-1'].length, 1);
+  assert.deepEqual(Array.from(T.trace(hand, 1, neg, 'tic').y), [6, 8]);
+  assert.deepEqual(Array.from(T.trace(hand, -1, neg, 'tic').y), [1, 2]);
+  // windows given as they are apply to every scan
+  assert.deepEqual(Array.from(T.trace(hand, null, T.windows(neg, -1), 'tic').y), [1, 1, 2, 2]);
+  // a random alternating run against lcmsdeconv.chrom.tic.TicRun with windows by polarity
+  const r = rng(29), scans = [];
+  for (let i = 0; i < 40; i++) {
+    const xs = [], ys = [];
+    for (let k = 0; k < 200; k++) { xs.push(95 + r() * 420); ys.push(Math.round(r() * 1e5)); }
+    xs.push(100, 101.5, 102.12773, 166.99371); ys.push(777, 999, 4321, 2468);
+    const sc = sortScan(xs, ys);
+    scans.push({ rt: 0.05 * Math.floor(i / 2), pol: i % 2 ? -1 : 1, mz: sc.mz, y: sc.y });
+  }
+  const store = storeOf(scans);
+  const ref = py(`
+import json, sys
+import numpy as np
+from lcmsdeconv.chrom import tic as T
+from lcmsdeconv.core.model import Run, Spectrum
+d = json.load(sys.stdin)
+frames = [Spectrum(np.asarray(s["mz"], float), np.asarray(s["y"], np.float32), s["rt"], s["pol"]) for s in d["scans"]]
+view = T.TicRun(Run(frames), {p: T.windows(d["entries"], p) for p in (1, -1)})
+print(json.dumps({"tic": view.tic(None).intensity.tolist(), "bpc": view.bpc(None).intensity.tolist()}))
+`, { scans: scans.map((x) => ({ ...x, y: Array.from(Float32Array.from(x.y)) })), entries: ENTRIES });
+  const tic = T.trace(store, null, ENTRIES, 'tic'), bpc = T.trace(store, null, ENTRIES, 'bpc');
+  tic.y.forEach((v, k) => assert.ok(Math.abs(v - ref.tic[k]) <= 1e-9 * Math.max(1, ref.tic[k]), 'tic ' + k));
+  assert.deepEqual(Array.from(bpc.y), ref.bpc);
+  // the same windows given by polarity
+  const byPol = { 1: T.windows(ENTRIES, 1), '-1': T.windows(ENTRIES, -1) };
+  assert.deepEqual(Array.from(T.trace(store, null, byPol, 'tic').y), Array.from(tic.y));
+  assert.ok(Array.from(tic.y).some((v, k) => v !== T.trace(store, null, T.windows(ENTRIES, null), 'tic').y[k]));
 });
 
 // ------------------------------------------------------------------ timing

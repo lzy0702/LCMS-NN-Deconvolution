@@ -39,10 +39,14 @@ function storeOf(scans, kind) {
   }
   return { rt, pol, off, mz, inten, kind };
 }
+function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
 // Profile run: points every `spacing` m/z in [mzLo, mzHi]; species are Gaussian in time and m/z,
-// with a Gaussian charge distribution over [zlo, zhi]; noise is uniform in [0, noise).
+// with a Gaussian charge distribution over [zlo, zhi]; noise is uniform in [0, noise). With
+// `base` set, every point instead starts at base + Gaussian noise of sd `noise` (clipped at 0): a
+// raised, noisy baseline such as a dense profile scan of an electrospray run often has.
 function profileRun(o) {
   const r = rng(o.seed || 7);
+  const raised = o.base != null;
   const nPts = Math.floor((o.mzHi - o.mzLo) / o.spacing) + 1;
   const n = o.nScans, carrier = PROTON * (o.pol || 1);
   const off = new Uint32Array(n + 1);
@@ -60,7 +64,10 @@ function profileRun(o) {
     const t = o.rt0 + (o.rt1 - o.rt0) * i / Math.max(1, n - 1);
     rt[i] = t; pol[i] = o.pol || 1;
     const base = off[i];
-    for (let j = 0; j < nPts; j++) { mz[base + j] = o.mzLo + j * o.spacing; inten[base + j] = o.noise * r(); }
+    for (let j = 0; j < nPts; j++) {
+      mz[base + j] = o.mzLo + j * o.spacing;
+      inten[base + j] = raised ? o.base + o.noise * gauss(r) : o.noise * r();
+    }
     for (const st of states) {
       const e = Math.exp(-0.5 * ((t - st.sp.rt) / st.sp.rtw) ** 2);
       if (e < 1e-4) continue;
@@ -71,6 +78,7 @@ function profileRun(o) {
         inten[base + j] += st.h * e * Math.exp(-0.5 * ((x - st.m) / st.sd) ** 2);
       }
     }
+    if (raised) for (let j = 0; j < nPts; j++) if (inten[base + j] < 0) inten[base + j] = 0;
   }
   return { rt, pol, off, mz, inten, kind: o.kind || 'profile' };
 }
@@ -219,6 +227,45 @@ test('neutral map: negative mode uses the negative carrier', () => {
   assert.ok(Math.abs(best - rowOf(map, 10000)) <= 1, `row ${best} vs ${rowOf(map, 10000)}`);
 });
 
+// A raised, noisy baseline: the background between the states of a z series is read at 2z + 1,
+// 2z + 3 ... as a comb of the doubled mass, which drew a 2M ghost at 27-51 % of the true peak before
+// the profile baseline was taken out (blocks of 256 grid bins, see takeOutBaseline).
+function ghostRatios(st, label) {
+  const map = H.binNeutral(st, { kind: 'neutral', polarity: 1, t0: -0.05, t1: 3.95, y0: 2000, y1: 60000, nx: 40, ny: 600, yscale: 'log', zmin: 3, zmax: 80 });
+  const out = [];
+  for (const [M, t] of [[10000, 1.5], [25000, 2.4]]) {
+    const c = Math.floor((t - map.t0) / (map.t1 - map.t0) * map.nx);
+    const at = (m) => { const r = rowOf(map, m); let v = 0; for (let y = r - 1; y <= r + 1; y++) v = Math.max(v, map.grid[y * map.nx + c]); return v; };
+    const peak = at(M);
+    assert.ok(peak > 0, `${label}: ${M} Da drawn`);
+    out.push({ M, half: at(M / 2) / peak, double: at(2 * M) / peak });
+  }
+  return { map, out };
+}
+test('raised noisy baseline: no 2M ghost and no M/2 ghost (profile baseline taken out)', () => {
+  const species = [
+    { M: 10000, zlo: 5, zhi: 15, zc: 9, zw: 3, rt: 1.5, rtw: 0.35, height: 3000 },
+    { M: 25000, zlo: 15, zhi: 35, zc: 24, zw: 5, rt: 2.4, rtw: 0.35, height: 2000 }];
+  const lines = [];
+  for (const [label, base, noise, limit] of [['baseline 200, noise sd 100', 200, 100, 0.06], ['baseline 500, noise sd 400', 500, 400, 0.12]]) {
+    const st = profileRun({ nScans: 40, rt0: 0, rt1: 3.9, mzLo: 400, mzHi: 3000, spacing: 0.02, widthRel: 1e-4, base, noise, species, seed: 5 });
+    const { map, out } = ghostRatios(st, label);
+    assert.ok(map.baseline_groups > 0, `${label}: baseline taken out`);
+    for (const o of out) {
+      lines.push(`${label}: ${o.M} Da  2M ${(o.double * 100).toFixed(1)} %  M/2 ${(o.half * 100).toFixed(1)} %`);
+      assert.ok(o.double <= limit, `${label}: 2M of ${o.M} Da at ${(o.double * 100).toFixed(1)} % of the true peak`);
+      assert.ok(o.half <= limit, `${label}: M/2 of ${o.M} Da at ${(o.half * 100).toFixed(1)} % of the true peak`);
+    }
+  }
+  console.log('     ' + lines.join('\n     '));
+  // centroid data keep their points as they are (no baseline step)
+  const cen = H.binNeutral(NEUTRAL, { kind: 'neutral', polarity: 1, y0: 2000, y1: 60000, nx: 20, ny: 300, yscale: 'log', zmin: 2, zmax: 40 });
+  assert.ok(cen.baseline_groups >= 0);
+  const asCentroid = Object.assign({}, NEUTRAL, { kind: 'centroid' });
+  const c2 = H.binNeutral(asCentroid, { kind: 'neutral', polarity: 1, y0: 2000, y1: 60000, nx: 20, ny: 300, yscale: 'log', zmin: 2, zmax: 40 });
+  assert.equal(c2.baseline_groups, 0, 'no baseline step on centroids');
+});
+
 test('z = 1: zmax 1 maps every peak to m/z - carrier; zmin 1 with singleCharge maps lone peaks as z = 1', () => {
   // centroids: a lone ion at 438.307 (M 437.3) and a z = 5..9 series of M 6000
   const scans = [], r = rng(17);
@@ -278,7 +325,9 @@ test('percentiles over the non-zero cells', () => {
   assert.ok(Math.abs(q50 - 500) < 5 && Math.abs(q995 - 995) < 5, `sampled ${q50} ${q995}`);
   assert.deepEqual(H.percentiles(new Float32Array(10), [50]), [0]);
   const map = H.binMz(NEUTRAL, { kind: 'mz', polarity: 1, nx: 50, ny: 80 });
-  assert.ok(map.p50 > 0 && map.p50 <= map.p99 && map.p99 <= map.p995 && map.p995 <= map.max);
+  assert.ok(map.p50 > 0 && map.p50 <= map.p75 && map.p75 <= map.p90 && map.p90 <= map.p99 && map.p99 <= map.p995 && map.p995 <= map.max);
+  const nm = H.binNeutral(NEUTRAL, { kind: 'neutral', polarity: 1, y0: 2000, y1: 60000, nx: 40, ny: 300, yscale: 'log', zmin: 2, zmax: 40 });
+  assert.ok(nm.p50 <= nm.p75 && nm.p75 <= nm.p90 && nm.p90 <= nm.p99, 'neutral map carries p75 and p90 (the auto floor)');
 });
 
 test('colorize: floor transparent, ceiling full colour, monotone between (linear, log, sqrt)', () => {
@@ -309,6 +358,62 @@ test('colorize: floor transparent, ceiling full colour, monotone between (linear
   assert.ok(mid('log') > mid('sqrt') && mid('sqrt') > mid('linear'));
   const blue = H.colorize(Float32Array.from([50]), 1, 1, { scale: 'linear', floor: 0, ceiling: 100, ramp: 'blue' });
   assert.ok(blue[2] > blue[0], 'blue ramp is blue');
+});
+
+test('multi-hue ramps 蓝绿黄 (viridis) and 黑红黄 (inferno): lightness rises, same stops in both themes', () => {
+  assert.deepEqual(H.RAMP_NAMES, ['gray', 'blue', 'viridis', 'inferno']);
+  for (const ramp of ['viridis', 'inferno']) {
+    assert.equal(H.isMultiHue(ramp), true);
+    const light = H.rampStops({ ramp, theme: 'light' }), dark = H.rampStops({ ramp, theme: 'dark' });
+    assert.deepEqual(light, dark, `${ramp}: one ramp for both themes`);
+    const L = light.map((c) => H.oklab(c)[0]);
+    for (let i = 1; i < L.length; i++) assert.ok(L[i] > L[i - 1], `${ramp}: OKLab L rises at stop ${i} (${L[i - 1].toFixed(3)} -> ${L[i].toFixed(3)})`);
+    const g = Float32Array.from([0, 1, 50, 100, 400]);
+    for (const theme of ['light', 'dark']) {
+      const img = H.colorize(g, 5, 1, { scale: 'linear', floor: 1, ceiling: 100, ramp, theme });
+      assert.equal(img[3], 0); assert.equal(img[7], 0, `${ramp}: at floor transparent`);
+      const far = light[light.length - 1].match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16));
+      assert.deepEqual(Array.from(img.slice(12, 15)), far, `${ramp}: ceiling is the last stop`);
+      assert.deepEqual(Array.from(img.slice(16, 19)), far, `${ramp}: above the ceiling stays the last stop`);
+      assert.equal(img[11], 255);
+    }
+  }
+  assert.equal(H.isMultiHue('gray'), false); assert.equal(H.isMultiHue('blue'), false);
+});
+
+test('species colours: 20 fixed hues per theme, bands, minimum ΔE, deterministic extension', () => {
+  const hue = (hex) => { const [L, a, b] = H.oklab(hex); return { L, C: Math.hypot(a, b), h: (Math.atan2(b, a) * 180 / Math.PI + 360) % 360 }; };
+  const c = H.speciesColors(60);
+  assert.equal(c.light.length, 60); assert.equal(c.dark.length, 60);
+  assert.deepEqual(c.light.slice(0, 20), H.SPECIES_LIGHT); assert.deepEqual(c.dark.slice(0, 20), H.SPECIES_DARK);
+  assert.deepEqual(H.speciesColors(60), c, 'same colours on every call');
+  assert.deepEqual(H.speciesColors(30).light, c.light.slice(0, 30), 'a longer list extends a shorter one');
+  const bands = { light: [0.45, 0.70, 0.12], dark: [0.62, 0.85, 0.10] };
+  let maxHue = 0;
+  for (let i = 0; i < 60; i++) {
+    for (const t of ['light', 'dark']) {
+      const v = hue(c[t][i]), [L0, L1, C0] = bands[t];
+      assert.ok(v.L >= L0 - 0.002 && v.L <= L1 + 0.002, `${t}[${i}] ${c[t][i]}: L ${v.L.toFixed(3)} outside ${L0}-${L1}`);
+      assert.ok(v.C >= C0 - 0.002, `${t}[${i}] ${c[t][i]}: chroma ${v.C.toFixed(3)} below ${C0}`);
+    }
+    const a = hue(c.light[i]).h, b = hue(c.dark[i]).h;
+    let d = Math.abs(a - b); d = Math.min(d, 360 - d);
+    maxHue = Math.max(maxHue, d);
+  }
+  assert.ok(maxHue <= 3, `index i has the same hue in both themes (largest difference ${maxHue.toFixed(1)}°)`);
+  assert.equal(new Set(c.light).size, 60); assert.equal(new Set(c.dark).size, 60);
+  const st = H.speciesStats(60);
+  for (const t of ['light', 'dark']) {
+    console.log(`     ${t}: min ΔE first 12 ${st[t].min12.toFixed(1)}, first 20 ${st[t].min20.toFixed(1)}, first 60 ${st[t].min60.toFixed(1)}; L ${st[t].L[0].toFixed(3)}-${st[t].L[1].toFixed(3)}, chroma >= ${st[t].chromaMin.toFixed(3)}`);
+    assert.ok(st[t].min12 >= 15, `${t}: first 12 min ΔE ${st[t].min12.toFixed(1)} < 15`);
+    assert.ok(st[t].min20 >= 10, `${t}: first 20 min ΔE ${st[t].min20.toFixed(1)} < 10`);
+    assert.ok(st[t].min60 >= 5, `${t}: first 60 min ΔE ${st[t].min60.toFixed(1)} < 5`);
+  }
+  assert.ok(Math.abs(H.deltaE('#000000', '#ffffff') - 100) < 0.01, 'ΔE is OKLab distance x 100');
+  const m = H.minDeltaE(['#ff0000', '#00ff00', '#ff0001'], 3);
+  assert.ok(m.de < 1 && m.i === 0 && m.j === 2);
+  const big = H.speciesColors(200);
+  assert.equal(new Set(big.light).size, 200, '200 species: 200 colours');
 });
 
 test('handle dispatches on kind and echoes the request id', () => {

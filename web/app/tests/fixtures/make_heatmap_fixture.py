@@ -9,7 +9,8 @@ WORK_DIR is any scratch folder outside the repository. The run is made there wit
 
 then opened and processed with the bundled method rplc_pos_protein (no overrides), as
 ``lcmsdeconv process run.mzML --method rplc_pos_protein`` does; the view store is taken after
-processing. This takes about a minute.
+processing. This takes about a minute. The output is byte-for-byte the same on every run (no
+timing fields).
 
 To keep the file small (under 1.5 MB) the scans are thinned: the points above a fraction of the
 run's highest point, and their direct neighbours, are kept (a thresholded profile, as many
@@ -74,6 +75,13 @@ SPECIES_KEYS = ("id", "name", "mass", "mass_type", "mass_mono", "mass_average", 
                 "compound_class")
 
 
+def without_timings(d: dict) -> dict:
+    """The dict without its timing fields (read_s and the like), so that the file is the same on
+    every run of this script."""
+    return {k: v for k, v in d.items()
+            if not (k.endswith("_s") or k.endswith("_ms") or k in ("timing", "timings", "elapsed"))}
+
+
 def slim_bundle(bundle: dict) -> dict:
     species = {}
     for sid, sp in bundle["species"].items():
@@ -88,7 +96,7 @@ def slim_bundle(bundle: dict) -> dict:
                      for c in view.get("comb") or []],
         }
         species[sid] = out
-    run = dict(bundle["run"])
+    run = without_timings(bundle["run"])
     run["file"] = "run.mzML"
     run.pop("fingerprint", None)
     return {"schema": bundle.get("schema"), "run": run,

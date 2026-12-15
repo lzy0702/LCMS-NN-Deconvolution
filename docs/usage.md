@@ -328,8 +328,11 @@ An entry is either a point, `mz` ± `tol` (`tol_unit` `ppm`, the default, or `Da
 most 1000 ppm or 5 Da; default 10 ppm) and one window for each of its first `isotopes` (0-3)
 isotope peaks at `mz + k × 1.0033548 / charge` (`charge` 1-10, default 1), each ± the same
 tolerance; or a range, `mz_min` to `mz_max`. `polarity` (`both`, the default, `positive` or
-`negative`) says which scans an entry applies to, and `label` names it in the outputs. Windows
-include both ends; at most 200 entries. A method file is refused, with the entry and the fault
+`negative`) says which scans an entry applies to, and `label` names it in the outputs. The
+isotope peaks sit at the 13C spacing: ions with Si, S, Cl or Br have their M+2 and later peaks
+up to some 10 mDa lower (a siloxane's M+2 and M+3: 8 and 11 mDa, 22 and 31 ppm at m/z 371), so
+give such ions a tolerance in Da, not a few ppm. Windows include both ends; at most 200
+entries. A method file is refused, with the entry and the fault
 named, where an entry has an unknown key, a non-positive m/z or tolerance, `mz_min` not below
 `mz_max`, or a charge or isotope count out of range. The list is empty in every bundled method
 and is left out of a method file while empty: such a method processes exactly as before.
@@ -353,22 +356,32 @@ a window over the sample's own ions would hide them.
 
 `lcmsdeconv.chrom.tic.ADDITIVE_IONS` lists 20 common background ions (11 positive, 9 negative),
 their m/z computed from their formulas; `lcmsdeconv.chrom.tic.additive_ions()` gives them as
-JSON with a ready entry each (± 0.05 Da, which covers a profile peak at a resolving power of
-about 10 000 up to m/z 600, and the isotope peaks above 1 % of the monoisotopic one). They are
-suggestions: no method gets them unless you add them. The browser version offers them, together
-with the channels it finds present in at least 90 % of the scans with little variation, in the
-settings table.
+JSON with ready entries (± 0.05 Da, which covers a profile peak at a resolving power of about
+10 000 up to m/z 600, and every isotope peak above 1 % of the monoisotopic one). An entry holds
+at most three isotope peaks, and the cyclic siloxanes D5-D8 have their M+4 (2-8 %) and, from D7
+on, M+5 above 1 % too, so each gets a second entry at its M+4 peak (`siloxane D5 M+4`); add
+both. They are suggestions: no method gets them unless you add them. In the browser version the
+setting is a JSON list of the same entries in the settings table; its documentation page lists
+every suggested entry ready to copy.
 
 Measured on synthetic runs (`rplc_pos_protein`, two proteins, 4 min at 1 Hz; a background of
 triethylamine, siloxanes D5-D7, dibutyl and bis(2-ethylhexyl) phthalate at half the main
-peak's apex ion current with a 2 % wobble): without the list the TIC's noise was 126 075 and its
-median 4.74e6, one region was found and the impurity at 1.2 min (12 582 Da, about 1 % of the
-TIC) was missed; with the six ions' suggested entries the noise was 2 165, the median 43 400,
-86 % of the ion current was left out, two regions were found and the impurity was reported. A
-peptide run (`qtof_rplc_pos_peptide`) and an oligonucleotide run (`iprp_neg_oligo`) behaved
-alike. On the standard synthetic presets without a background (protein, peptide, oligo; five
-bundled methods), the suggested ions of the run's polarity changed no region, species, amount
-or warning; the TIC peak areas moved by at most 3e-5 of the trace's height.
+peak's apex ion current with a 2 % wobble, each ion's isotope peaks above 1 %): without the list
+the TIC's noise was 126 075 and its median 4.74e6, one region was found and the impurity at
+1.2 min (12 582 Da, about 1 % of the TIC) was missed; with the six ions' nine suggested entries
+the noise was 42, the median 40, 87 % of the ion current was left out, two regions were found
+and the impurity was reported. With only the first entry of each ion (the siloxanes' M+4 left
+in) the noise was 2 165 and the median 43 400: the impurity was still found on the TIC, but with
+`regions.source: bpc` the siloxanes' M+4 peaks became the base peak between the peaks and the
+impurity was missed, while all nine entries found it. The synthetic background holds nothing
+but the listed ions; real runs keep other chemical noise. A peptide run
+(`qtof_rplc_pos_peptide`) and an oligonucleotide run with HFIP and acetate clusters
+(`iprp_neg_oligo`) behaved alike. On synthetic runs without a background (the protein, peptide
+and oligo presets under five bundled methods, an oligonucleotide run, and polarity-switching
+small-molecule and protein runs), every suggested entry of the run's polarities changed no
+region, species, amount or warning; only the TIC peaks' areas and heights moved, by at most
+4e-5 of their value on the presets and 5e-4 on the switching protein run, where the windows held
+0.05 % of the ion current.
 
 ### UV integration
 

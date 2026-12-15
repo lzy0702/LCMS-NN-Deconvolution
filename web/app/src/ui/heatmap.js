@@ -2,7 +2,13 @@
  * lcmsdeconv web: 2D map 「二维图」 (classic script; registers LCMS.ui.heatmap).
  *
  *   LCMS.ui.heatmap.mount(el, {bundle, runInfo, getMap: req => Promise<Map>, exclude?})
- *       -> {setSpecies, setTheme, redraw, toSVG, toPNG, toCSV, destroy, ...}
+ *       -> {setSpecies(bundle), setTheme, redraw(rebin?), toSVG, toPNG, toCSV, exportFile, reset,
+ *           focus({species_id?, kind?}), select(id), setExclude(windows|fn), setKind, setPolarity,
+ *           setView, getView, getMap, thresholds() -> {floor, ceiling}, setResolution,
+ *           colorIndices() -> {id: 0-based colour index}, colors(theme?) -> {id: "#rrggbb"},
+ *           geometry, stats, state, destroy}
+ *       setSpecies(bundle) with bundle.run (process:done) takes the processed run's facts: its
+ *       polarities (the shown polarity is changed if it is not among them), new maps, new ranges.
  *   LCMS.ui.heatmap.mountPage(el)   the page's tab: reads LCMS.store and the bus; maps come from
  *       LCMS.view.heatmap(req) (the View worker) where it exists, else from LCMSHeatmap.handle on
  *       an in-page store (LCMS.heatmapStore; test pages).
@@ -32,22 +38,29 @@
   var PROTON = 1.00727646688;
   var FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
   var FONT_ATTR = "'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif";
-  // Fixed themes: the fallbacks of the page's tokens, and the export's light theme.
+  // Fixed themes: the fallbacks of the page's tokens, and the export's light theme. The species
+  // colours are not page tokens: every species has its own colour from heatmap_core.js
+  // (LCMSHeatmap.speciesColors, index = the species' place in the result's species_order, else
+  // ascending id), the same index in both themes.
   var THEME_LIGHT = {
     name: "light", surface: "#ffffff", ink: "#191919", ink2: "#666666", grid: "#e7e7e7", axis: "#c2c2c2",
-    select: "rgba(37,125,224,0.10)", selectLine: "#257de0", grey: "#6e7781", halo: "rgba(255,255,255,0.85)",
-    palette: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
+    select: "rgba(37,125,224,0.10)", selectLine: "#257de0", halo: "rgba(255,255,255,0.85)",
+    palette: window.LCMSHeatmap && window.LCMSHeatmap.SPECIES_LIGHT ? window.LCMSHeatmap.SPECIES_LIGHT.slice() : [],
   };
   var THEME_DARK = {
     name: "dark", surface: "#17191c", ink: "#e6e8eb", ink2: "#a9b2bb", grid: "#2a2e33", axis: "#41474e",
-    select: "rgba(79,143,219,0.18)", selectLine: "#4f8fdb", grey: "#9aa4ae", halo: "rgba(23,25,28,0.85)",
-    palette: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#0ca30c", "#9085e9", "#e66767"],
+    select: "rgba(79,143,219,0.18)", selectLine: "#4f8fdb", halo: "rgba(23,25,28,0.85)",
+    palette: window.LCMSHeatmap && window.LCMSHeatmap.SPECIES_DARK ? window.LCMSHeatmap.SPECIES_DARK.slice() : [],
   };
-  var SLOTS = 8;
+  // without heatmap_core.js (never in the app): the categorical colours of the other plots, cycled
+  var FALLBACK_PALETTE = {
+    light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
+    dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#0ca30c", "#9085e9", "#e66767"],
+  };
   var KIND_ZH = { mz: "m/z × 时间", neutral: "中性质量 × 时间" };
   var YSCALE_ZH = { linear: "线性", log: "对数" };
   var ISCALE_ZH = { linear: "线性", log: "对数", sqrt: "平方根" };
-  var RAMP_ZH = { gray: "灰度", blue: "蓝" };
+  var RAMP_ZH = { gray: "灰度", blue: "蓝", viridis: "蓝绿黄", inferno: "黑红黄" };
   var STATUS_ZH = { listed: "已列出", unconfirmed: "未确认", fitted: "仅拟合" };
   var NEUTRAL_NOTE = "中性质量图是显示辅助：按各时间列的电荷梳给峰赋予电荷后画出，不是解卷积结果，也不用于含量。";
   var NO_RUN = "尚未打开数据文件。在「处理」页选择 mzML / mzMLb 文件后，即可在这里查看二维图（处理前、处理后均可）。";
@@ -154,9 +167,7 @@
     "--hm-sel-line:var(--sel-line,#7aa7e8);--hm-accent:var(--accent,#1f6feb);--hm-on-accent:#ffffff;--hm-warn:var(--warn,#9a6700);--hm-warn-bg:var(--warn-bg,#fff8c5);",
     "--hm-surface:var(--plot-surface,#ffffff);--hm-ink:var(--plot-ink,#191919);--hm-ink2:var(--plot-ink-2,#666666);",
     "--hm-grid:var(--plot-grid,#e7e7e7);--hm-axis:var(--plot-axis,#c2c2c2);--hm-select:var(--plot-select,rgba(37,125,224,0.10));",
-    "--hm-select-line:var(--plot-window,#257de0);--hm-grey:#6e7781;--hm-halo:rgba(255,255,255,0.85);",
-    "--hm-c1:var(--plot-cat-1,#2a78d6);--hm-c2:var(--plot-cat-2,#eb6834);--hm-c3:var(--plot-cat-3,#1baf7a);--hm-c4:var(--plot-cat-4,#eda100);",
-    "--hm-c5:var(--plot-cat-5,#e87ba4);--hm-c6:var(--plot-cat-6,#008300);--hm-c7:var(--plot-cat-7,#6250d6);--hm-c8:var(--plot-cat-8,#e34948);",
+    "--hm-select-line:var(--plot-window,#257de0);--hm-halo:rgba(255,255,255,0.85);",
     "display:flex;flex-direction:column;height:100%;min-height:440px;box-sizing:border-box;padding:6px 10px 8px 10px;",
     "font-family:" + FONT + ";font-size:13px;color:var(--hm-fg);background:var(--hm-bg)}",
     "html[data-theme=dark] .hm{--hm-bg:var(--bg,#17191c);--hm-panel:var(--panel,#1d2024);--hm-fg:var(--fg,#e6e8eb);--hm-muted:var(--muted,#a9b2bb);",
@@ -164,9 +175,7 @@
     "--hm-sel-line:var(--sel-line,#4f8fdb);--hm-accent:var(--accent,#4f8fdb);--hm-on-accent:#0d1117;--hm-warn:var(--warn,#d29922);--hm-warn-bg:var(--warn-bg,#3a2d0b);",
     "--hm-surface:var(--plot-surface,#17191c);--hm-ink:var(--plot-ink,#e6e8eb);--hm-ink2:var(--plot-ink-2,#a9b2bb);",
     "--hm-grid:var(--plot-grid,#2a2e33);--hm-axis:var(--plot-axis,#41474e);--hm-select:var(--plot-select,rgba(79,143,219,0.18));",
-    "--hm-select-line:var(--plot-window,#4f8fdb);--hm-grey:#9aa4ae;--hm-halo:rgba(23,25,28,0.85);",
-    "--hm-c1:var(--plot-cat-1,#3987e5);--hm-c2:var(--plot-cat-2,#d95926);--hm-c3:var(--plot-cat-3,#199e70);--hm-c4:var(--plot-cat-4,#c98500);",
-    "--hm-c5:var(--plot-cat-5,#d55181);--hm-c6:var(--plot-cat-6,#0ca30c);--hm-c7:var(--plot-cat-7,#9085e9);--hm-c8:var(--plot-cat-8,#e66767);color-scheme:dark}",
+    "--hm-select-line:var(--plot-window,#4f8fdb);--hm-halo:rgba(23,25,28,0.85);color-scheme:dark}",
     ".hm-bar{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;margin:0 0 5px 0;font-size:12px}",
     ".hm-bar label{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}",
     ".hm-bar select,.hm-bar input[type=number],.hm-bar input[type=text]{font:12px " + FONT + ";padding:1px 4px;border:1px solid var(--hm-ctl);border-radius:3px;background:var(--hm-bg);color:var(--hm-fg)}",
@@ -212,12 +221,11 @@
     ".hm-legend li.hm-selrow{box-shadow:inset 0 0 0 1px var(--hm-sel-line)}",
     ".hm-legend li.hm-off .hm-ln{opacity:.55;text-decoration:line-through}",
     ".hm-legend .hm-sw{flex:0 0 auto;width:14px;height:10px;border-radius:2px;border:1px solid transparent;box-sizing:border-box}",
-    ".hm-legend .hm-sw.hm-none{background:transparent!important;border:1px dashed var(--hm-ctl)}",
-    ".hm-legend .hm-slot{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}",
+    ".hm-legend .hm-name{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}",
     ".hm-legend .hm-ln{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
     ".hm-legend .hm-lm{color:var(--hm-muted);font-variant-numeric:tabular-nums;white-space:nowrap}",
     ".hm-legend .hm-lp{color:var(--hm-muted);font-variant-numeric:tabular-nums;width:46px;text-align:right;white-space:nowrap}",
-    ".hm-legend .hm-lmsg{color:var(--hm-warn);background:var(--hm-warn-bg);border-radius:3px;padding:2px 6px;margin:2px 0 4px 0;display:none}",
+    ".hm-thint{color:var(--hm-warn);background:var(--hm-warn-bg);border-radius:3px;padding:0 6px;font-size:12px;display:none;white-space:nowrap}",
     ".hm-legend .hm-empty{color:var(--hm-muted);padding:6px 2px}",
     ".hm-hint{color:var(--hm-muted);font-size:12px;margin:4px 0 0 0}",
     ".hm-note{color:var(--hm-muted);font-size:12px;margin:0 0 4px 0}",
@@ -232,16 +240,24 @@
   }
 
   // ---------------------------------------------------------------- species
-  function speciesOf(bundle) {
+  // The result's species ids in colour order: species_order first, then the others by ascending id.
+  function speciesIds(bundle) {
     if (!bundle || !bundle.species) return [];
-    var order = (bundle.species_order || []).map(String);
-    var keys = Object.keys(bundle.species);
-    keys.sort(function (a, b) {
-      var ia = order.indexOf(a), ib = order.indexOf(b);
-      if (ia < 0) ia = 1e9; if (ib < 0) ib = 1e9;
-      return ia - ib;
+    var seen = {}, ids = [];
+    (bundle.species_order || []).forEach(function (k) {
+      k = String(k);
+      if (bundle.species[k] && !seen[k]) { seen[k] = true; ids.push(k); }
     });
-    return keys.map(function (k) { return bundle.species[k]; }).filter(function (s) { return s && s.mass != null && isFinite(s.mass); });
+    Object.keys(bundle.species).filter(function (k) { return !seen[k]; }).sort(function (a, b) {
+      var x = +a, y = +b;
+      if (isFinite(x) && isFinite(y) && x !== y) return x - y;
+      return a < b ? -1 : a > b ? 1 : 0;
+    }).forEach(function (k) { ids.push(k); });
+    return ids;
+  }
+  function speciesOf(bundle) {
+    return speciesIds(bundle).map(function (k) { return bundle.species[k]; })
+      .filter(function (s) { return s && s.mass != null && isFinite(s.mass); });
   }
   function percentOf(s) {
     var p = s.percent != null ? s.percent : s.percent_base != null ? s.percent_base : s.percent_merged;
@@ -293,7 +309,7 @@
       zmin: 1, zmax: 60, single: false,
       view: { mz: null, neutral: null }, full: { mz: null, neutral: null }, stack: { mz: [], neutral: [] },
       thr: {}, maps: {}, imgs: {}, seq: 0, timer: null, busy: false, lastReqKey: null,
-      species: [], slots: {}, hidden: {}, hover: null, selected: null, marksDrawn: [],
+      species: [], colorIdx: {}, pal: { light: [], dark: [] }, hidden: {}, hover: null, selected: null, marksDrawn: [], scene: null,
       drag: null, space: false, clickTimer: null, theme: null, destroyed: false,
       resolution: null, noRun: false, error: null,
       stats: { requests: 0, responses: 0, dropped: 0, draws: 0 },
@@ -382,8 +398,9 @@
     bar1.appendChild(ig);
     var rg = h("span", "hm-g");
     rg.appendChild(h("span", "hm-l", "色带"));
-    E.ramp = seg("ramp", [["gray", "灰度"], ["blue", "蓝"]], function () { return S.ramp; },
-      function (v) { S.ramp = v; rebuildImage(); drawColorbar(); }, "单一色相的顺序色带");
+    E.ramp = seg("ramp", [["gray", "灰度"], ["blue", "蓝"], ["viridis", "蓝绿黄"], ["inferno", "黑红黄"]], function () { return S.ramp; },
+      function (v) { S.ramp = v; rebuildImage(); drawColorbar(); },
+      "强度色带：灰度、蓝为单一色相（物种颜色在灰度上最醒目）；蓝绿黄、黑红黄为多色相，亮度随强度递增（此时物种标注带一圈底色描边）");
     rg.appendChild(E.ramp);
     bar1.appendChild(rg);
     E.marks = check("marks", "物种标注", "在图上标出结果中的各物种（颜色对应右侧列表）", function () { return S.marks; }, function (v) { S.marks = v; draw(); });
@@ -440,7 +457,7 @@
       sl.setAttribute("data-ctl", which + "-slider");
       sl.setAttribute("aria-label", label);
       var nb = numberBox(which, label + "（绝对强度）", 78);
-      sl.addEventListener("input", function () { setThreshold(which, sliderValue(+sl.value), "slider"); });
+      sl.addEventListener("input", function () { setThreshold(which, sliderValue(+sl.value), "slider-" + which); });
       nb.addEventListener("change", function () {
         var v = parseFloat(String(nb.value).replace(/[,，\s]/g, ""));
         if (isFinite(v) && v >= 0) setThreshold(which, v, "box"); else syncThresholds();
@@ -453,7 +470,7 @@
     }
     bar2.appendChild(thrGroup("floor", "显示阈值", "强度不高于此值的格子不画（绝对强度，缩放后保持不变）"));
     bar2.appendChild(thrGroup("ceiling", "饱和阈值", "强度不低于此值的格子画成最深的颜色（绝对强度）"));
-    E.auto = button("自动", "auto", "按当前视图重算：显示阈值 ≈ 非零格子的中位数，饱和阈值 ≈ 第 99.5 百分位", function () { autoThresholds(); });
+    E.auto = button("自动", "auto", "按当前视图重算：显示阈值 ≈ 非零格子的中位数（中性质量图取第 90 百分位），饱和阈值 ≈ 第 99.5 百分位", function () { autoThresholds(); });
     bar2.appendChild(E.auto);
     var cb = h("span", "hm-cbar");
     cb.title = "色标：横轴为当前图中非零格子的强度范围（对数刻度）；两条竖线为显示阈值与饱和阈值";
@@ -467,6 +484,9 @@
     cbl.appendChild(E.cbMax);
     cb.appendChild(cbl);
     bar2.appendChild(cb);
+    E.thint = h("span", "hm-thint");
+    E.thint.setAttribute("data-role", "threshold-hint");
+    bar2.appendChild(E.thint);
     root.appendChild(bar2);
 
     var bar3 = h("div", "hm-bar");
@@ -537,8 +557,7 @@
       var t = {
         name: base.name, surface: tok("--hm-surface", base.surface), ink: tok("--hm-ink", base.ink), ink2: tok("--hm-ink2", base.ink2),
         grid: tok("--hm-grid", base.grid), axis: tok("--hm-axis", base.axis), select: tok("--hm-select", base.select),
-        selectLine: tok("--hm-select-line", base.selectLine), grey: tok("--hm-grey", base.grey), halo: tok("--hm-halo", base.halo),
-        palette: base.palette.map(function (c, i) { return tok("--hm-c" + (i + 1), c); }),
+        selectLine: tok("--hm-select-line", base.selectLine), halo: tok("--hm-halo", base.halo),
       };
       return t;
     }
@@ -608,69 +627,62 @@
       return v;
     }
 
-    // ---------------------------------------------------------------- species and colour slots
+    // ---------------------------------------------------------------- species and their colours
     function polSpecies() {
       return S.species.filter(function (s) { var p = polOf(s.polarity); return p == null || S.polarity == null || p === S.polarity; });
     }
     function visibleSpecies() { return polSpecies().filter(function (s) { return !S.hidden[s.id]; }); }
-    function slotColor(id, theme) {
-      var k = S.slots[id];
-      var t = theme || S.theme;
-      return k != null ? t.palette[k] : t.grey;
+    // every species its own colour: index = place in speciesIds (species_order, then ascending id),
+    // so a species keeps its colour across zoom, polarity, hiding others and theme changes
+    function computeColors() {
+      var ids = speciesIds(S.bundle), idx = {};
+      ids.forEach(function (k, i) { idx[k] = i; });
+      S.colorIdx = idx;
+      var C2 = core();
+      S.pal = C2 && C2.speciesColors ? C2.speciesColors(Math.max(1, ids.length)) : { light: FALLBACK_PALETTE.light, dark: FALLBACK_PALETTE.dark };
     }
-    function assignDefaultSlots() {
-      S.slots = {};
-      var ranked = S.species.slice().sort(function (a, b) { return (percentOf(b) || 0) - (percentOf(a) || 0); });
-      ranked.slice(0, SLOTS).forEach(function (s, i) { S.slots[s.id] = i; });
+    function colorIndex(id) { var i = S.colorIdx[String(id)]; return i == null ? null : i; }
+    function speciesColor(id, theme) {
+      var t = theme || S.theme || THEME_LIGHT;
+      var list = t.name === "dark" ? S.pal.dark : S.pal.light, i = colorIndex(id);
+      if (i == null || !list.length) return t.ink2;
+      return list[i % list.length];
     }
-    function freeSlot() {
-      var used = {};
-      Object.keys(S.slots).forEach(function (k) { used[S.slots[k]] = true; });
-      for (var i = 0; i < SLOTS; i++) if (!used[i]) return i;
-      return -1;
-    }
-    function toggleSlot(id) {
-      if (S.slots[id] != null) { delete S.slots[id]; legendMsg(""); }
-      else {
-        var k = freeSlot();
-        if (k < 0) { legendMsg("8 种颜色都已使用：先单击一个有颜色的物种收回它的颜色。"); return; }
-        S.slots[id] = k;
-        legendMsg("");
-      }
-      renderLegend();
-      draw();
-    }
+    function multiHue() { return !!(C && C.isMultiHue && C.isMultiHue(S.ramp)); }
     function setSpecies(bundle) {
       var same = S.bundle && bundle && S.bundle.run && bundle.run && S.bundle.run.name === bundle.run.name;
       S.bundle = bundle || null;
-      if (bundle && bundle.run && !S.runInfo) S.runInfo = bundle.run;
-      var old = S.slots;
+      // the processed run's facts (the polarity may only be stated at processing): new maps
+      if (bundle && bundle.run) {
+        S.runInfo = bundle.run;
+        var pols = polarities();
+        if (S.polarity == null || pols.indexOf(S.polarity) < 0) S.polarity = pols[0];
+        S.maps = {}; S.imgs = {};
+      }
       S.species = speciesOf(bundle);
+      computeColors();
       var ids = {};
       S.species.forEach(function (s) { ids[s.id] = true; });
-      if (same) {
-        S.slots = {};
-        Object.keys(old).forEach(function (k) { if (ids[k]) S.slots[k] = old[k]; });
-        if (!Object.keys(S.slots).length) assignDefaultSlots();
-      } else {
-        assignDefaultSlots();
-        S.hidden = {};
-      }
+      if (!same) S.hidden = {};
       if (S.selected != null && !ids[S.selected]) S.selected = null;
-      var mc = methodCharges();
-      S.zmin = mc[0]; S.zmax = mc[1];
-      fullNeutral(true);
+      if (bundle) { var mc = methodCharges(); S.zmin = mc[0]; S.zmax = mc[1]; }
+      if (bundle && bundle.run && (S.noRun || !S.view.mz)) { start(); return; }
+      if (bundle && bundle.run) {
+        S.full.mz = fullMz();
+        fullNeutral(false);
+        S.view.mz = S.view.mz ? clampView(S.view.mz, S.full.mz) : Object.assign({}, S.full.mz);
+        S.view.neutral = S.view.neutral && same ? clampView(S.view.neutral, S.full.neutral) : clampView(speciesSpanView(), S.full.neutral);
+        S.stack = { mz: [], neutral: [] };
+      } else {
+        fullNeutral(true);
+      }
       syncControls();
       renderLegend();
       draw();
+      if (bundle && bundle.run) scheduleMap(0);
     }
 
     // ---------------------------------------------------------------- legend
-    function legendMsg(t) {
-      if (!E.lmsg) return;
-      E.lmsg.textContent = t || "";
-      E.lmsg.style.display = t ? "block" : "none";
-    }
     function renderLegend() {
       var L = E.legend;
       L.innerHTML = "";
@@ -680,9 +692,7 @@
         L.appendChild(h("div", "hm-empty", S.bundle ? "该极性没有物种结果。" : "没有物种结果。处理后，这里列出各物种并在图上用颜色标注。"));
         return;
       }
-      L.appendChild(h("div", "hm-lhint", "勾选 = 显示/隐藏；单击名称 = 给予或收回颜色（共 8 种，按固定顺序；灰色 = 未分配颜色）"));
-      E.lmsg = h("div", "hm-lmsg");
-      L.appendChild(E.lmsg);
+      L.appendChild(h("div", "hm-lhint", "每个物种一种颜色（按结果表的顺序，缩放、隐藏其他物种、切换主题时不变）。勾选 = 显示/隐藏；单击名称 = 选中；双击 = 放大到该物种"));
       var ul = h("ul");
       sp.forEach(function (s) {
         var li = h("li");
@@ -696,18 +706,19 @@
         cb.setAttribute("aria-label", "显示 " + (s.name || ""));
         cb.addEventListener("change", function () { if (cb.checked) delete S.hidden[s.id]; else S.hidden[s.id] = true; renderLegend(); draw(); });
         li.appendChild(cb);
-        var b = h("button", "hm-slot");
+        var b = h("button", "hm-name");
         b.type = "button";
-        var hasSlot = S.slots[s.id] != null;
-        b.title = (hasSlot ? "单击收回颜色（颜色 " + (S.slots[s.id] + 1) + "）" : "单击给予一个颜色") + "\n" + (s.name || "") + " · " + fmtMass(s.mass) + " Da" + (s.mass_type ? "（" + (s.mass_type === "mono" ? "单同位素" : "平均") + "质量）" : "");
-        var sw = h("span", "hm-sw" + (hasSlot ? "" : " hm-none"));
-        sw.setAttribute("data-slot", hasSlot ? String(S.slots[s.id] + 1) : "");
-        if (hasSlot) sw.style.background = slotColor(s.id);
-        else sw.style.background = "transparent";
+        var ci = colorIndex(s.id);
+        b.title = (s.name || "") + " · " + fmtMass(s.mass) + " Da" + (s.mass_type ? "（" + (s.mass_type === "mono" ? "单同位素" : "平均") + "质量）" : "") +
+          "\n颜色 " + (ci == null ? "—" : ci + 1) + " · 单击选中，双击放大到该物种";
+        var sw = h("span", "hm-sw");
+        sw.setAttribute("data-color", ci == null ? "" : String(ci + 1));
+        sw.style.background = speciesColor(s.id);
         b.appendChild(sw);
         b.appendChild(h("span", "hm-ln", s.name || ("#" + s.id)));
         b.appendChild(h("span", "hm-lm", fmtMass(s.mass)));
-        b.addEventListener("click", function () { toggleSlot(s.id); });
+        b.addEventListener("click", function () { selectSpecies(s.id, true); });
+        b.addEventListener("dblclick", function () { focus({ species_id: s.id }); });
         li.appendChild(b);
         var p = percentOf(s);
         li.appendChild(h("span", "hm-lp", p == null ? "—" : (p >= 0.1 ? p.toFixed(1) : p.toFixed(2)) + "%"));
@@ -716,6 +727,13 @@
         ul.appendChild(li);
       });
       L.appendChild(ul);
+    }
+    function selectSpecies(id, emit) {
+      var changed = S.selected !== id;
+      S.selected = id;
+      renderLegend();
+      draw();
+      if (emit && changed && LCMS.bus) LCMS.bus.emit("species:select", { species_id: id, id: id, source: "heatmap" });
     }
     function setHover(id) {
       if (S.hover === id) return;
@@ -865,19 +883,27 @@
     function curMap() { return S.maps[mapKey()] || null; }
     function thrKey() { return mapKey(); }
     function thr() { return S.thr[thrKey()] || (S.thr[thrKey()] = { floor: null, ceiling: null }); }
+    // automatic thresholds of a map: display threshold = median of the non-zero cells (m/z map) or
+    // their 90th percentile (neutral map: most of its weak cells are noise peaks given some charge,
+    // scattered over masses where nothing elutes); saturation threshold = 99.5th percentile
+    function autoValues(map) {
+      var floor = (map.kind === "neutral" ? (map.p90 || map.p75 || map.p50) : map.p50) || 0;
+      var ceiling = map.p995 > floor ? map.p995 : (map.max > floor ? map.max : floor * 1.01 || 1);
+      return { floor: floor, ceiling: ceiling };
+    }
     function initThresholds(map) {
       var t = thr();
       if (t.floor == null || t.ceiling == null) {
-        t.floor = map.p50 || 0;
-        t.ceiling = map.p995 > t.floor ? map.p995 : (map.max > t.floor ? map.max : t.floor * 1.01 || 1);
+        var a = autoValues(map);
+        t.floor = a.floor; t.ceiling = a.ceiling;
       }
     }
     function autoThresholds() {
       var map = curMap();
       if (!map) return;
-      var t = thr();
-      t.floor = map.p50 || 0;
-      t.ceiling = map.p995 > t.floor ? map.p995 : (map.max > t.floor ? map.max : t.floor * 1.01 || 1);
+      var t = thr(), a = autoValues(map);
+      t.floor = a.floor; t.ceiling = a.ceiling;
+      thrHint("");
       syncThresholds();
       rebuildImage();
       drawColorbar();
@@ -890,17 +916,37 @@
     }
     function sliderValue(s) { var r = sliderRange(); return Math.exp(r[0] + s / 1000 * (r[1] - r[0])); }
     function sliderPos(v) { var r = sliderRange(); return v > 0 ? clamp(Math.round((Math.log(v) - r[0]) / (r[1] - r[0]) * 1000), 0, 1000) : 0; }
+    // the display threshold stays below the saturation threshold: a value past the other one moves
+    // the other one (x2 or /2) and says so
     function setThreshold(which, v, from) {
       var t = thr();
-      t[which] = Number(v.toPrecision(3));
+      v = Number(v.toPrecision(3));
+      if (which === "ceiling" && !(v > 0)) { thrHint("饱和阈值必须大于 0。"); syncThresholds(); return; }
+      var hint = "";
+      if (which === "floor" && t.ceiling != null && v >= t.ceiling) {
+        t.ceiling = Number((Math.max(v, 1e-12) * 2).toPrecision(3));
+        hint = "显示阈值须低于饱和阈值：已把饱和阈值调为 " + fmtI(t.ceiling) + "。";
+      } else if (which === "ceiling" && t.floor != null && v <= t.floor) {
+        t.floor = Number((v / 2).toPrecision(3));
+        hint = "饱和阈值须高于显示阈值：已把显示阈值调为 " + fmtI(t.floor) + "。";
+      }
+      t[which] = v;
+      thrHint(hint);
       syncThresholds(from);
       rebuildImage();
       drawColorbar();
     }
+    var hintTimer = null;
+    function thrHint(text) {
+      clearTimeout(hintTimer);
+      E.thint.textContent = text || "";
+      E.thint.style.display = text ? "inline-block" : "none";
+      if (text) hintTimer = setTimeout(function () { E.thint.style.display = "none"; }, 8000);
+    }
     function syncThresholds(from) {
       var t = thr();
       ["floor", "ceiling"].forEach(function (w) {
-        if (from !== "slider") E[w + "Slider"].value = String(sliderPos(t[w]));
+        if (from !== "slider-" + w) E[w + "Slider"].value = String(sliderPos(t[w]));
         E[w + "Box"].value = t[w] == null ? "" : fmtI(t[w]);
       });
     }
@@ -963,6 +1009,7 @@
       E.msg.textContent = msg;
       drawAxes(ctx, g, v, P, T);
       S.marksDrawn = [];
+      S.scene = null;
       if (S.marks) drawMarks(ctx, g, v, P, T, S.marksDrawn);
       if (S.drag && S.drag.mode === "box") {
         var d = S.drag;
@@ -1045,18 +1092,26 @@
       it.x0 = f(it.x0); it.x1 = f(it.x1); it.y0 = f(it.y0); it.y1 = f(it.y1);
       return it;
     }
+    // label placement: true when the rectangle b crosses an edge of the rectangle o (touches it
+    // without lying wholly inside it)
+    function crossesEdge(b, o) {
+      var hit = b.x < o.x1 && b.x + b.w > o.x0 && b.y < o.y1 && b.y + b.h > o.y0;
+      if (!hit) return false;
+      return !(b.x >= o.x0 && b.x + b.w <= o.x1 && b.y >= o.y0 && b.y + b.h <= o.y1);
+    }
+    // Species marks as drawing instructions (screen and SVG export): items in drawing order (smaller
+    // amounts first, larger on top, the pointed or selected species last) and labels, placed in order
+    // of importance (pointed or selected species first, then by amount, largest first) so that the
+    // main species keeps its label; a label must not overlap another label and, where it can, does
+    // not cross another species' outline.
     function markScene(g, v, P, T) {
-      var items = [], labels = [], boxes = [];
+      var items = [], wants = [];
       var sp = visibleSpecies();
       var c = carrier(), sign = S.polarity === -1 ? "−" : "+";
-      var inX = function (x) { return x >= g.left - 1 && x <= g.left + g.pw + 1; };
       var inY = function (y) { return y >= g.top - 1 && y <= g.top + g.ph + 1; };
-      // draw order: grey first, coloured on top (larger amounts above smaller), the highlighted one last
-      sp = sp.slice().sort(function (a, b) {
-        var ra = (S.hover === a.id || S.selected === a.id) ? 2 : S.slots[a.id] != null ? 1 : 0;
-        var rb = (S.hover === b.id || S.selected === b.id) ? 2 : S.slots[b.id] != null ? 1 : 0;
-        return ra - rb || (percentOf(a) || 0) - (percentOf(b) || 0);
-      });
+      var rank = function (s) { return (S.hover === s.id || S.selected === s.id) ? 1 : 0; };
+      var drawOrder = sp.slice().sort(function (a, b) { return rank(a) - rank(b) || (percentOf(a) || 0) - (percentOf(b) || 0); });
+      var halo = multiHue();
       // charge labels for every state only while few are in view; else for the pointed or selected species
       var labelAll = true;
       if (S.kind === "mz") {
@@ -1064,50 +1119,64 @@
         sp.forEach(function (s) { stateList(s, c).forEach(function (st) { if (inY(P.y(st.mz))) nIn++; }); });
         labelAll = nIn <= 60;
       }
-      sp.forEach(function (s) {
+      var outlines = [];   // [{id, x0, x1, y0, y1}] for label placement
+      drawOrder.forEach(function (s) {
         var t0 = s.rt_start != null ? s.rt_start : s.rt_apex, t1 = s.rt_end != null ? s.rt_end : s.rt_apex;
         if (t0 == null || t1 == null) return;
         var x0 = P.x(Math.min(t0, t1)), x1 = P.x(Math.max(t0, t1));
         if (x1 - x0 < 2) { var xm = (x0 + x1) / 2; x0 = xm - 1; x1 = xm + 1; }
-        if (x1 < g.left || x0 > g.left + g.pw) return;
-        var color = slotColor(s.id, T);
+        if (x1 < g.left - 8 || x0 > g.left + g.pw + 8) return;
+        var color = speciesColor(s.id, T);
         var dim = S.hover != null && S.hover !== s.id;
         var strong = S.hover === s.id || S.selected === s.id;
         if (S.kind === "mz") {
-          stateList(s, c).forEach(function (st) {
-            var y = P.y(st.mz);
+          var sts = stateList(s, c).map(function (st) { return { st: st, y: P.y(st.mz) }; }).sort(function (a, b) { return a.y - b.y; });
+          sts.forEach(function (o, k) {
+            var st = o.st, y = o.y;
             if (!inY(y)) return;
+            var gap = Infinity;
+            if (k > 0) gap = Math.min(gap, y - sts[k - 1].y);
+            if (k + 1 < sts.length) gap = Math.min(gap, sts[k + 1].y - y);
             var dash = st.status === "unconfirmed" ? [4, 3] : st.status === "fitted" ? [1.5, 2.5] : null;
             // an open box around the ion's trace, so that the trace stays visible inside
             var yt = st.hi != null ? Math.min(P.y(st.hi), y - 1) : y - 1, yb = st.lo != null ? Math.max(P.y(st.lo), y + 1) : y + 1;
             yt -= 2.5; yb += 2.5;
             if (yb - yt < 7) { yt = y - 3.5; yb = y + 3.5; }
-            items.push(snapBox({ type: "box", id: s.id, x0: x0, x1: x1, y0: yt, y1: yb, color: color, dash: dash, width: strong ? 2 : 1, dim: dim, z: st.z, status: st.status, nohalo: true }));
-            if (S.labels && (labelAll || strong || S.hover === s.id)) {
+            var lx;
+            if (yb - yt + 2 <= gap) {
+              items.push(snapBox({ type: "box", id: s.id, x0: x0, x1: x1, y0: yt, y1: yb, color: color, dash: dash, width: strong ? 2 : 1, dim: dim, z: st.z, status: st.status, nohalo: !halo }));
+              outlines.push({ id: s.id, x0: x0, x1: x1, y0: yt, y1: yb });
+              lx = 3;
+            } else {
+              // charge states closer than a box: short ticks at both ends of the time window, the
+              // trace itself left free
+              var yy = Math.round(y) + 0.5, half = Math.max(1.5, Math.min(gap / 2, 3.5));
+              var tw = strong ? 2 : 1.5, tdash = st.status === "unconfirmed" ? [2, 2] : st.status === "fitted" ? [1, 2] : null;
+              var hitBox = { x0: x0 - 8, x1: x1 + 8, y0: y - half, y1: y + half };
+              items.push({ type: "seg", id: s.id, x0: x0 - 8, x1: x0 - 1, y: yy, color: color, width: tw, dash: tdash, dim: dim, z: st.z, status: st.status, hit: hitBox, halo: true });
+              items.push({ type: "seg", id: s.id, x0: x1 + 1, x1: x1 + 8, y: yy, color: color, width: tw, dash: tdash, dim: dim, z: st.z, status: st.status, halo: true });
+              outlines.push({ id: s.id, x0: x0 - 8, x1: x0 - 1, y0: yy - 1, y1: yy + 1 }, { id: s.id, x0: x1 + 1, x1: x1 + 8, y0: yy - 1, y1: yy + 1 });
+              lx = 10;
+            }
+            if (S.labels && (labelAll || strong)) {
               var txt = Math.abs(st.z) + sign;
               var w = textW(txt, 10) + 2;
-              var cands = [{ x: x1 + 3, y: y - 6 }, { x: x0 - 3 - w, y: y - 6 }];
-              for (var k = 0; k < cands.length; k++) {
-                var b = { x: cands[k].x, y: cands[k].y, w: w, h: 12 };
-                if (b.x < g.left || b.x + b.w > g.left + g.pw || b.y < g.top || b.y + b.h > g.top + g.ph) continue;
-                if (overlaps(boxes, b)) continue;
-                boxes.push(b);
-                labels.push({ text: txt, x: b.x + 1, y: b.y + 6, size: 10, id: s.id, dim: dim, color: T.ink2 });
-                break;
-              }
+              wants.push({ s: s, size: 10, color: T.ink2, dim: dim, text: txt, w: w, h: 12, sub: -Math.abs(st.z),
+                cands: [{ x: x1 + lx, y: y - 6 }, { x: x0 - lx - w, y: y - 6 }] });
             }
           });
         } else {
-          var half = envelopeHalf(s);
-          var yTop = P.y(s.mass + half), yBot = P.y(s.mass - half);
+          var half2 = envelopeHalf(s);
+          var yTop = P.y(s.mass + half2), yBot = P.y(s.mass - half2);
           if (yBot - yTop < 10) { var ym = (yTop + yBot) / 2; yTop = ym - 5; yBot = ym + 5; }
           if (yBot < g.top || yTop > g.top + g.ph) return;
           items.push(snapBox({ type: "box", id: s.id, x0: x0, x1: x1, y0: yTop, y1: yBot, color: color, width: strong ? 3 : 2, dim: dim }));
+          outlines.push({ id: s.id, x0: x0, x1: x1, y0: yTop, y1: yBot });
           var shifts = S.adducts ? adductShifts(S.bundle, s) : null;
           if (shifts) {
             Object.keys(shifts).forEach(function (lab) {
               var m = s.mass + shifts[lab];
-              var a = P.y(m + half), bb = P.y(m - half);
+              var a = P.y(m + half2), bb = P.y(m - half2);
               if (bb - a < 10) { var mm = (a + bb) / 2; a = mm - 5; bb = mm + 5; }
               if (bb < g.top || a > g.top + g.ph) return;
               items.push(snapBox({ type: "box", id: s.id, x0: x0, x1: x1, y0: a, y1: bb, color: color, width: 1, dash: [3, 3], dim: dim, adduct: lab }));
@@ -1116,23 +1185,38 @@
           if (S.labels) {
             var txt2 = (s.name || "#" + s.id) + " · " + fmtMass(s.mass) + " Da";
             var w2 = textW(txt2, 11) + 4;
-            var cands2 = [{ x: x0, y: yTop - 15 }, { x: x0, y: yBot + 2 }, { x: x1 + 3, y: (yTop + yBot) / 2 - 7 }];
-            for (var k2 = 0; k2 < cands2.length; k2++) {
-              var b2 = { x: cands2[k2].x, y: cands2[k2].y, w: w2, h: 14 };
-              if (b2.x + b2.w > g.left + g.pw) b2.x = g.left + g.pw - b2.w;
-              if (b2.x < g.left || b2.y < g.top || b2.y + b2.h > g.top + g.ph) continue;
-              if (overlaps(boxes, b2)) continue;
-              boxes.push(b2);
-              labels.push({ text: txt2, x: b2.x + 2, y: b2.y + 7, size: 11, id: s.id, dim: dim, color: T.ink });
-              break;
-            }
+            wants.push({ s: s, size: 11, color: T.ink, dim: dim, text: txt2, w: w2, h: 14, sub: 0, clampX: true,
+              cands: [{ x: x0, y: yTop - 15 }, { x: x0, y: yBot + 2 }, { x: x1 + 3, y: (yTop + yBot) / 2 - 7 }, { x: x0 - w2 - 3, y: (yTop + yBot) / 2 - 7 }] });
           }
         }
+      });
+      // labels by importance
+      wants.sort(function (a, b) {
+        return rank(b.s) - rank(a.s) || (percentOf(b.s) || 0) - (percentOf(a.s) || 0) || colorIndex(a.s.id) - colorIndex(b.s.id) || a.sub - b.sub;
+      });
+      var placed = [], labels = [];
+      wants.forEach(function (wnt) {
+        var fits = [];
+        wnt.cands.forEach(function (cd) {
+          var b = { x: cd.x, y: cd.y, w: wnt.w, h: wnt.h };
+          if (wnt.clampX && b.x + b.w > g.left + g.pw) b.x = g.left + g.pw - b.w;
+          if (b.x < g.left || b.x + b.w > g.left + g.pw || b.y < g.top || b.y + b.h > g.top + g.ph) return;
+          if (overlaps(placed, b)) return;
+          fits.push(b);
+        });
+        if (!fits.length) return;
+        var clear = fits.filter(function (b) {
+          return !outlines.some(function (o) { return String(o.id) !== String(wnt.s.id) && crossesEdge(b, o); });
+        });
+        var b = (clear.length ? clear : fits)[0];
+        placed.push(b);
+        labels.push({ text: wnt.text, x: b.x + (wnt.size === 10 ? 1 : 2), y: b.y + b.h / 2, size: wnt.size, id: wnt.s.id, dim: wnt.dim, color: wnt.color });
       });
       return { items: items, labels: labels };
     }
     function drawMarks(ctx, g, v, P, T, hit) {
       var sc = markScene(g, v, P, T);
+      S.scene = sc;   // the last drawn marks and labels (read by tests and the page)
       ctx.save();
       ctx.beginPath();
       ctx.rect(g.left, g.top, g.pw, g.ph);
@@ -1148,7 +1232,7 @@
           ctx.lineWidth = it.width;
           ctx.setLineDash(it.dash || []);
           ctx.beginPath(); ctx.moveTo(it.x0, it.y); ctx.lineTo(it.x1, it.y); ctx.stroke();
-          hit.push({ id: it.id, x0: it.x0, x1: it.x1, y0: it.y - 4, y1: it.y + 4, z: it.z });
+          if (it.hit) hit.push({ id: it.id, x0: it.hit.x0, x1: it.hit.x1, y0: it.hit.y0, y1: it.hit.y1, z: it.z, status: it.status });
         } else {
           ctx.setLineDash([]);
           if (!it.nohalo) {
@@ -1440,7 +1524,7 @@
         var lx = Math.round(g.width + 8), ly = TH + 14, rowH = 16, maxRows = Math.floor((g.height - 30) / rowH);
         out.push('<text x="' + lx + '" y="' + ly + '" font-size="12" font-weight="600" fill="' + T.ink + '">物种</text>');
         sp.slice(0, maxRows).forEach(function (s, i) {
-          var y = ly + 8 + (i + 1) * rowH - 4, col = slotColor(s.id, T);
+          var y = ly + 8 + (i + 1) * rowH - 4, col = speciesColor(s.id, T);
           if (S.kind === "mz") out.push('<line x1="' + lx + '" y1="' + (y - 4) + '" x2="' + (lx + 16) + '" y2="' + (y - 4) + '" stroke="' + col + '" stroke-width="2"/>');
           else out.push('<rect x="' + (lx + 1) + '" y="' + (y - 9) + '" width="14" height="9" fill="none" stroke="' + col + '" stroke-width="1.5"/>');
           var p = percentOf(s);
@@ -1575,7 +1659,7 @@
         if (!s) return;
         var d = h("div");
         var sw = h("span");
-        sw.style.cssText = "display:inline-block;width:10px;height:3px;margin-right:5px;vertical-align:middle;background:" + slotColor(s.id);
+        sw.style.cssText = "display:inline-block;width:10px;height:3px;margin-right:5px;vertical-align:middle;background:" + speciesColor(s.id);
         d.appendChild(sw);
         d.appendChild(document.createTextNode((s.name || "#" + s.id) + " · " + fmtMass(s.mass) + " Da" +
           (S.kind === "mz" && m.z != null ? " · z = " + Math.abs(m.z) + (m.status && m.status !== "listed" && STATUS_ZH[m.status] ? "（" + STATUS_ZH[m.status] + "）" : "") : "")));
@@ -1757,8 +1841,8 @@
       S.runInfo = o.runInfo || null;
       S.bundle = o.bundle || null;
       S.species = speciesOf(S.bundle);
-      S.slots = {}; S.hidden = {}; S.selected = null; S.hover = null;
-      if (S.species.length) assignDefaultSlots();
+      S.hidden = {}; S.selected = null; S.hover = null;
+      computeColors();
       S.view = { mz: null, neutral: null }; S.full = { mz: null, neutral: null }; S.stack = { mz: [], neutral: [] };
       S.thr = {}; S.maps = {}; S.imgs = {}; S.polarity = null; S.error = null;
       if (S.species.length || S.bundle) { var mc = methodCharges(); S.zmin = mc[0]; S.zmax = mc[1]; }
@@ -1809,7 +1893,13 @@
       getMap: curMap,
       thresholds: function () { var t = thr(); return { floor: t.floor, ceiling: t.ceiling }; },
       setResolution: function (r) { S.resolution = r || null; scheduleMap(0); },
-      slots: function () { var o = {}; Object.keys(S.slots).forEach(function (k) { o[k] = S.slots[k]; }); return o; },
+      // colour index of each species ({id: index}, 0-based) and its colour in the current theme
+      colorIndices: function () { var o = {}; Object.keys(S.colorIdx).forEach(function (k) { o[k] = S.colorIdx[k]; }); return o; },
+      colors: function (themeName) {
+        var t = themeName === "dark" ? THEME_DARK : themeName === "light" ? THEME_LIGHT : S.theme, o = {};
+        S.species.forEach(function (sp) { o[sp.id] = speciesColor(sp.id, t); });
+        return o;
+      },
       geometry: geom,
       stats: S.stats,
       state: S,
@@ -1825,7 +1915,8 @@
       },
     };
     S.theme = readTheme();
-    if (S.bundle) { S.species = speciesOf(S.bundle); assignDefaultSlots(); var mc0 = methodCharges(); S.zmin = mc0[0]; S.zmax = mc0[1]; }
+    if (S.bundle) { S.species = speciesOf(S.bundle); var mc0 = methodCharges(); S.zmin = mc0[0]; S.zmax = mc0[1]; }
+    computeColors();
     start();
     return inst;
   }

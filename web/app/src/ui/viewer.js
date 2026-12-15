@@ -15,11 +15,14 @@
 
   var SYNC = "viewer-rt";
   var RT_PLOTS = { tic: 1, bpc: 1, uv: 1, eic: 1, deconv: 1 };
-  var TRACE_COLORS = { tic: "#257de0", bpc: "#f47230" };
-  // species in the free viewer's spectrum: the first slots of the page's categorical order
-  var SPECIES_COLORS = ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#ec4647", "#008a17", "#ee7fac", "#f2a600"];
-  var UV_COLORS = ["#191919", "#6a4ce2", "#008a17", "#ec4647"];
-  var EIC_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+  // Colours are references to the page's colour tokens (resolved by the plot module in the current
+  // theme; exported images use the light theme): slot i of the categorical palette is --plot-cat-i.
+  function cat(i) { return "var(--plot-cat-" + i + ")"; }
+  var TRACE_COLORS = { tic: cat(1), bpc: cat(2) };
+  // species in the free viewer's spectrum: the page's categorical order
+  var SPECIES_COLORS = [cat(1), cat(2), cat(3), cat(4), cat(5), cat(6), cat(7), cat(8)];
+  var UV_COLORS = ["var(--plot-trace)", cat(7), cat(6), cat(8)];
+  var EIC_COLORS = [cat(1), cat(2), cat(3), cat(4), cat(5), cat(6), cat(7), cat(8)];
 
   var st = {
     root: null, els: {}, plots: {}, chroms: [], polarity: null, show: { tic: true, bpc: true, uv: true },
@@ -181,38 +184,39 @@
     var s = document.createElement("style");
     s.id = "lcms-viewer-css";
     var F = P().FONT_FAMILY;
+    var v = P().cssVar;   // the page's colour tokens (light values where the page defines none)
     s.textContent = [
-      ".vw{font-family:" + F + ";font-size:13px;color:#191919;padding:6px 10px 16px 10px;max-width:100%;box-sizing:border-box}",
+      ".vw{font-family:" + F + ";font-size:13px;color:" + v("--fg") + ";padding:6px 10px 16px 10px;max-width:100%;box-sizing:border-box}",
       ".vw-bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 6px 0;font-size:12px}",
       ".vw-bar label{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}",
-      ".vw-bar select,.vw-bar input{font:12px " + F + ";padding:1px 4px;border:1px solid #c9ced3;border-radius:3px}",
+      ".vw-bar select,.vw-bar input{font:12px " + F + ";padding:1px 4px;border:1px solid " + v("--control-border") + ";border-radius:3px;background:" + v("--bg") + ";color:" + v("--fg") + "}",
       ".vw-bar input[type=number]{width:96px}",
       ".vw-bar .vw-g{display:inline-flex;gap:6px;align-items:center}",
-      ".vw-bar .vw-l{color:#666}",
-      ".vw-btn{font:12px/1.4 " + F + ";padding:1px 9px;border:1px solid #c9ced3;border-radius:4px;background:#fff;cursor:pointer;color:#1d2329}",
-      ".vw-btn:hover{background:#f1f3f5}",
-      ".vw-btn.vw-primary{background:#1f6feb;border-color:#1f6feb;color:#fff}",
-      ".vw-btn[aria-pressed=true]{background:#e3eefc;border-color:#7aa7e6;color:#0b3d80}",
-      ".vw-hint{color:#666;font-size:12px;margin:0 0 6px 0}",
-      ".vw-msg{color:#666;padding:20px 4px}",
+      ".vw-bar .vw-l{color:" + v("--muted") + "}",
+      ".vw-btn{font:12px/1.4 " + F + ";padding:1px 9px;border:1px solid " + v("--control-border") + ";border-radius:4px;background:" + v("--bg") + ";cursor:pointer;color:" + v("--fg") + "}",
+      ".vw-btn:hover{background:" + v("--hover") + "}",
+      ".vw-btn.vw-primary{background:" + v("--accent") + ";border-color:" + v("--accent") + ";color:" + v("--on-accent") + "}",
+      ".vw-btn[aria-pressed=true]{background:" + v("--sel") + ";border-color:" + v("--sel-line") + ";color:" + v("--fg") + "}",
+      ".vw-hint{color:" + v("--muted") + ";font-size:12px;margin:0 0 6px 0}",
+      ".vw-msg{color:" + v("--muted") + ";padding:20px 4px}",
       ".vw-eics{display:flex;flex-wrap:wrap;gap:4px 6px;margin:0 0 4px 0;font-size:12px}",
-      ".vw-eic{display:inline-flex;align-items:center;gap:5px;padding:1px 4px 1px 8px;border:1px solid #c9ced3;border-radius:11px;background:#fff}",
+      ".vw-eic{display:inline-flex;align-items:center;gap:5px;padding:1px 4px 1px 8px;border:1px solid " + v("--line-strong") + ";border-radius:11px;background:" + v("--bg") + "}",
       ".vw-eic .vw-sw{display:inline-block;width:14px;height:3px;border-radius:1px}",
-      ".vw-eic button{border:0;background:none;cursor:pointer;color:#a33;font:12px " + F + ";padding:0 4px}",
+      ".vw-eic button{border:0;background:none;cursor:pointer;color:" + v("--bad") + ";font:12px " + F + ";padding:0 4px}",
       ".vw-notes{margin-top:4px;font-size:12px}",
-      ".vw-notes h4{font-size:12px;margin:4px 0;color:#444;font-weight:600}",
+      ".vw-notes h4{font-size:12px;margin:4px 0;color:" + v("--fg") + ";font-weight:600}",
       ".vw-notes ul{list-style:none;margin:0;padding:0}",
       ".vw-notes li{display:flex;gap:8px;align-items:center;padding:2px 4px;border-radius:4px;cursor:pointer}",
-      ".vw-notes li:hover{background:#f6f8fa}",
-      ".vw-nk{color:#666;white-space:nowrap}",
+      ".vw-notes li:hover{background:" + v("--panel") + "}",
+      ".vw-nk{color:" + v("--muted") + ";white-space:nowrap}",
       ".vw-nt{flex:1 1 auto}",
-      ".vw-lnk{border:0;background:none;cursor:pointer;color:#0b5cad;font:12px " + F + ";padding:0 4px}",
-      ".vw-del{color:#a33}",
-      ".vw-err{color:#a33;font-size:12px}",
+      ".vw-lnk{border:0;background:none;cursor:pointer;color:" + v("--info") + ";font:12px " + F + ";padding:0 4px}",
+      ".vw-del{color:" + v("--bad") + "}",
+      ".vw-err{color:" + v("--bad") + ";font-size:12px}",
       ".vw-eicbar{margin-top:8px}",
       // the viewer scrolls inside its own box (the page's pane around it does not scroll)
       ".vw-root{height:100%;overflow:auto;box-sizing:border-box}",
-      ".vw-eicbar .vw-eict{font-weight:600;color:#191919;font-size:13px}",
+      ".vw-eicbar .vw-eict{font-weight:600;color:" + v("--fg") + ";font-size:13px}",
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -706,16 +710,16 @@
   }
   function applyOverlays() {
     var selWin = [], selSticks = [];
-    if (st.sel && st.sel.kind === "range") selWin.push({ x0: st.sel.rt0, x1: st.sel.rt1, color: "#191919", alpha: 0.08 });
-    if (st.sel && st.sel.kind === "scan") selSticks.push({ x: st.sel.rt, color: "#191919", dash: [2, 2], width: 1, from: 0, to: 1 });
+    if (st.sel && st.sel.kind === "range") selWin.push({ x0: st.sel.rt0, x1: st.sel.rt1, color: P().COLORS.ink, alpha: 0.08 });
+    if (st.sel && st.sel.kind === "scan") selSticks.push({ x: st.sel.rt, color: P().COLORS.ink, dash: [2, 2], width: 1, from: 0, to: 1 });
     // species: a dashed line at the apex, the mass as label and the RT window as a bar beside it
     // (no shading: windows of co-eluting species would pile up into one block)
     var spMarks = [], spSticks = [], spLegend = [];
     if (st.speciesOverlay) {
       speciesList().forEach(function (s) {
         if (s.rt_apex == null) return;
-        spMarks.push({ x: s.rt_apex, label: s.mass != null ? Number(s.mass).toFixed(1) : "#" + s.id, color: "#3d4852",
-                       x0: s.rt_start != null ? s.rt_start : null, x1: s.rt_end != null ? s.rt_end : null, barColor: "#00a383",
+        spMarks.push({ x: s.rt_apex, label: s.mass != null ? Number(s.mass).toFixed(1) : "#" + s.id, color: P().COLORS.mark,
+                       x0: s.rt_start != null ? s.rt_start : null, x1: s.rt_end != null ? s.rt_end : null, barColor: P().COLORS.range,
                        priority: s.area || s.percent_base || 0 });
       });
       // in the spectrum: the charge states of the species eluting at the shown scan or range, the
@@ -739,13 +743,13 @@
                           color: color, kind: "line" });
         });
         if (spLegend.length) {
-          spLegend.push({ label: "顶部短线=各电荷态 m/z，虚线=未确认", color: "#666666", dash: [5, 4], kind: "line" });
+          spLegend.push({ label: "顶部短线=各电荷态 m/z，虚线=未确认", color: P().COLORS.ink2, dash: [5, 4], kind: "line" });
           if (here.length > 4) spLegend.push({ label: "另有 " + (here.length - 4) + " 个物种在此时间段，未标出（按面积取前 4 个）", kind: "text" });
         }
       }
     }
     var spWin = [];
-    var legendRt = st.speciesOverlay && spMarks.length ? [{ label: "物种：虚线=峰顶，数字=质量 (Da)，绿条=RT 范围", color: "#00a383", kind: "line" }] : [];
+    var legendRt = st.speciesOverlay && spMarks.length ? [{ label: "物种：虚线=峰顶，数字=质量 (Da)，绿条=RT 范围", color: P().COLORS.range, kind: "line" }] : [];
     if (st.plots.chrom) st.plots.chrom.setOverlays({ windows: spWin.concat(selWin), markers: spMarks, sticks: selSticks, legendExtra: legendRt });
     // the labels and RT bars once, on the main chromatogram and the EIC; the other RT plots get the apex lines only
     var spLines = spMarks.map(function (m) { return { x: m.x, color: m.color }; });

@@ -140,7 +140,7 @@
       if (apex > 0) bars.push({ x: x, y: apex, z: z });
     });
     if (!bars.length) return null;
-    return { bars: bars, color: "#191919", shift: 0, kind: "mass",
+    return { bars: bars, color: P().COLORS.ink, shift: 0, kind: "mass",
              label: "预期 m/z（样品信息只有" + kindZh + " " + fmt(m, 2) + " Da，无同位素分布；高度取观测峰顶）" };
   }
   // The target's mass on the species' basis and how far the species is from it. Beyond 15 % of
@@ -185,7 +185,7 @@
     var label = shift
       ? "理论同位素包络（按本物种质量平移 " + (shift > 0 ? "+" : "") + shift.toFixed(2) + " Da，仅比对形状）"
       : "理论同位素包络" + (name ? "（" + name + "）" : "（样品信息）");
-    return { bars: bars, color: "#191919", label: label, shift: shift };
+    return { bars: bars, color: P().COLORS.ink, label: label, shift: shift };
   }
 
   // ---------------------------------------------------------------- layout
@@ -204,29 +204,30 @@
     if (document.getElementById("lcms-review-css")) return;
     var s = document.createElement("style");
     s.id = "lcms-review-css";
+    var v = P().cssVar;   // the page's colour tokens (light values where the page defines none)
     s.textContent = [
-      ".rv{font-family:" + P().FONT_FAMILY + ";font-size:13px;color:#191919;padding:4px 8px 12px 8px}",
+      ".rv{font-family:" + P().FONT_FAMILY + ";font-size:13px;color:" + v("--fg") + ";padding:4px 8px 12px 8px}",
       ".rv-head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin:2px 0 6px 0}",
       ".rv-head .rv-name{font-weight:600;font-size:14px}",
-      ".rv-head .rv-meta{color:#666}",
-      ".rv-empty{color:#666;padding:24px 8px}",
+      ".rv-head .rv-meta{color:" + v("--muted") + "}",
+      ".rv-empty{color:" + v("--muted") + ";padding:24px 8px}",
       ".rv-states{display:flex;flex-wrap:wrap;gap:3px 4px;align-items:center;margin:0 0 4px 0;font-size:12px}",
-      ".rv-states .rv-sl{color:#666;margin-right:2px}",
-      ".rv-chip{display:inline-flex;align-items:center;gap:4px;font:12px/1.3 " + P().FONT_FAMILY + ";padding:0 7px;border-radius:10px;border:1px solid #c9ced3;background:#fff;cursor:pointer;color:#1d2329}",
-      ".rv-chip:hover{background:#f1f3f5}",
-      ".rv-chip[aria-pressed=true]{border-color:#1d2329;box-shadow:inset 0 0 0 1px #1d2329}",
+      ".rv-states .rv-sl{color:" + v("--muted") + ";margin-right:2px}",
+      ".rv-chip{display:inline-flex;align-items:center;gap:4px;font:12px/1.3 " + P().FONT_FAMILY + ";padding:0 7px;border-radius:10px;border:1px solid " + v("--control-border") + ";background:" + v("--bg") + ";cursor:pointer;color:" + v("--fg") + "}",
+      ".rv-chip:hover{background:" + v("--hover") + "}",
+      ".rv-chip[aria-pressed=true]{border-color:" + v("--fg") + ";box-shadow:inset 0 0 0 1px " + v("--fg") + "}",
       ".rv-chip .rv-dot{display:inline-block;width:9px;height:9px;border-radius:50%;border:2px solid currentColor;box-sizing:border-box}",
       ".rv-chip .rv-dot.rv-solid{background:currentColor}",
-      ".rv-chip .rv-st{color:#666}",
+      ".rv-chip .rv-st{color:" + v("--muted") + "}",
       ".rv-notes{margin-top:4px;font-size:12px}",
-      ".rv-notes h4{font-size:12px;margin:4px 0;color:#444;font-weight:600}",
+      ".rv-notes h4{font-size:12px;margin:4px 0;color:" + v("--fg") + ";font-weight:600}",
       ".rv-notes ul{list-style:none;margin:0;padding:0}",
       ".rv-notes li{display:flex;gap:8px;align-items:center;padding:2px 4px;border-radius:4px;cursor:pointer}",
-      ".rv-notes li:hover{background:#f6f8fa}",
-      ".rv-notes .rv-nk{color:#666;white-space:nowrap}",
+      ".rv-notes li:hover{background:" + v("--panel") + "}",
+      ".rv-notes .rv-nk{color:" + v("--muted") + ";white-space:nowrap}",
       ".rv-notes .rv-nt{flex:1 1 auto}",
-      ".rv-notes .rv-del{font:12px " + P().FONT_FAMILY + ";border:0;background:none;color:#a33;cursor:pointer;padding:0 4px}",
-      ".rv-muted{color:#666}",
+      ".rv-notes .rv-del{font:12px " + P().FONT_FAMILY + ";border:0;background:none;color:" + v("--bad") + ";cursor:pointer;padding:0 4px}",
+      ".rv-muted{color:" + v("--muted") + "}",
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -324,8 +325,8 @@
       id: "uv", title: /^uv/i.test(name) ? name : "UV " + name, subtitle: sub,
       x: { label: "保留时间", unit: "min", hideTitle: true }, y: { label: "吸光度", unit: unit, min0: false },
       height: hts.uv,
-      series: [{ label: name, x: t, y: uv.y || [], color: "#191919", width: 1.25 }],
-      windows: band ? [{ x0: band[0] + off, x1: band[1] + off, color: "#257de0", alpha: 0.10 }] : [],
+      series: [{ label: name, x: t, y: uv.y || [], color: P().COLORS.trace, width: 1.25 }],
+      windows: band ? [{ x0: band[0] + off, x1: band[1] + off, color: P().COLORS.window, alpha: 0.10 }] : [],
       notes: rtNotesFor("uv", off),
       syncKey: aligned ? SYNC : null,
       home: home ? [home[0] + off, home[1] + off] : null,
@@ -351,8 +352,8 @@
       subtitle: (tic ? polZh(tic.polarity) : "") + (band ? " · 蓝色带 = 物种 RT 范围 " + fmt(band[0], 2) + "–" + fmt(band[1], 2) + " min" : ""),
       x: { label: "保留时间", unit: "min", hideTitle: true }, y: { label: "TIC", unit: (tic && tic.unit) || "" },
       height: hts.tic,
-      series: tic ? [{ label: "TIC", x: tic.t, y: tic.y, color: "#191919", width: 1.25 }] : [],
-      windows: band ? [{ x0: band[0], x1: band[1], color: "#257de0", alpha: 0.12 }] : [],
+      series: tic ? [{ label: "TIC", x: tic.t, y: tic.y, color: P().COLORS.trace, width: 1.25 }] : [],
+      windows: band ? [{ x0: band[0], x1: band[1], color: P().COLORS.window, alpha: 0.12 }] : [],
       notes: rtNotesFor("tic", 0),
       syncKey: SYNC, home: home,
       emptyText: "结果中没有该极性的 TIC",
@@ -416,7 +417,7 @@
       ser.push({
         label: "反卷积 EIC" + (st.eicScale.scaled ? " ×" + P().fmtNum(k, 3) + "（缩放到最强电荷态）" : ""),
         x: d.t, y: k === 1 ? d.y : d.y.map(function (v) { return v == null ? v : v * k; }),
-        color: "#191919", width: 2,
+        color: P().COLORS.trace, width: 2,
       });
     }
     return ser;
@@ -425,7 +426,7 @@
     var band = speciesBand(sp, view);
     var series = eicSeries(view);
     var extra = [];
-    if (st.eicFaint) extra.push({ label: "其余 " + st.eicFaint + " 个电荷态（淡色）", color: "rgba(102,102,102,0.5)", kind: "line" });
+    if (st.eicFaint) extra.push({ label: "其余 " + st.eicFaint + " 个电荷态（淡色）", color: P().withAlpha(P().COLORS.ink2, 0.5), kind: "line" });
     var tools = [];
     if (st.eicScale) {
       tools.push({ id: "deconv-scale", label: st.eicScale.scaled ? "反卷积：已缩放" : "反卷积：原值",
@@ -441,7 +442,7 @@
       x: { label: "保留时间", unit: "min" }, y: { label: "强度", unit: "" },
       height: hts.eic,
       series: series, legendExtra: extra, tools: tools,
-      windows: band ? [{ x0: band[0], x1: band[1], color: "#257de0", alpha: 0.10 }] : [],
+      windows: band ? [{ x0: band[0], x1: band[1], color: P().COLORS.window, alpha: 0.10 }] : [],
       notes: rtNotesFor("eic", 0),
       syncKey: SYNC, home: home,
       emptyText: "该物种没有电荷态 EIC",
@@ -489,11 +490,11 @@
     } else {
       var has = function (stt) { return states.some(function (s) { return s.status === stt; }); };
       legend.push({ label: "竖线=各电荷态 m/z（颜色随 z 固定，标签 z=…）", color: plots.chargeColor(3), kind: "line" });
-      if (has("unconfirmed")) legend.push({ label: "虚线=未确认", color: "#666666", dash: [5, 4], kind: "line" });
+      if (has("unconfirmed")) legend.push({ label: "虚线=未确认", color: plots.COLORS.ink2, dash: [5, 4], kind: "line" });
       if (has("fitted")) legend.push({ label: "灰=仅拟合", color: plots.COLORS.grey, dash: [2, 3], kind: "line" });
     }
     if ((view.comb || []).some(function (c) { return c.isotopes && c.isotopes.length; })) {
-      legend.push({ label: "顶部短线=同位素峰位置（长短示丰度）", color: "#666666", kind: "stick" });
+      legend.push({ label: "顶部短线=同位素峰位置（长短示丰度）", color: P().COLORS.ink2, kind: "stick" });
     }
     return { sticks: sticks, windows: windows, legend: legend };
   }

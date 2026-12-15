@@ -12,6 +12,10 @@
  *                               plot:export-cancelled {...} when the save dialog was closed without
  *                               saving, plot:export-error {kind, filename, message_zh} on failure.
  *   fileName(plot, ext)      -> "<run>_<species>_<plot>.<ext>" from spec.fileBase.
+ *
+ * Images are documents for reports: they are always drawn in the light theme (white surface, light
+ * palette; LCMS.ui.plots.THEME_LIGHT), whatever the screen shows. The plot's colour references are
+ * resolved against that theme here, never read from the page's computed style.
  */
 (function () {
   "use strict";
@@ -29,11 +33,16 @@
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
   }
   function n2(v) { return Math.round(v * 100) / 100; }
-  // stroke="..." / fill="..." with rgba() split into a colour and an opacity (portable SVG 1.1)
-  function paint(attr, color) {
+  // A colour of the plot (a token reference or a CSS colour) in the export's fixed light theme.
+  function L(c) { return P().resolveColor(c, P().THEME_LIGHT); }
+  // stroke="..." / fill="..." with rgba() split into a colour and an opacity (portable SVG 1.1);
+  // `opacity` (optional) is multiplied in.
+  function paint(attr, color, opacity) {
+    color = L(color);
     var m = /^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/i.exec(color || "");
-    if (!m) return " " + attr + '="' + esc(color) + '"';
-    return " " + attr + '="rgb(' + m[1] + "," + m[2] + "," + m[3] + ')" ' + attr + '-opacity="' + m[4] + '"';
+    if (!m) return " " + attr + '="' + esc(color) + '"' + (opacity != null ? " " + attr + '-opacity="' + opacity + '"' : "");
+    var a = +m[4] * (opacity != null ? +opacity : 1);
+    return " " + attr + '="rgb(' + m[1] + "," + m[2] + "," + m[3] + ')" ' + attr + '-opacity="' + +a.toFixed(4) + '"';
   }
 
   var measureCtx = null;
@@ -165,21 +174,22 @@
     var kind = it.kind || "line";
     if (kind === "text") return "";
     if (kind === "area") {
-      return '<rect x="' + x + '" y="' + (y - 4) + '" width="16" height="8" fill="' + esc(c) + '" fill-opacity="' + (it.alpha != null ? Math.max(it.alpha, 0.25) : 0.3) + '"/>';
+      return '<rect x="' + x + '" y="' + (y - 4) + '" width="16" height="8"' + paint("fill", c, it.alpha != null ? Math.max(it.alpha, 0.25) : 0.3) + "/>";
     }
     if (kind === "bar" || kind === "stick") {
       return [4, 8, 12].map(function (dx, i) {
         var top = kind === "bar" ? [1, -4, 0][i] : -4;
-        return '<line x1="' + (x + dx) + '" x2="' + (x + dx) + '" y1="' + (y + 5) + '" y2="' + (y + top) + '" stroke="' + esc(c) + '" stroke-width="1.5"' + (it.dash ? ' stroke-dasharray="2 1.5"' : "") + "/>";
+        return '<line x1="' + (x + dx) + '" x2="' + (x + dx) + '" y1="' + (y + 5) + '" y2="' + (y + top) + '"' + paint("stroke", c) + ' stroke-width="1.5"' + (it.dash ? ' stroke-dasharray="2 1.5"' : "") + "/>";
       }).join("");
     }
-    return '<line x1="' + x + '" x2="' + (x + 16) + '" y1="' + y + '" y2="' + y + '" stroke="' + esc(c) + '" stroke-width="' + Math.max(1.5, it.width || 1.5) + '"' +
+    return '<line x1="' + x + '" x2="' + (x + 16) + '" y1="' + y + '" y2="' + y + '"' + paint("stroke", c) + ' stroke-width="' + Math.max(1.5, it.width || 1.5) + '"' +
       (it.dash ? ' stroke-dasharray="' + it.dash.map(function (d) { return Math.max(1, d * 0.6); }).join(" ") + '"' : "") + "/>";
   }
 
   function plotToSVG(plot) {
     var plots = P();
-    var C = plots.COLORS;
+    var C = {};   // the roles of plots.COLORS in the light theme
+    Object.keys(plots.COLORS).forEach(function (k) { C[k] = L(plots.COLORS[k]); });
     var spec = plot.spec;
     var g = geometry(plot);
     var titleH = 24;
@@ -195,7 +205,7 @@
              '" font-family="' + FONT_FAMILY_ATTR + '" font-size="11">');
     out.push("<title>" + esc((spec.title || "") + (spec.subtitle ? " · " + spec.subtitle : "")) + "</title>");
     out.push('<defs><clipPath id="plotarea"><rect x="' + n2(g.left) + '" y="' + n2(g.top) + '" width="' + n2(g.pw) + '" height="' + n2(g.ph) + '"/></clipPath></defs>');
-    out.push('<rect x="0" y="0" width="' + W + '" height="' + totalH + '" fill="#ffffff"/>');
+    out.push('<rect x="0" y="0" width="' + W + '" height="' + totalH + '"' + paint("fill", C.surface) + "/>");
     // title
     out.push('<text x="' + n2(Math.max(4, g.left)) + '" y="16" font-size="13" font-weight="600" fill="' + C.ink + '">' + esc(spec.title || "") +
              (spec.subtitle ? '<tspan font-size="12" font-weight="400" fill="' + C.ink2 + '" dx="8">' + esc(spec.subtitle) + "</tspan>" : "") + "</text>");
@@ -211,14 +221,14 @@
     // shaded windows and note ranges (under the series)
     (spec.windows || []).forEach(function (w) {
       var a = g.x(Math.min(w.x0, w.x1)), c = g.x(Math.max(w.x0, w.x1));
-      out.push('<rect class="window" x="' + n2(a) + '" y="' + n2(g.top) + '" width="' + n2(Math.max(1, c - a)) + '" height="' + n2(g.ph) +
-               '" fill="' + esc(w.color || "#257de0") + '" fill-opacity="' + (w.alpha != null ? w.alpha : 0.12) + '"/>');
+      out.push('<rect class="window" x="' + n2(a) + '" y="' + n2(g.top) + '" width="' + n2(Math.max(1, c - a)) + '" height="' + n2(g.ph) + '"' +
+               paint("fill", w.color || plots.COLORS.window, w.alpha != null ? w.alpha : 0.12) + "/>");
     });
     var notes = (spec.notes || []).concat(plot.localNotes || []);
     notes.forEach(function (nt) {
       if (!Array.isArray(nt.x)) return;
       var a = g.x(Math.min(nt.x[0], nt.x[1])), c = g.x(Math.max(nt.x[0], nt.x[1]));
-      out.push('<rect class="note-range" x="' + n2(a) + '" y="' + n2(g.top) + '" width="' + n2(Math.max(1, c - a)) + '" height="' + n2(g.ph) + '" fill="rgb(250,200,80)" fill-opacity="0.16"/>');
+      out.push('<rect class="note-range" x="' + n2(a) + '" y="' + n2(g.top) + '" width="' + n2(Math.max(1, c - a)) + '" height="' + n2(g.ph) + '"' + paint("fill", C.noteFill) + "/>");
     });
     // series
     var xs = plot.table[0] || [];
@@ -245,14 +255,14 @@
     var env = spec.envelope;
     if (env && env.bars && env.bars.length) {
       var y0 = g.y(Math.max(0, g.ymin));
-      var ec = esc(env.color || C.ink);
+      var ec = env.color || C.ink;
       var bars = [];
       var dense = plots.envelopeDense(env.bars, g.x, g.left, g.left + g.pw, 8);
       env.bars.forEach(function (bar) {
         if (bar.x < g.xmin || bar.x > g.xmax) return;
         var x = n2(g.x(bar.x)), y = n2(g.y(bar.y));
-        bars.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(y0) + '" y2="' + y + '" stroke="' + ec + '" stroke-width="' + (dense ? 1 : 2) + '" stroke-opacity="0.75"/>' +
-                  (dense ? "" : '<circle cx="' + x + '" cy="' + y + '" r="3" fill="#ffffff" stroke="' + ec + '" stroke-width="1.25" stroke-opacity="0.75"/>'));
+        bars.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(y0) + '" y2="' + y + '"' + paint("stroke", ec, 0.75) + ' stroke-width="' + (dense ? 1 : 2) + '"/>' +
+                  (dense ? "" : '<circle cx="' + x + '" cy="' + y + '" r="3"' + paint("fill", C.surface) + paint("stroke", ec, 0.75) + ' stroke-width="1.25"/>'));
       });
       if (bars.length) out.push('<g class="envelope">' + bars.join("") + "</g>");
     }
@@ -270,7 +280,7 @@
         var row = labelRows[0] + 4 < lx ? 0 : labelRows[1] + 4 < lx ? 1 : -1;
         if (row < 0) return;
         var ty = (s.labelAt != null ? g.top + s.labelAt * g.ph : ya) + 2 + row * 14;
-        stickOut.push('<rect x="' + n2(lx - 2) + '" y="' + n2(ty - 1) + '" width="' + n2(w + 4) + '" height="14" fill="#ffffff" fill-opacity="0.88"/>' +
+        stickOut.push('<rect x="' + n2(lx - 2) + '" y="' + n2(ty - 1) + '" width="' + n2(w + 4) + '" height="14"' + paint("fill", C.labelBg) + "/>" +
                       '<text x="' + n2(lx) + '" y="' + n2(ty + 10) + '" fill="' + C.ink + '">' + esc(s.label) + "</text>");
         labelRows[row] = lx + w;
       }
@@ -279,18 +289,18 @@
     // markers: dashed line at x; label and range bar in rows near the bottom (as on screen)
     var mk = [];
     plots.layoutMarkers(spec.markers, g.x, function (t) { return textWidth(t, 10); }, 3, 4).forEach(function (o) {
-      var m = o.m, x = n2(o.x), col = esc(m.color || "#3d4852");
+      var m = o.m, x = n2(o.x), col = m.color || C.mark;
       var inside = o.x >= g.left && o.x <= g.left + g.pw;
-      if (inside) mk.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(g.top) + '" y2="' + n2(g.top + g.ph) + '" stroke="' + col + '" stroke-width="1" stroke-dasharray="3 2"/>');
+      if (inside) mk.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(g.top) + '" y2="' + n2(g.top + g.ph) + '"' + paint("stroke", col) + ' stroke-width="1" stroke-dasharray="3 2"/>');
       if (o.row < 0) return;
       var ly = g.top + g.ph - 15 - o.row * 14;
       if (m.x0 != null && m.x1 != null) {
         mk.push('<g opacity="0.6"><line x1="' + n2(Math.max(g.left, o.xa)) + '" x2="' + n2(Math.min(g.left + g.pw, o.xb)) + '" y1="' + n2(ly + 6) + '" y2="' + n2(ly + 6) + '"' +
-                paint("stroke", m.barColor || m.color || "#3d4852") + ' stroke-width="2"/></g>');
+                paint("stroke", m.barColor || m.color || C.mark) + ' stroke-width="2"/></g>');
       }
       if (m.label && inside) {
-        mk.push('<rect x="' + n2(o.x + 1) + '" y="' + n2(ly - 1) + '" width="' + n2(o.w + 4) + '" height="13" fill="#ffffff" fill-opacity="0.88"/>' +
-                '<text x="' + n2(o.x + 3) + '" y="' + n2(ly + 9) + '" font-size="10" fill="#3d4852">' + esc(m.label) + "</text>");
+        mk.push('<rect x="' + n2(o.x + 1) + '" y="' + n2(ly - 1) + '" width="' + n2(o.w + 4) + '" height="13"' + paint("fill", C.labelBg) + "/>" +
+                '<text x="' + n2(o.x + 3) + '" y="' + n2(ly + 9) + '" font-size="10"' + paint("fill", C.mark) + ">" + esc(m.label) + "</text>");
       }
     });
     if (mk.length) out.push('<g class="markers">' + mk.join("") + "</g>");
@@ -308,7 +318,7 @@
       noteRow = lx < noteRight + 4 ? (noteRow + 1) % 3 : 0;
       var ty = g.top + g.ph * 0.28 + noteRow * 15;
       var w = textWidth(text, 11);
-      parts.push('<rect x="' + n2(lx - 2) + '" y="' + n2(ty - 1) + '" width="' + n2(w + 4) + '" height="14" fill="#ffffff" fill-opacity="0.88" stroke="rgb(122,75,0)" stroke-opacity="0.35"/>' +
+      parts.push('<rect x="' + n2(lx - 2) + '" y="' + n2(ty - 1) + '" width="' + n2(w + 4) + '" height="14"' + paint("fill", C.labelBg) + paint("stroke", C.noteLine) + "/>" +
                  '<text x="' + n2(lx) + '" y="' + n2(ty + 10) + '" fill="' + C.note + '">' + esc(text) + "</text>");
       noteRight = lx + w;
       out.push('<g class="note">' + parts.join("") + "</g>");
@@ -367,7 +377,7 @@
           c.width = Math.round(w * scale);
           c.height = Math.round(h * scale);
           var ctx = c.getContext("2d");
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = L(P().COLORS.surface);   // always the light theme's white
           ctx.fillRect(0, 0, c.width, c.height);
           ctx.drawImage(img, 0, 0, c.width, c.height);
           URL.revokeObjectURL(url);
