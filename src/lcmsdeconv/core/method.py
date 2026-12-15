@@ -220,15 +220,17 @@ class DeconvSettings:
     #: (refine.own_elution_share). On by default: on every data set measured it changes
     #: nothing but such a species
     shared_evidence_elution: bool = True
-    #: where the instrument resolves the isotopes, an envelope about one isotope spacing (within
-    #: a fifth of a spacing of it) from another lies on its isotope comb peak for peak, and only
-    #: where it is centred tells the two apart. With this on, the adduct walk does not move a
-    #: candidate onto a lighter species whose envelope is centred four fifths of a spacing or
-    #: more from where the walk lands, and a stronger species' envelope about one spacing from
-    #: where a weaker species' envelopes are centred does not count as holding the weaker one's
-    #: evidence (refine._recenter_base, refine.drop_shared_evidence). Meant for a weak species
-    #: one isotope off an adduct form of a co-eluting neighbour
-    isotope_offset_guard: bool = False
+    #: where the instrument resolves the isotopes, an envelope about one isotope spacing from
+    #: another lies on its isotope comb peak for peak, and only where each is centred tells the
+    #: two apart. With this on, the adduct walk does not move a candidate onto a lighter species
+    #: whose envelope is centred four fifths of a spacing or more from where the walk lands
+    #: (refine._recenter_base)
+    isotope_offset_walk: bool = False
+    #: with this on, a stronger species' adduct column at the same charge whose form lies half a
+    #: spacing to one and a half spacings from where a weaker species' resolved envelopes are
+    #: centred does not hold the weaker one's evidence (refine.drop_shared_evidence). Meant for a
+    #: weak species one isotope off an adduct form of a co-eluting neighbour
+    isotope_offset_shared: bool = False
     #: the charge states of a candidate must co-elute with its strongest one (``coelution_r``).
     #: With this on, when that leaves too few states, a group of states that co-elute with
     #: another of them is enough: beside a much stronger neighbour the strongest state's window
@@ -1109,7 +1111,8 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
     if cls is DeconvSettings and name in ("restrain_network_votes",
                                           "shared_evidence_own_columns",
                                           "shared_evidence_elution", "coelution_subset",
-                                          "targeted_charge_search", "isotope_offset_guard"):
+                                          "targeted_charge_search", "isotope_offset_walk",
+                                          "isotope_offset_shared"):
         if not isinstance(v, bool):
             raise ValueError(f"deconvolution.{name} must be true or false, not {v!r}")
         return v

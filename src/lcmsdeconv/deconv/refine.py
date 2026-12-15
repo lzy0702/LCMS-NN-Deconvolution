@@ -159,16 +159,16 @@ def align_template(cand: Candidate, spectrum: np.ndarray, grid, instrument: Inst
 
 #: the spacing of an isotope comb (13C - 12C), Da
 ISOTOPE_DA = 1.0033548
-#: ``deconvolution.isotope_offset_guard``: where the instrument resolves the isotopes, an
-#: envelope about one isotope spacing from another lies on its isotope comb peak for peak and
-#: only where each is centred tells them apart. The adduct walk takes no landing this many
-#: spacings or more from the lighter envelope's measured centre (:func:`_recenter_base`): right
-#: walks of forms read off land up to 0.72 Da from it, a walk onto a lighter species' form one
-#: isotope off lands 0.9 Da from it
+#: ``deconvolution.isotope_offset_walk`` and ``isotope_offset_shared``: where the instrument
+#: resolves the isotopes, an envelope about one isotope spacing from another lies on its isotope
+#: comb peak for peak and only where each is centred tells them apart. With the first, the
+#: adduct walk takes no landing this many spacings or more from the lighter envelope's measured
+#: centre (:func:`_recenter_base`): right walks of forms read off land up to 0.72 Da from it, a
+#: walk onto a lighter species' form one isotope off lands 0.9 Da from it
 ISOTOPE_WALK_OFFSET = 0.8
-#: and a stronger species' adduct column at the same charge, placed at its average mass, between
-#: these many spacings from where a weaker species' envelopes are centred (one is the nearest
-#: whole number) holds none of its evidence (:func:`drop_shared_evidence`)
+#: and with the second a stronger species' adduct column at the same charge, placed at its
+#: average mass, between these many spacings from where a weaker species' envelopes are centred
+#: (one is the nearest whole number) holds none of its evidence (:func:`drop_shared_evidence`)
 ISOTOPE_SHARED_OFFSET = (0.5, 1.5)
 
 
@@ -631,7 +631,7 @@ def refine_frame(
     parts into the one they keep (:func:`_carry_parts`), each still where its own fit placed it.
     Passing nothing leaves the computation unchanged.
 
-    ``isotope_guard`` (``deconvolution.isotope_offset_guard``) holds the adduct walk to landings
+    ``isotope_guard`` (``deconvolution.isotope_offset_walk``) holds the adduct walk to landings
     less than four fifths of an isotope spacing from the lighter envelope's centre where the
     instrument resolves the isotopes (:func:`_recenter_base`); each walk it refuses is recorded
     in ``trace`` (stage ``walk``, outcome ``isotope_offset``).
@@ -1714,7 +1714,7 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     resolves the isotopes a stronger species' adduct column one isotope spacing from a weaker
     species' envelope lies on its isotope comb peak for peak: a species 0.9 Da above another's
     potassium and tributylamine form is held by that form. With ``isotope_guard``
-    (``deconvolution.isotope_offset_guard``) and the summed spectrum in ``raw_mz`` /
+    (``deconvolution.isotope_offset_shared``) and the summed spectrum in ``raw_mz`` /
     ``raw_int``, a base column of the component at one of its measured charge states that the
     instrument resolves (isotope spacing at least two peak widths) is not held by a stronger
     species' adduct column at the same charge whose form, at its average mass, lies between

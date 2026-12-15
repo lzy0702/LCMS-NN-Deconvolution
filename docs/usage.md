@@ -142,8 +142,10 @@ deconvolution:
                                       # charge states (see "Finding more of what is there")
   shared_evidence_elution: true   # keep a species whose envelopes lie on a stronger species'
                                   # when its ions elute apart from every stronger species
-  isotope_offset_guard: false    # resolved isotopes: an envelope about one isotope spacing off
-                                 # a stronger species' adduct form is not read as that form
+  isotope_offset_walk: false     # resolved isotopes: the adduct walk takes no landing about
+                                 # one isotope spacing off the lighter envelope's centre
+  isotope_offset_shared: false   # resolved isotopes: a stronger species' adduct form about one
+                                 # spacing off a weaker species' envelope does not hold it
   coelution_subset: false        # a group of charge states that co-elute with one another is
                                  # enough when the strongest state's window follows a neighbour
   targeted_charge_search: false  # from one charge state fixed by resolved isotope spacing, look
@@ -737,35 +739,36 @@ does not list it among the dropped. The test can only keep what the rule would d
 a species that elutes alone: on data with a broad main peak and a heavy adduct load it finds
 little to keep (see dev/next-version for the measurements).
 
-**`isotope_offset_guard`.** Where the instrument resolves the isotopes, an envelope one isotope
-spacing (1.003 Da) from another lies on its isotope comb peak for peak; only where each envelope
-is centred tells the two apart. Two steps of the region's decoding compare masses with windows
-wider than that, and a weak species one spacing from a stronger species' adduct form is read as
-that form in both:
+**`isotope_offset_walk` and `isotope_offset_shared`.** Where the instrument resolves the
+isotopes, an envelope one isotope spacing (1.003 Da) from another lies on its isotope comb peak
+for peak; only where each envelope is centred tells the two apart. Two steps of the region's
+decoding compare masses with windows wider than that, and a weak species one spacing from a
+stronger species' adduct form is read as that form in both. Each step has its own guard:
 
-- the adduct walk (a candidate whose envelopes are another species' adduct form moves down the
-  adduct ladder to that species) accepts a landing up to half an envelope sigma from the lighter
-  envelope's measured centre, 1.3 Da at 6.8 kDa. With the guard, where the isotopes are
-  resolved (isotope spacing at least two peak widths) at half or more of the candidate's charge
-  states, a landing 0.8 spacings or more from that centre is not taken: the candidate is
-  fitted at its own mass. Right walks of adduct forms read off land up to 0.72 Da from the
-  centre on the public runs; the two wrong walks traced landed 0.9 Da off;
-- the shared-evidence rule (above) counts a component's envelope as explained by a stronger
-  component's column anywhere within two envelope sigmas, about 5 Da at 6.5 kDa. With the
-  guard, a base envelope of the component at one of its measured, resolved charge states is not
-  held by a stronger species' adduct column at the same charge whose form, placed at its
-  average mass, lies 0.5 to 1.5 spacings from where the component's envelopes are measured to
-  be centred (the nearest whole isotope is one). The guard abstains for a component whose
-  envelopes are not centred within half a spacing of its mass: a reading of a stronger
+- `isotope_offset_walk`: the adduct walk (a candidate whose envelopes are another species'
+  adduct form moves down the adduct ladder to that species) accepts a landing up to half an
+  envelope sigma from the lighter envelope's measured centre, 1.3 Da at 6.8 kDa. With this
+  guard, where the isotopes are resolved (isotope spacing at least two peak widths) at half or
+  more of the candidate's charge states, a landing 0.8 spacings or more from that centre is not
+  taken: the candidate is fitted at its own mass. Right walks of adduct forms read off land up
+  to 0.72 Da from the centre on the public runs; the two wrong walks traced landed 0.9 Da off;
+- `isotope_offset_shared`: the shared-evidence rule (above) counts a component's envelope as
+  explained by a stronger component's column anywhere within two envelope sigmas, about 5 Da at
+  6.5 kDa. With this guard, a base envelope of the component at one of its measured, resolved
+  charge states is not held by a stronger species' adduct column at the same charge whose form,
+  placed at its average mass, lies 0.5 to 1.5 spacings from where the component's envelopes are
+  measured to be centred (the nearest whole isotope is one). The guard abstains for a component
+  whose envelopes are not centred within half a spacing of its mass: a reading of a stronger
   species' form has its envelopes on that form, and stays dropped. Base columns of a stronger
   species (its own measured envelopes), columns at another charge (charge misreadings) and the
   component's own adduct columns are judged as before.
 
-Where the isotopes are not resolved (a time-of-flight instrument at oligonucleotide masses) the
-guard does nothing. In the decoding trace (`process_run(..., trace=[])`) each walk it refuses
-is recorded (stage `walk`, outcome `isotope_offset`, with the landing and the centre), and so is
-each component it keeps that the rule would have dropped (outcome `isotope_offset`, with the
-measured centre and the columns it freed).
+Where the isotopes are not resolved (a time-of-flight instrument at oligonucleotide masses)
+neither guard does anything. In the decoding trace (`process_run(..., trace=[])`) each walk the
+first refuses is recorded (stage `walk`, outcome `isotope_offset`, with the landing and the
+centre), and so is each component the second keeps that the rule would have dropped (outcome
+`isotope_offset`, with the measured centre, the columns it freed and, for each, the stronger
+species, form and offset in spacings that no longer holds it).
 
 **Regions from mass traces (`regions.mass_traces`).** On in the bundled oligonucleotide
 methods (`iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`), off elsewhere and

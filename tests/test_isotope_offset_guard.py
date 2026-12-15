@@ -1,9 +1,11 @@
-"""The isotope offset guard (``deconvolution.isotope_offset_guard``): where the instrument
-resolves the isotopes, an envelope about one isotope spacing from another lies on its isotope
-comb peak for peak, and only where each is centred tells them apart. The adduct walk then takes
-no landing that far from the lighter envelope's centre (refine._recenter_base), and a stronger
-species' adduct column at the same charge that far from where a weaker species' envelopes are
-centred holds none of its evidence (refine.drop_shared_evidence). Synthetic phosphorothioate RNA envelopes near 6.6 kDa at charges
+"""The isotope offset guards (``deconvolution.isotope_offset_walk`` and
+``isotope_offset_shared``): where the instrument resolves the isotopes, an envelope about one
+isotope spacing from another lies on its isotope comb peak for peak, and only where each is
+centred tells them apart. With the first the adduct walk takes no landing that far from the
+lighter envelope's centre (refine._recenter_base); with the second a stronger species' adduct
+column at the same charge that far from where a weaker species' envelopes are centred holds
+none of its evidence (refine.drop_shared_evidence). Synthetic phosphorothioate RNA envelopes
+near 6.6 kDa at charges
 4 and 5, on an Orbitrap axis (isotopes six peak widths apart) and a time-of-flight one (one
 peak width apart)."""
 
@@ -192,14 +194,52 @@ def test_the_walk_guard_abstains_where_isotopes_are_not_resolved(refit):
 # --- the setting ----------------------------------------------------------------------------
 
 
-def test_the_guard_is_a_method_setting_off_by_default():
+@pytest.mark.parametrize("name", ["isotope_offset_walk", "isotope_offset_shared"])
+def test_each_guard_is_a_method_setting_off_by_default(name):
     from lcmsdeconv.process import _deconv_params
 
+    other = ({"isotope_offset_walk", "isotope_offset_shared"} - {name}).pop()
     m = Method()
-    assert m.deconvolution.isotope_offset_guard is False
-    assert _deconv_params(m).isotope_offset_guard is False
-    m.deconvolution.isotope_offset_guard = True
-    assert _deconv_params(m).isotope_offset_guard is True
-    assert Method.from_dict(m.to_dict()).deconvolution.isotope_offset_guard is True
-    with pytest.raises(ValueError, match="isotope_offset_guard"):
-        Method.from_dict({"deconvolution": {"isotope_offset_guard": "yes"}})
+    assert getattr(m.deconvolution, name) is False
+    assert getattr(_deconv_params(m), name) is False
+    setattr(m.deconvolution, name, True)
+    assert getattr(_deconv_params(m), name) is True
+    assert getattr(_deconv_params(m), other) is False
+    assert getattr(Method.from_dict(m.to_dict()).deconvolution, name) is True
+    with pytest.raises(ValueError, match=name):
+        Method.from_dict({"deconvolution": {name: "yes"}})
+
+
+def test_a_single_guard_name_turns_neither_guard_on():
+    d = Method.from_dict({"deconvolution": {"isotope_offset_guard": True}}).deconvolution
+    assert d.isotope_offset_walk is False and d.isotope_offset_shared is False
+
+
+@pytest.mark.parametrize("walk,shared", [(True, False), (False, True)])
+def test_each_guard_reaches_only_its_own_step(monkeypatch, walk, shared):
+    from lcmsdeconv.core.model import Spectrum
+    from lcmsdeconv.deconv import pipeline as P
+    from lcmsdeconv.deconv.classical import make_predictor
+
+    seen: dict = {}
+    real_fit, real_drop = P.refine_frame, P.drop_shared_evidence
+
+    def fit(*a, **k):
+        seen["walk"] = k.get("isotope_guard")
+        return real_fit(*a, **k)
+
+    def drop(*a, **k):
+        seen["shared"] = k.get("isotope_guard")
+        return real_drop(*a, **k)
+
+    monkeypatch.setattr(P, "refine_frame", fit)
+    monkeypatch.setattr(P, "drop_shared_evidence", drop)
+    raw = _render([(STRONG, 1e5)], ORBI)
+    keep = raw > 1.0
+    spec = Spectrum(AXIS[keep], raw[keep], rt=1.0, polarity=POL, is_profile=True)
+    params = P.DeconvParams(compound_class=CLS, class_candidates=(CLS,),
+                            mass_range=(1000.0, 20000.0), charge_range=(2, 12),
+                            adduct_mode="iprp", adduct_max_total=1, max_components=20,
+                            isotope_offset_walk=walk, isotope_offset_shared=shared)
+    P.deconvolve_spectrum(spec, make_predictor(None, z_max=12), params, ORBI)
+    assert seen == {"walk": walk, "shared": shared}
