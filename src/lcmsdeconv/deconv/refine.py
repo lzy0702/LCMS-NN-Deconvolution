@@ -633,8 +633,8 @@ def refine_frame(
 
     ``isotope_guard`` (``deconvolution.isotope_offset_walk``) holds the adduct walk to landings
     less than four fifths of an isotope spacing from the lighter envelope's centre where the
-    instrument resolves the isotopes (:func:`_recenter_base`); each walk it refuses is recorded
-    in ``trace`` (stage ``walk``, outcome ``isotope_offset``).
+    instrument resolves the isotopes (:func:`_recenter_base`); each walk it refuses that the
+    refit would have taken is recorded in ``trace`` (stage ``walk``, outcome ``isotope_offset``).
     """
     residual = observed.astype(np.float64).copy() if residual is None else residual
     weights = fit_weights(observed, noise_sigma, grid.step,
@@ -850,7 +850,7 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
     species' adduct form one isotope off, peak for peak, and the refit at the landing takes
     their ions for that form (6979.72 Da walked one DIPEA step onto 6851.36 Da, landing 0.9 Da
     off its centre, where right walks land within 0.7 Da). ``guarded``, when a list is passed,
-    receives a record of each landing the guard refuses.
+    receives a record of each landing the guard refuses that the refit would have taken.
     """
     if raw_mz is None or raw_mz.size == 0 or not cand.charges or full is None:
         return cand, full
@@ -921,11 +921,6 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
                               resolution)
     if centre is None or abs(centre - mass) > max(0.5 * env_sigma, 0.5):
         return cand, full
-    if (isotope_guard and abs(centre - mass) >= ISOTOPE_WALK_OFFSET * ISOTOPE_SPACING
-            and _isotopes_resolved(mass, charges, instrument, grid.polarity)):
-        if guarded is not None:
-            guarded.append({"landing": float(mass), "centre": float(centre)})
-        return cand, full
     trial = Candidate(mass=mass, score=cand.score, charges=set(cand.charges),
                       intensity=cand.intensity, gate_charges=cand.gate_charges,
                       gate_failed=cand.gate_failed, observed_extra=cand.observed_extra)
@@ -943,9 +938,17 @@ def _recenter_base(cand, full, residual, weights, grid, instrument, compound_cla
                                            weights=weights)
     full2 = _fit_candidate(trial, residual, weights, grid, instrument, compound_class,
                            states_full, mz_range=mz_range)
-    if full2[2] >= full[2] * (1.0 + min_gain):
-        return trial, full2
-    return cand, full
+    if full2[2] < full[2] * (1.0 + min_gain):
+        return cand, full
+    # a walk the refit takes: where the isotopes are resolved, not onto a landing one isotope off
+    # the lighter envelope's centre (asked here, after the refit, so that a refused landing is
+    # one the walk would have taken)
+    if (isotope_guard and abs(centre - mass) >= ISOTOPE_WALK_OFFSET * ISOTOPE_SPACING
+            and _isotopes_resolved(mass, charges, instrument, grid.polarity)):
+        if guarded is not None:
+            guarded.append({"landing": float(mass), "centre": float(centre)})
+        return cand, full
+    return trial, full2
 
 
 def _envelope_centre(mass: float, charges, raw_mz, raw_int, polarity: int, compound_class: str,
@@ -1660,6 +1663,17 @@ def bound_adduct_columns(components: list[Component], library: AdductLibrary, ma
     return out
 
 
+def _shared_verdict(shared: float, own: int, total: float, shared_fraction: float,
+                    own_states: int) -> str:
+    """What the shared-evidence rule (:func:`drop_shared_evidence`) makes of a component of
+    ``total`` fitted evidence, ``shared`` of it held by stronger components and ``own`` measured
+    base charge states not held: ``whole`` (kept as it is), ``flagged`` (kept without the
+    adduct columns held) or ``dropped``."""
+    if not (total > 0 and shared >= shared_fraction * total):
+        return "whole"
+    return "flagged" if own_states > 0 and own >= own_states else "dropped"
+
+
 def drop_shared_evidence(components: list[Component], library: AdductLibrary, polarity: int,
                          resolution: float = 30000.0, shared_fraction: float = 0.8,
                          trace: list | None = None, dropped: list | None = None,
@@ -1724,9 +1738,12 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
     mass (a reading of a stronger form has them on that form) or where no centre is measured.
     It leaves base columns of a stronger species, which that species' own envelopes put there,
     columns at other charges (charge misreadings) and the component's own adduct columns as
-    they are. Each component the guard keeps that the rule would have dropped is recorded in
-    ``trace`` (outcome ``isotope_offset``, with its centre, the columns it freed and, for each,
-    the stronger species, form and offset in spacings that no longer holds it).
+    they are. Each component whose outcome the guard changes is recorded in ``trace`` (outcome
+    ``isotope_offset``): ``kept`` is what the rule made of it (``whole``, or ``flagged`` where
+    ``own_states`` kept it without the adduct columns held), ``otherwise`` what it would have
+    made of it with the columns the guard freed held as before (``flagged`` or ``dropped``; the
+    elution test as it came out), with its centre, the columns freed and, for each, the
+    stronger species, form and offset in spacings that no longer holds it.
     """
     from .decode import ISOTOPE_SPACING, envelope_geometry
     from .mono import resolved_charges
@@ -1808,16 +1825,6 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                 else:
                     if off_comb:
                         guard_freed[(z, lab)] = v
-            if (guard_freed and trace is not None and total > 0
-                    and shared < shared_fraction * total
-                    <= shared + sum(guard_freed.values())):
-                trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
-                              "outcome": "isotope_offset", "mass": float(c.mass),
-                              "centre": float(centre),
-                              "columns": [[int(z), lab or "base", round(float(v), 3)]
-                                          for (z, lab), v in sorted(guard_freed.items())],
-                              "holders": [h for k in sorted(guard_freed)
-                                          for h in freed_by.get(k, [])]})
             if (total > 0 and shared >= shared_fraction * total and own_elution > 0
                     and frames is not None):
                 # the columns whose ions elute apart from every stronger component of the region
@@ -1863,11 +1870,26 @@ def drop_shared_evidence(components: list[Component], library: AdductLibrary, po
                                   "columns": [[int(z), lab or "base", round(float(f), 3)]
                                               for (z, lab), f in sorted(freed.items())]})
                 by = {j: v for j, v in by.items() if v > 0}
+            measured = c.confirmed_charges
+            own = {z for z, lab, _v in cols if (not lab or lab == "base")
+                   and (z, lab) not in held and (measured is None or z in measured)}
+            if guard_freed and trace is not None:
+                # what the rule makes of the component, and what it would have made of it with
+                # the columns the guard freed held as before (the elution test as it came out)
+                now = _shared_verdict(shared, len(own), total, shared_fraction, own_states)
+                was = _shared_verdict(shared + sum(guard_freed.values()),
+                                      len(own - {z for z, _lab in guard_freed}), total,
+                                      shared_fraction, own_states)
+                if now != was:
+                    trace.append({"pass": -1, "stage": "fit", "candidate": float(c.mass),
+                                  "outcome": "isotope_offset", "mass": float(c.mass),
+                                  "kept": now, "otherwise": was, "centre": float(centre),
+                                  "columns": [[int(z), lab or "base", round(float(v), 3)]
+                                              for (z, lab), v in sorted(guard_freed.items())],
+                                  "holders": [h for k in sorted(guard_freed)
+                                              for h in freed_by.get(k, [])]})
             if total > 0 and shared >= shared_fraction * total:
                 partners = [owners[j] for j in sorted(by, key=lambda j: -by[j])]
-                measured = c.confirmed_charges
-                own = {z for z, lab, _v in cols if (not lab or lab == "base")
-                       and (z, lab) not in held and (measured is None or z in measured)}
                 if own_states > 0 and len(own) >= own_states:
                     removed = {(z, lab): v for z, lab, v in cols
                                if (z, lab) in held and lab and lab != "base"}

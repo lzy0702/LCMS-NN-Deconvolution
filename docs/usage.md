@@ -763,12 +763,18 @@ stronger species' adduct form is read as that form in both. Each step has its ow
   species (its own measured envelopes), columns at another charge (charge misreadings) and the
   component's own adduct columns are judged as before.
 
-Where the isotopes are not resolved (a time-of-flight instrument at oligonucleotide masses)
-neither guard does anything. In the decoding trace (`process_run(..., trace=[])`) each walk the
-first refuses is recorded (stage `walk`, outcome `isotope_offset`, with the landing and the
-centre), and so is each component the second keeps that the rule would have dropped (outcome
-`isotope_offset`, with the measured centre, the columns it freed and, for each, the stronger
-species, form and offset in spacings that no longer holds it).
+Where the isotopes are not resolved (spacing less than two peak widths, the test the
+monoisotopic mass uses) neither guard does anything. On a time-of-flight instrument, whose peak
+width grows with m/z, that is a mass limit whatever the charge, about half the resolving power
+in daltons: 7.5 kDa at 15 000 and 15 kDa at 30 000, so on the bundled time-of-flight
+oligonucleotide methods both guards act at most oligonucleotide masses. In the decoding trace
+(`process_run(..., trace=[])`) each walk the first refuses that the refit would have taken is
+recorded (stage `walk`, outcome `isotope_offset`, with the landing and the centre), and so is
+each component whose outcome the second changes (outcome `isotope_offset`: `kept` is `whole`, or
+`flagged` where `shared_evidence_own_columns` keeps it without the adduct columns held, and
+`otherwise` is what the rule would have made of it with the freed columns held, `flagged` or
+`dropped`; with the measured centre, the columns freed and, for each, the stronger species,
+form and offset in spacings that no longer holds it).
 
 **Regions from mass traces (`regions.mass_traces`).** On in the bundled oligonucleotide
 methods (`iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`), off elsewhere and

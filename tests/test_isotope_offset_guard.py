@@ -91,12 +91,14 @@ def test_a_species_one_isotope_off_a_stronger_form_keeps_its_evidence():
     assert out == [strong, weak]
     (record,) = trace
     assert record["outcome"] == "isotope_offset" and record["mass"] == weak_mass
+    assert (record["kept"], record["otherwise"]) == ("whole", "dropped")
     assert abs(record["centre"] - weak_mass) < 0.2
     assert [(z, lab) for z, lab, _v in record["columns"]] == [(4, "base"), (5, "base")]
 
 
-@pytest.mark.parametrize("spacings, kept", [(0.0, False), (0.3, False), (0.7, True),
-                                            (1.4, True), (2.0, False)])
+@pytest.mark.parametrize("spacings, kept", [(0.0, False), (0.3, False), (0.45, False),
+                                            (0.55, True), (0.7, True), (1.4, True),
+                                            (1.45, True), (1.55, False), (2.0, False)])
 def test_only_a_form_about_one_isotope_off_frees_the_evidence(spacings, kept):
     # nearest to one spacing (a half to one and a half) frees it; on the species' own isotope or
     # two off, the form's window holds it as before
@@ -118,8 +120,8 @@ def test_a_stronger_species_base_column_one_isotope_off_stays_held():
 
 
 def test_a_reading_of_the_stronger_form_stays_held():
-    # a reading one spacing above the form, with no envelope of its own: its envelopes are
-    # centred on the form's, so the form explains it
+    # a reading one spacing above the form, with no envelope of its own: what it measures as
+    # its centre is the form's, none of a spacing from it, so the form holds it
     reading = STRONG + K.avg_mass + ISOTOPE_DA
     strong, weak = _held_pair(reading)
     raw = _render([(STRONG, 1000.0), (STRONG + K.avg_mass, 60.0)], ORBI)
@@ -127,6 +129,50 @@ def test_a_reading_of_the_stronger_form_stays_held():
     assert _drop(strong, weak, raw, ORBI, isotope_guard=True, trace=trace) == [strong]
     assert trace == [{"pass": -1, "stage": "fit", "candidate": reading,
                       "outcome": "shared_evidence", "mass": reading}]
+
+
+@pytest.mark.parametrize("centred, kept", [(0.4, True), (0.6, False)])
+def test_the_guard_abstains_for_a_component_not_centred_on_its_mass(monkeypatch, centred,
+                                                                    kept):
+    # a component 1.5 spacings above the form, whose envelopes are measured centred lower by
+    # ``centred`` spacings: a centre 0.9 or 1.1 spacings from the form, within the band, but
+    # one more than half a spacing from the component's mass belongs to something else
+    weak_mass = STRONG + K.avg_mass + 1.5 * ISOTOPE_DA
+    strong, weak = _held_pair(weak_mass)
+    raw = _render([(STRONG, 1000.0), (weak_mass, 40.0)], ORBI)
+    monkeypatch.setattr(refine, "_envelope_centre",
+                        lambda mass, *a, **k: mass - centred * ISOTOPE_DA)
+    out = _drop(strong, weak, raw, ORBI, isotope_guard=True)
+    assert out == ([strong, weak] if kept else [strong])
+
+
+def test_a_component_the_guard_keeps_without_its_held_adduct_columns_is_recorded():
+    # the weak species has a potassium form of its own on the stronger species' second
+    # potassium form; with its base envelopes freed, two charge states of its own keep it
+    # (``own_states``) without that column, where it was dropped before
+    k2 = next(st for st in LIB.states() if st.label == "+2K")
+    weak_mass = STRONG + K.avg_mass + ISOTOPE_DA
+
+    def pair():
+        strong = _component(STRONG, {(4, ""): 1000.0, (5, ""): 1000.0,
+                                     (4, K.label): 300.0, (5, K.label): 300.0,
+                                     (4, k2.label): 300.0, (5, k2.label): 300.0})
+        weak = _component(weak_mass, {(4, ""): 40.0, (5, ""): 40.0,
+                                      (4, K.label): 200.0, (5, K.label): 200.0})
+        return strong, weak
+
+    raw = _render([(STRONG, 1000.0), (weak_mass, 40.0)], ORBI)
+    strong, weak = pair()
+    assert _drop(strong, weak, raw, ORBI, own_states=2) == [strong]
+    strong, weak = pair()
+    trace: list = []
+    assert _drop(strong, weak, raw, ORBI, own_states=2, isotope_guard=True,
+                 trace=trace) == [strong, weak]
+    assert set(weak.columns) == {(4, ""), (5, "")}
+    (record,) = trace
+    assert record["outcome"] == "isotope_offset"
+    assert (record["kept"], record["otherwise"]) == ("flagged", "dropped")
+    assert [(z, lab) for z, lab, _v in record["columns"]] == [(4, "base"), (5, "base")]
 
 
 def test_the_guard_abstains_where_isotopes_are_not_resolved():
@@ -176,6 +222,25 @@ def test_a_walk_landing_one_isotope_off_the_lighter_centre_is_not_taken(refit):
     (g,) = guarded
     assert g["landing"] == pytest.approx(landing)
     assert abs(g["centre"] - STRONG) < 0.3
+
+
+@pytest.mark.parametrize("off, taken", [(0.72, True), (0.85, False)])
+def test_the_walk_guard_starts_at_four_fifths_of_a_spacing(refit, off, taken):
+    # right walks of forms read off land up to 0.72 Da from the centre
+    cand_mass = STRONG + LIB.avg_deltas()["K"] + off
+    moved, landing = _walk(cand_mass, ORBI, guard=True)
+    assert moved.mass == (pytest.approx(landing) if taken else cand_mass)
+
+
+def test_a_landing_the_refit_would_not_take_is_not_recorded(monkeypatch):
+    # the refit at the landing explains less than the candidate's fit: the walk stays put
+    # either way, and the guard has refused nothing
+    monkeypatch.setattr(refine, "align_candidate", lambda *a, **k: 0.0)
+    monkeypatch.setattr(refine, "_fit_candidate", lambda *a, **k: (None, None, 0.5))
+    cand_mass = STRONG + LIB.avg_deltas()["K"] + 0.9
+    guarded: list = []
+    moved, _landing = _walk(cand_mass, ORBI, guard=True, guarded=guarded)
+    assert moved.mass == cand_mass and guarded == []
 
 
 def test_a_walk_landing_on_the_lighter_centre_is_taken(refit):
@@ -230,6 +295,8 @@ def test_each_guard_reaches_only_its_own_step(monkeypatch, walk, shared):
 
     def drop(*a, **k):
         seen["shared"] = k.get("isotope_guard")
+        assert k.get("raw_mz") is not None and k.get("raw_int") is not None
+        assert k.get("instrument") is ORBI
         return real_drop(*a, **k)
 
     monkeypatch.setattr(P, "refine_frame", fit)
@@ -243,3 +310,39 @@ def test_each_guard_reaches_only_its_own_step(monkeypatch, walk, shared):
                             isotope_offset_walk=walk, isotope_offset_shared=shared)
     P.deconvolve_spectrum(spec, make_predictor(None, z_max=12), params, ORBI)
     assert seen == {"walk": walk, "shared": shared}
+
+
+def test_the_walk_setting_reaches_the_walk_and_its_refusals_the_trace(monkeypatch):
+    # a spectrum with a potassium form, so that the fit refits with adducts and asks the walk;
+    # the walk stands in for one that refuses a landing
+    from lcmsdeconv.core.model import Spectrum
+    from lcmsdeconv.deconv import pipeline as P
+    from lcmsdeconv.deconv.classical import make_predictor
+
+    asked: list = []
+
+    def walk(cand, full, *a, isotope_guard=False, guarded=None, **k):
+        asked.append(isotope_guard)
+        if guarded is not None:
+            guarded.append({"landing": 1234.5, "centre": 1233.6})
+        return cand, full
+
+    monkeypatch.setattr(refine, "_recenter_base", walk)
+    raw = _render([(STRONG, 1e5), (STRONG + K.avg_mass, 3e4)], ORBI)
+    keep = raw > 1.0
+    spec = Spectrum(AXIS[keep], raw[keep], rt=1.0, polarity=POL, is_profile=True)
+    for on in (False, True):
+        asked.clear()
+        params = P.DeconvParams(compound_class=CLS, class_candidates=(CLS,),
+                                mass_range=(1000.0, 20000.0), charge_range=(2, 12),
+                                adduct_mode="iprp", adduct_max_total=2, max_components=20,
+                                isotope_offset_walk=on)
+        trace: list = []
+        P.deconvolve_spectrum(spec, make_predictor(None, z_max=12), params, ORBI, trace=trace)
+        assert asked and set(asked) == {on}
+        walks = [r for r in trace if r.get("stage") == "walk"]
+        if on:
+            assert walks and all(r["outcome"] == "isotope_offset" and r["mass"] == 1234.5
+                                 and r["centre"] == 1233.6 for r in walks)
+        else:
+            assert walks == []
