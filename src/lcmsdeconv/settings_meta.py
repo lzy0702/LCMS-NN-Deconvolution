@@ -130,7 +130,9 @@ _s("description", "方法说明", "一句话说明方法的用途（色谱、离
 # --- instrument
 _s("instrument.kind", "质量分析器类型",
    "决定分辨率随 m/z 变化的方式（ToF 不变，Orbitrap 按 m/z 的 -0.5 次方，FT-ICR 按 -1 次方），"
-   "以及“由同位素间距读电荷”自动时是否开启（Orbitrap、FT-ICR 开，ToF 关）。",
+   "以及“由同位素间距读电荷”自动时是否开启（Orbitrap、FT-ICR 开，ToF 关）。在设置表中改变分析器类型、"
+   "而未同时改“分辨率随 m/z 变化的指数”和“分辨率的参考 m/z”时，指数按新类型取值；参考 m/z 若是原类型的"
+   "常用值（ToF 1000、Orbitrap 200、FT-ICR 400），也换成新类型的常用值。分辨率不随之改变，请按新仪器填写。",
    choices=_c(("tof", "飞行时间（ToF、Q-TOF）"), ("orbitrap", "Orbitrap"), ("fticr", "FT-ICR")),
    doc="instrument")
 _s("instrument.resolution", "分辨率（半峰宽）",
@@ -138,11 +140,13 @@ _s("instrument.resolution", "分辨率（半峰宽）",
    "谐波检验和电荷态检验的窗口。设得比实际高时，软件会警告“同位素峰宽是仪器模型的 N 倍”并不报告"
    "单同位素质量。", min=1.0, doc="instrument")
 _s("instrument.mz_ref", "分辨率的参考 m/z",
-   "上面的分辨率所对应的 m/z。Orbitrap 未改时按 200，FT-ICR 按 400。", unit="m/z", min=0.0,
+   "上面的分辨率所对应的 m/z。方法文件不写此项（或写 1000）时，Orbitrap 按 200，FT-ICR 按 400。"
+   "只改分析器类型时，原类型的常用值会换成新类型的常用值，其他值保留。", unit="m/z", min=0.0,
    doc="instrument")
 _s("instrument.mz_exponent", "分辨率随 m/z 变化的指数",
-   "R(m/z) = 分辨率 × (m/z / 参考 m/z)^指数。空：按分析器类型（ToF 0，Orbitrap -0.5，FT-ICR -1）。",
-   advanced=True, doc="instrument")
+   "R(m/z) = 分辨率 × (m/z / 参考 m/z)^指数。空：按分析器类型（ToF 0，Orbitrap -0.5，FT-ICR -1）。"
+   "内置方法都写明了指数，表中显示的是方法的值；只改分析器类型时，指数随之按新类型取值，"
+   "如需别的值请同时填写此项。", advanced=True, doc="instrument")
 _s("instrument.shape", "峰形", "仪器模型的峰形。",
    choices=_c(("gaussian", "高斯"), ("lorentzian", "洛伦兹"), ("mixed", "高斯与洛伦兹混合")),
    advanced=True, doc="instrument")
@@ -851,6 +855,11 @@ def check_value(row: dict, value, errors: list | None = None):
     elif kind == "str":
         if not isinstance(value, str):
             errors.append(_err(key, f"须为文字，收到 {value!r}", f"must be text, not {value!r}"))
+        elif not value.strip():  # an empty text: not set where the row may be empty
+            if row.get("nullable"):
+                value = None
+            elif row.get("default") != "":
+                errors.append(_err(key, "不能为空", "must not be empty"))
         out = value
     elif kind == "list":
         if isinstance(value, str):
@@ -925,6 +934,147 @@ def _loader_error_zh(text: str) -> str:
     return f"设置不被接受：{text}"
 
 
+#: settings whose two values are a range: (key, whether the two may be equal)
+RANGE_KEYS = {"deconvolution.mass_range": False, "deconvolution.charge_range": True,
+              "deconvolution.mz_range": False}
+#: the analyser types' resolution exponent and usual reference m/z
+#: (:class:`lcmsdeconv.chem.instrument.InstrumentModel`)
+KIND_EXPONENT = {"tof": 0.0, "orbitrap": -0.5, "fticr": -1.0}
+KIND_MZ_REF = {"tof": 1000.0, "orbitrap": 200.0, "fticr": 400.0}
+
+
+def _check_range(key: str, value, equal_ok: bool, errors: list) -> None:
+    """A [low, high] setting's two values in order (an empty end is open)."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return
+    lo, hi = value
+    if lo is None or hi is None:
+        return
+    if lo > hi or (lo == hi and not equal_ok):
+        rel = "不能大于" if equal_ok else "须小于"
+        errors.append(_err(key, f"下限（{lo:g}）{rel}上限（{hi:g}）",
+                           f"the low end ({lo:g}) must be {'at most' if equal_ok else 'below'} "
+                           f"the high end ({hi:g})"))
+
+
+def _check_adducts(key: str, names, errors: list) -> None:
+    """Adduct names of ``include`` / ``exclude``: each one the adduct table holds, or a formula
+    that adds mass (as :class:`lcmsdeconv.chem.adducts.AdductLibrary` reads them)."""
+    from .chem.adducts import ADDUCTS
+    from .chem.formula import Formula
+
+    for i, name in enumerate(names or []):
+        if not isinstance(name, str) or name in ADDUCTS:
+            continue
+        try:
+            mass = float(Formula(name).mono_mass)
+        except Exception:
+            known = "、".join(sorted(ADDUCTS))
+            errors.append(_err(key, f"第 {i + 1} 项 {name!r} 既不是已知的加合物，也不是化学式"
+                                    f"（已知的加合物：{known}）",
+                               f"value {i + 1} {name!r} is neither a known adduct nor a formula"))
+            continue
+        if not mass > 0.5:
+            errors.append(_err(key, f"第 {i + 1} 项 {name!r} 的质量为 {mass:.4f} Da：加合物须增加质量"
+                                    "（交换写成负计数，例如 MgH-2）",
+                               f"value {i + 1} {name!r} adds {mass:.4f} Da: an adduct adds mass"))
+
+
+def _check_events(key: str, events, errors: list) -> None:
+    """Timed integration events: each {"time": minutes, "event": name, "value": ...} (or [time,
+    event, value]); the event one of :data:`lcmsdeconv.chrom.events.ALL_EVENTS` (letter case and
+    spaces as the integrator reads them), a value event with a number."""
+    from .chrom.events import ALL_EVENTS, VALUE_EVENTS
+
+    if not isinstance(events, list):
+        return
+    for i, ev in enumerate(events):
+        label = f"第 {i + 1} 个事件"
+        if isinstance(ev, (list, tuple)) and 2 <= len(ev) <= 3:
+            ev = {"time": ev[0], "event": ev[1], "value": ev[2] if len(ev) > 2 else None}
+        if not isinstance(ev, dict):
+            errors.append(_err(key, f"{label}须为 {{\"time\": 分钟, \"event\": 事件名, \"value\": 值}}，"
+                                    f"收到 {ev!r}", f"event {i + 1} must be {{time, event, value}}, "
+                                                    f"not {ev!r}"))
+            continue
+        extra = sorted(set(ev) - {"time", "event", "value"})
+        if extra:
+            errors.append(_err(key, f"{label}有未知的键 {'、'.join(map(str, extra))}（只能有 time、"
+                                    "event、value）", f"event {i + 1} has unknown keys {extra}"))
+        t = ev.get("time")
+        try:
+            t_ok = (not isinstance(t, bool) and t is not None and math.isfinite(float(t)))
+        except (TypeError, ValueError):
+            t_ok = False
+        if not t_ok:
+            errors.append(_err(key, f"{label}的 time 须为以分钟计的时间，收到 {t!r}",
+                               f"event {i + 1}: time must be a time in minutes, not {t!r}"))
+        name = ev.get("event")
+        norm = name.strip().lower().replace(" ", "_") if isinstance(name, str) else None
+        if norm not in ALL_EVENTS:
+            errors.append(_err(key, f"{label}的 event {name!r} 不是已知的积分事件（可用："
+                                    f"{'、'.join(ALL_EVENTS)}）",
+                               f"event {i + 1}: {name!r} is no known integration event"))
+        elif norm in VALUE_EVENTS:
+            v = ev.get("value")
+            try:
+                v_ok = not isinstance(v, bool) and v is not None and math.isfinite(float(v))
+            except (TypeError, ValueError):
+                v_ok = False
+            if not v_ok:
+                errors.append(_err(key, f"{label}（{norm}）的 value 须为数值，收到 {v!r}",
+                                   f"event {i + 1} ({norm}): value must be a number, not {v!r}"))
+
+
+def _check_levels(key: str, levels, errors: list) -> None:
+    """Calibration levels: [[amount, area], ...], numbers."""
+    if not isinstance(levels, list):
+        return
+    for i, lv in enumerate(levels):
+        ok = isinstance(lv, (list, tuple)) and len(lv) == 2
+        if ok:
+            try:
+                ok = all(not isinstance(x, bool) and math.isfinite(float(x)) for x in lv)
+            except (TypeError, ValueError):
+                ok = False
+        if not ok:
+            errors.append(_err(key, f"第 {i + 1} 级须为 [量, 面积] 两个数，收到 {lv!r}",
+                               f"level {i + 1} must be [amount, area], not {lv!r}"))
+
+
+def check_content(key: str, value, errors: list) -> None:
+    """What :func:`check_value` cannot see from a row alone: a range's two ends in order, adduct
+    names the adduct table knows, the form of timed events and calibration levels. Errors are
+    appended to ``errors``."""
+    leaf = key.rsplit(".", 1)[-1]
+    if key in RANGE_KEYS:
+        _check_range(key, value, RANGE_KEYS[key], errors)
+    elif key in ("deconvolution.adducts.include", "deconvolution.adducts.exclude"):
+        _check_adducts(key, value, errors)
+    elif key.startswith("integration.") and leaf == "timed_events":
+        _check_events(key, value, errors)
+    elif key == "quant.calibration.levels":
+        _check_levels(key, value, errors)
+
+
+def _follow_kind(base: dict, overrides: dict) -> None:
+    """Where the analyser type changes and the overrides leave its dependants alone, let them
+    follow it as a method file that does not write them would: the resolution exponent is
+    cleared (read from the type), and a reference m/z that is the old type's usual one becomes
+    the new type's (:class:`~lcmsdeconv.chem.instrument.InstrumentModel`)."""
+    inst = base.get("instrument")
+    if not isinstance(inst, dict):
+        return
+    old, new = inst.pop("_kind_before", None), inst.get("kind")
+    if "instrument.kind" not in overrides or old == new:
+        return
+    if "instrument.mz_exponent" not in overrides:
+        inst["mz_exponent"] = None
+    if "instrument.mz_ref" not in overrides and inst.get("mz_ref") in (
+            KIND_MZ_REF.get(old), None):
+        inst["mz_ref"] = KIND_MZ_REF.get(new, 1000.0)
+
+
 def apply_overrides(method_dict, overrides: dict | None, strict: bool = True) -> dict:
     """``method_dict`` (a method file's content, :meth:`Method.to_dict`; a Method, YAML text or a
     bundled name is read first) with ``overrides`` ({"dotted.path": value}) written in, each
@@ -942,6 +1092,8 @@ def apply_overrides(method_dict, overrides: dict | None, strict: bool = True) ->
         return base
     by_key = {r["key"]: r for r in rows(method if method is not None else base)}
     errors: list[dict[str, str]] = []
+    if isinstance(base.get("instrument"), dict):
+        base["instrument"]["_kind_before"] = base["instrument"].get("kind")
     for key, value in overrides.items():
         key = str(key)
         if key.startswith("cli."):
@@ -955,12 +1107,16 @@ def apply_overrides(method_dict, overrides: dict | None, strict: bool = True) ->
             if strict:
                 errors.append(_err(key, "方法中没有这个设置项", "no such setting in the method"))
             continue
+        n0 = len(errors)
         v = check_value(row, value, errors)
+        if len(errors) == n0:
+            check_content(key, v, errors)
         node = base
         parts = key.split(".")
         for part in parts[:-1]:
             node = node.setdefault(part, {})
         node[parts[-1]] = v
+    _follow_kind(base, {str(k): v for k, v in overrides.items()})
     if errors:
         raise SettingsError(errors)
     try:
@@ -984,10 +1140,13 @@ def method_with_overrides(method, overrides: dict | None):
 
 
 def cli_options(overrides: dict | None) -> dict[str, Any]:
-    """The run switches among ``overrides`` (``cli.*``) as :func:`lcmsdeconv.process.process_run`'s
-    arguments: ``merge_adduct_forms`` and ``split_isobaric_forms`` (bool or None),
-    ``rt_window`` ([start, end] minutes, None for an open end; None: the method's) and
-    ``assume_polarity`` (None: the method's). Checked as :func:`apply_overrides` checks them."""
+    """The run switches among ``overrides`` (``cli.*``), checked as :func:`apply_overrides` checks
+    them: ``merge_adduct_forms``, ``split_isobaric_forms`` (bool or None) and ``assume_polarity``
+    (None: the method's), which are :func:`lcmsdeconv.process.process_run`'s keyword arguments of
+    those names, and ``rt_window`` ([start, end] minutes, None for an open end; None: the
+    method's), which is not: as the command line's ``--rt-window`` does, write it into the
+    method (``method.regions.rt_window = rt_window``) before processing. :func:`run_arguments`
+    gives the first three alone."""
     by_key = {r["key"]: r for r in CLI_ROWS}
     errors: list[dict[str, str]] = []
     out: dict[str, Any] = {"merge_adduct_forms": None, "split_isobaric_forms": None,
@@ -1003,6 +1162,13 @@ def cli_options(overrides: dict | None) -> dict[str, Any]:
     if errors:
         raise SettingsError(errors)
     return out
+
+
+def run_arguments(options: dict[str, Any]) -> dict[str, Any]:
+    """The keyword arguments of :func:`lcmsdeconv.process.process_run` among :func:`cli_options`'
+    result (``rt_window`` is not one: it goes into ``method.regions.rt_window``)."""
+    return {k: options.get(k) for k in ("merge_adduct_forms", "split_isobaric_forms",
+                                        "assume_polarity")}
 
 
 def doc_anchors() -> list[str]:
