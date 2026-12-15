@@ -24,8 +24,9 @@
 //   PYTHON           the Python with the package's dependencies (default: .venv/bin/python of
 //                    this working tree, else python3, else python); run with -I, nice -n 10,
 //                    two threads (docs_fixture.js: any Python 3.9 or later)
-//   LCMS_FIXTURES    "skip": do not make files (the tests that need a missing one are skipped;
-//                    an existing docs_fixture.js is used as it is)
+//   LCMS_FIXTURES    "skip": mock_data.js and heatmap_fixture.js are not made (the tests that
+//                    need a missing one are skipped); docs_fixture.js is not made again (an
+//                    existing one is used as it is) and is made only when missing
 //   LCMS_FIXTURE_TIMEOUT_S   longest wait for a file being made (default 900)
 
 import fs from 'node:fs';

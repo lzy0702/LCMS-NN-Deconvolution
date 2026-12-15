@@ -168,6 +168,7 @@
     st.started = Date.now();
     st.lastAt = st.started;
     st.lastText = '开始处理…';
+    st.lastTextEn = '';   // a status of the page, not an engine text: no 原文 in the tooltip
     st.frac = null;
     st.fracApprox = false;
     st.emittedDone = false;
@@ -187,6 +188,7 @@
       var n = S.speciesText(bundle);
       LCMS.ui.shell.toast('处理完成：' + n + '，用时 ' + U.fmtTime(t), 'ok');
       st.lastText = '处理完成：' + n + '，用时 ' + U.fmtTime(t);
+      st.lastTextEn = '';
       drawBar();
       drawInput();
       LCMS.ui.shell.show('results');
@@ -194,7 +196,7 @@
     }).catch(function (err) {
       finish();
       st.err = err;
-      if (err && err.code === 'E_CANCELLED') st.lastText = '处理已取消';
+      if (err && err.code === 'E_CANCELLED') { st.lastText = '处理已取消'; st.lastTextEn = ''; }
       // settings the engine refused: each shown on its row (entries of a list on their own line)
       if (err && err.code === 'E_METHOD' && setx && setx.showEngineErrors) setx.showEngineErrors(err);
       if (!st.emittedErr) {
@@ -219,6 +221,7 @@
   function cancel() {
     if (!st.busy || !LCMS.api.cancel) return;
     st.lastText = '正在取消…';
+    st.lastTextEn = '';
     drawProgress();
     LCMS.api.cancel();
   }

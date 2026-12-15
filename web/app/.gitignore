@@ -1,4 +1,2 @@
 dist/
 node_modules/
-# the documentation for the page tests, made from docs/*.md by tests/fixtures/ensure_fixtures.mjs
-tests/fixtures/docs_fixture.js

@@ -632,7 +632,19 @@ uiTest('documentation: contents, search and deep links', async () => {
     const ids = await page.evaluate(() => LCMS.ui.docs.pages().map((p) => p.id));
     assert.deepEqual(md.filter((id) => !ids.includes(id)), [], 'pages of web/app/docs missing from the documentation');
     assert.ok(ids.includes('heatmap') && ids.includes('tic_exclude') && ids.includes('isotope_offset_guards'), ids.join(' '));
-    const left = await page.evaluate(() => LCMS.ui.docs.pages().filter((p) => /changes\.md|detection_plan\.md|isotope_offset_guards\.md\)/.test(p.html || '')).map((p) => p.id));
+    // a link the build does not rewrite would be left as a file name in plain text (a doc-source
+    // span) or, for the English original, as a link of the page to itself
+    const left = await page.evaluate(() => LCMS.ui.docs.pages().flatMap((p) => {
+      const html = p.html || '', out = [];
+      for (const m of html.matchAll(/<span class="doc-source" data-source="([^"]*)"/g)) {
+        if (p.id === 'isotope_offset_guards' || /(^|\/)(changes|detection_plan|usage|isotope_offset_guards)\.md\b/.test(m[1])) out.push(p.id + ': ' + m[1]);
+      }
+      for (const m of html.matchAll(/<a\b([^>]*)>/g)) {
+        const doc = /\bdata-doc="([^"]*)"/.exec(m[1]);
+        if (doc && doc[1] === p.id && !/\bdata-anchor="[^"]+"/.test(m[1])) out.push(p.id + ': a link to itself');
+      }
+      return out;
+    }));
     assert.deepEqual(left, [], 'links the build rewrites');
   }
   await page.fill('#docs-search', '电荷');
@@ -1233,6 +1245,8 @@ uiTest('results dropped (out of memory) and a run not opened again: the result g
   await page.click('#tab-process');
   await page.click('#btn-process');
   await page.waitForFunction(() => !document.getElementById('btn-cancel').disabled);
+  // an engine text on the progress line first (its tooltip gives the English original)
+  await page.waitForFunction(() => /原文：/.test((document.getElementById('process-progress-text') || {}).title || ''));
   await page.click('#btn-cancel');
   await page.waitForSelector('#notice-closed');
   await page.waitForFunction(() => /需重新读入/.test(document.getElementById('st-run').textContent));
@@ -1252,6 +1266,7 @@ uiTest('results dropped (out of memory) and a run not opened again: the result g
   assert.match(await page.textContent('#process-bar .ready-list'), /需重新读入数据/);
   assert.match(await page.textContent('#run-closed-note'), /未能重新打开这个数据文件[\s\S]*重新读入数据文件/);
   assert.match(await page.textContent('#process-progress'), /处理已取消/);
+  assert.doesNotMatch(await page.getAttribute('#process-progress-text', 'title'), /原文/, 'no engine text behind 处理已取消');
   await page.click('#tab-results');
   assert.match(await page.textContent('#results-empty'), /数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理[\s\S]*去「处理」页重新读入数据/);
   await shot(page, '20_run_closed');

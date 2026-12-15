@@ -64,11 +64,21 @@
   var STATUS_ZH = { listed: "已列出", unconfirmed: "未确认", fitted: "仅拟合" };
   var NEUTRAL_NOTE = "中性质量图是显示辅助：按各时间列的电荷梳给峰赋予电荷后画出，不是解卷积结果，也不用于含量。";
   var BELOW_TAG = "低于显示阈值";
-  var BELOW_TIP = "该物种的框内（保留时间窗口和质量范围内）没有高于当前显示阈值的格子，图上只有空框。调低显示阈值即可看到它的信号。";
-  function belowNote(n, kind) {
+  // the tag's tooltip: a box with weak signal (shown by a lower display threshold) or none at all
+  function belowTip(empty, kind) {
+    return empty ?
+      "该物种的框内（保留时间窗口和质量范围内）没有信号，图上只有空框；调低显示阈值也看不到。" + (kind === "neutral" ? "可改看 m/z 图。" : "") :
+      "该物种的框内（保留时间窗口和质量范围内）没有高于当前显示阈值的格子，图上只有空框。调低显示阈值即可看到它的信号。";
+  }
+  // the count above the legend's list: n species tagged, nz of them with no signal in their boxes
+  function belowNote(n, nz, kind) {
     if (!n) return "";
-    return "当前显示阈值下有 " + n + " 个物种框内为空（标“" + BELOW_TAG + "”）" + (kind === "neutral" ?
-      "，常见于只有一个电荷态的物种和偶数电荷态与单体重合的二聚体；调低显示阈值或改看 m/z 图即可看到。" : "；调低显示阈值即可看到。");
+    var s = "当前显示阈值下有 " + n + " 个物种框内为空（标“" + BELOW_TAG + "”）";
+    if (kind === "neutral") s += "，常见于只有一个电荷态的物种和偶数电荷态与单体重合的二聚体";
+    var mz = kind === "neutral" ? "改看 m/z 图" : "";
+    if (!nz) return s + "；调低显示阈值" + (mz ? "或" + mz : "") + "即可看到。";
+    if (nz >= n) return s + "；这些框内没有信号，调低显示阈值也看不到" + (mz ? "，可" + mz : "") + "。";
+    return s + "；调低显示阈值可看到其中 " + (n - nz) + " 个的信号，另 " + nz + " 个框内没有信号" + (mz ? "，可" + mz : "") + "。";
   }
   var NO_RUN = "尚未打开数据文件。在「处理」页选择 mzML / mzMLb 文件后，即可在这里查看二维图（处理前、处理后均可）。";
   var HINT = "拖动框选 = 缩放 · 滚轮 = 时间轴缩放 · Shift + 滚轮 = 质量轴缩放 · 右键拖动或按住空格拖动 = 平移 · 双击 = 全图 · 单击 = 在「自由浏览」中查看该处";
@@ -484,7 +494,7 @@
     E.auto = button("自动", "auto", "按当前视图重算：显示阈值 ≈ 非零格子的中位数（中性质量图取第 90 百分位，但不高于最强格子的千分之一），饱和阈值 ≈ 第 99.5 百分位", function () { autoThresholds(); });
     bar2.appendChild(E.auto);
     var cb = h("span", "hm-cbar");
-    cb.title = "色标：横轴为当前图中非零格子的强度范围（对数刻度；低于最强格子百万分之一的值按 0 计）；两条竖线为显示阈值与饱和阈值";
+    cb.title = "色标：横轴为当前图中非零格子的强度范围（对数刻度，从最弱到最强的非零格子；不到最强格子 10⁻¹⁰ 的浮点残差不计入）；两条竖线为显示阈值与饱和阈值";
     E.cbar = h("canvas");
     E.cbar.setAttribute("data-ctl", "colorbar");
     cb.appendChild(E.cbar);
@@ -712,7 +722,7 @@
       // how many species show empty boxes at the display threshold: said here, in the legend,
       // whose width is fixed, so that the plot keeps its size (a longer note above the map would
       // shrink it and fetch the map again)
-      E.belowNote = h("div", "hm-lbelow", belowNote(S.below ? S.below.n : 0, S.kind));
+      E.belowNote = h("div", "hm-lbelow", S.below ? belowNote(S.below.n, S.below.nz, S.kind) : "");
       E.belowNote.setAttribute("data-role", "below-note");
       E.belowNote.hidden = !(S.below && S.below.n);
       L.appendChild(E.belowNote);
@@ -758,7 +768,7 @@
         li.appendChild(h("span", "hm-lp", p == null ? "—" : (p >= 0.1 ? p.toFixed(1) : p.toFixed(2)) + "%"));
         var tag = h("span", "hm-below", BELOW_TAG);
         tag.setAttribute("data-role", "below-floor");
-        tag.title = BELOW_TIP;
+        tag.title = belowTip(!!(S.below && S.below.zero[s.id]), S.kind);
         tag.hidden = !(S.below && S.below.ids[s.id]);
         li.appendChild(tag);
         li.addEventListener("mouseenter", function () { setHover(s.id); });
@@ -954,15 +964,30 @@
       rebuildImage();
       drawColorbar();
     }
-    // range of the threshold sliders and the colour bar: the non-zero cells, from the smallest one,
-    // but at least a millionth of the strongest one (smaller values are floating-point residue of
-    // the sums, e.g. 1.5e-14, not signal)
-    var RANGE_FLOOR_OF_MAX = 1e-6;
+    // range of the threshold sliders and the colour bar: from the smallest to the largest non-zero
+    // cell of the current map, leaving out cells under 1e-10 of the strongest one. Those are
+    // floating-point residue of the sums (about 1e-14 where terms cancel), not signal, and would
+    // put a meaningless value at the low end. Weak real cells (a millionth of the strongest one
+    // and less) stay in the range. The cells left out are still drawn when a display threshold
+    // under them is typed in.
+    var RESIDUE_OF_MAX = 1e-10;
+    var rangeLowOf = typeof WeakMap === "function" ? new WeakMap() : null;
+    function rangeLow(map) {
+      var cut = RESIDUE_OF_MAX * map.max;
+      if (map.min >= cut) return map.min;
+      var lo = rangeLowOf ? rangeLowOf.get(map) : undefined;
+      if (lo !== undefined) return lo;
+      lo = Infinity;
+      var g = map.grid, n = g ? g.length : 0;
+      for (var i = 0; i < n; i++) { var v = g[i]; if (v >= cut && v < lo) lo = v; }
+      if (!isFinite(lo)) lo = cut;
+      if (rangeLowOf) rangeLowOf.set(map, lo);
+      return lo;
+    }
     function sliderRange() {
       var map = curMap();
       var hi = map && map.max > 0 ? map.max : 10;
-      var lo = map && map.min > 0 ? map.min : 1;
-      if (map && map.max > 0) lo = Math.max(lo, RANGE_FLOOR_OF_MAX * map.max);
+      var lo = map && map.min > 0 ? (map.max > 0 ? rangeLow(map) : map.min) : 1;
       if (!(hi > lo)) hi = lo * 10;
       return [Math.log(lo), Math.log(hi)];
     }
@@ -1256,7 +1281,15 @@
         return rank(b.s) - rank(a.s) || (percentOf(b.s) || 0) - (percentOf(a.s) || 0) || colorIndex(a.s.id) - colorIndex(b.s.id) || a.sub - b.sub;
       });
       var placed = [], labels = [];
-      var first = wants.length ? wants[0].s.id : null;   // the pointed or selected, else the largest species
+      // the largest species (by amount, as the sort orders them) of those that keep their label
+      // (the neutral-mass map), also while another one is pointed at or selected
+      var top = null;
+      wants.forEach(function (wnt) {
+        if (!wnt.keepFirst) return;
+        var d = top ? (percentOf(wnt.s) || 0) - (percentOf(top.s) || 0) : 1;
+        if (d > 0 || (d === 0 && colorIndex(wnt.s.id) < colorIndex(top.s.id))) top = wnt;
+      });
+      var first = top ? top.s.id : null;
       wants.forEach(function (wnt) {
         var fits = [];
         wnt.cands.forEach(function (cd) {
@@ -1332,8 +1365,9 @@
     // ---------------------------------------------------------------- species under the display threshold
     // A species whose time window and mass range hold no cell of the current map above the display
     // threshold shows as an empty box (on the neutral-mass map often a species seen in one charge
-    // state only, or a dimer whose even charge states fall on its monomer). The legend tags it
-    // 「低于显示阈值」 and the note of the neutral-mass map says how many there are. A species whose
+    // state only, or a dimer whose even charge states fall on its monomer). On both maps the legend
+    // tags it 「低于显示阈值」 and says above its list how many there are, and how many of them
+    // have no signal in their boxes at all (a lower threshold shows nothing there). A species whose
     // boxes lie outside the map is not judged.
     function boxPeak(map, t0, t1, ya, yb) {
       var log = map.yscale === "log";
@@ -1383,26 +1417,33 @@
       var key = map && map.yscale === S.yscale && map.max > 0 && t.floor != null && v ?
         [map.kind, t.floor, v.t0, v.t1, v.y0, v.y1, g.ph].join("|") : "";
       if (S.below && S.below.key === key && S.below.map === map && S.below.species === S.species) return S.below;
-      var ids = {}, n = 0;
+      var ids = {}, zero = {}, n = 0, nz = 0;
       if (key) {
         var P = toPx(g, v);
         polSpecies().forEach(function (s) {
           var pk = speciesPeak(map, s, P);
-          if (pk != null && !(pk > t.floor)) { ids[s.id] = true; n++; }
+          if (pk != null && !(pk > t.floor)) {
+            ids[s.id] = true; n++;
+            if (!(pk > 0)) { zero[s.id] = true; nz++; }   // no signal in the boxes at all
+          }
         });
       }
-      S.below = { key: key, map: map, species: S.species, ids: ids, n: n };
+      S.below = { key: key, map: map, species: S.species, ids: ids, n: n, zero: zero, nz: nz };
       return S.below;
     }
     function syncBelow() {
       var b = belowIds();
       Array.prototype.forEach.call(E.legend.querySelectorAll("li[data-species]"), function (li) {
         var tag = li.querySelector(".hm-below");
-        var on = !!b.ids[li.getAttribute("data-species")];
+        var id = li.getAttribute("data-species"), on = !!b.ids[id];
         if (tag && tag.hidden === on) tag.hidden = !on;
+        if (tag && on) {
+          var tip = belowTip(!!b.zero[id], S.kind);
+          if (tag.title !== tip) tag.title = tip;
+        }
       });
       if (E.belowNote && E.belowNote.isConnected) {
-        var text = belowNote(b.n, S.kind);
+        var text = belowNote(b.n, b.nz, S.kind);
         if (E.belowNote.textContent !== text) E.belowNote.textContent = text;
         E.belowNote.hidden = !b.n;
       }
