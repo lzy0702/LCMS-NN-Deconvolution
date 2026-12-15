@@ -40,7 +40,7 @@
  * Export (SVG, PNG, CSV) lives in plotexport.js and reads the plot object only.
  *
  * Colours (color, barColor, ...) are references to the page's colour tokens, e.g. COLORS.trace,
- * chargeColor(z) = "var(--plot-cat-N)", or withAlpha() of one; they are resolved when drawn, on
+ * chargeColor(z) = "var(--plot-cat-N,<light value>)", or withAlpha() of one; they are resolved when drawn, on
  * screen in the current light or dark theme, in exported images always in THEME_LIGHT.
  */
 (function () {
@@ -51,8 +51,8 @@
   var FONT_FAMILY = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 
   // ---------------------------------------------------------------- colours and themes
-  // Colours in plot specs are references to the page's colour tokens ("var(--plot-ink)",
-  // "var(--plot-cat-3)", or withAlpha() of one), resolved when a plot is drawn: on screen against
+  // Colours in plot specs are references to the page's colour tokens ("var(--plot-ink,<light>)",
+  // "var(--plot-cat-3,<light>)", or withAlpha() of one), resolved when a plot is drawn: on screen against
   // the page's current theme (read from getComputedStyle), in exported images against THEME_LIGHT.
   // A series therefore keeps its slot (and meaning) in both themes, and a theme switch only redraws.
   //
@@ -75,7 +75,9 @@
     "--bad": "#cf222e", "--warn-bg": "#fff8c5", "--warn-text": "#6b4a00",
     "--shadow-sm": "rgba(0,0,0,0.08)", "--shadow-md": "rgba(0,0,0,0.12)",
   });
-  function ref(name) { return "var(" + name + ")"; }
+  // a token reference with its light value as the CSS fallback, so it also works in CSS on a page
+  // without app.css (the plots test page)
+  function ref(name) { return "var(" + name + "," + THEME_LIGHT[name] + ")"; }
   // The same references, by role (kept as COLORS for the modules that use them).
   var COLORS = {
     ink: ref("--plot-ink"), ink2: ref("--plot-ink-2"), grid: ref("--plot-grid"), axis: ref("--plot-axis"),

@@ -17,11 +17,12 @@
   var RT_PLOTS = { tic: 1, bpc: 1, uv: 1, eic: 1, deconv: 1 };
   // Colours are references to the page's colour tokens (resolved by the plot module in the current
   // theme; exported images use the light theme): slot i of the categorical palette is --plot-cat-i.
-  function cat(i) { return "var(--plot-cat-" + i + ")"; }
+  function tok(name) { var P = LCMS.ui.plots; return P && P.cssVar ? P.cssVar(name) : "var(" + name + ")"; }
+  function cat(i) { return tok("--plot-cat-" + i); }
   var TRACE_COLORS = { tic: cat(1), bpc: cat(2) };
   // species in the free viewer's spectrum: the page's categorical order
   var SPECIES_COLORS = [cat(1), cat(2), cat(3), cat(4), cat(5), cat(6), cat(7), cat(8)];
-  var UV_COLORS = ["var(--plot-trace)", cat(7), cat(6), cat(8)];
+  var UV_COLORS = [tok("--plot-trace"), cat(7), cat(6), cat(8)];
   var EIC_COLORS = [cat(1), cat(2), cat(3), cat(4), cat(5), cat(6), cat(7), cat(8)];
 
   var st = {
