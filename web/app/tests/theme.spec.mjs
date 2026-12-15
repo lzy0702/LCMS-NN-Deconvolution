@@ -6,7 +6,8 @@
 //
 // The page tests need tests/fixtures/mock_data.js (see ui.spec.mjs), made when it is missing
 // (fixtures/ensure_fixtures.mjs); with LCMS_FIXTURES=skip and the file missing they are skipped
-// and say so. The plots test page and the source checks run without it.
+// and say so. The plots test page and the source checks run without it. The page's docs.js is
+// tests/fixtures/docs_fixture.js, made from the current web/app/docs/*.md on every run.
 //
 // Environment:
 //   PLAYWRIGHT_MODULE  path or name of the playwright module (default: "playwright")
@@ -19,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fixtureSkip } from './fixtures/ensure_fixtures.mjs';
+import { ensureFixture, fixtureSkip } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..');
@@ -46,7 +47,7 @@ function makeSite(workDir = process.env.THEME_WORK_DIR || os.tmpdir()) {
   fs.symlinkSync(path.join(APP, 'src'), path.join(dir, 'src'), 'dir');
   fs.symlinkSync(path.join(APP, 'tests'), path.join(dir, 'tests'), 'dir');
   fs.symlinkSync(path.join(APP, 'vendor'), path.join(dir, 'vendor'), 'dir');
-  fs.copyFileSync(path.join(APP, 'tests', 'fixtures', 'docs_fixture.js'), path.join(dir, 'docs.js'));
+  fs.copyFileSync(ensureFixture('docs'), path.join(dir, 'docs.js'));   // the current pages, as the build makes docs.js
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
   for (const m of html.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+)"/g)) {
     const p = path.join(dir, m[1]);

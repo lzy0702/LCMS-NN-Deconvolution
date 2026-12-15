@@ -10,7 +10,8 @@
 //
 // The page's scripts are referenced as the built folder lays them out (src/..., vendor/...,
 // docs.js), so the test assembles that layout in a temporary folder: index.html and app.css
-// copied, src/, vendor/ and tests/ linked, docs.js from tests/fixtures/docs_fixture.js.
+// copied, src/, vendor/ and tests/ linked, docs.js from tests/fixtures/docs_fixture.js (made from
+// the current web/app/docs/*.md as web/build_app.py builds docs.js, by fixtures/ensure_fixtures.mjs).
 //
 // Run it under a UTF-8 locale (LANG=C.UTF-8): without one, headless Chromium names a download
 // whose name holds Chinese text just "download".
@@ -27,7 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fixtureSkip } from './fixtures/ensure_fixtures.mjs';
+import { ensureFixture, fixtureSkip } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..');
@@ -59,7 +60,7 @@ export function makeSite(workDir = process.env.UI_WORK_DIR || os.tmpdir()) {
     fs.writeFileSync(path.join(dir, 'vendor', 'uplot', 'uPlot.min.css'), '');
   }
   const realDocs = path.join(APP, 'dist', 'docs.js');
-  const docs = process.env.UI_REAL_DOCS === '1' && fs.existsSync(realDocs) ? realDocs : path.join(APP, 'tests', 'fixtures', 'docs_fixture.js');
+  const docs = process.env.UI_REAL_DOCS === '1' && fs.existsSync(realDocs) ? realDocs : ensureFixture('docs');
   fs.copyFileSync(docs, path.join(dir, 'docs.js'));
   // page scripts not written yet are stood in for by empty files, so that the page loads
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
@@ -624,6 +625,16 @@ uiTest('documentation: contents, search and deep links', async () => {
   await page.waitForSelector('#docs-article');
   const pages = await page.$$eval('#docs-pages > li > a', (a) => a.length);
   assert.ok(pages >= 1);
+  // the pages as the build makes them now (docs_fixture.js is made from web/app/docs/*.md on every
+  // run): every page there, and the build's rewrites applied (no links to files left out of the page)
+  if (process.env.UI_REAL_DOCS !== '1') {
+    const md = fs.readdirSync(path.join(APP, 'docs')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3));
+    const ids = await page.evaluate(() => LCMS.ui.docs.pages().map((p) => p.id));
+    assert.deepEqual(md.filter((id) => !ids.includes(id)), [], 'pages of web/app/docs missing from the documentation');
+    assert.ok(ids.includes('heatmap') && ids.includes('tic_exclude') && ids.includes('isotope_offset_guards'), ids.join(' '));
+    const left = await page.evaluate(() => LCMS.ui.docs.pages().filter((p) => /changes\.md|detection_plan\.md|isotope_offset_guards\.md\)/.test(p.html || '')).map((p) => p.id));
+    assert.deepEqual(left, [], 'links the build rewrites');
+  }
   await page.fill('#docs-search', '电荷');
   await page.waitForSelector('.docs-search-results li');
   await shot(page, '09_docs');

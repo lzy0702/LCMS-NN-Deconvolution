@@ -9,7 +9,8 @@
 //
 // The page runs with its development stand-in for the engine (?mock=1: src/mock_api.js and
 // tests/fixtures/mock_data.js, made by fixtures/ensure_fixtures.mjs when missing; with
-// LCMS_FIXTURES=skip and the file missing those tests are skipped and say so). The example runs
+// LCMS_FIXTURES=skip and the file missing those tests are skipped and say so; the page's docs.js
+// is tests/fixtures/docs_fixture.js, made from the current web/app/docs/*.md). The example runs
 // hold no background ions, so the suggestion test hands the page a run of its own
 // (LCMS.heatmapStore, which the stand-in's TIC queries read first) with constant ions in it.
 //
@@ -25,7 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fixtureSkip } from './fixtures/ensure_fixtures.mjs';
+import { ensureFixture, fixtureSkip } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..');
@@ -48,7 +49,7 @@ function makeSite(workDir = process.env.UI_WORK_DIR || os.tmpdir()) {
   for (const f of ['index.html', 'app.css']) fs.copyFileSync(path.join(APP, 'src', f), path.join(dir, f));
   for (const d of ['src', 'tests']) fs.symlinkSync(path.join(APP, d), path.join(dir, d), 'dir');
   if (fs.existsSync(path.join(APP, 'vendor'))) fs.symlinkSync(path.join(APP, 'vendor'), path.join(dir, 'vendor'), 'dir');
-  fs.copyFileSync(path.join(APP, 'tests', 'fixtures', 'docs_fixture.js'), path.join(dir, 'docs.js'));
+  fs.copyFileSync(ensureFixture('docs'), path.join(dir, 'docs.js'));   // the current pages, as the build makes docs.js
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
   for (const m of html.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+)"/g)) {
     const p = path.join(dir, m[1]);
