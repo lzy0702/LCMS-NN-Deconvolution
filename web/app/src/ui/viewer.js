@@ -467,7 +467,11 @@
   }
   // after a click: bring the plot that changed into view when it is below the fold
   function reveal(el) {
-    if (el && el.scrollIntoView && st.root && st.root.getClientRects().length) el.scrollIntoView({ block: "nearest" });
+    if (!el || !el.scrollIntoView || !st.root || !st.root.getClientRects().length) return;
+    // after the new plot has its size (the chart is laid out on the next frame)
+    var go = function () { el.scrollIntoView({ block: "nearest" }); };
+    if (window.requestAnimationFrame) requestAnimationFrame(function () { requestAnimationFrame(go); });
+    else setTimeout(go, 30);
   }
 
   function chromHandlers(plotId) {
