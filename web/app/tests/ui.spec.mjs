@@ -888,6 +888,317 @@ uiTest('the stand-in engine answers as the real one: processed view, 2D map, TIC
   await ctx.close();
 });
 
+const rgbOfHex = (hex) => { const m = /^#([0-9a-f]{6})$/i.exec(String(hex).trim()); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null; };
+
+uiTest('二维图: made on its first visit; the m/z map and the neutral-mass map; a theme switch redraws it', async () => {
+  const { page, ctx, errors, outside } = await openPage();
+  await waitReady(page);
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.heatmap.inst), null, 'nothing made before the tab is shown');
+  await recordEvents(page, ['tab:show']);
+  // no run open: the tab says what to do
+  await page.click('#tab-heatmap');
+  assert.deepEqual(await eventsOf(page, 'tab:show'), [{ name: 'heatmap' }]);
+  await page.waitForFunction(() => LCMS.ui.shell.heatmap.inst && LCMS.ui.shell.heatmap.inst.state.noRun);
+  assert.equal(await page.isVisible('#pane-heatmap'), true);
+  assert.match(await page.textContent('#heatmap-root'), /尚未打开数据文件/);
+  // Alt+5 is the 二维图 tab, Alt+6 报告与导出
+  await page.keyboard.press('Alt+6');
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'export');
+  await page.keyboard.press('Alt+5');
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'heatmap');
+  await processRun(page, 'demo_protein.mzML');
+  await page.click('#tab-heatmap');
+  await settleMap(page, 'mz');
+  const mz = await mapOf(page);
+  assert.ok(mz.nonzero > 100 && mz.max > 0, 'm/z map has signal: ' + JSON.stringify(mz));
+  const listed = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.state.species.length);
+  assert.ok(listed > 3, 'species of the result on the map: ' + listed);
+  assert.equal(await page.$$eval('#heatmap-root [data-role=legend] li[data-species]', (l) => l.length), listed);
+  // the neutral-mass map
+  await page.selectOption('#heatmap-root [data-ctl=kind]', 'neutral');
+  await settleMap(page, 'neutral');
+  const neu = await mapOf(page);
+  assert.ok(neu.nonzero > 10 && neu.max > 0, 'neutral-mass map has signal: ' + JSON.stringify(neu));
+  assert.match(await page.textContent('#heatmap-root [data-role=status]'), /中性质量图 \d+ × \d+ 格/);
+  await shot(page, '12b_heatmap_neutral');
+  // 深色 in the top bar: the map draws on the dark plot surface with the dark species colours, and back
+  const surface = () => page.evaluate(() => LCMS.ui.shell.heatmap.inst.state.theme.surface);
+  const light = rgbOfHex(await surface());
+  assert.deepEqual(await mapPixel(page, 3, 3), light, 'light plot surface');
+  const draws0 = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.stats.draws);
+  const lightColors = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.colors());
+  await page.selectOption('#theme-select', 'dark');
+  await page.waitForFunction(() => LCMS.ui.shell.heatmap.inst.state.theme.name === 'dark');
+  await page.waitForTimeout(100);
+  const dark = rgbOfHex(await surface());
+  assert.notDeepEqual(dark, light);
+  assert.deepEqual(await mapPixel(page, 3, 3), dark, 'dark plot surface');
+  assert.ok(await page.evaluate(() => LCMS.ui.shell.heatmap.inst.stats.draws) > draws0, 'drawn again');
+  const darkColors = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.colors());
+  assert.deepEqual(darkColors, await page.evaluate(() => LCMS.ui.shell.heatmap.inst.colors('dark')), 'species colours of the dark theme');
+  assert.notDeepEqual(darkColors, lightColors);
+  await shot(page, '12c_heatmap_neutral_dark');
+  await page.selectOption('#theme-select', 'light');
+  await page.waitForFunction(() => LCMS.ui.shell.heatmap.inst.state.theme.name === 'light');
+  await page.waitForTimeout(100);
+  assert.deepEqual(await mapPixel(page, 3, 3), light, 'light plot surface again');
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.shell.heatmap.inst.colors()), lightColors);
+  assert.deepEqual(outside, []);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('「在二维图中查看」 zooms the 二维图 to the species; a species picked on the map is picked in 结果 and 审阅; a click on the map opens 自由浏览', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_protein.mzML');
+  await recordEvents(page, ['heatmap:show', 'species:select', 'viewer:goto']);
+  await page.click('#tab-review');
+  await page.waitForFunction(() => LCMS.store.selected !== null && document.getElementById('review-heatmap'));
+  const sid = await page.evaluate(() => LCMS.store.selected);
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.heatmap.inst), null, 'the 二维图 tab not visited yet');
+  assert.deepEqual(await page.$$eval('#review-heatmap-kind option', (o) => o.map((x) => x.value)), ['mz', 'neutral']);
+  // the neutral-mass map, from a map not made yet
+  await page.selectOption('#review-heatmap-kind', 'neutral');
+  await page.click('#review-heatmap');
+  assert.deepEqual(await eventsOf(page, 'heatmap:show'), [{ species_id: sid, kind: 'neutral' }]);
+  await page.waitForFunction(() => LCMS.ui.shell.current === 'heatmap');
+  await settleMap(page, 'neutral');
+  let v = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.getView());
+  let sp = await page.evaluate((id) => LCMS.ui.shell.heatmap.inst.state.species.find((s) => String(s.id) === String(id)), sid);
+  assert.equal(v.kind, 'neutral');
+  assert.equal(String(await page.evaluate(() => LCMS.ui.shell.heatmap.inst.state.selected)), String(sid));
+  assert.ok(Math.abs(v.y0 - sp.mass * 0.9) < 1e-6 * sp.mass && Math.abs(v.y1 - sp.mass * 1.1) < 1e-6 * sp.mass, 'mass range around the species: ' + JSON.stringify(v));
+  assert.ok(v.t0 <= sp.rt_apex && sp.rt_apex <= v.t1, 'its apex in view');
+  // another species, on the m/z map (made by now): its charge states in view
+  await page.click('#tab-review');
+  const sid2 = await page.evaluate(() => LCMS.ui.results.reviewIds().find((id) => String(id) !== String(LCMS.store.selected)));
+  await page.click('#review-list .rl-item[data-sid="' + sid2 + '"]');
+  await page.waitForFunction((id) => String(LCMS.store.selected) === String(id), sid2);
+  assert.equal(await page.$eval('#review-heatmap-kind', (s) => s.value), 'neutral', 'the kind chosen stays');
+  await page.selectOption('#review-heatmap-kind', 'mz');
+  await page.click('#review-heatmap');
+  await page.waitForFunction(() => LCMS.ui.shell.current === 'heatmap');
+  await settleMap(page, 'mz');
+  v = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.getView());
+  sp = await page.evaluate((id) => LCMS.ui.shell.heatmap.inst.state.species.find((s) => String(s.id) === String(id)), sid2);
+  const mzs = ((sp.view && sp.view.states) || []).map((s) => s.mz);
+  assert.equal(v.kind, 'mz');
+  assert.equal(String(await page.evaluate(() => LCMS.ui.shell.heatmap.inst.state.selected)), String(sid2));
+  assert.ok(mzs.length > 0, 'charge states of the species');
+  assert.ok(v.y0 <= Math.min(...mzs) && Math.max(...mzs) <= v.y1, 'its charge states in view: ' + JSON.stringify(v));
+  assert.ok(v.t0 <= sp.rt_apex && sp.rt_apex <= v.t1, 'its apex in view');
+  await shot(page, '12a_heatmap_species');
+  // a name in the map's legend: species:select from the map; 结果 and 审阅 follow
+  const sid3 = await page.evaluate((ids) => LCMS.ui.shell.heatmap.inst.state.species.map((s) => s.id).find((id) => !ids.map(String).includes(String(id))), [sid, sid2]);
+  await page.click('#heatmap-root li[data-species="' + sid3 + '"] button.hm-name');
+  const sel = await eventsOf(page, 'species:select');
+  assert.deepEqual(sel[sel.length - 1], { species_id: sid3, id: sid3, source: 'heatmap' });
+  assert.equal(String(await page.evaluate(() => LCMS.store.selected)), String(sid3));
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'heatmap', 'the tab stays');
+  await page.click('#tab-results');
+  assert.equal(await page.$eval('#species-table tbody tr.sel', (tr) => tr.dataset.sid), String(sid3));
+  await page.click('#tab-review');
+  assert.equal(await page.$eval('#review-list .rl-item.sel', (e) => e.dataset.sid), String(sid3));
+  // a click on the map (away from the species marks) opens 自由浏览 there
+  await page.click('#tab-heatmap');
+  await page.click('#heatmap-root [data-ctl=reset]');
+  await settleMap(page, 'mz');
+  const box = await page.locator('#heatmap-root [data-role=map]').boundingBox();
+  const g = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.geometry());
+  const full = await page.evaluate(() => LCMS.ui.shell.heatmap.inst.getView());
+  await page.mouse.click(box.x + g.left + 6, box.y + g.top + 6);
+  await page.waitForFunction(() => LCMS.ui.shell.current === 'viewer');
+  const go = await eventsOf(page, 'viewer:goto');
+  assert.equal(go.length, 1);
+  assert.equal(go[0].source, 'heatmap');
+  assert.ok(go[0].rt >= full.t0 && go[0].rt < full.t0 + 0.05 * (full.t1 - full.t0), 'time at the left edge: ' + JSON.stringify(go[0]));
+  assert.ok(go[0].mz <= full.y1 && go[0].mz > full.y1 - 0.05 * (full.y1 - full.y0), 'm/z at the top edge');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('toasts: picture saved, data exported, a cancelled or failed save; a lone engine warning', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_oligo.mzML');
+  await page.click('#tab-heatmap');
+  await settleMap(page, 'mz');
+  await recordToasts(page);
+  // 导出数据: the CSV of the view
+  const csv = await saveDownload(page, () => page.click('#heatmap-root [data-ctl=export-csv]'));
+  assert.match(path.basename(csv), /二维图.*\.csv$/);
+  await page.waitForFunction(() => window.__toasts.length >= 1);
+  assert.deepEqual(await toasts(page), [{ text: '已导出数据：' + path.basename(csv), kind: 'ok' }]);
+  // 保存图片 ▾ → SVG
+  const svg = await saveDownload(page, async () => {
+    await page.click('#heatmap-root [data-ctl=save-image]');
+    await page.click('#heatmap-root [data-export=svg]');
+  });
+  assert.match(fs.readFileSync(svg, 'utf8'), /^<\?xml[\s\S]*<svg /);
+  await page.waitForFunction(() => window.__toasts.length >= 2);
+  assert.deepEqual((await toasts(page))[1], { text: '已保存图片：' + path.basename(svg), kind: 'ok' });
+  // the save dialog closed without saving: 已取消, nothing written; a failed save says why
+  await page.evaluate(() => { window.__save = LCMS.saveFile; LCMS.saveFile = () => Promise.resolve({ saved: false, cancelled: true }); });
+  await page.click('#heatmap-root [data-ctl=export-csv]');
+  await page.waitForFunction(() => window.__toasts.length >= 3);
+  assert.deepEqual((await toasts(page))[2], { text: '已取消，未保存文件', kind: 'info' });
+  await page.evaluate(() => { LCMS.saveFile = () => Promise.reject({ code: 'E_IO', message_zh: '磁盘已满' }); });
+  await page.click('#heatmap-root [data-ctl=export-csv]');
+  await page.waitForFunction(() => window.__toasts.length >= 4);
+  assert.deepEqual((await toasts(page))[3], { text: '导出失败：磁盘已满', kind: 'error' });
+  await page.evaluate(() => { LCMS.saveFile = window.__save; });
+  // boot:warning on its own is a toast (with run:closed right after it, the notice says it instead)
+  await page.evaluate(() => LCMS.bus.emit('boot:warning', { message_zh: '无法核对程序文件的完整性', detail: 'test' }));
+  await page.waitForFunction(() => window.__toasts.length >= 5);
+  assert.deepEqual((await toasts(page))[4], { text: '无法核对程序文件的完整性', kind: 'warn' });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('engine quiet for long: a calm notice with 继续等待 and 取消, gone when it answers again', async () => {
+  const { page, ctx, errors } = await openPage('?mock=1');   // normal speed: the quiet step lasts 1.5 s
+  await waitReady(page);
+  await page.setInputFiles('#file-run', { name: 'demo_stall.mzML', mimeType: 'application/xml', buffer: Buffer.from('x') });
+  await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  await recordToasts(page);
+  await recordEvents(page, ['process:done']);
+  // what the notice holds when it comes; a click on a button of it, as soon as it is there
+  await page.evaluate(() => {
+    window.__stall = [];
+    window.__waits = 0;
+    const kw = LCMS.api.keepWaiting;
+    LCMS.api.keepWaiting = function () { window.__waits++; return kw.apply(this, arguments); };
+    LCMS.bus.on('engine:stalled', () => {
+      const n = document.getElementById('notice-stall');
+      window.__stall.push(n && { text: n.textContent, kind: n.className, buttons: Array.from(n.querySelectorAll('button')).map((b) => b.id + ':' + b.textContent) });
+      if (window.__press) { const b = document.getElementById(window.__press); setTimeout(() => b.click(), 0); }
+    });
+  });
+  // 1) no answer from the user: the notice goes when the engine answers again
+  await page.click('#btn-process');
+  await page.waitForSelector('#notice-stall');
+  const st = (await page.evaluate(() => window.__stall))[0];
+  assert.match(st.text, /处理引擎已有约 6 分钟没有回应/);
+  assert.match(st.text, /正在进行：处理/);
+  assert.match(st.text, /最后的进度：.*（reading adduct evidence in region 1）/);
+  assert.match(st.kind, /engine-notice notice info/);
+  assert.deepEqual(st.buttons, ['notice-stall-wait:继续等待', 'notice-stall-cancel:取消']);
+  await shot(page, '18_engine_stalled');
+  await page.waitForFunction(() => window.__ev['process:done'].length === 1, null, { timeout: 20000 });
+  assert.equal(await page.isVisible('#notice-stall'), false);
+  assert.ok((await toasts(page)).some((t) => t.text === '处理引擎已恢复响应' && t.kind === 'ok'));
+  // 2) 继续等待: LCMS.api.keepWaiting(), the notice goes, processing goes on
+  await page.evaluate(() => { window.__press = 'notice-stall-wait'; window.__toasts.length = 0; });
+  await page.click('#tab-process');
+  await page.click('#btn-process');
+  await page.waitForFunction(() => window.__waits === 1);
+  assert.equal(await page.isVisible('#notice-stall'), false);
+  await page.waitForFunction(() => window.__ev['process:done'].length === 2, null, { timeout: 20000 });
+  assert.equal(await page.evaluate(() => window.__waits), 1);
+  assert.ok(!(await toasts(page)).some((t) => t.text === '处理引擎已恢复响应'), 'no toast once the user chose to wait');
+  // 3) 取消: the 处理 page's own cancel
+  await page.evaluate(() => { window.__press = 'notice-stall-cancel'; });
+  await page.click('#tab-process');
+  await page.click('#btn-process');
+  await page.waitForFunction(() => /已取消/.test(document.getElementById('process-bar').textContent));
+  assert.equal(await page.isVisible('#notice-stall'), false);
+  assert.equal(await page.evaluate(() => LCMS.ui.process.busy), false);
+  await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('results dropped (out of memory) and a run not opened again: the result goes, the review stays, the page says what to do', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_noreopen.mzML');
+  await recordToasts(page);
+  const ids = await page.evaluate(() => LCMS.ui.results.reviewIds());
+  await page.evaluate((i) => { LCMS.store.setDecision(i[0], 'confirmed'); LCMS.store.setDecision(i[1], 'rejected'); }, ids);
+  const review = () => page.evaluate(() => Object.fromEntries(Object.entries(LCMS.store.review.decisions).map(([k, d]) => [k, d.verdict])));
+  const kept = await review();
+  assert.equal(Object.keys(kept).length, 2);
+  // out of memory while exporting: results:dropped, as bridge.js emits it
+  await page.evaluate(() => LCMS.bus.emit('results:dropped', { reason: 'E_MEM', code: 'E_MEM', op: 'export',
+    message_zh: '内存不足，处理引擎已重新启动。之前的处理结果已清除，请关闭其他标签页或设置分析时间窗后重新处理。' }));
+  assert.equal(await page.evaluate(() => LCMS.store.bundle), null);
+  assert.deepEqual(await page.evaluate(() => [LCMS.store.dropped.code, LCMS.store.dropped.op]), ['E_MEM', 'export']);
+  assert.deepEqual(await review(), kept, 'the review stays');
+  assert.match(await page.textContent('#notice-dropped'), /内存不足[\s\S]*审阅结论、备注和标注已保留/);
+  assert.equal(await page.$eval('#notice-dropped a[data-doc]', (a) => a.dataset.doc), 'troubleshooting#e_mem');
+  await page.click('#tab-results');
+  assert.match(await page.textContent('#results-empty'), /内存不足，处理引擎已重新启动：原处理结果已清除[\s\S]*审阅结论、备注和标注已保留/);
+  await shot(page, '19_results_dropped');
+  await page.click('#notice-dropped-process');
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'process');
+  // processing again brings the result back with the review; the notice goes
+  await page.click('#btn-process');
+  await page.waitForFunction(() => LCMS.store.bundle && LCMS.ui.shell.current === 'results', null, { timeout: 20000 });
+  assert.equal(await page.isVisible('#notice-dropped'), false);
+  assert.deepEqual(await review(), kept);
+  // a cancelled processing restarts the engine, which cannot open this run again: run:closed
+  await page.click('#tab-process');
+  await page.click('#btn-process');
+  await page.waitForFunction(() => !document.getElementById('btn-cancel').disabled);
+  await page.click('#btn-cancel');
+  await page.waitForSelector('#notice-closed');
+  await page.waitForFunction(() => /需重新读入/.test(document.getElementById('st-run').textContent));
+  assert.equal(await page.evaluate(() => LCMS.store.bundle), null);
+  assert.deepEqual(await page.evaluate(() => [LCMS.store.runClosed.reason, LCMS.store.runClosed.after]), ['reopen_failed', 'cancel']);
+  assert.ok(await page.evaluate(() => LCMS.store.runInfo && LCMS.store.fingerprint), 'the run information stays');
+  assert.deepEqual(await review(), kept, 'the review stays');
+  const closed = await page.textContent('#notice-closed');
+  assert.match(closed, /数据文件未能重新打开[\s\S]*「自由浏览」和「二维图」仍可查看[\s\S]*审阅结论、备注和标注已保留/);
+  assert.deepEqual(await page.$$eval('#notice-closed button:not(.en-close)', (b) => b.map((x) => x.id)), ['notice-closed-reopen', 'notice-closed-process']);
+  assert.match(await page.textContent('#run-chip'), /需重新读入/);
+  assert.ok(!(await toasts(page)).some((t) => /未能重新打开/.test(t.text)), 'the warning before run:closed is not a toast as well');
+  await page.click('#tab-results');
+  assert.match(await page.textContent('#results-empty'), /数据文件未能重新打开：原处理结果已清除，请重新读入数据文件后再处理/);
+  await shot(page, '20_run_closed');
+  // 重新读入数据文件: the same file again; the notice goes, the review is the same
+  await page.click('#notice-closed-reopen');
+  await page.waitForFunction(() => !document.getElementById('notice-closed') && !LCMS.store.runClosed, null, { timeout: 10000 });
+  assert.doesNotMatch(await page.textContent('#st-run'), /需重新读入/);
+  assert.deepEqual(await review(), kept);
+  await page.click('#tab-process');
+  await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  await page.click('#btn-process');
+  await page.waitForFunction(() => LCMS.store.bundle && LCMS.ui.shell.current === 'results', null, { timeout: 20000 });
+  assert.deepEqual(await review(), kept);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('ions left out of the TIC: the list in the settings reaches the store and the 二维图', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_oligo.mzML');
+  await recordEvents(page, ['tic:exclude-changed']);
+  const own = await page.evaluate(() => LCMS.ui.settings.values()['regions.tic_exclude']);
+  assert.deepEqual(await page.evaluate(() => LCMS.store.ticExclude), own, 'the method\'s own list');
+  await page.click('#tab-heatmap');
+  await settleMap(page, 'mz');
+  const hide = page.locator('#heatmap-root input[data-ctl=hide-excluded]');
+  assert.equal(await hide.isVisible(), own.length > 0, '「隐藏已排除的离子」 only with a list');
+  const m0 = await mapOf(page);
+  const entries = own.concat([{ mz: Math.round((m0.y0 + m0.y1) / 2), tol: 2, tol_unit: 'Da' }]);
+  assert.equal(await page.evaluate((e) => LCMS.ui.settings.set('regions.tic_exclude', e), entries), true);
+  assert.deepEqual(await page.evaluate(() => LCMS.store.ticExclude), entries);
+  const ev = await eventsOf(page, 'tic:exclude-changed');
+  assert.equal(ev.length, 1);
+  assert.deepEqual(ev[0].entries, entries);
+  await hide.waitFor({ state: 'visible' });
+  await hide.check();
+  await settleMap(page, 'mz');
+  assert.ok((await mapOf(page)).excluded_windows >= 1, 'the map leaves the window out');
+  assert.match(await page.textContent('#heatmap-root [data-role=status]'), /已隐藏 \d+ 个排除窗口/);
+  // the method's list again: the map follows
+  await page.evaluate(() => LCMS.ui.settings.reset('regions.tic_exclude'));
+  assert.deepEqual(await page.evaluate(() => LCMS.store.ticExclude), own);
+  assert.equal((await eventsOf(page, 'tic:exclude-changed')).length, 2);
+  await settleMap(page, 'mz');
+  assert.equal(await hide.isVisible(), own.length > 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_oligo.mzML');
@@ -903,6 +1214,9 @@ uiTest('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   await page.click('#tab-viewer');
   await page.waitForTimeout(600);
   await shot(page, '12_viewer');
+  await page.click('#tab-heatmap');
+  await settleMap(page, 'mz');
+  await shot(page, '12d_heatmap');
   await page.click('#tab-export');
   await page.waitForSelector('#final-table');
   await shot(page, '13_export');

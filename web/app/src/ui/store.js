@@ -443,39 +443,11 @@
   bus.on('run:opened', function () { S.runClosed = null; });
 
   // -------------------------------------------------- ions left out of the TIC
-  // S.ticExclude: the regions.tic_exclude entries the settings now hold, when they differ from
-  // the method's (a list; [] = none), else null (then the 2D map falls back to the entries the
-  // result was processed with, bundle.tic_exclude.entries). The 2D map reads it when it asks for
-  // a map with 「隐藏已排除的离子」 on; 'tic:exclude-changed' {entries} tells it to ask again.
-  var TIC_KEY = 'regions.tic_exclude';
+  // S.ticExclude: the valid regions.tic_exclude entries the settings now hold (a list; [] = none),
+  // null while no method is shown. Set by the settings panel (settings.js), which also emits
+  // 'tic:exclude-changed'; the TIC plots and the 2D map read it (the map falls back to the entries
+  // the result was processed with, bundle.tic_exclude.entries, while it is null).
   S.ticExclude = null;
-  /** The settings' value of regions.tic_exclude as a list of entries: a list, JSON text, or one
-   *  of the empty values the engine accepts ([], "[]", null, ""). null when it cannot be read. */
-  S.ticEntries = function (v) {
-    if (v === null || v === undefined || v === '') return [];
-    if (typeof v === 'string') {
-      try { v = JSON.parse(v); } catch (err) { return null; }
-      if (v === null || v === '') return [];
-    }
-    return Array.isArray(v) ? v.filter(function (e) { return e && typeof e === 'object'; }) : null;
-  };
-  function readTicExclude() {
-    var set = LCMS.ui.settings;
-    if (!set || typeof set.getOverrides !== 'function') return null;
-    var ov;
-    try { ov = set.getOverrides() || {}; } catch (err) { return null; }
-    if (!Object.prototype.hasOwnProperty.call(ov, TIC_KEY)) return null;
-    return S.ticEntries(ov[TIC_KEY]);
-  }
-  /** Take the entries now in the settings; tells the 2D map when they changed. */
-  S.syncTicExclude = function () {
-    var e = readTicExclude();
-    if (JSON.stringify(e) === JSON.stringify(S.ticExclude)) return false;
-    S.ticExclude = e;
-    bus.emit('tic:exclude-changed', {entries: e});
-    return true;
-  };
-  bus.on('settings:changed', function () { S.syncTicExclude(); });
 
   /** Species of a result as the table lists them: {listed, unlisted, total}. listed = the table's
    *  species rows (adduct form rows not counted); unlisted = species the table does not list on

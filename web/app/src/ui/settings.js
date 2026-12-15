@@ -460,4 +460,636 @@
     else if (hiddenAdv) root.appendChild(h('p', {class: 'hint'}, '另有 ' + hiddenAdv + ' 项高级设置未显示（打开「显示高级设置」）。'));
     updateHead();
   }
+
+  // ================================================================ regions.tic_exclude
+  // The ions left out of the TIC: one ion (m/z ± tolerance, its 13C isotope peaks) or one m/z
+  // range per line. Cell edits keep the table (Tab moves on); adding, deleting, presets and the
+  // JSON text draw the row again. Entries are checked with LCMSTic.check (src/tic_core.js, the
+  // same faults as the engine's loader), which is loaded on first use.
+  var TIC_KEY = 'regions.tic_exclude';
+  var SCRIPT_SRC = (document.currentScript && document.currentScript.src) || '';
+  var NO_ROW_ZH = '尚未读取方法的设置：请先在「处理」页选择方法，再加入要排除的离子。';
+  var NEW_TOL_DA = 0.05;
+  var tx = {panel: '', suggest: null, clearArm: false, jsonText: null, jsonErr: '', published: null};
+  var POL_ZH = {both: '两种极性', positive: '正离子', negative: '负离子'};
+  var FIELDS_EN = /\bentry \d+:?\s*(mz_min|mz_max|mz|tol_unit|tol|charge|isotopes|polarity|label)\b/;
+
+  function isTic(row) { return !!row && (row.key === TIC_KEY || row.editor === 'tic_exclude'); }
+  function ticRow() { return state.rows.find(function (r) { return r.key === TIC_KEY; }) || null; }
+  function ticList() { var v = state.values[TIC_KEY]; return Array.isArray(v) ? v : []; }
+  function core() { return window.LCMSTic || null; }
+  function maxItems() { var r = ticRow(); return (r && r.max_items) || (core() && core().MAX_ENTRIES) || 200; }
+  function ticCore() {
+    if (window.LCMSTic) return Promise.resolve(window.LCMSTic);
+    if (!LCMS._ticCoreLoading) {
+      var src = SCRIPT_SRC.replace(/ui\/settings\.js(?:[?#].*)?$/, 'tic_core.js');
+      if (!SCRIPT_SRC || src === SCRIPT_SRC) return Promise.resolve(null);
+      LCMS._ticCoreLoading = new Promise(function (resolve) {
+        var el = document.createElement('script');
+        el.src = src;
+        el.onload = function () { resolve(window.LCMSTic || null); };
+        el.onerror = function () { LCMS._ticCoreLoading = null; resolve(null); };
+        (document.head || document.documentElement).appendChild(el);
+      });
+    }
+    return LCMS._ticCoreLoading;
+  }
+  var coreWait = null;
+  function whenCore() {
+    if (core() || coreWait) return;
+    coreWait = ticCore().then(function (c) {
+      coreWait = null;
+      if (!c || !ticRow()) return;
+      validateTic();
+      refreshRow(TIC_KEY);
+      emit();
+      publishTic(true);
+    });
+  }
+  function isRangeEntry(e) { return !!e && typeof e === 'object' && ('mz_min' in e || 'mz_max' in e); }
+  function polName(p) {
+    if (p === 1 || p === '+' || p === 'positive') return 'positive';
+    if (p === -1 || p === '-' || p === 'negative') return 'negative';
+    return 'both';
+  }
+  function runPolarities() {
+    var info = LCMS.view && typeof LCMS.view.info === 'function' ? LCMS.view.info() : null;
+    var pols = info && Array.isArray(info.polarities) ? info.polarities.filter(function (p) { return p === 1 || p === -1; }) : [];
+    if (!pols.length && LCMS.store && LCMS.store.runInfo && Array.isArray(LCMS.store.runInfo.polarities)) {
+      pols = LCMS.store.runInfo.polarities.filter(function (p) { return p === 1 || p === -1; });
+    }
+    return pols;
+  }
+  function newPolarity() { var p = runPolarities(); return p.length === 1 ? polName(p[0]) : 'both'; }
+  function sig(x, n) { return Number(Number(x).toPrecision(n)); }
+
+  // what is wrong with the list: [{index | null, zh, en, field}]
+  function ticErrors(list) {
+    var c = core();
+    if (!c) return [];
+    return c.check(list).map(function (e) {
+      var f = FIELDS_EN.exec(e.message_en || '');
+      return {index: e.index, zh: tidyEntry(e.message_zh), en: e.message_en, field: f ? f[1] : null};
+    });
+  }
+  // an entry's message without the key and its number (its line shows them)
+  function tidyEntry(zh) {
+    return tidy(zh).replace(/^第\s*\d+\s*条[：:]?\s*/, '').replace(/收到 None$/, '尚未填写');
+  }
+  function validateTic() {
+    var errs = ticErrors(ticList());
+    var n = {};
+    errs.forEach(function (e) { n[e.index === null ? 'list' : e.index] = 1; });
+    var k = Object.keys(n).length;
+    if (k) state.invalid[TIC_KEY] = n.list ? '排除列表无效' : '有 ' + k + ' 条无效（见表中标出的行）';
+    else delete state.invalid[TIC_KEY];
+    return errs;
+  }
+  // the entries that can be used now: the list less its invalid entries (at most max_items)
+  function validEntries(list) {
+    var c = core();
+    if (!c) return null;
+    var bad = {};
+    c.check(list).forEach(function (e) { if (e.index !== null) bad[e.index] = 1; });
+    return list.filter(function (e, i) { return !bad[i]; }).slice(0, maxItems());
+  }
+  // LCMS.store.ticExclude and tic:exclude-changed, whenever the list differs from the last sent
+  function publishTic(force) {
+    if (!ticRow()) {
+      if (tx.published === null) return;
+      tx.published = null;
+      if (LCMS.store) LCMS.store.ticExclude = null;
+      bus.emit('tic:exclude-changed', {entries: null, windows: null, all: null, invalid: 0, cleared: true});
+      return;
+    }
+    var c = core();
+    if (!c) { whenCore(); return; }
+    var all = ticList(), valid = validEntries(all);
+    var now = JSON.stringify(all);
+    if (!force && now === tx.published) return;
+    tx.published = now;
+    if (LCMS.store) LCMS.store.ticExclude = valid;
+    var cache = {};
+    bus.emit('tic:exclude-changed', {
+      entries: valid,
+      all: all.map(function (e) { return Object.assign({}, e); }),
+      invalid: all.length - valid.length,
+      // [{lo, hi}] of the valid entries for a polarity (1 | -1 | "positive" | "negative" | null)
+      windows: function (polarity) {
+        var k = String(polarity);
+        if (!cache[k]) { try { cache[k] = c.windows(valid, polarity); } catch (err) { cache[k] = []; } }
+        return cache[k].map(function (w) { return {lo: w.lo, hi: w.hi}; });
+      }
+    });
+  }
+  function setTicList(list, soft) {
+    state.values[TIC_KEY] = list;
+    delete state.engine[TIC_KEY];
+    tx.clearArm = false;
+    validateTic();
+    if (soft) { paintTicErrors(); paintTicSummary(); updateRowChrome(TIC_KEY); paintPanel(); }
+    else refreshRow(TIC_KEY);
+    emit();
+    publishTic();
+  }
+  function editEntry(i, patch) {
+    var list = ticList().map(function (e) { return Object.assign({}, e); });
+    if (!list[i]) return;
+    var e = Object.assign(list[i], patch);
+    Object.keys(e).forEach(function (k) { if (e[k] === undefined) delete e[k]; });
+    setTicList(list, true);
+  }
+  function cleanEntry(e) {
+    var keys = isRangeEntry(e) ? ['mz_min', 'mz_max', 'polarity', 'label'] : ['mz', 'tol', 'tol_unit', 'polarity', 'charge', 'isotopes', 'label'];
+    var out = {};
+    keys.forEach(function (k) { if (e[k] !== undefined && e[k] !== null && e[k] !== '') out[k] = e[k]; });
+    if (!isRangeEntry(e) && out.mz === undefined) out.mz = null;
+    return out;
+  }
+  function polMatch(a, b) { a = a || 'both'; b = b || 'both'; return a === b || a === 'both' || b === 'both'; }
+  // the index of the entry of list that holds e, or -1
+  function listed(list, e, covered) {
+    for (var i = 0; i < list.length; i++) {
+      var x = list[i];
+      if (!x || typeof x !== 'object') continue;
+      if (isRangeEntry(e)) {
+        if (isRangeEntry(x) && x.mz_min === e.mz_min && x.mz_max === e.mz_max && polMatch(x.polarity, e.polarity)) return i;
+        continue;
+      }
+      if (!isRangeEntry(x) && typeof x.mz === 'number' && Math.abs(x.mz - e.mz) <= 1e-3 && polMatch(x.polarity, e.polarity)) return i;
+    }
+    if (covered && !isRangeEntry(e) && core()) {
+      for (var j = 0; j < list.length; j++) {
+        var one = validEntries([list[j]]);
+        if (!one || !one.length || !polMatch(list[j].polarity, e.polarity)) continue;
+        var w = core().windows(one, e.polarity === 'both' ? null : e.polarity);
+        if (w.some(function (q) { return e.mz >= q.lo && e.mz <= q.hi; })) return j;
+      }
+    }
+    return -1;
+  }
+  function addTic(entries, opts) {
+    var row = ticRow();
+    if (!row) return {ok: false, added: 0, skipped: 0, full: false, index: null, reason_zh: NO_ROW_ZH};
+    var list = ticList().slice(), added = 0, skipped = 0, full = false, first = null, why = '';
+    (Array.isArray(entries) ? entries : [entries]).forEach(function (e) {
+      if (!e || typeof e !== 'object') return;
+      var hit = listed(list, e, !!opts.covered);
+      if (hit >= 0) {
+        skipped++;
+        why = '该离子已在“从 TIC 中排除的离子”中（第 ' + (hit + 1) + ' 条' +
+          (list[hit].label ? '：' + list[hit].label : '') + '）。';
+        return;
+      }
+      if (list.length >= maxItems()) { full = true; return; }
+      list.push(cleanEntry(e));
+      added++;
+      if (first === null) first = list.length;
+    });
+    if (added) {
+      state.open['group:' + (row.group_zh || '其他')] = true;
+      setTicList(list, false);
+    }
+    return {ok: added > 0 || (skipped > 0 && !full), added: added, skipped: skipped, full: full, index: first,
+            reason_zh: full ? '排除列表最多 ' + maxItems() + ' 条，已满。' : added ? '' : why};
+  }
+  function presetFor(mz, polarity, tolDa) {
+    var row = ticRow();
+    var tol = tolDa > 0 ? tolDa : NEW_TOL_DA, pol = polName(polarity);
+    var best = null, bestD = Infinity;
+    ((row && row.presets) || []).forEach(function (p) {
+      if (!polMatch(p.polarity, pol)) return;
+      (p.entries && p.entries.length ? p.entries : [p.entry || p]).forEach(function (e) {
+        if (typeof e.mz !== 'number') return;
+        var d = Math.abs(e.mz - mz);
+        if (d <= tol && d < bestD) { best = p; bestD = d; }
+      });
+    });
+    return best;
+  }
+  function presetAdded(p) {
+    var list = ticList();
+    return (p.entries || []).every(function (e) { return listed(list, e, false) >= 0; });
+  }
+
+  // ---------------------------------------------------------------- the table
+  function ensureTicCss() {
+    if (document.getElementById('tx-css')) return;
+    var css = [
+      '.set-row.tx-row .set-ctl{grid-column:1 / -1;grid-row:2;display:block}',
+      '.set-row.tx-row .set-help{grid-row:3}',
+      '.tx{width:100%}',
+      '.tx-scroll{overflow-x:auto;max-width:100%}',
+      '.tx-table{border-collapse:collapse;font-size:12.5px}',
+      '.tx-table th{text-align:left;font-weight:600;color:var(--muted);padding:2px 6px;border-bottom:1px solid var(--line);white-space:nowrap}',
+      '.tx-table td{padding:2px 6px;vertical-align:middle;border-bottom:1px solid var(--line-soft)}',
+      '.tx-table td.tx-n{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}',
+      '.tx-table tr.tx-bad td.tx-n{color:var(--bad);font-weight:600}',
+      '.tx-table tr.tx-entry.tx-bad td{border-bottom:none}',
+      '.tx-table tr.tx-err td{padding:0 6px 4px 2.4em}',
+      '.tx-table input[type=number]{width:7.5em}',
+      '.tx-table input.tx-tol{width:5.5em}',
+      '.tx-table input.tx-label{width:11em}',
+      '.tx-table td.num{text-align:right;font-variant-numeric:tabular-nums}',
+      '.tx-table td.nw{white-space:nowrap}',
+      '.tx-range{display:flex;gap:4px;align-items:center;white-space:nowrap}',
+      '.tx input.bad,.tx select.bad,.tx textarea.bad{border-color:var(--bad);box-shadow:0 0 0 1px var(--bad)}',
+      '.tx-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 2px}',
+      '.tx-actions button[aria-expanded=true]{background:var(--sel);border-color:var(--sel-line)}',
+      '.tx-panel{border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:6px;background:var(--panel)}',
+      '.tx-panel textarea{width:100%;min-height:8em}',
+      '.tx-panel .tx-ph{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;margin-bottom:4px}',
+      '.tx-en{font-size:11px}',
+      '.tx-sum{margin-top:2px}'
+    ].join('\n');
+    var st = document.createElement('style');
+    st.id = 'tx-css';
+    st.textContent = css;
+    (document.head || document.documentElement).appendChild(st);
+  }
+  function txId(i, f) { return 'tx-' + i + '-' + f; }
+  function numIn(i, f, v, label, cls) {
+    var el = h('input', {type: 'number', step: 'any', min: '0', id: txId(i, f), class: cls || null,
+                         'aria-label': '第 ' + (i + 1) + ' 条 ' + label});
+    el.value = typeof v === 'number' && isFinite(v) ? String(v) : '';
+    return el;
+  }
+  function numVal(el) { if (el.value === '') return null; var x = Number(el.value); return isFinite(x) ? x : null; }
+  function polSel(i, v) {
+    var sel = h('select', {id: txId(i, 'polarity'), 'aria-label': '第 ' + (i + 1) + ' 条 极性'});
+    var cur = v === undefined || v === null ? 'both' : v;
+    var found = false;
+    ['both', 'positive', 'negative'].forEach(function (p) {
+      var o = h('option', {value: p}, POL_ZH[p]);
+      if (p === cur) { o.selected = true; found = true; }
+      sel.appendChild(o);
+    });
+    if (!found) { var o = h('option', {value: String(cur)}, String(cur)); o.selected = true; sel.insertBefore(o, sel.firstChild); }
+    sel.addEventListener('change', function () { editEntry(i, {polarity: sel.value}); });
+    return sel;
+  }
+  function labelIn(i, v) {
+    var t = h('input', {type: 'text', id: txId(i, 'label'), class: 'tx-label', maxlength: '80', placeholder: '（可不填）',
+                        'aria-label': '第 ' + (i + 1) + ' 条 名称'});
+    t.value = typeof v === 'string' ? v : v == null ? '' : String(v);
+    t.addEventListener('change', function () { var s = t.value.trim(); editEntry(i, {label: s ? s : undefined}); });
+    return t;
+  }
+  function delBtn(i) {
+    var b = h('button', {type: 'button', class: 'small', id: txId(i, 'del'), title: '删除这一条', 'aria-label': '删除第 ' + (i + 1) + ' 条'}, '删除');
+    b.addEventListener('click', function () {
+      var list = ticList().slice();
+      list.splice(i, 1);
+      setTicList(list, false);
+      if (!document.getElementById(txId(i, 'del'))) { var a = document.getElementById('tx-add'); if (a) a.focus(); }
+    });
+    return b;
+  }
+  function entryTr(e, i) {
+    var tr = h('tr', {class: 'tx-entry', dataset: {i: String(i)}});
+    tr.appendChild(h('td', {class: 'tx-n'}, String(i + 1)));
+    if (!e || typeof e !== 'object' || Array.isArray(e)) {
+      tr.appendChild(h('td', {colspan: 5, class: 'mono small'}, JSON.stringify(e)));
+    } else if (isRangeEntry(e)) {
+      var a = numIn(i, 'mz_min', e.mz_min, 'm/z 下限'), b = numIn(i, 'mz_max', e.mz_max, 'm/z 上限');
+      a.addEventListener('change', function () { editEntry(i, {mz_min: numVal(a)}); });
+      b.addEventListener('change', function () { editEntry(i, {mz_max: numVal(b)}); });
+      tr.appendChild(h('td', {colspan: 3}, h('span', {class: 'tx-range'}, h('span', {class: 'muted'}, 'm/z 范围'), a, '–', b)));
+      tr.appendChild(h('td', null, polSel(i, e.polarity)));
+      tr.appendChild(h('td', {class: 'muted'}, '—'));
+    } else {
+      var mz = numIn(i, 'mz', e.mz, 'm/z');
+      mz.addEventListener('change', function () { editEntry(i, {mz: numVal(mz)}); });
+      var unitNow = e.tol_unit === undefined ? 'ppm' : e.tol_unit;
+      var tol = numIn(i, 'tol', e.tol === undefined ? 10 : e.tol, '容差', 'tx-tol');
+      tol.addEventListener('change', function () { editEntry(i, {tol: numVal(tol)}); });
+      var unit = h('select', {id: txId(i, 'tol_unit'), 'aria-label': '第 ' + (i + 1) + ' 条 容差单位'});
+      ['ppm', 'Da'].forEach(function (u) { var o = h('option', {value: u}, u); if (u === unitNow) o.selected = true; unit.appendChild(o); });
+      if (unitNow !== 'ppm' && unitNow !== 'Da') { var o = h('option', {value: String(unitNow)}, String(unitNow)); o.selected = true; unit.insertBefore(o, unit.firstChild); }
+      // a change of unit keeps the window: the tolerance is converted at the entry's m/z
+      unit.addEventListener('change', function () {
+        var cur = ticList()[i] || {}, from = cur.tol_unit === undefined ? 'ppm' : cur.tol_unit, to = unit.value;
+        var t = cur.tol === undefined ? 10 : cur.tol, m = cur.mz;
+        var patch = {tol_unit: to};
+        if (typeof t === 'number' && t > 0 && typeof m === 'number' && m > 0 && (from === 'ppm' || from === 'Da') && from !== to) {
+          patch.tol = to === 'Da' ? sig(t * m * 1e-6, 3) : sig(t / m * 1e6, 3);
+          tol.value = String(patch.tol);
+        }
+        editEntry(i, patch);
+      });
+      var iso = h('select', {id: txId(i, 'isotopes'), 'aria-label': '第 ' + (i + 1) + ' 条 同位素峰数'});
+      var isoNow = e.isotopes === undefined ? 0 : e.isotopes;
+      [0, 1, 2, 3].forEach(function (k) { var o = h('option', {value: String(k)}, String(k)); if (k === isoNow) o.selected = true; iso.appendChild(o); });
+      if ([0, 1, 2, 3].indexOf(isoNow) < 0) { var o2 = h('option', {value: 'x'}, String(isoNow)); o2.selected = true; iso.insertBefore(o2, iso.firstChild); }
+      iso.addEventListener('change', function () { if (iso.value !== 'x') editEntry(i, {isotopes: Number(iso.value)}); });
+      tr.appendChild(h('td', null, mz));
+      tr.appendChild(h('td', null, tol));
+      tr.appendChild(h('td', null, unit));
+      tr.appendChild(h('td', null, polSel(i, e.polarity)));
+      tr.appendChild(h('td', null, iso, e.charge !== undefined && e.charge !== 1 ? h('span', {class: 'muted small', title: '电荷：同位素峰间距 1.00336 / z'}, ' z=' + e.charge) : null));
+    }
+    tr.appendChild(h('td', null, e && typeof e === 'object' && !Array.isArray(e) ? labelIn(i, e.label) : null));
+    tr.appendChild(h('td', null, delBtn(i)));
+    return tr;
+  }
+  function errTr(i) {
+    var tr = h('tr', {class: 'tx-err', dataset: {i: String(i)}}, h('td', {colspan: 8}));
+    tr.hidden = true;
+    return tr;
+  }
+  function wrapEl() { return root && root.querySelector('.set-row[data-key="' + CSS.escape(TIC_KEY) + '"] .tx'); }
+  // the faults of each entry on its own line, the list's above the table; fields marked
+  function paintTicErrors() {
+    var wrap = wrapEl();
+    if (!wrap) return;
+    var list = ticList(), by = {}, top = [];
+    ticErrors(list).forEach(function (e) {
+      if (e.index === null) top.push(e); else (by[e.index] = by[e.index] || []).push(e);
+    });
+    (state.engine[TIC_KEY] || []).forEach(function (e) {
+      var f = FIELDS_EN.exec(e.en || '');
+      var x = {zh: e.index !== null ? tidyEntry(e.zh) : tidy(e.zh), en: e.en, engine: true, field: f ? f[1] : null};
+      if (e.index === null || e.index >= list.length) top.push(x); else (by[e.index] = by[e.index] || []).push(x);
+    });
+    Array.prototype.forEach.call(wrap.querySelectorAll('input, select'), function (el) {
+      if (/^tx-\d+-/.test(el.id)) { el.classList.remove('bad'); el.removeAttribute('aria-invalid'); }
+    });
+    Array.prototype.forEach.call(wrap.querySelectorAll('tr.tx-entry'), function (tr) {
+      var i = Number(tr.dataset.i), es = by[i] || [];
+      tr.classList.toggle('tx-bad', es.length > 0);
+      es.forEach(function (e) {
+        var el = e.field && document.getElementById(txId(i, e.field));
+        if (el) { el.classList.add('bad'); el.setAttribute('aria-invalid', 'true'); }
+      });
+    });
+    Array.prototype.forEach.call(wrap.querySelectorAll('tr.tx-err'), function (tr) {
+      var i = Number(tr.dataset.i), es = by[i] || [], td = tr.firstChild;
+      U.clear(td);
+      tr.hidden = !es.length;
+      es.forEach(function (e) { td.appendChild(errLine(e)); });
+    });
+    var le = wrap.querySelector('.tx-listerr');
+    U.clear(le);
+    top.forEach(function (e) { le.appendChild(errLine(e)); });
+  }
+  function paintTicSummary() {
+    var wrap = wrapEl(), el = wrap && wrap.querySelector('.tx-sum');
+    if (!el) return;
+    var list = ticList(), c = core(), valid = validEntries(list);
+    var text;
+    if (!list.length) text = '空：所有离子都计入 TIC（不排除）。';
+    else if (!c) text = '共 ' + list.length + ' 条。';
+    else {
+      var parts = [];
+      [['positive', '正离子'], ['negative', '负离子']].forEach(function (p) {
+        var w = [];
+        try { w = c.windows(valid, p[0]); } catch (err) { w = []; }
+        parts.push(p[1] + ' ' + w.length + ' 个 m/z 窗口');
+      });
+      text = '共 ' + list.length + ' 条（最多 ' + maxItems() + ' 条）' + (valid.length < list.length ? '，其中 ' + (list.length - valid.length) + ' 条无效、暂不使用' : '') +
+        '；合并后' + parts.join('、') + '。重新处理后用于 TIC、区域划分和 TIC 峰表；反卷积读取的谱图不变。';
+    }
+    el.textContent = text;
+  }
+  function ticEditor(row) {
+    ensureTicCss();
+    whenCore();
+    var list = ticList();
+    var wrap = h('div', {class: 'tx', id: 'set-' + row.key.replace(/[^a-z0-9]+/gi, '-'), role: 'group', 'aria-label': row.label_zh || row.key});
+    var head = h('tr', null);
+    [['#', ''], ['m/z', '离子的 m/z（单同位素峰）'], ['容差', '窗口半宽：m/z ± 容差'], ['单位', 'ppm（相对）或 Da（绝对）；改单位时按该行 m/z 换算'],
+     ['极性', '只用于该极性的扫描'], ['同位素数', '再排除几个 13C 同位素峰（0–3），间距 1.00336 / 电荷'], ['名称', '自定的名称，如 TEA'], ['', '']].forEach(function (c) {
+      head.appendChild(h('th', {scope: 'col', title: c[1] || null}, c[0]));
+    });
+    var tb = h('tbody');
+    if (!list.length) tb.appendChild(h('tr', {class: 'tx-empty'}, h('td', {colspan: 8, class: 'hint'}, '（空）不从 TIC 中排除任何离子。')));
+    list.forEach(function (e, i) { tb.appendChild(entryTr(e, i)); tb.appendChild(errTr(i)); });
+    wrap.appendChild(h('div', {class: 'tx-listerr'}));
+    wrap.appendChild(h('div', {class: 'tx-scroll'}, h('table', {class: 'tx-table tx-list'}, h('thead', null, head), tb)));
+
+    var full = list.length >= maxItems();
+    var add = h('button', {type: 'button', class: 'small', id: 'tx-add', disabled: full, title: '新的一行：m/z ± ' + NEW_TOL_DA + ' Da、1 个同位素峰'}, '+ 添加离子');
+    add.addEventListener('click', function () {
+      var l = ticList().slice();
+      l.push({mz: null, tol: NEW_TOL_DA, tol_unit: 'Da', polarity: newPolarity(), charge: 1, isotopes: 1});
+      setTicList(l, false);
+      var f = document.getElementById(txId(l.length - 1, 'mz'));
+      if (f) f.focus();
+    });
+    var addR = h('button', {type: 'button', class: 'small', id: 'tx-add-range', disabled: full, title: '排除一段 m/z 范围内的全部离子'}, '+ 添加 m/z 范围');
+    addR.addEventListener('click', function () {
+      var l = ticList().slice();
+      l.push({mz_min: null, mz_max: null, polarity: newPolarity()});
+      setTicList(l, false);
+      var f = document.getElementById(txId(l.length - 1, 'mz_min'));
+      if (f) f.focus();
+    });
+    function panelBtn(id, name, text, title) {
+      var b = h('button', {type: 'button', class: 'small', id: id, 'aria-expanded': tx.panel === name ? 'true' : 'false',
+                           'aria-controls': 'tx-panel', title: title}, text);
+      b.addEventListener('click', function () {
+        tx.panel = tx.panel === name ? '' : name;
+        Array.prototype.forEach.call(wrap.querySelectorAll('.tx-actions [aria-controls=tx-panel]'), function (x) {
+          x.setAttribute('aria-expanded', x === b && tx.panel ? 'true' : 'false');
+        });
+        if (tx.panel === 'suggest' && !tx.suggest) runSuggest(); else paintPanel();
+        if (tx.panel === 'json') { var ta = document.getElementById('tx-json'); if (ta) ta.focus(); }
+      });
+      return b;
+    }
+    var clear = h('button', {type: 'button', class: 'small' + (tx.clearArm ? ' danger' : ''), id: 'tx-clear', disabled: !list.length,
+                             title: '删除全部条目：不再从 TIC 中排除任何离子'}, tx.clearArm ? '确认清空？' : '清空');
+    clear.addEventListener('click', function () {
+      if (!tx.clearArm) {
+        tx.clearArm = true;
+        clear.textContent = '确认清空？';
+        clear.classList.add('danger');
+        setTimeout(function () { if (tx.clearArm) { tx.clearArm = false; clear.textContent = '清空'; clear.classList.remove('danger'); } }, 4000);
+        return;
+      }
+      setTicList([], false);
+      var a = document.getElementById('tx-add');
+      if (a) a.focus();
+    });
+    wrap.appendChild(h('div', {class: 'tx-actions'}, add, addR,
+      panelBtn('tx-presets', 'presets', '预设 ▾', '常见流动相添加剂和污染物离子'),
+      panelBtn('tx-suggest', 'suggest', '背景离子建议', '在打开的数据中查找几乎每张扫描都有、强度平稳的离子'),
+      panelBtn('tx-json-btn', 'json', 'JSON', '以 JSON 文本查看或粘贴整个列表'),
+      clear));
+    wrap.appendChild(h('div', {class: 'tx-panel', id: 'tx-panel', hidden: !tx.panel}));
+    wrap.appendChild(h('div', {class: 'hint tx-sum'}));
+    // filled once the row is in the page
+    setTimeout(function () { if (wrap.isConnected) { paintTicErrors(); paintTicSummary(); paintPanel(); } }, 0);
+    return wrap;
+  }
+
+  // ---------------------------------------------------------------- the panels below the table
+  function paintPanel() {
+    var wrap = wrapEl(), box = wrap && wrap.querySelector('.tx-panel');
+    if (!box) return;
+    U.clear(box);
+    box.hidden = !tx.panel;
+    if (tx.panel === 'presets') presetsPanel(box);
+    else if (tx.panel === 'suggest') suggestPanel(box);
+    else if (tx.panel === 'json') jsonPanel(box);
+  }
+  function presetsPanel(box) {
+    var row = ticRow(), presets = (row && row.presets) || [];
+    var pols = runPolarities().map(polName);
+    box.appendChild(h('div', {class: 'tx-ph'}, h('strong', null, '预设离子'),
+      h('span', {class: 'hint'}, '“加入”加入该离子的全部条目（如硅氧烷的 M+4 峰）；容差和同位素峰数加入后可在表中修改。' +
+        (pols.length ? '本数据为' + pols.map(function (p) { return POL_ZH[p]; }).join('、') + '，其他极性的离子排在后面。' : ''))));
+    if (!presets.length) { box.appendChild(h('p', {class: 'hint'}, '本方法的设置没有附带预设离子。')); return; }
+    var order = presets.slice().sort(function (a, b) {
+      var ka = pols.length && !pols.some(function (p) { return polMatch(p, a.polarity); }) ? 1 : 0;
+      var kb = pols.length && !pols.some(function (p) { return polMatch(p, b.polarity); }) ? 1 : 0;
+      return ka - kb;
+    });
+    var tb = h('tbody');
+    order.forEach(function (p) {
+      var done = presetAdded(p);
+      var b = h('button', {type: 'button', class: 'small', disabled: done, dataset: {preset: p.key || p.label},
+                           'aria-label': (done ? '已加入 ' : '加入 ') + (p.label || '')}, done ? '已加入' : '加入');
+      b.addEventListener('click', function () {
+        var r = addTic(p.entries && p.entries.length ? p.entries : [p.entry], {});
+        if (r.added && LCMS.ui.toast) LCMS.ui.toast('已加入 ' + (p.label || '') + '（' + r.added + ' 条）', 'ok');
+        if (!r.ok && r.reason_zh && LCMS.ui.toast) LCMS.ui.toast(r.reason_zh, 'warn');
+        var nb = wrapEl() && wrapEl().querySelector('.tx-panel [data-preset="' + CSS.escape(p.key || p.label) + '"]');
+        if (nb) { var nx = nb.closest('tr').nextSibling; var f = nx && nx.querySelector('button:not([disabled])'); (f || nb).focus(); }
+      });
+      var peaks = (p.entries || []).map(function (e) {
+        return typeof e.mz === 'number' ? e.mz.toFixed(4) : e.mz_min + '–' + e.mz_max;
+      }).join(' / ');
+      tb.appendChild(h('tr', {class: done ? 'muted' : null},
+        h('td', null, h('strong', null, p.label || p.key), h('div', {class: 'small muted'}, p.name_zh || p.name || '')),
+        h('td', {class: 'mono small nw'}, p.ion || ''),
+        h('td', {class: 'num'}, peaks),
+        h('td', {class: 'nw'}, POL_ZH[p.polarity] || p.polarity || ''),
+        h('td', {class: 'num'}, String((p.entries || []).length)),
+        h('td', null, b)));
+    });
+    box.appendChild(h('div', {class: 'tx-scroll'}, h('table', {class: 'tx-table tx-presets'},
+      h('thead', null, h('tr', null, ['名称', '离子', 'm/z', '极性', '条目数', ''].map(function (t) { return h('th', {scope: 'col'}, t); }))), tb)));
+  }
+  function runSuggest() {
+    var view = LCMS.view;
+    var pols = runPolarities();
+    var info = view && typeof view.info === 'function' ? view.info() : null;
+    if (!view || typeof view.tic !== 'function' || !info) {
+      tx.suggest = {busy: false, list: null, error: '请先在「处理」页打开数据文件，再查找背景离子。'};
+      paintPanel();
+      return Promise.resolve(tx.suggest);
+    }
+    if (!pols.length) pols = [null];
+    var row = ticRow(), presets = (row && row.presets) || [];
+    var bundle = LCMS.store && LCMS.store.bundle;
+    var useBundle = !!(bundle && Array.isArray(bundle.species) && bundle.species.length);
+    var mine = tx.suggest = {busy: true, list: null, error: '', withStates: useBundle};
+    paintPanel();
+    var t0 = Date.now();
+    return Promise.all(pols.map(function (p) {
+      var opts = {presets: presets, minPresence: 0.9, maxCv: 0.5};
+      if (useBundle) opts.bundle = bundle;
+      return view.tic({op: 'suggest', polarity: p, opts: opts}).then(function (r) {
+        return Array.prototype.slice.call(r || []).map(function (x) { return Object.assign({sign: p}, x); });
+      });
+    })).then(function (lists) {
+      if (tx.suggest !== mine) return mine;
+      mine.busy = false;
+      mine.list = [].concat.apply([], lists).sort(function (a, b) { return (b.share || 0) - (a.share || 0); });
+      mine.ms = Date.now() - t0;
+      paintPanel();
+      return mine;
+    }, function (err) {
+      if (tx.suggest !== mine) return mine;
+      mine.busy = false;
+      mine.error = U.errorText(err);
+      mine.error_en = err && err.message && err.message !== err.message_zh ? String(err.message) : '';
+      paintPanel();
+      return mine;
+    });
+  }
+  function pct(x, d) { return x == null || !isFinite(x) ? '—' : (100 * x).toFixed(d) + ' %'; }
+  function suggestPanel(box) {
+    var s = tx.suggest;
+    var again = h('button', {type: 'button', class: 'small', id: 'tx-suggest-run', disabled: !!(s && s.busy)}, s && (s.list || s.error) ? '重新查找' : '查找');
+    again.addEventListener('click', function () { runSuggest(); });
+    box.appendChild(h('div', {class: 'tx-ph'}, h('strong', null, '背景离子建议'),
+      h('span', {class: 'hint'}, '在打开的数据中，列出在至少 90 % 的扫描中出现、强度变异系数不超过 0.5 的 m/z 通道（按占 TIC 的比例排列）' +
+        (s && s.withStates ? '；已除去处理结果中各物种电荷态的 m/z 窗口' : '') + '。与预设离子相符的给出名称；“加入”加入该离子的全部条目。是否排除须由使用者判断。'),
+      again));
+    if (!s) { box.appendChild(h('p', {class: 'hint', role: 'status'}, '点“查找”在打开的数据中查找背景离子。')); return; }
+    if (s.busy) { box.appendChild(h('p', {class: 'hint', role: 'status'}, '正在查找…')); return; }
+    if (s.error) {
+      box.appendChild(h('p', {class: 'error-text small', role: 'alert'}, s.error, s.error_en ? h('span', {class: 'faint tx-en'}, ' (' + s.error_en + ')') : null));
+      return;
+    }
+    if (!s.list.length) { box.appendChild(h('p', {class: 'hint', role: 'status'}, '没有找到符合条件的背景离子（用时 ' + s.ms + ' ms）。')); return; }
+    var tb = h('tbody');
+    var list = ticList();
+    s.list.forEach(function (x, k) {
+      var entries = x.entries && x.entries.length ? x.entries : [x.entry];
+      var done = entries.every(function (e) { return e && listed(list, e, true) >= 0; });
+      var b = h('button', {type: 'button', class: 'small', disabled: done, dataset: {suggest: String(k)},
+                           'aria-label': (done ? '已加入 m/z ' : '加入 m/z ') + Number(x.mz).toFixed(4)}, done ? '已加入' : '加入');
+      b.addEventListener('click', function () {
+        var r = addTic(entries, {});
+        if (r.added && LCMS.ui.toast) LCMS.ui.toast('已加入 m/z ' + Number(x.mz).toFixed(4) + (x.label ? '（' + x.label + '）' : ''), 'ok');
+        if (!r.ok && r.reason_zh && LCMS.ui.toast) LCMS.ui.toast(r.reason_zh, 'warn');
+        var nb = wrapEl() && wrapEl().querySelector('.tx-panel [data-suggest="' + k + '"]');
+        if (nb) { var nx = nb.closest('tr').nextSibling; var f = nx && nx.querySelector('button:not([disabled])'); (f || nb).focus(); }
+      });
+      var first = entries[0] || {};
+      tb.appendChild(h('tr', {class: done ? 'muted' : null},
+        h('td', {class: 'num'}, Number(x.mz).toFixed(4)),
+        h('td', {class: 'nw'}, POL_ZH[polName(x.polarity != null ? x.polarity : x.sign)] || ''),
+        h('td', {class: 'num'}, pct(x.presence, 0)),
+        h('td', {class: 'num'}, x.cv == null ? '—' : Number(x.cv).toFixed(2)),
+        h('td', {class: 'num'}, pct(x.share, x.share >= 0.1 ? 0 : 1)),
+        h('td', null, x.label ? h('strong', null, x.label) : h('span', {class: 'muted'}, '未知'),
+          x.name_zh ? h('div', {class: 'small muted'}, x.name_zh) : null),
+        h('td', {class: 'num'}, '± ' + sig(first.tol != null ? first.tol : x.tol, 3) + ' ' + (first.tol_unit || x.tol_unit || '') +
+          (entries.length > 1 ? '（' + entries.length + ' 条）' : '')),
+        h('td', null, b)));
+    });
+    box.appendChild(h('div', {class: 'tx-scroll'}, h('table', {class: 'tx-table tx-suggestions'},
+      h('thead', null, h('tr', null, [['m/z', ''], ['极性', ''], ['出现比例', '出现该离子的扫描所占比例'], ['变异系数', '各扫描中强度的变异系数（标准差 / 平均值）'],
+        ['占 TIC', '该通道占总离子流的比例'], ['名称', '与之相符的预设离子'], ['容差', '加入的条目的容差'], ['', '']].map(function (t) {
+        return h('th', {scope: 'col', title: t[1] || null}, t[0]);
+      }))), tb)));
+    box.appendChild(h('p', {class: 'hint small'}, '共 ' + s.list.length + ' 个，用时 ' + s.ms + ' ms。'));
+  }
+  function jsonPanel(box) {
+    var list = ticList();
+    var text = tx.jsonText !== null ? tx.jsonText : list.length ? '[\n' + list.map(function (e) { return '  ' + JSON.stringify(e); }).join(',\n') + '\n]' : '[]';
+    var ta = h('textarea', {id: 'tx-json', class: 'mono' + (tx.jsonErr ? ' bad' : ''), spellcheck: 'false', rows: Math.min(14, Math.max(4, list.length + 2)),
+                            'aria-label': '排除列表的 JSON 文本'});
+    ta.value = text;
+    ta.addEventListener('input', function () { tx.jsonText = ta.value; });
+    var apply = h('button', {type: 'button', class: 'small', id: 'tx-json-apply'}, '应用');
+    apply.addEventListener('click', function () {
+      var txt = ta.value.trim(), val;
+      try { val = txt ? JSON.parse(txt) : []; } catch (err) {
+        tx.jsonText = ta.value; tx.jsonErr = '不是有效的 JSON：' + err.message; paintPanel(); return;
+      }
+      if (!Array.isArray(val)) { tx.jsonText = ta.value; tx.jsonErr = '须为条目列表：[ {…}, {…} ]'; paintPanel(); return; }
+      tx.jsonText = null; tx.jsonErr = '';
+      setTicList(val, false);
+    });
+    var revert = h('button', {type: 'button', class: 'small'}, '还原为表中的列表');
+    revert.addEventListener('click', function () { tx.jsonText = null; tx.jsonErr = ''; paintPanel(); });
+    box.appendChild(h('div', {class: 'tx-ph'}, h('strong', null, 'JSON'),
+      h('span', {class: 'hint'}, '与方法文件中的写法相同：每条 {"mz", "tol", "tol_unit", "polarity", "charge", "isotopes", "label"}，或 {"mz_min", "mz_max", "polarity", "label"}。')));
+    box.appendChild(ta);
+    box.appendChild(h('div', {class: 'tx-actions'}, apply, revert, tx.jsonErr ? h('span', {class: 'error-text small', role: 'alert'}, tx.jsonErr) : null));
+  }
+
+  // what was measured on another run (or before processing) is not this run's
+  ['run:opened', 'run:closed', 'process:done', 'results:cleared'].forEach(function (ev) {
+    bus.on(ev, function () {
+      if (!tx.suggest) return;
+      tx.suggest = null;
+      if (tx.panel === 'suggest') paintPanel();
+    });
+  });
 })();

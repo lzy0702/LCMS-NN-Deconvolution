@@ -157,6 +157,8 @@
   function start() {
     if (canStart().length) return Promise.resolve(null);
     var setx = LCMS.ui.settings;
+    // what the engine said of the settings last time no longer holds
+    if (setx && setx.clearEngineErrors) setx.clearEngineErrors();
     var opts = Object.assign({methodYaml: st.method.yaml, overrides: setx ? setx.getOverrides() : {}},
                              setx ? setx.getRunOptions() : {});
     st.busy = true;
@@ -190,8 +192,11 @@
     }).catch(function (err) {
       finish();
       st.err = err;
+      // settings the engine refused: each shown on its row (entries of a list on their own line)
+      if (err && err.code === 'E_METHOD' && setx && setx.showEngineErrors) setx.showEngineErrors(err);
       if (!st.emittedErr) {
-        bus.emit('process:error', {code: err && err.code, message_zh: U.errorText(err), detail: U.errorDetail(err)});
+        bus.emit('process:error', {code: err && err.code, message_zh: U.errorText(err), detail: U.errorDetail(err),
+                                   errors: err && err.detail && Array.isArray(err.detail.errors) ? err.detail.errors : null});
       }
       drawBar();
       drawInput();

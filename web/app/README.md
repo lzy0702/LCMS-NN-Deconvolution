@@ -184,6 +184,7 @@ message_zh}`, `engine:stalled {op, quiet_ms, counted_ms, threshold_ms, last_text
 and `engine:resumed {op, quiet_ms}`. The page shows the last four as a notice under the top bar
 (`src/ui/shell.js`). The 2D map tab listens to `heatmap:show {species_id?, kind?}` (the review
 panel's 「在二维图中查看」) and emits `viewer:goto` and `species:select {species_id, source:
-'heatmap'}`; it reads the ions left out of the TIC from `LCMS.store.ticExclude` (the settings'
-`regions.tic_exclude` entries when changed) or the result's `tic_exclude.entries`, and asks again
-on `tic:exclude-changed`.
+'heatmap'}`; it reads the ions left out of the TIC from `LCMS.store.ticExclude` (the valid
+`regions.tic_exclude` entries the settings panel holds; null before a method is shown, then the
+result's `tic_exclude.entries`), and asks again on `tic:exclude-changed {entries, windows(polarity),
+all, invalid}`, which the settings panel emits.
