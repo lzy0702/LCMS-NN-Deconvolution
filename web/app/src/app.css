@@ -147,7 +147,7 @@ label { cursor: pointer; }
 .file-pick { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
 .file-pick .lbl { min-width: 7.5em; color: var(--muted); }
 .file-pick .fname { color: var(--fg); font-weight: 600; max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-pick input[type=file] { display: none; }
+.file-pick input[type=file], .dropzone input[type=file] { display: none; }
 .dropzone { border: 1.5px dashed #a8b1ba; border-radius: 8px; padding: 10px; text-align: center; color: var(--muted); }
 .dropzone.over { border-color: var(--accent); background: var(--info-bg); }
 

@@ -234,15 +234,39 @@ def _method_from_text(text: str):
                        traceback.format_exc()) from exc
 
 
+def _settings_meta():
+    """:mod:`lcmsdeconv.settings_meta` where it can be imported, else None."""
+    try:
+        from .. import settings_meta
+    except ImportError:
+        return None
+    return settings_meta
+
+
+def _settings_error(exc) -> WebError:
+    """A settings refusal of :mod:`lcmsdeconv.settings_meta` as the page shows it."""
+    return WebError("E_METHOD", getattr(exc, "message_en", str(exc)),
+                    getattr(exc, "message_zh", str(exc)),
+                    {"errors": list(getattr(exc, "errors", None) or [])})
+
+
 def apply_overrides(method, overrides: dict | None):
     """``method`` with the settings ``overrides`` ({"dotted.path": value}) written into its
     file content (:meth:`Method.to_dict`) and read back (:meth:`Method.from_dict`), as an edited
-    method file would be; ``method`` itself is not changed. A key that names no setting is
-    refused. Where there is nothing to change, ``method`` itself."""
+    method file would be; ``method`` itself is not changed. Each value is checked against its
+    settings row (:func:`lcmsdeconv.settings_meta.method_with_overrides`, where that module is
+    present); a key that names no setting is refused. Where there is nothing to change,
+    ``method`` itself."""
     from ..core.method import Method
 
     if not overrides:
         return method
+    meta = _settings_meta()
+    if meta is not None:
+        try:
+            return meta.method_with_overrides(method, dict(overrides))
+        except meta.SettingsError as exc:
+            raise _settings_error(exc) from exc
     d = method.to_dict()
     for key, value in overrides.items():
         parts = str(key).split(".")
@@ -263,6 +287,43 @@ def apply_overrides(method, overrides: dict | None):
     new.written_by = method.written_by
     new.load_warnings = list(getattr(method, "load_warnings", None) or ())
     return new
+
+
+def _switch(value):
+    """A run switch sent by the page: None, or true/false (also as text)."""
+    if value is None or isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ("", "none", "null"):
+        return None
+    if text in ("true", "1", "yes", "on"):
+        return True
+    if text in ("false", "0", "no", "off"):
+        return False
+    raise WebError("E_INPUT", f"switch must be true or false, not {value!r}",
+                   f"开关须为开或关（true / false），收到 {value!r}")
+
+
+def cli_switches(cli: dict) -> dict:
+    """The ``cli.*`` keys among the settings as ``process_run``'s arguments
+    (``merge_adduct_forms``, ``split_isobaric_forms``, ``rt_window``, ``assume_polarity``; None:
+    the method's), checked by :func:`lcmsdeconv.settings_meta.cli_options` where present."""
+    meta = _settings_meta()
+    if meta is not None:
+        try:
+            out = meta.cli_options(cli)
+        except meta.SettingsError as exc:
+            raise _settings_error(exc) from exc
+        rt = out.get("rt_window")
+        return {"merge_adduct_forms": out.get("merge_adduct_forms"),
+                "split_isobaric_forms": out.get("split_isobaric_forms"),
+                "rt_window": None if rt is None else list(rt),
+                "assume_polarity": out.get("assume_polarity") or None}
+    assume = cli.get("cli.assume_polarity")
+    return {"merge_adduct_forms": _switch(cli.get("cli.merge_adduct_forms")),
+            "split_isobaric_forms": _switch(cli.get("cli.split_isobaric_forms")),
+            "rt_window": cli.get("cli.rt_window") or None,
+            "assume_polarity": str(assume).lower() if assume else None}
 
 
 def _safe_name(name: str) -> str:
@@ -429,7 +490,7 @@ class Session:
         by dotted path into the method file ({"deconvolution.charge_range": [2, 60]}), the
         command line's switches as ``cli.*`` keys among them; ``merge_adduct_forms``
         (--merge-adduct-forms / --no-merge-adduct-forms), ``split_isobaric_forms`` (False:
-        --no-isobaric-split; True: on whatever the method sets), ``rt_window`` ([start, end]
+        --no-isobaric-split; True: on, whatever the method sets), ``rt_window`` ([start, end]
         minutes, None for an open end: --rt-window). ``progress(text)`` receives processing's
         progress texts."""
         from ..core.method import rt_window_setting
@@ -439,16 +500,16 @@ class Session:
         self._need_run()
         t_all = time.perf_counter()
         overrides = dict(overrides or {})
-        cli = {k: overrides.pop(k) for k in list(overrides) if k in CLI_KEYS}
-        if merge_adduct_forms is None and cli.get("cli.merge_adduct_forms") is not None:
-            merge_adduct_forms = bool(cli["cli.merge_adduct_forms"])
-        if split_isobaric_forms is None and cli.get("cli.split_isobaric_forms") is not None:
-            split_isobaric_forms = bool(cli["cli.split_isobaric_forms"])
-        if rt_window is None and cli.get("cli.rt_window"):
-            rt_window = cli["cli.rt_window"]
-        assume = self.assume_polarity
-        if cli.get("cli.assume_polarity"):
-            assume = str(cli["cli.assume_polarity"]).lower()
+        cli = cli_switches({k: overrides.pop(k) for k in list(overrides) if k in CLI_KEYS})
+        merge_adduct_forms = _switch(merge_adduct_forms)
+        split_isobaric_forms = _switch(split_isobaric_forms)
+        if merge_adduct_forms is None:
+            merge_adduct_forms = cli["merge_adduct_forms"]
+        if split_isobaric_forms is None:
+            split_isobaric_forms = cli["split_isobaric_forms"]
+        if rt_window is None:
+            rt_window = cli["rt_window"]
+        assume = cli["assume_polarity"] or self.assume_polarity
 
         meth = _method_from_text(method_yaml)
         meth = apply_overrides(meth, overrides)

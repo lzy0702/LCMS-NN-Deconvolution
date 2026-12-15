@@ -36,14 +36,15 @@ def _styles(font: str) -> dict:
     grey = colors.HexColor("#868e96")
     return {
         "title": ParagraphStyle("title", parent=base, fontSize=18, leading=24, spaceAfter=10),
+        # headings stay on the page of what follows them
         "h1": ParagraphStyle("h1", parent=base, fontSize=14, leading=20, spaceBefore=10,
-                             spaceAfter=6, textColor=colors.HexColor("#1a1a1a")),
+                             spaceAfter=6, textColor=colors.HexColor("#1a1a1a"), keepWithNext=1),
         "h2": ParagraphStyle("h2", parent=base, fontSize=12.5, leading=18, spaceBefore=6,
-                             spaceAfter=5),
+                             spaceAfter=5, keepWithNext=1),
         "h3": ParagraphStyle("h3", parent=base, fontSize=11, leading=16, spaceBefore=5,
-                             spaceAfter=3),
+                             spaceAfter=3, keepWithNext=1),
         "body": base,
-        "strong": ParagraphStyle("strong", parent=base, spaceBefore=4),
+        "strong": ParagraphStyle("strong", parent=base, spaceBefore=4, keepWithNext=1),
         "small": ParagraphStyle("small", parent=base, fontSize=8.5, leading=12,
                                 textColor=colors.HexColor("#495057")),
         "en": ParagraphStyle("en", parent=base, fontSize=8, leading=11, textColor=grey,

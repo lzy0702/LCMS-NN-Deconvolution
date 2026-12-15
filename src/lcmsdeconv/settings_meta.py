@@ -688,8 +688,8 @@ def _row(key: str, spec_key: str, cls: type, f: dataclasses.Field, value, defaul
     for k in ("unit", "min", "max", "item_choices", "item_min"):
         if k in spec:
             row[k] = spec[k]
-    if row["type"] == "list" and isinstance(default, list) and key.endswith(
-            ("mass_range", "charge_range", "mz_range", "rt_window")):
+    if row["type"] == "list" and key.endswith(("mass_range", "charge_range", "mz_range",
+                                               "rt_window")):
         row["length"] = 2
     row["value"] = _plain(value)
     row["default"] = _plain(default)
@@ -841,7 +841,8 @@ def check_value(row: dict, value, errors: list | None = None):
                 isinstance(a, bool) for a in allowed):
             value = value.strip().lower() == "true"
         if not any(_same(value, a) for a in allowed):
-            names = "、".join("空" if a is None else str(a) for a in allowed)
+            names = "、".join("空" if a is None else {True: "开", False: "关"}.get(a, str(a))
+                             if isinstance(a, bool) or a is None else str(a) for a in allowed)
             errors.append(_err(key, f"只能是 {names} 之一，收到 {value!r}",
                                f"must be one of {', '.join(map(str, allowed))}, not {value!r}"))
         out = value
@@ -901,12 +902,26 @@ def check_value(row: dict, value, errors: list | None = None):
     return out
 
 
+_LOADER_ERRORS = [
+    (r"regions\.rt_window: the start \((\S+) min\) must come before the end \((\S+) min\)",
+     lambda m: f"regions.rt_window：分析时间窗的起点（{m[1]} min）须早于终点（{m[2]} min）"),
+    (r"regions\.rt_window: (.+) is no time in minutes",
+     lambda m: f"regions.rt_window：{m[1]} 不是以分钟计的时间"),
+    (r"([a-z_.]+): '(.+)': no adduct '(.+)' is known",
+     lambda m: f"{m[1]}：加合物态 {m[2]} 中的 {m[3]} 不是已知的加合物"),
+    (r"([a-z_.]+): '(.+)' names no adduct state.*",
+     lambda m: f"{m[1]}：{m[2]} 不是加合物态的写法（按输出中的写法，例如 +177.16 或 +2Na+K）"),
+    (r"(?P<key>[a-z_]+(?:\.[a-z_]+)+) must be (?P<what>.*?)(?:, not (?P<v>.*))?",
+     lambda m: f"{m['key']} 的值不被接受（要求：{m['what']}）"),
+]
+
+
 def _loader_error_zh(text: str) -> str:
     """A method loader's refusal (English) in Chinese, by its form."""
-    m = re.match(r"(?P<key>[a-z_]+(?:\.[a-z_]+)+) must be (?P<what>.*?)(?:, not (?P<v>.*))?$",
-                 text, re.S)
-    if m:
-        return f"{m['key']} 的值不被接受（要求：{m['what']}）"
+    for pattern, fn in _LOADER_ERRORS:
+        m = re.fullmatch(pattern, text, re.S)
+        if m:
+            return fn(m)
     return f"设置不被接受：{text}"
 
 
@@ -950,7 +965,7 @@ def apply_overrides(method_dict, overrides: dict | None, strict: bool = True) ->
         raise SettingsError(errors)
     try:
         M.Method.from_dict(copy.deepcopy(base))
-    except ValueError as exc:  # a refusal of the method loader
+    except Exception as exc:  # a refusal of the method loader
         text = str(exc)
         key = (re.match(r"([a-z_]+(?:\.[a-z_]+)+)", text) or [None])[0] or "method"
         raise SettingsError([{"key": key, "message_zh": _loader_error_zh(text),

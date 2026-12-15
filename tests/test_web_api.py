@@ -209,6 +209,33 @@ def test_overrides_change_the_method():
     assert exc.value.code == "E_METHOD"
 
 
+def test_overrides_and_switches_are_checked_by_their_rows():
+    from lcmsdeconv.core.method import Method
+    from lcmsdeconv.web.api import cli_switches
+
+    pytest.importorskip("lcmsdeconv.settings_meta")
+    m = Method.load(METHOD)
+    new = apply_overrides(m, {"quant.impurity_floor_pct": "5"})  # a form's text, read as a number
+    assert new.quant.impurity_floor_pct == 5.0
+    with pytest.raises(WebError) as exc:
+        apply_overrides(m, {"quant.impurity_floor_pct": "five"})
+    info = error_info(exc.value)
+    assert info["code"] == "E_METHOD" and info["detail"]["errors"][0]["key"] == \
+        "quant.impurity_floor_pct"
+    assert "quant.impurity_floor_pct" in info["message_zh"]
+    sw = cli_switches({"cli.merge_adduct_forms": "false", "cli.rt_window": [None, "2.5"],
+                       "cli.assume_polarity": "negative"})
+    assert sw == {"merge_adduct_forms": False, "split_isobaric_forms": None,
+                  "rt_window": [None, 2.5], "assume_polarity": "negative"}
+    with pytest.raises(WebError) as exc:
+        cli_switches({"cli.rt_window": [3.0, 1.0]})
+    assert exc.value.code == "E_METHOD"
+    rows = Session().settings(METHOD)
+    keys = {r["key"] for r in rows}
+    assert "quant.impurity_floor_pct" in keys and "cli.rt_window" in keys
+    assert all(r.get("label_zh") for r in rows)
+
+
 def test_process_with_overrides_and_switches(processed):
     s, _info, first, _texts = processed
     s2 = Session()

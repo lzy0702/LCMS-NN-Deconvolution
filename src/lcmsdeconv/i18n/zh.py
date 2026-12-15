@@ -357,17 +357,20 @@ def level_zh(level: str) -> str:
 def _forms(items, text: str = "") -> str:
     """Adduct form items ({adduct, mass, extra} or {adduct, why}) in Chinese."""
     out = []
+    kept: dict[str, list[str]] = {}
     for i in items or []:
         if "mass" in i:
             extra = f"，{i['extra']}" if i.get("extra") else ""
             out.append(f"{i.get('adduct', '')}（{_mass(i.get('mass'))}{extra}）")
         else:
-            why = {"contested": "有争议：可能含共洗脱物种的同位素拖尾",
-                   "ambiguous": "不确定：也可能是杂质"}.get(i.get("why", ""), i.get("why", ""))
-            out.append(f"{i.get('adduct', '')}（{why}）")
+            kept.setdefault(i.get("why", ""), []).append(str(i.get("adduct", "")))
+    for why, adducts in kept.items():
+        label = {"contested": "有争议（可能含共洗脱物种的同位素拖尾）",
+                 "ambiguous": "不确定（也可能是杂质）"}.get(why, why)
+        out.append(f"{label}：{'、'.join(adducts)}")
     if not out and text:
         return text.strip()
-    return "、".join(out) if out else "-"
+    return ("、".join(out) if not kept else "；".join(out)) if out else "-"
 
 
 # ------------------------------------------------------------------ judgements
@@ -401,7 +404,10 @@ def _delta(p) -> str:
 def _charge_unconfirmed(p) -> str:
     rows = []
     for s in p.get("states") or []:
-        why = charge_reason_zh(s.get("reason")) or "未通过检验"
+        why = charge_reason_zh(s.get("reason"))
+        if s.get("status") == "untested":
+            why = "未检验" + (f"：{why}" if why else "")
+        why = why or "未通过检验"
         rows.append(f"z = {s.get('z')}：{why}（占拟合量 {_f(s.get('share_pct'), 1)} %）")
     head = (f"有 {len(p.get('charges') or [])} 个电荷态未确认为该物种自身（z = "
             f"{_zs(p.get('charges'))}），共占其拟合量的 {_f(p.get('share_pct'), 1)} %")

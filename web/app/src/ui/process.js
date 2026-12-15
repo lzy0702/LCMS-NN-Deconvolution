@@ -178,11 +178,7 @@
         bus.emit('process:error', {code: err && err.code, message_zh: U.errorText(err), detail: U.errorDetail(err)});
       }
       drawBar();
-      if (err && err.code === 'E_CANCELLED') {
-        LCMS.ui.shell.toast('处理已取消', 'warn');
-        // the engine was restarted: read the file again so that it can be processed and browsed
-        openFile();
-      }
+      if (err && err.code === 'E_CANCELLED') LCMS.ui.shell.toast('处理已取消', 'warn');
       return null;
     });
   }

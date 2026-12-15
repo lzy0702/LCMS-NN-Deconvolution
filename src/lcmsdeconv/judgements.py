@@ -69,7 +69,8 @@ CODES: dict[str, dict[str, Any]] = {
     "CHARGE_UNCONFIRMED": {"scope": "species", "level": "info", "levels": ["warn", "problem"],
                            "source": "charge_check",
                            "example": {"charges": [6], "share_pct": 2.9,
-                                       "states": [{"z": 6, "reason": "signal at fewer than 60 % "
+                                       "states": [{"z": 6, "status": "not confirmed",
+                                                   "reason": "signal at fewer than 60 % "
                                                    "of the strong isotope peaks",
                                                    "share_pct": 2.9}]}},
     "CHARGE_UNTESTED": {"scope": "species", "level": "info", "source": "charge_check",
@@ -768,8 +769,7 @@ def _charge_judgements(d: dict, record: dict | None) -> list[dict]:
         rows = []
         for z in unconfirmed:
             st = states.get(z) or {}
-            reason = st.get("reason") if st.get("status") == "not confirmed" else ""
-            rows.append({"z": z, "reason": reason or "",
+            rows.append({"z": z, "status": st.get("status") or "", "reason": st.get("reason") or "",
                          "share_pct": round(100.0 * charges.get(z, 0.0) / total, 2)
                          if total > 0 else 0.0})
         share = d.get("unconfirmed_charge_share")
@@ -1014,7 +1014,8 @@ def render_en(code: str, p: dict) -> str:
                                      f"reference z = {p.get('reference_charge')}, confirmed "
                                      f"{_zs(p.get('confirmed')) or 'none'}",
         "CHARGE_UNCONFIRMED": lambda: "charge states not confirmed: " + "; ".join(
-            f"z={s.get('z')} ({s.get('reason') or 'not confirmed by the decoder'}, "
+            f"z={s.get('z')} ({'not tested: ' if s.get('status') == 'untested' else ''}"
+            f"{s.get('reason') or 'not confirmed'}, "
             f"{_num(s.get('share_pct'), 1)} % of the fit)" for s in p.get("states") or [])
             + f"; {_num(p.get('share_pct'), 1)} % of the fitted amount",
         "CHARGE_UNTESTED": lambda: "charge states not tested: " + "; ".join(

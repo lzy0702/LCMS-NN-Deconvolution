@@ -99,6 +99,66 @@ def settings_rows(session, yaml_text):
     return out
 
 
+JUDGEMENT_DOCS = [
+    ("CHARGE_NOT_CONFIRMED", "z={z} 未确认：{原因}（占拟合量 {share} %）",
+     "该电荷态没有通过同位素峰检验。它仍在拟合中，但请在质谱中核对它的同位素峰。"),
+    ("NO_SECOND_CHARGE_STATE", "仅有一个电荷态",
+     "物种只有一个电荷态，质量没有第二个电荷态佐证，单独列出。"),
+    ("ATYPICAL_ENVELOPE", "包络形状不典型", "电荷态包络的形状与预期不同。"),
+    ("FORMS_LISTED_COUNTED", "加合物形式单独列出，计入全部形式含量：{forms}",
+     "这些加合物形式在表中单独列出，计入本物种的全部形式含量。"),
+    ("MASS_TRACE_ONLY", "仅由质量迹发现（TIC 上无峰）；是否计入总量由分析人员决定",
+     "在 TIC 上没有峰，只由质量迹发现。请在审阅中决定是否计入总量。"),
+    ("RESOLUTION_MISMATCH", "同位素峰宽度与方法的仪器模型不符",
+     "运行中的同位素峰比方法设定的分辨率所预期的宽，因此不报告单同位素质量。"),
+    ("RUN_WARNING", "运行警告", "处理时给出的警告，原文附后。"),
+    ("UNCLASSIFIED", "（未翻译）", "尚无中文说明的软件注释，以英文原文显示。"),
+]
+ERROR_DOCS = [
+    ("E_INPUT", "输入有误", "所选文件或设置不能使用。"),
+    ("E_POLARITY", "极性", "扫描没有极性标注，或与方法的极性不符。"),
+    ("E_METHOD", "方法文件", "方法文件无法读取或有无效设置。"),
+    ("E_READ", "读取失败", "数据文件损坏或格式不受支持。"),
+    ("E_MEM", "内存不足", "浏览器内存不够处理这份数据。"),
+    ("E_PY", "程序错误", "处理代码出错，请把详细信息发给开发人员。"),
+    ("E_CANCELLED", "已取消", "处理被取消。"),
+]
+
+
+def esc(t: str) -> str:
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def docs_fixture(settings: dict) -> dict:
+    """A small documentation set for ?mock=1 (the real one is built from web/app/docs/*.md)."""
+    guide = ("<h1>快速入门</h1><p>示例说明（开发用）。</p>"
+             "<h2 id=\"open\">打开数据</h2><p>在「处理」页选择 mzML 或 mzMLb 文件，可选 UV CSV 和名称别名。</p>"
+             "<h2 id=\"process\">处理</h2><p>选择方法，按需修改设置，点击「开始处理」。处理期间请保持本页在前台。</p>"
+             "<h2 id=\"review\">审阅</h2><p>在「审阅」页逐个查看物种并给出结论。</p>"
+             "<table><thead><tr><th>按键</th><th>作用</th></tr></thead><tbody>"
+             "<tr><td>J / K</td><td>下一个 / 上一个</td></tr><tr><td>1 2 3 0</td><td>确认 否决 存疑 清除</td></tr>"
+             "<tr><td>N</td><td>加标注</td></tr><tr><td>T</td><td>计入总量</td></tr></tbody></table>"
+             "<h2 id=\"export\">报告与导出</h2><p>保存审阅文件，导出最终结果、Excel、Word 和 PDF。"
+             "详见 <a href=\"judgements.md#charge-not-confirmed\">判别意见说明</a>。</p>")
+    rows = {}
+    for rs in settings.values():
+        for r in rs:
+            if r.get("doc", "").startswith("settings#"):
+                rows.setdefault(r["doc"].split("#", 1)[1], r)
+    sett = "<h1>设置说明</h1><p>每个处理设置的说明（示例）。</p>" + "".join(
+        f"<h2 id=\"{a}\">{esc(r['label_zh'])}</h2><p>{esc(r.get('help_zh') or '')}</p>"
+        f"<p><code>{esc(r['key'])}</code></p>" for a, r in rows.items())
+    judg = "<h1>判别意见说明</h1><p>软件判别意见的代码、中文与含义（示例）。</p>" + "".join(
+        f"<h2 id=\"{c.lower().replace('_', '-')}\">{esc(t)}</h2><p>代码 <code>{c}</code>。{esc(h)}</p>"
+        for c, t, h in JUDGEMENT_DOCS)
+    trouble = "<h1>故障排除</h1><p>错误代码（示例）。</p>" + "".join(
+        f"<h2 id=\"{c.lower()}\">{c}：{esc(t)}</h2><p>{esc(h)}</p>" for c, t, h in ERROR_DOCS)
+    return {"pages": [{"id": "guide", "title": "快速入门", "html": guide},
+                      {"id": "settings", "title": "设置说明", "html": sett},
+                      {"id": "judgements", "title": "判别意见说明", "html": judg},
+                      {"id": "troubleshooting", "title": "故障排除", "html": trouble}]}
+
+
 def thin(vs: dict, frac: float) -> dict:
     rt, off, mz, inten = vs["rt"], vs["off"], vs["mz"], vs["inten"]
     nmz, nin, noff = [], [], [0]
@@ -163,6 +223,10 @@ def main(argv=None):
             "window.LCMS_MOCK_DATA = " + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             + ";\n")
     args.out.write_text(text, encoding="utf-8")
+    docs = docs_fixture(settings)
+    (args.out.parent / "docs_fixture.js").write_text(
+        "/* Documentation stand-in for ?mock=1 (development only). Written by make_mock_data.py. */\n"
+        "window.LCMS_DOCS = " + json.dumps(docs, ensure_ascii=False, indent=1) + ";\n", encoding="utf-8")
     sizes = {n: len(json.dumps(r["viewstore"], separators=(",", ":"))) for n, r in runs.items()}
     print(f"wrote {args.out.name}: {len(text.encode('utf-8')) / 1e6:.1f} MB; runs {list(runs)}; "
           f"viewstore sizes {sizes}")

@@ -78,6 +78,7 @@
     return Promise.resolve(fn(data, filename, mime));
   }
   function isAbort(err) { return err && (err.name === 'AbortError' || err.code === 'E_ABORT'); }
+  function wasCancelled(r) { return !!(r && (r.cancelled || r.saved === false)); }
 
   function saveReview() {
     if (!S.runInfo && !Object.keys(S.review.decisions).length && !S.review.notes.length) {
@@ -86,7 +87,8 @@
     }
     S.flushAutosave();
     var name = S.reviewFilename();
-    return save(S.serialise(), name, 'application/json').then(function () {
+    return save(S.serialise(), name, 'application/json').then(function (r) {
+      if (wasCancelled(r)) return null;
       S.markSaved();
       LCMS.ui.shell.toast('审阅文件已保存：' + name, 'ok');
       return name;
@@ -131,7 +133,8 @@
     var t0 = Date.now();
     return LCMS.api.exportFile(kind, {review: JSON.parse(S.serialise()), options: currentOptions()}).then(function (f) {
       if (!f || !f.bytes) throw {code: 'E_PY', message_zh: '导出没有返回文件'};
-      return save(f.bytes, f.filename, f.mime).then(function () {
+      return save(f.bytes, f.filename, f.mime).then(function (r) {
+        if (wasCancelled(r)) return null;
         if (msg) msg.appendChild(h('div', {class: 'notice ok'}, '已导出「' + f.filename + '」（' + sizeText(f.bytes.length || f.bytes.size || 0) + '，' + U.fmt((Date.now() - t0) / 1000, '.1f') + ' 秒）'));
         LCMS.ui.shell.toast('已导出：' + f.filename, 'ok');
         return f.filename;
