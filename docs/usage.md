@@ -755,9 +755,11 @@ a figure, the measurements and the trace records:
   or more from that centre is not taken: the candidate is fitted at its own mass. With the
   bundled method every walk taken on the four public runs lands within 0.72 Da of the centre
   (18 walks); the two wrong walks traced, with tributylamine added to the IP-RPLC conjugate
-  run's adducts, landed 0.9 Da off. On by default: on every data set measured it takes no
-  species away and takes 8 false reports away on the synthetic oligonucleotide runs. A method
-  file saved before it was the default names `isotope_offset_walk: false` and keeps it off;
+  run's adducts, landed 0.9 Da off. On by default: on every data set measured it takes away no
+  species that can be scored (two unscored entries of the spiked files go once each) and takes
+  8 false reports away on the synthetic oligonucleotide runs. A method file that does not name
+  it takes it on (every copy saved by 0.1.3 does not); only a copy saved by a development build
+  before the switch names `isotope_offset_walk: false` and keeps it off.
 - `isotope_offset_shared`: the shared-evidence rule (above) counts a component's envelope as
   explained by a stronger component's column anywhere within two envelope sigmas, about 5 Da at
   6.5 kDa. With the guard, a base envelope of the component at one of its measured, resolved

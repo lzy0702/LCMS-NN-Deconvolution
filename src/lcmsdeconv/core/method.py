@@ -224,9 +224,9 @@ class DeconvSettings:
     #: another lies on its isotope comb peak for peak, and only where each is centred tells the
     #: two apart. With this on, the adduct walk does not move a candidate onto a lighter species
     #: whose envelope is centred four fifths of a spacing or more from where the walk lands
-    #: (refine._recenter_base). On by default: on every data set measured it takes no species
-    #: away and takes false reports away on the synthetic oligonucleotide runs
-    #: (docs/isotope_offset_guards.md)
+    #: (refine._recenter_base). On by default: on every data set measured it takes away no
+    #: species that can be scored and takes false reports away on the synthetic oligonucleotide
+    #: runs (docs/isotope_offset_guards.md)
     isotope_offset_walk: bool = True
     #: with this on, a stronger species' adduct column at the same charge whose form lies half a
     #: spacing to one and a half spacings from where a weaker species' resolved envelopes are

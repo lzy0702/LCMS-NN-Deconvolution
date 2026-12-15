@@ -547,8 +547,8 @@ both off by default, then W turned on by default and S kept off by the user's de
   from the lighter envelope's measured centre. The two walks traced above land 0.90 Da off.
   Every walk taken on the four public runs lands within 0.72 Da of it (as is, no TBA; 18
   distinct walks, two of them recorded twice, by a probe around the walk; the
-  farthest 6870.89 onto 6794.71 Da in the IP-HILIC conjugate run, two potassium steps, 0.718
-  spacings): the margin is 0.08 spacings.
+  farthest 6870.89 Da onto 6793.99 Da, the IP-HILIC conjugate run's main species, two
+  potassium steps, landing at 6794.71 Da, 0.718 spacings off): the margin is 0.08 spacings.
 - S, `deconvolution.isotope_offset_shared`: a stronger species' adduct column at the same
   charge, placed at its average mass 0.5 to 1.5 spacings from where a weaker species' envelopes
   are centred, holds none of the weaker species' base columns at its measured, resolved charge
@@ -589,14 +589,14 @@ and G, and in T0, WT and GT (run on the first three presets).
   peptide files. On the spiked set the D1 spike at the 0.05 % level (6488.0 Da, 18.0 min) is
   found in the RGA off and syn files where it was missed; 6979.8 Da (the weak species above,
   0.013 %; C lists it in 18 RGA files, in 11 as the +2TEA form of 6777.31 Da reported apart,
-  as on the public run, and in 7 as a species) is listed as a species in 3 more; 5185.8,
-  5526.9 and 6547.6 Da appear once each, 5164.4 and 7181.1 Da go once each.
+  as on the public run, and in 7 as a species) is listed as a species in 3 more; 5185.7,
+  5526.9 and 6547.6 Da appear once each, 5164.4 and 7181.2 Da go once each.
 - S, on top of W: 6 false reports more on four synthetic presets (2 on `oligo_iprp`, 2 on
   `oligo_iprp_centroid`, 1 each on the two Orbitrap presets; none on `oligo_rda`). Five lie
   0.5 to 1.8 Da from a stronger rendered species' form or between two such forms
   (`oligo_orbitrap_lowres` seed 1000: 6291.45 Da between 6087.64 Da's +2TEA at 6290.02 and
-  +HFIP+K at 6293.77); the sixth (`oligo_iprp_centroid` seed 1003, 11382.37 Da) lies 2.63 Da
-  above 11211.55 Da's +HFIP form and is freed from the +HFIP column of the decoder's reading of
+  +HFIP+K at 6293.77); the sixth (`oligo_iprp_centroid` seed 1003, 11382.37 Da, its envelope
+  centred at 11382.22 Da) lies 2.78 Da (centre 2.63 Da) above 11211.55 Da's +HFIP form and is freed from the +HFIP column of the decoder's reading of
   that species 1.38 Da heavy (11212.93 Da, itself an unmatched report), 1.24 spacings off.
   On real data: 3749.72 Da at 15.2 min (0.003-0.004 %, one charge state,
   so listed apart; its extracted-ion trace peaks there, the literature does not list it) in the
@@ -645,9 +645,11 @@ at its own mass and dropped by `drop_shared_evidence`, and the main species is a
 another candidate (7754.2761 against 7754.2753 Da; the run's median mass error 0.66 to 0.72 ppm,
 matches, precision and recall the same). So W also refuses a right walk where the candidate's
 own reading is about one isotope off its form; here nothing is lost. A method file that does
-not name the setting takes it on; one saved with `Method.to_yaml` before the switch names
-`isotope_offset_walk: false` and keeps it off. `DeconvParams` keeps both off (the lower-level
-`deconvolve_spectrum`); `process_run` sets them from the method.
+not name the setting takes it on without a warning, every copy saved by 0.1.3 (which had
+neither setting) included; only a copy saved with `Method.to_yaml` by a development build
+between ad305b5 and the switch names `isotope_offset_walk: false` and keeps it off.
+`DeconvParams` keeps both off (the lower-level `deconvolve_spectrum`); `process_run` sets them
+from the method.
 
 ## Phase 2: testing candidates on the 2D traces
 

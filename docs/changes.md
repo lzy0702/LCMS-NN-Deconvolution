@@ -483,7 +483,8 @@ the method sets none.
     a species in 3 more of its spiked files; three other species appear once each and two go
     once each. Confidential sample 1: the same reviewed rows found, reports and F1; one
     species' share moves from 0.079 to 0.082 % of its run. On by default for these
-    measurements: a method file that does not name it takes it on; a copy saved before names
+    measurements: a method file that does not name it, any copy saved by 0.1.3 included, takes
+    it on without a warning; only a copy saved by a development build before the switch names
     `isotope_offset_walk: false` and keeps it off.
   - `isotope_offset_shared`, with the first: 6 false reports more on four synthetic presets
     (1 or 2 each), five of them 0.5 to 1.8 Da from a stronger rendered species' form (the

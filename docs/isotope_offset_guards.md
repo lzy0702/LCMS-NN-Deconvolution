@@ -59,8 +59,9 @@ the fit tries walking its centre down:
 2. For every adduct shift of the method's library (average masses; for the IP-RPLC list TEA
    101.19, DIPEA 129.24, HFIP 168.04, Na 21.98, K 38.09 Da) it looks for the lighter form's
    envelopes at those charge states. A step is possible where they stand above three noise
-   sigmas at 60 % or more of the charge states the candidate shows there (at least two) and
-   are at least half as tall; it takes the tallest such step, and walks on, up to three steps.
+   sigmas at 60 % of the charge states the candidate shows there, rounded to the nearest whole
+   number (at least two), and are at least half as tall; it takes the tallest such step, and
+   walks on, up to three steps.
 3. The lighter form must be an envelope of its own, centred where the walk lands: the envelope
    centre is measured from the raw spectrum (a mean shift per charge state, the median over
    them) and must lie within half an envelope sigma (at least 0.5 Da) of the landing.
@@ -89,10 +90,10 @@ A walk onto a lighter species one isotope off lands about one spacing from its c
 traced on the public IP-RPLC GalNAc conjugate run, with tributylamine added to the method's
 adducts (6979.72 Da onto 6851.36 Da, one DIPEA step; 6673.05 onto 6448.71 Da), land 0.90 Da
 off. Every walk the bundled method takes on the four public runs lands within 0.72 Da (the
-farthest: 6870.89 onto 6794.71 Da in the IP-HILIC conjugate run, two potassium steps,
-0.718 spacings). 0.8 spacings lies between the two; the margin above the farthest walk taken is
-0.08 spacings. The threshold is a constant of the code (`refine.ISOTOPE_WALK_OFFSET`), not a
-method setting.
+farthest: 6870.89 Da onto 6793.99 Da, the IP-HILIC conjugate run's main species, two potassium
+steps, landing at 6794.71 Da, 0.718 spacings off). 0.8 spacings lies between the two; the
+margin above the farthest walk taken is 0.08 spacings. The threshold is a constant of the code
+(`refine.ISOTOPE_WALK_OFFSET`), not a method setting.
 
 ### What the walk guard changes
 
@@ -108,9 +109,9 @@ Each set processed with the guard on and off, every other setting as the bundled
 | Confidential sample 1 (11 Waters RDa runs, 92 reviewed rows) | the same reviewed rows found, the same reports and F1; one species' share of its run 0.079 to 0.082 % |
 
 With tributylamine added to the IP-RPLC adducts (`deconvolution.adducts.include: [TBA]`, not in
-the bundled list), the guard gives back 6979.8 Da (as the +2TEA form of 6777.31 Da) on the
-public IP-RPLC GalNAc conjugate run and in 18 of its 21 spiked files, 16 more than with
-tributylamine alone.
+the bundled list), the guard gives back 6979.8 Da on the public IP-RPLC GalNAc conjugate run (as
+the +2TEA form of 6777.31 Da) and in 18 of its 21 spiked files (15 as a species, 3 as that
+form), 16 more than with tributylamine alone.
 
 ### Limits
 
@@ -170,7 +171,7 @@ Measured with the walk guard on, the shared guard on and off:
 
 | data | what changes with the shared guard on |
 | --- | --- |
-| synthetic oligonucleotide presets (as above) | 6 false reports more (2, 2, 0, 1, 1); recall the same in every band. Five lie 0.5 to 1.8 Da from a stronger rendered species' form; the sixth lies 2.6 Da above one, and one isotope off that form as placed from the decoder's reading of the species 1.38 Da heavy (itself a false report) |
+| synthetic oligonucleotide presets (as above) | 6 false reports more (2, 2, 0, 1, 1); recall the same in every band. Five lie 0.5 to 1.8 Da from a stronger rendered species' form; the sixth lies 2.8 Da above one (its envelope centre 2.6 Da), and one isotope off that form as placed from the decoder's reading of the species 1.38 Da heavy (itself a false report) |
 | four public Orbitrap runs | one weak species more in the IP-RPLC GalNAc conjugate run (3749.72 Da at 15.2 min, 0.003-0.004 %, one charge state and so listed apart; its extracted-ion trace peaks there, the literature does not list it); nothing in the other three |
 | 63 spiked files | 3749.72 Da in all 21 files of that run; in one file the 6488.0 Da spike's +Na form is reported as a species of its own, in another it is linked to the spike; in a third 6432.55 Da's +TBAO form is listed apart where the walk guard alone counts it with that species |
 | 37 public peptide Q-TOF files | in one file one of two co-eluting species 1.28 Da apart (2868.10 Da, 1.45 % of the top species) is no longer reported |
@@ -211,7 +212,7 @@ is resolved where the mass times the square root of its m/z is under a constant.
 | `iprp_neg_oligo`, `rplc_pos_protein`, `polymer_pos`, `hilic_glycan`, `small_molecule_switching` | time-of-flight, 30 000 | up to about 15 kDa |
 | `qtof_rplc_pos_peptide` | time-of-flight, 45 000 | up to about 22.5 kDa |
 | `orbitrap_iprp_neg_oligo` | Orbitrap, 140 000 at m/z 200 | mass x sqrt(m/z) under about 993 000: up to 31 kDa at m/z 1000, 20 kDa at m/z 2500, 16 kDa at m/z 4000 |
-| `orbitrap_topdown` | Orbitrap, 120 000 at m/z 200 | mass x sqrt(m/z) under about 851 000: up to 27 kDa at m/z 1000, 17 kDa at m/z 2500, 14 kDa at m/z 4000 |
+| `orbitrap_topdown` | Orbitrap, 120 000 at m/z 200 | mass x sqrt(m/z) under about 851 000: up to 27 kDa at m/z 1000, 17 kDa at m/z 2500, 13.5 kDa at m/z 4000 |
 
 With `orbitrap_iprp_neg_oligo` and a scan to m/z 2500 every charge state is resolved up to
 about 20 kDa (16 kDa to m/z 4000) and only the higher ones above; the walk guard, which reads
@@ -229,9 +230,11 @@ deconvolution:
   isotope_offset_shared: false   # the default; true frees a weak species' base envelopes
 ```
 
-Bundled methods do not name either setting and take the defaults. A method file saved with
-`Method.to_yaml` names every setting, so a copy saved before the walk guard became the default
-says `isotope_offset_walk: false` and keeps it off; set it to `true` there to use the guard.
+A method file that does not name a setting takes its default, without a warning: every bundled
+method, and every copy saved by 0.1.3 or earlier (which had neither setting), takes the walk
+guard on. `Method.to_yaml` names every setting, so only a copy saved by a development build
+between the settings' arrival and the switch of the default (both on 2026-12-15) says
+`isotope_offset_walk: false` and keeps the guard off; set it to `true` there to use it.
 `results.json` lists both under `software.settings` with the values the run used.
 
 From Python:
