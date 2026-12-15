@@ -789,6 +789,7 @@ uiTest('the stand-in engine answers as the real one: processed view, 2D map, TIC
       .forEach((n) => L.bus.on(n, () => ev.push(n)));
     const file = (name) => new File([new Uint8Array(8)], name);
     const yaml = (await L.api.methods())[0].yaml;
+    L.bus.on('run:opened', () => { const i = V.info(); out.at_opened = { ready: V.ready(), source: i && i.source, mz_range: !!(i && i.mz_range && i.mz_range[1] > i.mz_range[0]) }; });
     await L.api.openRun(file('demo_protein.mzML'));
     out.opened = (await V.whenLoaded()).source;
     let atDone = null;
@@ -803,6 +804,13 @@ uiTest('the stand-in engine answers as the real one: processed view, 2D map, TIC
     out.suggest = Array.isArray(sug) && typeof sug.ms === 'number';
     out.bad = await V.tic({ op: 'trace', polarity: null, entries: [{ mz: -1 }] }).then(() => 'accepted', (e) => e.code);
     out.save = await L.saveFile('x', '说明.txt', 'text/plain');
+    out.save_names = [(await L.saveFile('x', 'a:b', 'text/plain')).name, (await L.saveFile('x', '', 'image/png')).name];
+    // cancelled at its second progress step
+    let cancelling = null;
+    const running = L.api.process({ methodYaml: yaml }, (ev) => { if (ev.i === 2 && !cancelling) cancelling = L.api.cancel(); })
+      .then(() => 'processed', (e) => [e.code, e.message_zh]);
+    out.cancelled = await running;
+    await cancelling;
     ev.length = 0;
     await L.api.openRun(file('demo_oom.mzML'));
     out.mem = await L.api.process({ methodYaml: yaml }).then(() => null, (e) => e.code);
@@ -820,6 +828,9 @@ uiTest('the stand-in engine answers as the real one: processed view, 2D map, TIC
   });
   log('stand-in engine', JSON.stringify(r));
   assert.equal(r.opened, 'opened');
+  assert.deepEqual(r.at_opened, { ready: true, source: 'opened', mz_range: true }, 'ready() and info() (with mz_range) at run:opened, as with the View worker');
+  assert.deepEqual(r.save_names, ['a_b.txt', 'lcmsdeconv-export.png'], 'file names made as bridge.js makes them');
+  assert.deepEqual(r.cancelled, ['E_CANCELLED', '已取消']);
   assert.equal(r.at_done, 'processed', 'the processed run is in the view at process:done');
   assert.deepEqual(r.map, { id: 4, grid: 'Float32Array', signal: true });
   assert.ok(r.suggest, 'TIC suggestions: an array with .ms');

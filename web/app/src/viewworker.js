@@ -13,7 +13,7 @@
  * (after processing: the run as processing read it).
  *
  * Messages in:  {t:'load', seq, source, store}  {t:'clear'}  {t:'q', id, op, args}
- * Messages out: {t:'loaded', seq, info}  {t:'r', id, ok, value | error, ms}
+ * Messages out: {t:'loaded', seq, info | error}  {t:'r', id, ok, value | error, ms}
  * Queries (op): info, chromatograms, eic, spectrum, scanAt,
  *   heatmap  args = the 2D map request of LCMSHeatmap.handle; the Map's grid is transferred
  *   tic      args = {op: 'windows' | 'trace' | 'suggest', ...} as LCMSTic.handle takes it
@@ -277,8 +277,12 @@ function heatmap(args) {
 
 // The TIC or BPC with background ions left out, background-ion suggestions, or the windows of
 // regions.tic_exclude entries (LCMSTic.handle)
+var TIC_OPS = ['windows', 'trace', 'suggest'];
 function tic(args) {
   if (!self.LCMSTic) throw { lcms: moduleError('tic_core.js') };
+  if (TIC_OPS.indexOf(args && args.op) < 0) {
+    throw { lcms: err('E_INPUT', 'unknown TIC query ' + (args && args.op), '未知的 TIC 查询：' + String(args && args.op)) };
+  }
   var v = self.LCMSTic.handle(S, args);
   if (Array.isArray(v)) return { list: v, ms: v.ms };   // an array's own fields do not survive posting
   return v;
@@ -318,8 +322,15 @@ function failure(ex) {
 self.onmessage = function (e) {
   var m = e.data || {};
   if (m.t === 'load') {
-    var inf = load(m.store, m.source);
-    self.postMessage({ t: 'loaded', seq: m.seq, info: inf });
+    try {
+      self.postMessage({ t: 'loaded', seq: m.seq, info: load(m.store, m.source) });
+    } catch (ex) {
+      // a store that cannot be read (missing arrays): no run is held, and the page is told
+      S = null;
+      work = null;
+      self.postMessage({ t: 'loaded', seq: m.seq, error: { code: 'E_PY', message: 'view store not loaded: ' + String((ex && ex.message) || ex),
+        message_zh: '原始数据视图未能载入，自由浏览与二维图暂不可用。', detail: String((ex && ex.stack) || ex) } });
+    }
     return;
   }
   if (m.t === 'clear') { S = null; work = null; return; }

@@ -19,9 +19,10 @@ data of :func:`lcmsdeconv.views.species_views`), ``chromatograms``
 ``warnings`` and ``warnings_zh``, ``uv_delay`` (the UV-to-MS delay the UV traces are drawn with:
 ``{delay_min, delay_from, label_zh}``, UV time - ``delay_min`` = MS time;
 :func:`lcmsdeconv.views.display_uv_delay`), ``lock_mass``, ``files`` (native outputs as text)
-and ``timings``; and ``tic_exclude`` (:func:`tic_exclude_info`) only where the method leaves
-ions out of the TIC (``regions.tic_exclude``): with the list empty the bundle has no such key
-and no excluded trace, as before the setting existed.
+and ``timings``; and ``tic_exclude`` (:func:`tic_exclude_info`) only where the method lists
+ions to leave out of the TIC (``regions.tic_exclude``), with a ``tic_excluded:<polarity>``
+trace for each polarity the list leaves something out of: with the list empty the bundle has
+no such key and no excluded trace, as before the setting existed.
 """
 
 from __future__ import annotations
@@ -385,7 +386,9 @@ def bundle_chromatograms(result, run, max_points: int | None = None) -> list[dic
     left out (:func:`lcmsdeconv.chrom.tic.excluded_chromatograms`: key
     ``tic_excluded:<polarity>``, kind "tic", ``name`` and ``name_zh``, ``excluded`` true and
     ``tic_exclude`` {windows, removed_share}), the trace the TIC peak tables were integrated on,
-    decimated alike. Each trace's ``n_points`` is its length before decimation."""
+    decimated alike. A polarity none of whose entries apply (no m/z window: the list holds only
+    the other polarity's ions) has no such trace, since its TIC is the TIC of every ion. Each
+    trace's ``n_points`` is its length before decimation."""
     from ..chrom.tic import excluded_chromatograms
     from ..views import MAX_CHROM_POINTS, decimate, run_chromatograms
 
@@ -397,12 +400,22 @@ def bundle_chromatograms(result, run, max_points: int | None = None) -> list[dic
         out.append({**{k: ch[k] for k in ("key", "name", "kind", "unit", "polarity")},
                     "t": plain(t), "y": plain(y), "n_points": int(np.size(ch["t"]))})
     for ch in excluded_chromatograms(result):
+        if not leaves_ions_out(ch.get("tic_exclude")):
+            continue
         t, y = decimate(ch["t"], ch["y"], max_points)
         out.append({**{k: ch[k] for k in ("key", "name", "kind", "unit", "polarity")},
                     "t": plain(t), "y": plain(y), "n_points": int(np.size(ch["t"])),
                     "name_zh": str(ch.get("name_zh") or ch["name"]), "excluded": True,
                     "tic_exclude": plain(ch.get("tic_exclude") or {})})
     return out
+
+
+def leaves_ions_out(info) -> bool:
+    """Whether a polarity's record of ions left out of its TIC (``{windows, removed_share}``)
+    has any m/z window; a record without a window count is taken to have some (as the report
+    figures take it: :func:`lcmsdeconv.report.figures.excluded_tic`)."""
+    n = info.get("windows") if isinstance(info, dict) else None
+    return not isinstance(n, (int, float)) or n > 0
 
 
 def tic_exclude_info(result) -> dict | None:

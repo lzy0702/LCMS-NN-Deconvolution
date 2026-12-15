@@ -27,8 +27,9 @@ the method sets none.
   region, species or amount. In the browser version the result holds the TIC with the
   background left out (`tic_excluded:<polarity>`) after the TIC of every ion, with the entries
   and their merged m/z windows, and the Word and PDF reports draw both TICs in the TIC panel with
-  a legend; without entries the result and the figures are as before. See "Background ions left
-  out of the TIC" in docs/usage.md.
+  a legend; without entries, and on a polarity none of the entries applies to (a list of
+  negative ions on a positive run), the traces and the figures are as before. See "Background
+  ions left out of the TIC" in docs/usage.md.
 - **A species folded into a stronger neighbour's adduct form is reported apart**
   (`linking.isobaric_decoder_evidence`, on in `rda_iprp_neg_oligo`, off elsewhere and in method
   files that do not name it). In 0.1.3 a species at the mass of an adduct form of a much stronger

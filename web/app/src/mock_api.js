@@ -2,13 +2,16 @@
  * LCMS.view answer from the synthetic sample data in tests/fixtures/mock_data.js (made from real
  * lcmsdeconv results), with delays that imitate the engine's progress. Nothing here processes
  * data; the theoretical masses are a rough stand-in for the real calculation. Files are always
- * saved by download ({saved: true, method: 'download', name}).
+ * saved by download ({saved: true, method: 'download', name}, the name made as bridge.js makes
+ * it: characters Windows refuses replaced, the type's extension added to a name without one).
  *
  * As with the real engine (bridge.js): LCMS.view.heatmap(req) and LCMS.view.tic(req) answer from
  * heatmap_core.js / tic_core.js (loaded from this file's folder when the page has not loaded them)
  * on LCMS.heatmapStore where a test page sets one, else on the open run; after processing the
  * view holds the processed run (LCMS.view.info().source 'processed') before process:done is
- * emitted; process:done / process:error are emitted by LCMS.api.process.
+ * emitted; process:done / process:error are emitted by LCMS.api.process. LCMS.view.ready() and
+ * info() are synchronous, true / the info from run:opened on (the run's arrays are in at once
+ * here; the real View worker confirms them before run:opened); whenLoaded() is their Promise.
  * File names that start the engine's rarer events (development only):
  *   ...oom...       processing fails with E_MEM: results:dropped, then the engine restarts
  *   ...stall...     processing goes quiet: engine:stalled, then engine:resumed
@@ -439,11 +442,11 @@
     var p = Promise.resolve();
     steps.forEach(function (s, i) {
       p = p.then(function () {
-        if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
+        if (my !== procToken) throw fail('E_CANCELLED', '已取消', 'cancelled');
         if (i === 4 && nameHas('oom')) {
           lastBundle = null;
           var zh = '内存不足，处理引擎已重新启动。之前的处理结果已清除，请关闭其他标签页或设置分析时间窗后重新处理。';
-          bus.emit('results:dropped', {reason: 'E_MEM', op: 'process', message_zh: zh});
+          bus.emit('results:dropped', {reason: 'E_MEM', code: 'E_MEM', op: 'process', message_zh: zh});
           restartEngine();
           throw fail('E_MEM', zh, 'engine restarted after E_MEM', 'MemoryError (development data)');
         }
@@ -455,7 +458,7 @@
                                       last_text: steps[i - 1],
                                       message_zh: '处理引擎已有约 6 分钟没有回应，可能已停止响应。可以继续等待，或取消后重新开始。'});
           return delay(quiet).then(function () {
-            if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
+            if (my !== procToken) throw fail('E_CANCELLED', '已取消', 'cancelled');
             health.stalled = false;
             bus.emit('engine:resumed', {op: 'process', quiet_ms: 330000 + quiet});
           });
@@ -469,7 +472,7 @@
       });
     });
     return p.then(function () {
-      if (my !== procToken) throw fail('E_CANCELLED', '处理已取消', 'cancelled');
+      if (my !== procToken) throw fail('E_CANCELLED', '已取消', 'cancelled');
       var b = demoJudgements(clone(D.runs[cur.key].bundle));
       b.run = clone(cur.runInfo);
       var ov = opts.overrides || {};
@@ -633,11 +636,16 @@
   }
   function viewInfo(st) {
     if (!st) return null;
-    var pols = {};
-    for (var i = 0; i < st.pol.length; i++) pols[st.pol[i]] = (pols[st.pol[i]] || 0) + 1;
+    var pols = {}, mzMin = Infinity, mzMax = -Infinity;
+    for (var i = 0; i < st.pol.length; i++) {
+      pols[st.pol[i]] = (pols[st.pol[i]] || 0) + 1;
+      var a = st.off[i], b = st.off[i + 1];
+      if (b > a) { if (st.mz[a] < mzMin) mzMin = st.mz[a]; if (st.mz[b - 1] > mzMax) mzMax = st.mz[b - 1]; }
+    }
     return {scans: st.rt.length, points: st.mz.length,
             polarities: Object.keys(pols).map(Number).sort(function (a, b) { return pols[b] - pols[a]; }),
             scans_by_polarity: pols, rt_range: st.rt.length ? [st.rt[0], st.rt[st.rt.length - 1]] : null,
+            mz_range: isFinite(mzMin) ? [mzMin, mzMax] : null,
             kind: st.kind || null, source: st.source || null, modules: {heatmap: !!window.LCMSHeatmap, tic: !!window.LCMSTic},
             chromatograms: st.chrom.map(function (c) { return {key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity, points: c.t.length}; })};
   }
@@ -665,6 +673,9 @@
     tic: function (req) {
       var st = mapStore();
       if (!st) return Promise.reject(noRun());
+      if (['windows', 'trace', 'suggest'].indexOf(req && req.op) < 0) {
+        return Promise.reject(fail('E_INPUT', '未知的 TIC 查询：' + String(req && req.op), 'unknown TIC query ' + (req && req.op)));
+      }
       return needScript('LCMSTic', 'tic_core.js').then(function (T) {
         try { return T.handle(st, Object.assign({}, req || {})); } catch (e) { throw coreError(e); }
       });
@@ -743,16 +754,35 @@
   };
 
   // -------------------------------------------------------------- saving: always a download here
+  // the name as bridge.js makes it (its LCMS.saveFile.fileName where the page has it)
+  var EXT = {'image/png': '.png', 'image/svg+xml': '.svg', 'text/csv': '.csv', 'application/json': '.json',
+             'application/pdf': '.pdf', 'text/plain': '.txt', 'text/html': '.html',
+             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+             'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx'};
+  var bridgeName = LCMS.saveFile && LCMS.saveFile.fileName;
+  function fileName(filename, type) {
+    if (bridgeName) return bridgeName(filename, type);
+    var name = String(filename || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^[\s.]+|[\s.]+$/g, '');
+    if (!name) name = 'lcmsdeconv-export';
+    if (EXT[type] && !/\.[A-Za-z0-9]{1,5}$/.test(name)) name += EXT[type];
+    return name;
+  }
   LCMS.saveFile = function (data, filename, mime) {
-    var blob = data instanceof Blob ? data : new Blob([data], {type: mime || 'application/octet-stream'});
+    var base = String(mime || '').split(';')[0].trim().toLowerCase();
+    var blob = data instanceof Blob ? (mime && !data.type ? new Blob([data], {type: mime}) : data)
+      : typeof data === 'string' ? new Blob([data], {type: mime || 'text/plain;charset=utf-8'})
+        : new Blob([data], {type: mime || 'application/octet-stream'});
+    base = base || String(blob.type || '').split(';')[0].trim().toLowerCase();
+    var name = fileName(filename, base);
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = name;
     a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
     setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 4000);
-    return Promise.resolve({saved: true, method: 'download', name: filename});
+    return Promise.resolve({saved: true, method: 'download', name: name});
   };
+  LCMS.saveFile.fileName = fileName;
 })();

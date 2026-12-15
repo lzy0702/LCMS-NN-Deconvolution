@@ -11,7 +11,12 @@
  *              busy. After processing it holds the run as processing read it (the polarity
  *              stated then, the lock-mass correction): the Python worker posts that store before
  *              its reply, so a query made once process:done has fired reads it; queries made
- *              while a store is on its way wait for it.
+ *              while a store is on its way wait for it. openRun and process resolve (and
+ *              run:opened / process:done are emitted) once the View worker has taken the new
+ *              store (or failed to; the wait is cut off after LCMS.config.viewSettleMs, 30 s), so
+ *              from then on LCMS.view.ready() is true and LCMS.view.info() describes that store.
+ *              ready() and info() are synchronous (a boolean, the info object or null);
+ *              whenLoaded() is the Promise of the newest store's info.
  *   LCMS.saveFile(bytes|Blob|string, filename, mime)   "save as" dialog where the browser has
  *              one, else a download. Resolves {saved, method, name} (name as saved, with the
  *              type's extension added to a name that has none) or {saved:false, cancelled}.
@@ -36,10 +41,11 @@
  * E_CANCELLED, E_ASSETS (the packed files are missing, damaged or of another build) and, for
  * view queries replaced by a newer one on the same channel, E_STALE.
  * Events on LCMS.bus: boot:progress, boot:ready, boot:error, boot:warning, run:opened,
- * run:closed {reason, after, message_zh, detail}, process:progress, process:done, process:error,
- * results:dropped {reason, op, message_zh}, engine:stalled {op, quiet_ms, counted_ms,
- * threshold_ms, last_text, message_zh}, engine:resumed {op, quiet_ms}.
- * LCMS.config: workerRoutes, noSavePicker, stallMs, stallCheckMs.
+ * run:closed {reason: 'reopen_failed', after: 'cancel' | 'E_MEM' | 'fatal' | 'restart',
+ * message_zh, detail}, process:progress, process:done, process:error,
+ * results:dropped {reason: 'E_MEM' | 'fatal', code, op, message_zh}, engine:stalled {op,
+ * quiet_ms, counted_ms, threshold_ms, last_text, message_zh}, engine:resumed {op, quiet_ms}.
+ * LCMS.config: workerRoutes, noSavePicker, stallMs, stallCheckMs, viewSettleMs.
  */
 (function () {
   'use strict';
@@ -286,6 +292,7 @@
         PY.pending.delete(m.id);
         watchUpdate();
         if (m.viewstore_ms != null) PY.viewstoreMs = m.viewstore_ms;
+        if (typeof m.heap === 'number') PY.heap = m.heap;
         if (m.ok) p.resolve(m.value);
         else {
           var err = m.error || apiError('E_PY', 'failed', '处理失败');
@@ -353,11 +360,12 @@
   // results:dropped tells the page to drop what it shows from them.
   function restartAfter(err, op) {
     var mem = err.code === 'E_MEM';
+    var reason = mem ? 'E_MEM' : 'fatal';
     var zh = mem ? '内存不足，处理引擎已重新启动。之前的处理结果已清除，请关闭其他标签页或设置分析时间窗后重新处理。'
       : '处理引擎发生严重错误，已重新启动。之前的处理结果已清除，请重新处理。';
     log('restarting the engine after ' + err.code + ' in ' + op);
-    restartWorker(apiError(err.code, 'engine restarted after ' + err.code, zh, err.detail), err.code);
-    emit('results:dropped', { reason: err.code, op: op, message_zh: zh });
+    restartWorker(apiError(err.code, 'engine restarted after ' + err.code, zh, err.detail), reason);
+    emit('results:dropped', { reason: reason, code: err.code, op: op, message_zh: zh });
   }
 
   // ------------------------------------------------------------------ stall watch
@@ -482,8 +490,11 @@
       VIEW.clear();
       return call('open_run', args).then(function (info) {
         PY.lastOpen = args;
-        emit('run:opened', { runInfo: info });
-        return info;
+        // the run's arrays were posted before this reply: announce the run once the View worker holds them
+        return VIEW.settled().then(function () {
+          emit('run:opened', { runInfo: info });
+          return info;
+        });
       }, function (e) {
         // a failed open leaves the engine without a run: a restart must not open the earlier one
         PY.lastOpen = null;
@@ -502,9 +513,12 @@
         ? function (fn) { return navigator.locks.request('lcmsdeconv-processing', fn); }
         : function (fn) { return fn(); };
       return lock(function () { return call('process', args, onProgress); }).then(function (bundle) {
-        // the View worker's store was replaced by the processed one before this reply
-        emit('process:done', { bundle: bundle });
-        return bundle;
+        // the processed store was posted to the View worker before this reply; process:done
+        // once the worker holds it, so that info() and every later query describe it
+        return VIEW.settled().then(function () {
+          emit('process:done', { bundle: bundle });
+          return bundle;
+        });
       }, function (e) {
         var err = asError(e, '处理失败');
         emit('process:error', { code: err.code, message_zh: err.message_zh, detail: err.detail });
@@ -551,6 +565,8 @@
           if (m.t === 'loaded') {
             VIEW.waiting = VIEW.waiting.filter(function (d) {
               if (d.seq > m.seq) return true;
+              d.done = true;
+              if (d.seq === m.seq && m.error) { d.reject(m.error); return false; }
               if (d.seq === m.seq && VIEW.loaded === d) VIEW.info = m.info;
               d.resolve(m.info);
               return false;
@@ -568,6 +584,9 @@
           var err = apiError('E_PY', 'view worker error: ' + (e && e.message), '图形查询线程出错');
           VIEW.pending.forEach(function (p) { p.reject(err); });
           VIEW.pending.clear();
+          // a store the worker never confirms would hold every query (and openRun / process)
+          VIEW.waiting.forEach(function (d) { d.done = true; d.reject(err); });
+          VIEW.waiting = [];
         };
         VIEW.worker = w;
         return w;
@@ -582,17 +601,35 @@
       (store.chrom || []).forEach(function (c) {
         ['t', 'y'].forEach(function (k) { if (c[k] && c[k].buffer && transfer.indexOf(c[k].buffer) < 0) transfer.push(c[k].buffer); });
       });
-      var d = { seq: ++VIEW.seq, source: source || null };
+      var d = { seq: ++VIEW.seq, source: source || null, done: false };
       d.promise = new Promise(function (resolve, reject) { d.resolve = resolve; d.reject = reject; });
       d.promise.catch(function () { /* the queries waiting on it report it */ });
       VIEW.loaded = d;
       VIEW.source = d.source;
+      VIEW.info = null;   // until the worker holds this store (info() describes what a query reads)
       VIEW.waiting.push(d);
       VIEW.start().then(function (w) {
         w.postMessage({ t: 'load', seq: d.seq, source: d.source, store: store }, transfer);
       }, function (e) {
         VIEW.waiting = VIEW.waiting.filter(function (x) { return x !== d; });
+        d.done = true;
         d.reject(asError(e, '图形查询线程无法启动'));
+      });
+    },
+    // Resolves (never rejects) once the newest store is in the worker or has failed to load,
+    // at the latest after viewSettleMs: openRun and process wait on it before they announce.
+    settled: function () {
+      var d = VIEW.loaded;
+      if (!d || d.done) return Promise.resolve();
+      return new Promise(function (resolve) {
+        var timer = setTimeout(function () {
+          log('view store ' + d.seq + ' not confirmed after ' + cfg('viewSettleMs', 30000) + ' ms');
+          resolve();
+        }, cfg('viewSettleMs', 30000));
+        d.promise.then(null, function () { /* reported by the queries */ }).then(function () {
+          clearTimeout(timer);
+          resolve();
+        });
       });
     },
     clear: function () {
@@ -657,9 +694,14 @@
   }
 
   LCMS.view = {
-    ready: function () { return !!VIEW.info; },
+    // synchronous: true once the newest store is in the View worker (from run:opened on)
+    ready: function () { return !!(VIEW.loaded && VIEW.loaded.done && VIEW.info); },
+    // synchronous: that store's info ({scans, points, polarities, scans_by_polarity, rt_range,
+    // mz_range, kind, source, modules, chromatograms}), or null while none is (yet) in
     info: function () { return VIEW.info; },
+    // the newest store's source ('opened' | 'processed'), also while it is on its way
     source: function () { return VIEW.source; },
+    // Promise of the newest store's info (rejects with E_INPUT when no run is open)
     whenLoaded: function () { return VIEW.ready(); },
     chromatograms: function () { return VIEW.q('chromatograms', {}); },
     eic: function (mzLo, mzHi, o) {

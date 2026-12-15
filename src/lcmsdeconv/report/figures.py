@@ -199,10 +199,15 @@ def is_excluded(ch: dict) -> bool:
 
 def excluded_tic(bundle: dict, polarity=None) -> dict | None:
     """The bundle's TIC of ``polarity`` with the method's background ions left out; None where
-    the method leaves none out."""
+    the method leaves none out of it, also where the trace records no m/z window
+    (``tic_exclude.windows`` 0: the list holds only the other polarity's ions, and the trace is
+    the TIC of every ion)."""
     for c in bundle.get("chromatograms") or ():
         if c.get("kind") == "tic" and is_excluded(c) and (
                 polarity is None or c.get("polarity") in (None, polarity)):
+            n = (c.get("tic_exclude") or {}).get("windows")
+            if isinstance(n, (int, float)) and n <= 0:
+                continue
             return c
     return None
 

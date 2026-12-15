@@ -11,18 +11,23 @@
 // The fixture (fixtures/heatmap_fixture.js) is a thinned synthetic protein run with its result,
 // made by fixtures/make_heatmap_fixture.py; it is not kept in the repository and is made here when
 // it is missing (fixtures/ensure_fixtures.mjs, about a quarter of a minute; PYTHON names the
-// interpreter).
+// interpreter; with LCMS_FIXTURES=skip a missing fixture skips the tests that read it).
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ensureFixture } from './fixtures/ensure_fixtures.mjs';
+import { fixtureSkip } from './fixtures/ensure_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS = pathToFileURL(path.join(HERE, 'heatmap_harness.html')).href;
-ensureFixture('heatmap');
+const NO_FIXTURE = fixtureSkip('heatmap');   // '' once the fixture is there (made when missing)
+// a test that reads the fixture run: skipped (with the reason) only when it is missing and LCMS_FIXTURES=skip
+function fxTest(name, opts, fn) {
+  if (typeof opts === 'function') { fn = opts; opts = {}; }
+  return test(name, NO_FIXTURE ? { ...opts, skip: NO_FIXTURE } : opts, fn);
+}
 const SHOTS = process.env.HEATMAP_SHOT_DIR || '';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
@@ -112,7 +117,7 @@ async function shot(page, name) {
 function close(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b} (tol ${tol})`); }
 
 // ------------------------------------------------------------------ rendering
-test('renders the m/z map and the neutral-mass map on linear and log mass axes', async () => {
+fxTest('renders the m/z map and the neutral-mass map on linear and log mass axes', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -153,7 +158,7 @@ test('renders the m/z map and the neutral-mass map on linear and log mass axes',
 });
 
 // ------------------------------------------------------------------ navigation
-test('box zoom, wheel (time), Shift+wheel (mass), pan, double-click and 后退 re-bin the map', async () => {
+fxTest('box zoom, wheel (time), Shift+wheel (mass), pan, double-click and 后退 re-bin the map', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -273,7 +278,7 @@ test('box zoom, wheel (time), Shift+wheel (mass), pan, double-click and 后退 r
 });
 
 // ------------------------------------------------------------------ thresholds
-test('display and saturation thresholds (slider, number box, 自动) change the drawn pixels', async () => {
+fxTest('display and saturation thresholds (slider, number box, 自动) change the drawn pixels', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -344,7 +349,7 @@ test('display and saturation thresholds (slider, number box, 自动) change the 
   await t.close();
 });
 
-test('neutral map: automatic display threshold at the 90th percentile; the display threshold stays below saturation, with a hint', async () => {
+fxTest('neutral map: automatic display threshold at the 90th percentile; the display threshold stays below saturation, with a hint', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -397,7 +402,7 @@ test('neutral map: automatic display threshold at the 90th percentile; the displ
 // ------------------------------------------------------------------ species marks and legend
 const rgbOf = (hex) => `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})`;
 
-test('every species has its own colour, in the order of the result table; hiding, zoom and theme keep it', async () => {
+fxTest('every species has its own colour, in the order of the result table; hiding, zoom and theme keep it', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -482,7 +487,7 @@ test('every species has its own colour, in the order of the result table; hiding
   await t.close();
 });
 
-test('legend: a click on a name selects the species (species:select), a double click zooms to it', async () => {
+fxTest('legend: a click on a name selects the species (species:select), a double click zooms to it', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -506,7 +511,7 @@ test('legend: a click on a name selects the species (species:select), a double c
   await t.close();
 });
 
-test('more than 20 species: every one its own colour (fixed 20, then the extension), order from species_order', async () => {
+fxTest('more than 20 species: every one its own colour (fixed 20, then the extension), order from species_order', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -538,7 +543,7 @@ test('more than 20 species: every one its own colour (fixed 20, then the extensi
   await t.close();
 });
 
-test('ramps 蓝绿黄 and 黑红黄 colour the map; species marks get a halo of the surface colour on them', async () => {
+fxTest('ramps 蓝绿黄 and 黑红黄 colour the map; species marks get a halo of the surface colour on them', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -590,7 +595,7 @@ test('ramps 蓝绿黄 and 黑红黄 colour the map; species marks get a halo of 
   await t.close();
 });
 
-test('m/z map: charge states closer than a box are drawn as short ticks beside the trace, boxes again after a zoom', async () => {
+fxTest('m/z map: charge states closer than a box are drawn as short ticks beside the trace, boxes again after a zoom', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -620,7 +625,7 @@ test('m/z map: charge states closer than a box are drawn as short ticks beside t
   await t.close();
 });
 
-test('labels: the pointed or selected species first, then by amount (the main species keeps its label)', async () => {
+fxTest('labels: the pointed or selected species first, then by amount (the main species keeps its label)', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -647,7 +652,7 @@ test('labels: the pointed or selected species first, then by amount (the main sp
   await t.close();
 });
 
-test('process:done takes the processed run: its polarity, fresh maps and the species', async () => {
+fxTest('process:done takes the processed run: its polarity, fresh maps and the species', async () => {
   const t = await open('?nobundle=1');
   const { page } = t;
   await settle(page);
@@ -680,7 +685,7 @@ test('process:done takes the processed run: its polarity, fresh maps and the spe
 });
 
 // ------------------------------------------------------------------ tooltip and clicks
-test('tooltip text; a click emits viewer:goto, a click on a mark emits species:select', async () => {
+fxTest('tooltip text; a click emits viewer:goto, a click on a mark emits species:select', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -778,7 +783,7 @@ test('tooltip text; a click emits viewer:goto, a click on a mark emits species:s
 });
 
 // ------------------------------------------------------------------ export
-test('SVG export: well-formed, embedded PNG image, axes, Chinese labels and legend; light theme', async () => {
+fxTest('SVG export: well-formed, embedded PNG image, axes, Chinese labels and legend; light theme', async () => {
   const t = await open('?theme=dark');
   const { page } = t;
   await settle(page);
@@ -816,7 +821,7 @@ test('SVG export: well-formed, embedded PNG image, axes, Chinese labels and lege
   await t.close();
 });
 
-test('PNG export decodes at twice the size; CSV export has its header lines and the matrix', async () => {
+fxTest('PNG export decodes at twice the size; CSV export has its header lines and the matrix', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -879,7 +884,7 @@ test('PNG export decodes at twice the size; CSV export has its header lines and 
 });
 
 // ------------------------------------------------------------------ themes and screenshots
-test('light and dark themes (screenshots at 1366x768); theme switch redraws', async () => {
+fxTest('light and dark themes (screenshots at 1366x768); theme switch redraws', async () => {
   const t = await open();
   const { page } = t;
   await settle(page);
@@ -922,7 +927,7 @@ test('light and dark themes (screenshots at 1366x768); theme switch redraws', as
 });
 
 // ------------------------------------------------------------------ excluded ions, empty states
-test('「隐藏已排除的离子」 drops the excluded m/z windows; hidden when the page passes none', async () => {
+fxTest('「隐藏已排除的离子」 drops the excluded m/z windows; hidden when the page passes none', async () => {
   const t = await open('?exclude=1');
   const { page } = t;
   await settle(page);
@@ -967,7 +972,7 @@ test('「隐藏已排除的离子」 drops the excluded m/z windows; hidden when
   await n.close();
 });
 
-test('no run open: message instead of the map; run without a result: map without species', async () => {
+fxTest('no run open: message instead of the map; run without a result: map without species', async () => {
   const t = await open('?norun=1');
   await t.page.waitForTimeout(300);
   assert.ok(await t.page.locator('.hm-nomsg').isVisible());

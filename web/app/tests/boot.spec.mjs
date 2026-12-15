@@ -259,13 +259,19 @@ test('the built page boots Pyodide from file://, processes the run as the native
     const run = fs.readFileSync(path.join(WORK, 'synth', 'run.mzML'));
     await page.setInputFiles('#f', { name: 'run.mzML', mimeType: 'application/xml', buffer: run });
     const opened = await page.evaluate(async () => {
+      const V = window.LCMS.view;
+      let atOpened = null;
+      const on = () => { atOpened = { ready: V.ready(), source: V.info() && V.info().source }; };
+      window.LCMS.bus.on('run:opened', on);
       const t = performance.now();
       const info = await window.LCMS.api.openRun(document.getElementById('f').files[0]);
-      return { ms: Math.round(performance.now() - t), info };
+      window.LCMS.bus.off('run:opened', on);
+      return { ms: Math.round(performance.now() - t), info, at_opened: atOpened };
     });
     summary.open_ms = opened.ms;
     log('open', opened.ms, 'ms', JSON.stringify({ n_scans: opened.info.n_scans, rt: opened.info.rt_range, mz: opened.info.mz_range }));
     assert.ok(opened.info.n_scans > 0);
+    assert.deepEqual(opened.at_opened, { ready: true, source: 'opened' }, 'at run:opened the View worker holds the run (ready() and info() synchronous)');
     // the View worker holds the run as opened, with the 2D map and TIC modules packed in
     const openedView = await page.evaluate(() => window.LCMS.view.whenLoaded().then((i) => ({ source: i.source, scans: i.scans, modules: i.modules })));
     summary.view_opened = openedView;
@@ -283,6 +289,7 @@ test('the built page boots Pyodide from file://, processes the run as the native
       // what a page reads when process:done fires: the processed store, also for a 2D map asked then
       const atDone = {};
       window.LCMS.bus.on('process:done', () => {
+        atDone.sync = { ready: window.LCMS.view.ready(), source: window.LCMS.view.info() && window.LCMS.view.info().source };
         atDone.source = window.LCMS.view.whenLoaded().then((i) => i.source);
         atDone.map = window.LCMS.view.heatmap({ id: 5, kind: 'mz', polarity: null, t0: 0, t1: 1e9, y0: 0, y1: 1e5, nx: 50, ny: 50, yscale: 'linear', agg: 'sum' })
           .then((mp) => ({ id: mp.id, scans_used: mp.scans_used }), (e) => ({ error: e }));
@@ -294,7 +301,7 @@ test('the built page boots Pyodide from file://, processes the run as the native
       const sp = bundle.species || {};
       const viewAfter = await window.LCMS.view.whenLoaded();
       return {
-        at_done: { source: await atDone.source, map: await atDone.map },
+        at_done: { sync: atDone.sync, source: await atDone.source, map: await atDone.map },
         view_after: { source: viewAfter.source, scans: viewAfter.scans },
         ms, progress, bus: busEvents.length, schema: bundle.schema,
         n_species: Object.keys(sp).length, n_rows: (bundle.rows || []).length,
@@ -317,6 +324,7 @@ test('the built page boots Pyodide from file://, processes the run as the native
     assert.ok(res.progress.length > 0, 'progress events while Python runs');
     assert.equal(res.bus, res.progress.length, 'process:progress events on the bus');
     assert.equal(res.at_done.source, 'processed', 'at process:done the View worker holds the processed run');
+    assert.deepEqual(res.at_done.sync, { ready: true, source: 'processed' }, 'and LCMS.view.info() says so at once');
     assert.equal(res.at_done.map.id, 5, 'a 2D map asked at process:done answers, with its id');
     assert.equal(res.at_done.map.scans_used, res.view_after.scans, 'and reads the processed run');
     assert.ok(res.stats.health.heartbeat && res.stats.health.heartbeat.hooked.length > 0,
@@ -619,8 +627,9 @@ test('the classic route takes over when Pyodide fails on the module route; a can
 // ------------------------------------------------------------------ bridge.js with a stand-in engine
 // The Python worker's messages without Pyodide: hello, boot -> progress and ready, and per call
 // the events, view stores and replies pyworker.js posts, each stamped with the worker's clock.
-// process with method_yaml "mem" fails with E_MEM; "quiet:<ms>" goes silent that long first.
-// open_run of a file named ...noreopen... fails when it is the reopen after a restart.
+// process with method_yaml "mem" fails with E_MEM, "fatal" with a fatal E_PY (Pyodide itself
+// failed); "quiet:<ms>" goes silent that long first. open_run of a file named ...noreopen... fails
+// when it is the reopen after a restart; ...badstore... posts a store without its arrays.
 const FAKE_PY = String.raw`'use strict';
 function stamp() { return Math.round((performance.timeOrigin + performance.now()) * 10) / 10; }
 function post(m, tr) { m.at = stamp(); self.postMessage(m, tr || []); }
@@ -647,13 +656,18 @@ async function call(m) {
   if (m.op === 'methods') return ok([{ name: 'stand-in', yaml: 'name: stand-in' }]);
   if (m.op === 'open_run') {
     if (a._no_viewstore && /noreopen/.test(name)) return bad('E_READ', '文件无法读取');
-    if (!a._no_viewstore) postStore(m.id, 50, 'opened');
+    if (/badstore/.test(name)) post({ t: 'viewstore', id: m.id, source: 'opened', store: { kind: 'centroid', chrom: [] } });
+    else if (!a._no_viewstore) postStore(m.id, 50, 'opened');
     return ok({ name, n_scans: 50 });
   }
   if (m.op === 'process') {
     const y = String(a.method_yaml || '');
     post({ t: 'event', id: m.id, kind: 'progress', ev: { text: 'reading the run' } });
     if (y === 'mem') { await sleep(50); return bad('E_MEM', '内存不足'); }
+    if (y === 'fatal') {
+      await sleep(50);
+      return post({ t: 'reply', id: m.id, ok: false, error: { code: 'E_PY', message: 'RuntimeError: unreachable', message_zh: '处理引擎发生内部错误。', detail: 'stand-in', fatal: true } });
+    }
     const q = /^quiet:(\d+)/.exec(y);
     if (q) await sleep(Number(q[1]));
     post({ t: 'beat' });
@@ -755,7 +769,12 @@ test('bridge.js with a stand-in engine: processed store before process:done, 2D 
     // processed store, in order; a query sent while it is on its way waits for it; ids; channel
     out.order = await page.evaluate(async () => {
       const L = window.LCMS, V = L.view, r = {};
-      await L.api.openRun(window.fileNamed('run.mzML'));
+      const sync = () => ({ ready: V.ready(), source: V.info() && V.info().source, scans: V.info() && V.info().scans });
+      L.bus.on('run:opened', () => { r.at_opened = sync(); });
+      L.bus.on('process:done', () => { r.at_done_sync = sync(); });
+      const openP = L.api.openRun(window.fileNamed('run.mzML'));
+      r.while_opening = V.ready();
+      await openP;
       r.opened = (await V.whenLoaded()).scans;
       r.opened_map = (await V.heatmap(window.mapReq(1))).scans_used;
       let during = null, atDone = null;
@@ -767,6 +786,7 @@ test('bridge.js with a stand-in engine: processed store before process:done, 2D 
       r.at_done = await atDone;
       r.info = V.info().source;
       // only the newest of a channel: the second waiting request is replaced by the third
+      r.unknown_tic = await V.tic({ op: 'nope' }).then(() => 'answered', (e) => [e.code, e.message_zh]);
       const a = V.heatmap(window.mapReq(10, { channel: 'tab' }));
       const b = V.heatmap(window.mapReq(11, { channel: 'tab' })).then((m) => m.id, (e) => e.code);
       const c = V.heatmap(window.mapReq(12, { channel: 'tab' }));
@@ -780,6 +800,10 @@ test('bridge.js with a stand-in engine: processed store before process:done, 2D 
     });
     log('stand-in order', JSON.stringify(out.order));
     assert.equal(out.order.opened, 50);
+    assert.equal(out.order.while_opening, false, 'ready() is false while a run is being opened');
+    assert.deepEqual(out.order.at_opened, { ready: true, source: 'opened', scans: 50 }, 'run:opened: the View worker holds the run');
+    assert.deepEqual(out.order.at_done_sync, { ready: true, source: 'processed', scans: 40 }, 'process:done: it holds the processed run');
+    assert.deepEqual(out.order.unknown_tic, ['E_INPUT', '未知的 TIC 查询：nope']);
     assert.equal(out.order.opened_map, 50);
     assert.deepEqual(out.order.during, [2, 40], 'a query sent while the processed store is on its way reads it');
     assert.deepEqual(out.order.at_done, ['processed', [3, 40]], 'at process:done the processed store answers');
@@ -858,11 +882,40 @@ test('bridge.js with a stand-in engine: processed store before process:done, 2D 
     assert.equal(out.mem.err, 'E_MEM');
     assert.equal(out.mem.slow, 'E_MEM', 'a call waiting on the old worker fails with the same code');
     assert.equal(out.mem.dropped.reason, 'E_MEM');
+    assert.equal(out.mem.dropped.code, 'E_MEM');
     assert.equal(out.mem.dropped.op, 'process');
     assert.match(out.mem.dropped.message_zh, /内存不足/);
     assert.deepEqual(out.mem.names, ['results:dropped', 'process:error', 'boot:ready']);
     assert.equal(out.mem.again, 'echo', 'the fresh worker answers');
     assert.equal(out.mem.view, 50, 'the View worker keeps its run');
+
+    // a store the View worker cannot read: openRun still resolves, the queries say why
+    out.badstore = await page.evaluate(async () => {
+      const L = window.LCMS, V = L.view;
+      const info = await L.api.openRun(window.fileNamed('badstore.mzML'));
+      return { opened: info.n_scans, ready: V.ready(), info: V.info(),
+        query: await V.heatmap(window.mapReq(40)).then(() => 'answered', (e) => [e.code, e.message_zh]) };
+    });
+    log('unreadable store', JSON.stringify(out.badstore));
+    assert.deepEqual(out.badstore, { opened: 50, ready: false, info: null,
+      query: ['E_PY', '原始数据视图未能载入，自由浏览与二维图暂不可用。'] });
+
+    // a fatal error of Pyodide in a run that cannot be opened again: results dropped, run closed
+    out.fatal = await page.evaluate(async () => {
+      const L = window.LCMS;
+      await L.api.openRun(window.fileNamed('noreopen-fatal.mzML'));
+      window.EV.length = 0;
+      const err = await L.api.process({ methodYaml: 'fatal' }).then(() => null, (e) => e.code);
+      await window.until('boot:ready');
+      const find = (n) => (window.EV.find((x) => x.n === n) || {}).e;
+      return { err, names: window.names(), dropped: find('results:dropped'), closed: find('run:closed') };
+    });
+    log('fatal', JSON.stringify(out.fatal));
+    assert.equal(out.fatal.err, 'E_PY');
+    assert.deepEqual(out.fatal.names, ['results:dropped', 'process:error', 'boot:warning', 'run:closed', 'boot:ready']);
+    assert.equal(out.fatal.dropped.reason, 'fatal');
+    assert.equal(out.fatal.dropped.code, 'E_PY');
+    assert.equal(out.fatal.closed.after, 'fatal');
 
     // a run that cannot be opened again after a cancel: boot:warning and run:closed, once
     out.closed = await page.evaluate(async () => {

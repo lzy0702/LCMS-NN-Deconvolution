@@ -20,8 +20,9 @@ Inputs (nothing is downloaded except a missing pinned PyPI wheel, and only with 
 
 The View worker's packed source is heatmap_core.js and tic_core.js followed by viewworker.js
 (the worker answers 2D-map and TIC queries with them); both stay in src/ for the page as well.
-Every link between documentation pages must name a page and heading that exist; the build lists
-those that do not.
+Every link between documentation pages must name a page and heading that exist; a relative link
+that is not a page (a file of the source tree, shown as plain text) must name a file that exists,
+and an image (embedded as a data: URL) must be there; the build lists those that are not.
 
 Run with the project's interpreter in isolated mode:
 
@@ -46,6 +47,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -319,6 +321,11 @@ def split(data: bytes) -> list[bytes]:
 # ------------------------------------------------------------------ Markdown
 _INLINE_CODE = re.compile(r"`([^`]+)`")
 _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"([^\"]*)\")?\)")
+_IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"([^\"]*)\")?\)")
+_EXTERNAL = re.compile(r"^(?:[a-zA-Z][\w+.-]*:|//)")
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp"}
+MAX_DOC_IMAGE = 2 * 1024 * 1024
 _STRONG = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
 _EM = re.compile(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])")
 _HEAD_ANCHOR = re.compile(r"\s*\{#([A-Za-z0-9_.:-]+)\}\s*$")
@@ -345,9 +352,6 @@ def link_target(url: str, pages: set[str]) -> tuple[str, dict]:
     return url, {}
 
 
-_SOURCE_FILE = re.compile(r"^(?![a-zA-Z][\w+.-]*:)[^#?]*\.(md|py|yaml|yml|txt|json)(#.*)?$")
-
-
 def _keep(links: list[str], text: str) -> str:
     links.append(text)
     return f"\x01{len(links) - 1}\x01"
@@ -364,11 +368,18 @@ def inline(text: str, pages: set[str]) -> str:
     text = _INLINE_CODE.sub(keep_code, text)
     links: list[str] = []
 
+    def keep_image(m: re.Match) -> str:
+        # build_docs puts the picture in as a data: URL (the page carries no other files)
+        alt, url = m.group(1), m.group(2)
+        return _keep(links, f'<img class="doc-figure" data-src="{html.escape(url)}" '
+                     f'alt="{html.escape(alt)}">')
+
     def keep_link(m: re.Match) -> str:
         label, url = m.group(1), m.group(2)
         href, data = link_target(url, pages)
-        if not data and _SOURCE_FILE.match(url):
-            # a file of the source tree that the offline page does not carry: shown as text
+        if not data and not _EXTERNAL.match(url):
+            # not a documentation page: a file of the source tree, which the offline page does
+            # not carry, shown as text (doc_link_problems lists it when the file does not exist)
             return _keep(links, f'<span class="doc-source" data-source="{html.escape(url)}">'
                          f'{inline(label, pages)}</span>')
         attrs = f' href="{html.escape(href)}"'
@@ -378,6 +389,7 @@ def inline(text: str, pages: set[str]) -> str:
             attrs += ' target="_blank" rel="noopener noreferrer"'
         return _keep(links, f"<a{attrs}>{inline(label, pages)}</a>")
 
+    text = _IMAGE.sub(keep_image, text)
     text = _LINK.sub(keep_link, text)
     text = html.escape(text, quote=False)
     text = _STRONG.sub(lambda m: f"<strong>{m.group(1) or m.group(2)}</strong>", text)
@@ -560,14 +572,45 @@ def _list(lines: list[str], i: int, pages: set[str]) -> tuple[str, int]:
 
 _DOC_LINK = re.compile(r"<a\b([^>]*)>")
 _ATTR = re.compile(r'\b(href|data-doc|data-anchor)="([^"]*)"')
+_DOC_SOURCE = re.compile(r'<span class="doc-source" data-source="([^"]*)">')
+_DOC_IMAGE = re.compile(r'<img class="doc-figure" data-src="([^"]*)"')
+
+
+def repo_file(url: str, base: Path) -> Path | None:
+    """The file of the repository a relative link names (from the folder of the page that has
+    it), or None when there is no such file inside the repository."""
+    rel = urllib.parse.unquote(re.split(r"[#?]", url, maxsplit=1)[0])
+    if not rel:
+        return None
+    f = (base / rel).resolve()
+    try:
+        f.relative_to(REPO)
+    except ValueError:
+        return None
+    return f if f.is_file() else None
+
+
+def embed_images(body: str, base: Path) -> str:
+    """The page's pictures as data: URLs (the folder carries no other files); a picture that is
+    missing, of another type or too large keeps its data-src and is listed by doc_link_problems."""
+    def put(m: re.Match) -> str:
+        f = repo_file(html.unescape(m.group(1)), base)
+        mime = IMAGE_TYPES.get(f.suffix.lower()) if f else None
+        if not mime or f.stat().st_size > MAX_DOC_IMAGE:
+            return m.group(0)
+        data = base64.b64encode(f.read_bytes()).decode("ascii")
+        return f'<img class="doc-figure" src="data:{mime};base64,{data}" style="max-width:100%;height:auto"'
+    return _DOC_IMAGE.sub(put, body)
 
 
 def doc_link_problems(pages: list[dict]) -> list[str]:
-    """Links between documentation pages that lead nowhere: an unknown page or a heading the page
-    does not have. (Links to other files of the source tree are shown as plain text.)"""
+    """Links that lead nowhere: an unknown page, a heading the page does not have, a relative
+    link that is neither a page nor a file of the repository (those that are files are shown as
+    plain text), and a picture that could not be put in."""
     heads = {p["id"]: {h["id"] for h in p["headings"]} for p in pages}
     problems = []
     for p in pages:
+        base = (REPO / p["source"]).parent
         for m in _DOC_LINK.finditer(p["html"]):
             a = {k: html.unescape(v) for k, v in _ATTR.findall(m.group(1))}
             href = a.get("href", "")
@@ -580,8 +623,17 @@ def doc_link_problems(pages: list[dict]) -> list[str]:
             elif "data-anchor" in a:
                 if a["data-anchor"] and a["data-anchor"] not in heads[p["id"]]:
                     problems.append(f"{p['source']}: no heading #{a['data-anchor']} on this page")
-            elif _SOURCE_FILE.match(href):
+            elif not _EXTERNAL.match(href):
                 problems.append(f"{p['source']}: link to {href!r}, which is not a documentation page")
+        for m in _DOC_SOURCE.finditer(p["html"]):
+            url = html.unescape(m.group(1))
+            if repo_file(url, base) is None:
+                problems.append(f"{p['source']}: link to {url!r}, which is neither a documentation "
+                                "page nor a file of the repository")
+        for m in _DOC_IMAGE.finditer(p["html"]):
+            url = html.unescape(m.group(1))
+            problems.append(f"{p['source']}: picture {url!r} not found (or not a PNG, JPEG, GIF, "
+                            f"SVG or WebP file of at most {MAX_DOC_IMAGE // (1024 * 1024)} MB)")
     return problems
 
 
@@ -613,6 +665,7 @@ def build_docs() -> tuple[bytes, list[dict]]:
     pages = []
     for pid, p in files:
         title, body, heads = markdown_to_html(p.read_text(encoding="utf-8-sig"), ids)
+        body = embed_images(body, p.parent)
         pages.append({"id": pid, "title": title or pid, "html": body, "headings": heads,
                       "source": p.relative_to(REPO).as_posix()})
     text = ("window.LCMS_DOCS = " + json.dumps({"pages": pages}, ensure_ascii=False,

@@ -10,7 +10,7 @@
  * Messages out: {t:'hello'}  {t:'progress', stage, done, total, text_zh}
  *               {t:'ready', versions, boot_ms, route, jspi, beat}  {t:'boot-error', code, message_zh, detail}
  *               {t:'event', id, kind, ev}   {t:'viewstore', id, source, store}   {t:'heap', bytes}
- *               {t:'beat'}   {t:'reply', id, ok, value | error (+ fatal)}
+ *               {t:'beat'}   {t:'reply', id, ok, value | error (+ fatal), heap}
  * Every message carries at: the worker's clock (ms since 1970, performance.timeOrigin + now()).
  *
  * After a successful open_run (unless args._no_viewstore) and after a successful process, the
@@ -290,7 +290,7 @@ function handleCall(m) {
   var t0 = performance.now();
   return callPy(m.op, JSON.stringify(args)).then(function (r) {
     if (!r || !r.ok) {
-      post({ t: 'reply', id: m.id, ok: false, error: (r && r.error) || { code: 'E_PY', message: 'no reply', message_zh: '处理引擎没有返回结果', detail: '' }, ms: Math.round(performance.now() - t0) });
+      post({ t: 'reply', id: m.id, ok: false, error: (r && r.error) || { code: 'E_PY', message: 'no reply', message_zh: '处理引擎没有返回结果', detail: '' }, ms: Math.round(performance.now() - t0), heap: heapBytes() });
       return;
     }
     var after = Promise.resolve(null);
@@ -298,7 +298,8 @@ function handleCall(m) {
       after = postViewstore(m.id, m.op === 'process' ? 'processed' : 'opened');
     }
     return after.then(function (vsMs) {
-      var reply = { t: 'reply', id: m.id, ok: true, value: r.value, ms: Math.round(performance.now() - t0) };
+      // the heap size goes with the reply, so that a look at it right after the call is current
+      var reply = { t: 'reply', id: m.id, ok: true, value: r.value, ms: Math.round(performance.now() - t0), heap: heapBytes() };
       if (vsMs != null) reply.viewstore_ms = vsMs;
       post(reply, buffers(r.value, [], new Set()));
     });
