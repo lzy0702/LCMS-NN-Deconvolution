@@ -276,6 +276,14 @@
   }
 
   // Sticks in x order (labels are placed left to right); unlabelled ones first so labels stay on top.
+  // Left edge of a stick's label (width w): right of the stick at x, or left of it where the label
+  // would run past the plot's right edge. r = pixels per CSS pixel.
+  function stickLabelX(x, w, right, r) {
+    r = r || 1;
+    var lx = x + 3 * r;
+    if (lx + w + 2 * r > right) lx = x - 3 * r - w;
+    return lx;
+  }
   function sortedSticks(sticks) {
     return (sticks || []).slice().sort(function (a, b) {
       if (!a.label !== !b.label) return a.label ? 1 : -1;
@@ -363,6 +371,23 @@
   // ---------------------------------------------------------------- groups and shared state
   var groups = new Map(); // syncKey -> Set(plot)
   var drag = null; // {plot, x, y, shift, note}
+  // A click on a plot acts after this wait, unless a second click (double-click = 复原) follows.
+  // A press anywhere else on a plot first runs the click that is waiting, so actions keep their order.
+  var CLICK_DELAY_MS = 280;
+  var pendingClick = null; // {plot, run, timer}
+  function flushClick() {
+    var p = pendingClick;
+    if (!p) return;
+    pendingClick = null;
+    clearTimeout(p.timer);
+    p.run();
+  }
+  function dropClick(plot) {
+    if (pendingClick && (!plot || pendingClick.plot === plot)) {
+      clearTimeout(pendingClick.timer);
+      pendingClick = null;
+    }
+  }
   var hover = { plot: null, x: null, y: null };
   var allPlots = new Set();
 
@@ -580,11 +605,12 @@
           ctx.setLineDash([]);
           ctx.font = Math.round(11 * r) + "px " + FONT_FAMILY;
           var w = ctx.measureText(s.label).width;
-          var row = labelRows[0] + 4 * r < x ? 0 : labelRows[1] + 4 * r < x ? 1 : -1;
+          var lx = stickLabelX(x, w, b.left + b.width, r);
+          var row = labelRows[0] + 4 * r < lx ? 0 : labelRows[1] + 4 * r < lx ? 1 : -1;
           if (row >= 0) { // labels that would overlap both rows are left out (zoom in to see them)
             var ly = s.labelAt != null ? b.top + s.labelAt * b.height : y0;
-            drawLabel(ctx, s.label, x + 3 * r, ly + 2 * r + row * 14 * r, { color: COLORS.ink, box: true });
-            labelRows[row] = x + 3 * r + w;
+            drawLabel(ctx, s.label, lx, ly + 2 * r + row * 14 * r, { color: COLORS.ink, box: true });
+            labelRows[row] = lx + w;
           }
         }
       });
@@ -846,10 +872,17 @@
       return Math.max(200, w || 600);
     }
 
+    // A single click acts only once it is clear that no second click follows: a double-click
+    // (复原缩放) must not also run the plot's click action, once or twice.
+    function cancelPendingClick() { dropClick(plot); }
     function attachEvents(u) {
       var over = u.over;
       over.addEventListener("mousedown", function (ev) {
         if (ev.button !== 0) return;
+        if (pendingClick) {
+          if (pendingClick.plot === plot && ev.detail >= 2) dropClick(plot); // second press of a double-click
+          else flushClick();
+        }
         drag = { plot: plot, x: ev.clientX, y: ev.clientY, shift: ev.shiftKey, note: plot.noteMode, event: ev };
         var up = function (e2) {
           window.removeEventListener("mouseup", up, true);
@@ -862,12 +895,22 @@
           var lx = e2.clientX - rect.left, ty = e2.clientY - rect.top;
           var x = u.posToVal(lx, "x"), y = u.posToVal(ty, "y");
           if (ctx.note) { finishNote(x, y); return; }
-          if (spec.onClick) spec.onClick(x, y, e2, plot);
+          if (!spec.onClick) return;
+          flushClick();
+          if (e2.detail >= 2) return; // second click of a double-click: the zoom reset only
+          var run = function () { if (!plot.destroyed && plot.u === u && spec.onClick) spec.onClick(x, y, e2, plot); };
+          var entry = { plot: plot, run: run, timer: 0 };
+          entry.timer = setTimeout(function () {
+            if (pendingClick === entry) pendingClick = null;
+            run();
+          }, CLICK_DELAY_MS);
+          pendingClick = entry;
         };
         window.addEventListener("mouseup", up, true);
       });
       over.addEventListener("dblclick", function (ev) {
         ev.preventDefault();
+        cancelPendingClick();
         if (plot.noteMode) return;
         plot.resetZoom();
       });
@@ -1019,6 +1062,7 @@
 
     plot.destroy = function () {
       plot.destroyed = true;
+      cancelPendingClick();
       endNoteMode();
       if (ro) ro.disconnect();
       if (plot.u) plot.u.destroy();
@@ -1114,6 +1158,7 @@
     axisTitle: axisTitle,
     fitTitle: fitTitle,
     sortedSticks: sortedSticks,
+    stickLabelX: stickLabelX,
     layoutMarkers: layoutMarkers,
     envelopeDense: envelopeDense,
     spectrumSeries: spectrumSeries,

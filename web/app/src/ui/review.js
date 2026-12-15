@@ -7,7 +7,8 @@
  *   charge comb, the isotope positions and, when 样品信息 is set, the theoretical isotope envelope.
  * The RT plots share one cursor and one x zoom. Notes are read from and written to LCMS.store.
  *
- * Listens to: species:select, sample:changed, process:done, review:changed, note:changed, note:new.
+ * Listens to: species:select, sample:changed, run:opened, process:done, review:changed, note:changed,
+ * note:new.
  */
 (function () {
   "use strict";
@@ -41,10 +42,13 @@
   function polZh(p) { return pol(p) < 0 ? "负离子" : "正离子"; }
 
   // ---------------------------------------------------------------- data access
+  // The page's store holds the result of the open run (null after another run is opened); the
+  // result handed over with process:done is used only where there is no store.
   function getBundle() {
     var s = store();
-    var b = s && (typeof s.getBundle === "function" ? s.getBundle() : s.bundle);
-    return b || st.lastBundle;
+    if (s && typeof s.getBundle === "function") return s.getBundle() || null;
+    if (s && "bundle" in s) return s.bundle || null;
+    return st.lastBundle;
   }
   function getSpecies(id) {
     var b = getBundle();
@@ -680,7 +684,7 @@
     if (!el) return;
     el.innerHTML = "";
     var notes = speciesNotes(st.speciesId);
-    el.appendChild(h("h4", null, "标注（" + notes.length + "）" + (notes.length ? "" : " · 用图上方的「添加标注」或快捷键 A 添加")));
+    el.appendChild(h("h4", null, "标注（" + notes.length + "）" + (notes.length ? "" : " · 用图上方的「添加标注」或快捷键 N 添加")));
     if (!notes.length) return;
     var ul = h("ul");
     notes.forEach(function (n) {
@@ -730,7 +734,7 @@
   function isShown() {
     return !!(st.root && st.root.offsetParent !== null && st.root.getClientRects().length);
   }
-  // 'note:new' (shortcut A): a note at the cursor of the review plot last hovered.
+  // 'note:new' (shortcut N): a note at the cursor of the review plot last hovered.
   function onNoteNew(p) {
     if (!st.ctx || (p && p.scope === "viewer")) return;
     if (!(p && p.scope === "species") && !isShown()) return;
@@ -774,6 +778,19 @@
       if (p && p.bundle) st.lastBundle = p.bundle;
       if (!st.root) init();
       show(null);
+    });
+    // another run: the plots of the previous run's species go (the store has dropped its result);
+    // a run opened again with its result kept stays as it is
+    bus.on("run:opened", function () {
+      st.lastBundle = null;
+      st.target = null;
+      st.targetKey = null;
+      st.targetPromise = null;
+      st.localNotes = [];
+      if (st.speciesId != null && getSpecies(st.speciesId)) return;
+      st.speciesId = null;
+      st.selectedZ = null;
+      if (st.root) render();
     });
     bus.on("sample:changed", function (p) {
       st.sampleFromEvent = p ? p.target || null : null;

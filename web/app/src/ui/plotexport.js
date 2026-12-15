@@ -263,12 +263,13 @@
       stickOut.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(ya) + '" y2="' + n2(yb) + '"' + paint("stroke", s.color || C.ink) + ' stroke-width="' + (s.width || 1) + '"' + dashAttr(s.dash) + "/>");
       if (s.label) {
         var w = textWidth(s.label, 11);
-        var row = labelRows[0] + 4 < x ? 0 : labelRows[1] + 4 < x ? 1 : -1;
+        var lx = plots.stickLabelX(+x, w, g.left + g.pw, 1);   // left of the stick near the right edge (as on screen)
+        var row = labelRows[0] + 4 < lx ? 0 : labelRows[1] + 4 < lx ? 1 : -1;
         if (row < 0) return;
         var ty = (s.labelAt != null ? g.top + s.labelAt * g.ph : ya) + 2 + row * 14;
-        stickOut.push('<rect x="' + n2(x + 1) + '" y="' + n2(ty - 1) + '" width="' + n2(w + 4) + '" height="14" fill="#ffffff" fill-opacity="0.88"/>' +
-                      '<text x="' + n2(x + 3) + '" y="' + n2(ty + 10) + '" fill="' + C.ink + '">' + esc(s.label) + "</text>");
-        labelRows[row] = x + 3 + w;
+        stickOut.push('<rect x="' + n2(lx - 2) + '" y="' + n2(ty - 1) + '" width="' + n2(w + 4) + '" height="14" fill="#ffffff" fill-opacity="0.88"/>' +
+                      '<text x="' + n2(lx) + '" y="' + n2(ty + 10) + '" fill="' + C.ink + '">' + esc(s.label) + "</text>");
+        labelRows[row] = lx + w;
       }
     });
     if (stickOut.length) out.push('<g class="sticks">' + stickOut.join("") + "</g>");
@@ -446,7 +447,12 @@
     else if (kind === "csv") p = saveData(plotToCSV(plot), name, "text/csv");
     else return Promise.reject(new Error("unknown export kind " + kind));
     return p.then(function (r) {
-      if (LCMS.bus && LCMS.bus.emit) LCMS.bus.emit("plot:exported", { kind: kind, filename: name, plot: plot.spec.id });
+      // the save dialog was closed without saving: nothing was written, so no 「已保存」 message
+      var cancelled = !!(r && (r.cancelled || r.saved === false));
+      if (LCMS.bus && LCMS.bus.emit) {
+        LCMS.bus.emit(cancelled ? "plot:export-cancelled" : "plot:exported",
+                      { kind: kind, filename: name, plot: plot.spec.id, saved_as: r && r.name || name });
+      }
       return r;
     }, function (err) {
       console.warn("导出失败 (export failed)", err);

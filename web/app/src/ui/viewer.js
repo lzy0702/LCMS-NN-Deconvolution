@@ -24,8 +24,9 @@
   var st = {
     root: null, els: {}, plots: {}, chroms: [], polarity: null, show: { tic: true, bpc: true, uv: true },
     uvAligned: true, speciesOverlay: false, eics: [], eicSeq: 0, spectrum: null, sel: null,
-    loading: null, loadedFor: null, localNotes: [], lastBundle: null,
+    loading: null, loadingFor: null, loadedFor: null, localNotes: [], lastBundle: null, layoutH: 0, gen: 0,
   };
+  var NO_RUN = "尚未打开数据文件。在「处理」页选择 mzML / mzMLb 文件后，即可在这里浏览整个运行（处理前、处理中均可）。";
 
   function P() { return LCMS.ui.plots; }
   function h(tag, cls, text) {
@@ -44,7 +45,13 @@
   function polZh(p) { return pol(p) < 0 ? "负离子" : "正离子"; }
   function view() { return LCMS.view || null; }
   function store() { return LCMS.store || null; }
-  function getBundle() { var s = store(); return (s && s.bundle) || st.lastBundle; }
+  // The page's store holds the result of the open run (null once another run is opened); the result
+  // handed over with process:done is used only where there is no store.
+  function getBundle() {
+    var s = store();
+    if (s && "bundle" in s) return s.bundle || null;
+    return st.lastBundle;
+  }
   function runInfo() {
     var s = store();
     var b = getBundle();
@@ -202,6 +209,10 @@
       ".vw-lnk{border:0;background:none;cursor:pointer;color:#0b5cad;font:12px " + F + ";padding:0 4px}",
       ".vw-del{color:#a33}",
       ".vw-err{color:#a33;font-size:12px}",
+      ".vw-eicbar{margin-top:8px}",
+      // the viewer scrolls inside its own box (the page's pane around it does not scroll)
+      ".vw-root{height:100%;overflow:auto;box-sizing:border-box}",
+      ".vw-eicbar .vw-eict{font-weight:600;color:#191919;font-size:13px}",
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -259,15 +270,22 @@
     wrap.appendChild(h("div", "vw-hint", "单击色谱 = 该时刻的单次扫描谱 · Shift + 拖动 = 区间平均谱（显示用） · 拖动 = 缩放 · 双击 = 复原 · 单击质谱峰 = 提取 EIC"));
     st.els.msg = h("div", "vw-msg");
     wrap.appendChild(st.els.msg);
+    // chromatograms, then the spectrum they select (in view without scrolling), then the EICs
+    var body = h("div", "vw-body");
+    wrap.appendChild(body);
+    st.els.body = body;
     st.els.chrom = h("div");
     st.els.bpc = h("div");
     st.els.uv = h("div");
+    st.els.spectrum = h("div");
     st.els.eic = h("div");
-    wrap.appendChild(st.els.chrom);
-    wrap.appendChild(st.els.bpc);
-    wrap.appendChild(st.els.uv);
+    body.appendChild(st.els.chrom);
+    body.appendChild(st.els.bpc);
+    body.appendChild(st.els.uv);
+    body.appendChild(st.els.spectrum);
     // EIC input row
-    var er = h("div", "vw-bar");
+    var er = h("div", "vw-bar vw-eicbar");
+    er.appendChild(h("span", "vw-l vw-eict", "EIC"));
     var ml = h("label");
     ml.appendChild(h("span", "vw-l", "m/z"));
     var mz = h("input");
@@ -303,10 +321,13 @@
     add.setAttribute("data-ctl", "eic-add");
     var clr = h("button", "vw-btn", "清除全部 EIC");
     clr.type = "button";
+    clr.setAttribute("data-ctl", "eic-clear");
     er.appendChild(add);
     er.appendChild(clr);
     var err = h("span", "vw-err");
     er.appendChild(err);
+    st.els.eicHint = h("span", "vw-l", "单击上方质谱峰或输入 m/z 提取，可多条叠加显示");
+    er.appendChild(st.els.eicHint);
     st.els.mz = mz;
     st.els.tol = tol;
     st.els.unit = unit;
@@ -315,20 +336,18 @@
       var v = parseFloat(mz.value);
       if (!(v > 0)) { err.textContent = "请输入有效的 m/z"; return; }
       err.textContent = "";
-      addEic(v, parseFloat(tol.value), unit.value);
+      addEic(v, parseFloat(tol.value), unit.value, { reveal: true });
     }
     add.addEventListener("click", submit);
     mz.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") submit(); });
     tol.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") submit(); });
     clr.addEventListener("click", function () { st.eics = []; renderEics(); });
-    wrap.appendChild(er);
+    body.appendChild(er);
     st.els.eicList = h("div", "vw-eics");
-    wrap.appendChild(st.els.eicList);
-    wrap.appendChild(st.els.eic);
-    st.els.spectrum = h("div");
-    wrap.appendChild(st.els.spectrum);
+    body.appendChild(st.els.eicList);
+    body.appendChild(st.els.eic);
     st.els.notes = h("div", "vw-notes");
-    wrap.appendChild(st.els.notes);
+    body.appendChild(st.els.notes);
   }
 
   function defaultTol() {
@@ -345,16 +364,31 @@
     st.els.msg.textContent = text || "";
     st.els.msg.style.display = text ? "" : "none";
   }
+  // The page's store knows whether a run is open; without a store the data API is asked.
+  function noRunOpen() {
+    var s = store();
+    return !!(s && "runInfo" in s && !s.runInfo && !getBundle());
+  }
+  function showNoRun() {
+    message(NO_RUN);
+    if (st.els.body) st.els.body.style.display = "none";
+  }
   function load() {
     var v = view();
-    if (!v || typeof v.chromatograms !== "function") {
-      message("尚未打开数据文件。在「处理」页选择 mzML / mzMLb 文件后，即可在这里浏览整个运行（处理前、处理中均可）。");
+    if (!v || typeof v.chromatograms !== "function" || noRunOpen()) {
+      showNoRun();
       return Promise.resolve(false);
     }
+    if (st.els.body) st.els.body.style.display = "";
     var key = runName() + "|" + (runInfo() && runInfo().file);
     if (st.loadedFor === key && st.chroms.length) return Promise.resolve(true);
+    if (st.loadingFor === key && st.loading) return st.loading;
     message("正在读取色谱…");
+    st.loadingFor = key;
+    var gen = st.gen;
     st.loading = Promise.resolve(v.chromatograms()).then(function (list) {
+      if (gen !== st.gen) return false;
+      st.loadingFor = null;
       st.chroms = (list || []).filter(function (c) { return c && c.t && c.t.length; });
       st.loadedFor = key;
       var pols = [];
@@ -373,7 +407,11 @@
       showApexScan();
       return true;
     }, function (err) {
-      message("读取色谱失败：" + ((err && (err.message_zh || err.message)) || err));
+      if (gen !== st.gen) return false;
+      st.loadingFor = null;
+      // the data API's "no run open" is a state, not a failure
+      if (err && err.code === "E_INPUT") showNoRun();
+      else message("读取色谱失败：" + ((err && (err.message_zh || err.message)) || err));
       return false;
     });
     return st.loading;
@@ -392,12 +430,54 @@
     return lo < hi ? [lo, hi] : null;
   }
 
+  // ---------------------------------------------------------------- heights
+  // TIC/BPC/UV and the spectrum share the visible height of the viewer, so that the spectrum a click
+  // on a chromatogram selects is in view; the EIC plot comes below them. Only the lowest trace has
+  // the time axis title (export always writes it).
+  var AXIS_TITLE_PX = 26;
+  function traceCount() {
+    var two = st.show.tic && st.show.bpc;
+    var uv = st.show.uv && chromsOf("uv").length > 0;
+    return (two ? 2 : 1) + (uv ? 1 : 0);
+  }
+  function visibleHeight() {
+    var H = st.root ? st.root.clientHeight : 0;
+    return H > 360 ? H : 0;
+  }
+  function layout() {
+    var n = traceCount();
+    var H = visibleHeight() || 700;
+    // the control bar and hint, a title row per plot, the time axis title and the spectrum's axis
+    var avail = H - 64 - 32 * (n + 1) - AXIS_TITLE_PX - 8;
+    var spec = Math.max(200, Math.round(avail * 0.42));
+    var rest = Math.max(avail - spec, 84 * n);
+    var share = n === 1 ? [1] : n === 2 ? [0.55, 0.45] : [0.37, 0.31, 0.32];
+    var traces = share.map(function (f, i) { return Math.max(84, Math.round(rest * f)) + (i === n - 1 ? AXIS_TITLE_PX : 0); });
+    return { traces: traces, spectrum: spec };
+  }
+  function applyHeights() {
+    var H = visibleHeight();
+    if (!H || H === st.layoutH) return;
+    st.layoutH = H;
+    var L = layout();
+    [st.plots.chrom, st.plots.bpc, st.plots.uv].filter(Boolean).forEach(function (p, i) {
+      if (L.traces[i]) p.setHeight(L.traces[i]);
+    });
+    if (st.plots.spectrum) st.plots.spectrum.setHeight(L.spectrum);
+  }
+  // after a click: bring the plot that changed into view when it is below the fold
+  function reveal(el) {
+    if (el && el.scrollIntoView && st.root && st.root.getClientRects().length) el.scrollIntoView({ block: "nearest" });
+  }
+
   function chromHandlers(plotId) {
     return {
-      onClick: function (x) { showScan(plotId === "uv" ? x - uvOffset() : x); },
+      onClick: function (x) {
+        showScan(plotId === "uv" ? x - uvOffset() : x).then(function (r) { if (r) reveal(st.els.spectrum); });
+      },
       onRangeSelect: function (a, b) {
         var off = plotId === "uv" ? uvOffset() : 0;
-        showRange(a - off, b - off);
+        showRange(a - off, b - off).then(function (r) { if (r) reveal(st.els.spectrum); });
       },
       onNote: onNoteFor(plotId),
     };
@@ -418,20 +498,22 @@
       }) };
     });
     var mainK = traces.length ? traces[0].kind : "tic";
-    function chromSpec(k, ser, height) {
+    var L = layout(), n = L.traces.length;
+    st.layoutH = visibleHeight();
+    function chromSpec(k, ser, height, last) {
       var unit = ser.length && ser[0].unit ? ser[0].unit : "";
       return Object.assign({
         id: k, title: k === "tic" ? "TIC（总离子流色谱）" : "BPC（基峰色谱）", subtitle: polZh(st.polarity),
-        x: { label: "保留时间", unit: "min" }, y: { label: k.toUpperCase(), unit: unit },
+        x: { label: "保留时间", unit: "min", hideTitle: !last }, y: { label: k.toUpperCase(), unit: unit },
         height: height, series: ser, syncKey: SYNC, notes: rtNotes(0), home: rtRangeAll(),
         emptyText: kinds.length ? "该极性没有 " + k.toUpperCase() : "请勾选 TIC 或 BPC",
         fileBase: base(k),
       }, chromHandlers(k));
     }
     var two = traces.length > 1;
-    st.plots.chrom = plots.create(st.els.chrom, chromSpec(mainK, traces.length ? traces[0].ser : [], two ? 140 : 170));
+    st.plots.chrom = plots.create(st.els.chrom, chromSpec(mainK, traces.length ? traces[0].ser : [], L.traces[0], n === 1));
     st.els.bpc.style.display = two ? "" : "none";
-    if (two) st.plots.bpc = plots.create(st.els.bpc, chromSpec(traces[1].kind, traces[1].ser, 110));
+    if (two) st.plots.bpc = plots.create(st.els.bpc, chromSpec(traces[1].kind, traces[1].ser, L.traces[1], n === 2));
     var uvs = st.show.uv ? chromsOf("uv") : [];
     st.els.uv.style.display = uvs.length ? "" : "none";
     if (uvs.length) {
@@ -451,7 +533,7 @@
         id: "uv", title: "UV", subtitle: !known ? "无延迟信息，显示原始 UV 时间" : aligned ? "已按 UV→MS 延迟 " + fmt(d, 3) + " min 对齐" + (uvDelayLabel() ? "（" + uvDelayLabel() + "）" : "") : "原始 UV 时间（延迟 " + fmt(d, 3) + " min）",
         x: { label: "保留时间", unit: "min" }, y: { label: "吸光度", unit: ser[0].unit || "mAU", min0: false },
         // zoomed with the MS plots also in raw UV time (same numbers on the axis; the subtitle says which time)
-        height: 120, series: ser, syncKey: SYNC, notes: rtNotes(uvOffset()), tools: tools, home: rtRangeAll(),
+        height: L.traces[n - 1], series: ser, syncKey: SYNC, notes: rtNotes(uvOffset()), tools: tools, home: rtRangeAll(),
         fileBase: base("uv"),
       }, chromHandlers("uv")));
     }
@@ -459,7 +541,7 @@
     applyOverlays();
   }
 
-  function addEic(mz, tol, unit) {
+  function addEic(mz, tol, unit, opts) {
     var v = view();
     if (!v || typeof v.eic !== "function") return Promise.resolve(null);
     if (!(tol > 0)) tol = defaultTol().value;
@@ -468,7 +550,11 @@
     var e = { id: ++st.eicSeq, mz: mz, tol: tol, unit: unit, lo: mz - half, hi: mz + half,
               color: EIC_COLORS[(st.eicSeq - 1) % EIC_COLORS.length], t: [], y: [], polarity: st.polarity };
     st.eics.push(e);
-    return fetchEic(e).then(function () { renderEics(); return e; });
+    return fetchEic(e).then(function () {
+      renderEics();
+      if (opts && opts.reveal) reveal(st.els.eic);
+      return e;
+    });
   }
   function fetchEic(e) {
     return Promise.resolve(view().eic(e.lo, e.hi, { polarity: st.polarity })).then(function (r) {
@@ -506,11 +592,14 @@
     });
     var keep = st.plots.eic ? st.plots.eic.getXRange() : (st.plots.chrom ? st.plots.chrom.getXRange() : null);
     if (st.plots.eic) { st.plots.eic.destroy(); delete st.plots.eic; }
-    if (!st.chroms.length && !st.eics.length) return;
+    // no EIC yet: only the input row (with its hint), no empty plot
+    if (st.els.eicHint) st.els.eicHint.style.display = st.eics.length ? "none" : "";
+    st.els.eic.style.display = st.eics.length ? "" : "none";
+    if (!st.eics.length) return;
     st.plots.eic = P().create(st.els.eic, Object.assign({
       id: "eic", title: "EIC", subtitle: st.eics.length ? polZh(st.polarity) + " · " + st.eics.length + " 条" : "单击质谱峰或输入 m/z 提取",
       x: { label: "保留时间", unit: "min" }, y: { label: "强度", unit: "" },
-      height: 150, syncKey: SYNC, notes: rtNotes(0), home: rtRangeAll(),
+      height: 170, syncKey: SYNC, notes: rtNotes(0), home: rtRangeAll(),
       series: st.eics.filter(function (e) { return e.t && e.t.length; }).map(function (e) {
         return { label: eicLabel(e), x: e.t, y: e.y, color: e.color, width: 1.25 };
       }),
@@ -584,14 +673,14 @@
     st.plots.spectrum = P().create(st.els.spectrum, {
       id: "spectrum", title: sp ? sp.title : "质谱", subtitle: sp ? polZh(st.polarity) + (sp.kind === "range" ? " · 仅供显示，软件判别用的是各物种的窗口谱" : "") : "单击色谱选择时间",
       x: { label: "m/z", unit: "", digits: 4 }, y: { label: "强度", unit: "" },
-      height: 210,
+      height: layout().spectrum,
       series: sp && sp.mz.length ? [P().spectrumSeries(sp.kind === "range" ? "平均谱" : "单次扫描", sp.mz, sp.y, scanKind())] : [],
       notes: specNotes(),
       emptyText: sp ? "该扫描没有数据" : "单击上方色谱选择时间",
       onClick: function (x, y, ev, plot) {
         var mz = peakNear(plot, x);
         if (st.els.mz) st.els.mz.value = mz.toFixed(4);
-        addEic(mz, parseFloat(st.els.tol.value), st.els.unit.value);
+        addEic(mz, parseFloat(st.els.tol.value), st.els.unit.value, { reveal: true });
       },
       onNote: onNoteFor("spectrum"),
       fileBase: base("spectrum"),
@@ -681,7 +770,7 @@
         if (st.plots.chrom) st.plots.chrom.setXRange(p.rt - half, p.rt + half);
         tasks.push(showScan(p.rt));
       }
-      if (p.mz != null && isFinite(p.mz)) tasks.push(addEic(+p.mz, parseFloat(st.els.tol.value), st.els.unit.value));
+      if (p.mz != null && isFinite(p.mz)) tasks.push(addEic(+p.mz, parseFloat(st.els.tol.value), st.els.unit.value, { reveal: true }));
       return Promise.all(tasks);
     });
   }
@@ -703,6 +792,8 @@
     if (!el) return false;
     if (st.root !== el) {
       st.root = el;
+      ensureCss();
+      el.classList.add("vw-root");
       buildDom();
       renderNoteList();
     }
@@ -716,7 +807,9 @@
     st.eics = [];
     st.spectrum = null;
     st.sel = null;
+    st.gen++;            // a reading of the previous run that is still under way is dropped
     st.loadedFor = null;
+    st.loadingFor = null;
     st.loading = null;
     st.polarity = null;
     if (st.root) { buildDom(); renderNoteList(); }
@@ -727,14 +820,20 @@
     if (wired || !LCMS.bus) return;
     wired = true;
     var bus = LCMS.bus;
-    bus.on("run:opened", function () { reset(); init(); });
+    // another run: nothing of the previous run's result is kept (UV delay, species marks)
+    bus.on("run:opened", function () { st.lastBundle = null; st.localNotes = []; reset(); init(); });
     bus.on("process:done", function (p) {
       if (p && p.bundle) st.lastBundle = p.bundle;
       // the chromatograms may have been drawn before the result (and its UV delay) was there
       if (!st.root) init(); else load().then(function (ok) { if (ok) renderChroms(true); });
     });
     bus.on("viewer:goto", function (p) { if (!st.root) init(); goto(p); });
-    bus.on("tab:show", function (p) { if (p && p.name === "viewer") init(); });
+    bus.on("tab:show", function (p) { if (p && p.name === "viewer") { init(); applyHeights(); } });
+    var resizeTimer = null;
+    window.addEventListener("resize", function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(applyHeights, 150);
+    });
     bus.on("note:changed", function () { refreshNotes(); });
     bus.on("review:changed", function () { refreshNotes(); });
     bus.on("note:new", onNoteNew);

@@ -228,10 +228,12 @@ test('theoretical envelope appears when 样品信息 is set', async () => {
   await t.close();
 });
 
-test('notes: 添加标注, the A shortcut event, the list and zoom to a note', async () => {
+test('notes: 添加标注, the N shortcut event, the list and zoom to a note', async () => {
   const t = await open('review');
   const { page } = t;
   await selectSpecies(page, 1);
+  // the hint names the page's key for a note (N)
+  assert.match(await page.textContent('#review-plots .rv-notes h4'), /快捷键 N/);
   const eic = '#review-plots .lp-plot[data-plot="eic"]';
   await page.click(`${eic} [data-tool="add-note"]`);
   const box = await overBox(page, eic);
@@ -284,9 +286,12 @@ test('free viewer: scan on click, averaged spectrum on Shift+drag, EIC from a pe
   const { page } = t;
   await page.waitForFunction(() => document.querySelector('#viewer-root .lp-plot[data-plot="spectrum"] canvas'));
   const chrom = '#viewer-root .lp-plot[data-plot="tic"]';
-  const box = await overBox(page, chrom);
+  // no EIC yet: the input row only, no empty EIC plot
+  assert.equal(await page.locator('#viewer-root .lp-plot[data-plot="eic"]').count(), 0);
+  let box = await overBox(page, chrom);
   await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
   await page.waitForFunction(() => /扫描 #/.test(document.querySelector('#viewer-root .lp-plot[data-plot="spectrum"] .lp-t').textContent));
+  box = await overBox(page, chrom);
   await drag(page, box, 0.45, 0.5, { shift: true });
   await page.waitForFunction(() => /显示用平均谱/.test(document.querySelector('#viewer-root .lp-plot[data-plot="spectrum"] .lp-t').textContent));
   const r = await page.evaluate(() => LCMS.ui.viewer.plots().chrom.getXRange());
@@ -337,6 +342,154 @@ test('free viewer: scan on click, averaged spectrum on Shift+drag, EIC from a pe
     await page.evaluate(() => document.getElementById('viewer-root').scrollTo(0, 0));
     await page.screenshot({ path: path.join(SHOTS, 'viewer_synthetic.png') });
   }
+  await noProblems(t);
+  await t.close();
+});
+
+test('a double-click only resets the zoom: the click action does not run', async () => {
+  const t = await open('viewer');
+  const { page } = t;
+  await page.waitForFunction(() => LCMS.ui.viewer.plots().spectrum && LCMS.ui.viewer.plots().spectrum.table[0].length > 0);
+  await page.evaluate(() => {
+    const v = LCMS.view, scanAt = v.scanAt;
+    window.__scanCalls = 0;
+    v.scanAt = function () { window.__scanCalls++; return scanAt.apply(this, arguments); };
+  });
+  // on the spectrum: no EIC is added
+  const sb = await overBox(page, '#viewer-root .lp-plot[data-plot="spectrum"]');
+  await page.mouse.dblclick(sb.x + sb.width * 0.4, sb.y + sb.height * 0.6);
+  await page.waitForTimeout(600);
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.viewer.eics()), [], 'no EIC from a double-click');
+  // on a chromatogram: an averaged spectrum (Shift + drag) stays
+  const tic = '#viewer-root .lp-plot[data-plot="tic"]';
+  await drag(page, await overBox(page, tic), 0.45, 0.5, { shift: true });
+  await page.waitForFunction(() => /显示用平均谱/.test(document.querySelector('#viewer-root .lp-plot[data-plot="spectrum"] .lp-t').textContent));
+  const tb = await overBox(page, tic);
+  await page.mouse.dblclick(tb.x + tb.width * 0.5, tb.y + tb.height * 0.5);
+  await page.waitForTimeout(600);
+  assert.equal(await page.evaluate(() => window.__scanCalls), 0, 'no scan read on a double-click');
+  assert.match(await page.textContent('#viewer-root .lp-plot[data-plot="spectrum"] .lp-t'), /显示用平均谱/);
+  // a single click still shows the scan, once
+  await page.mouse.click(tb.x + tb.width * 0.5, tb.y + tb.height * 0.5);
+  await page.waitForFunction(() => /扫描 #/.test(document.querySelector('#viewer-root .lp-plot[data-plot="spectrum"] .lp-t').textContent));
+  assert.equal(await page.evaluate(() => window.__scanCalls), 1);
+  await noProblems(t);
+  await t.close();
+});
+
+test('free viewer at 1366x768: the spectrum is in view; no open run says so', async () => {
+  const t = await open('viewer', '&store=1');
+  const { page } = t;
+  await page.waitForFunction(() => LCMS.ui.viewer.plots().spectrum && LCMS.ui.viewer.plots().spectrum.table[0].length > 0);
+  await page.evaluate(() => document.getElementById('viewer-root').scrollTo(0, 0));
+  const over = await page.locator('#viewer-root .lp-plot[data-plot="spectrum"] .u-over').first().boundingBox();
+  assert.ok(over && over.y + over.height <= 768, `spectrum inside the window: ${JSON.stringify(over)}`);
+  assert.ok(over.height >= 120, `spectrum is tall enough to read: ${over.height}`);
+  // no run open (the page's store has none): a hint, not an error, and no empty plots
+  await page.evaluate(() => {
+    LCMS.store.runInfo = null;
+    LCMS.store.bundle = null;
+    LCMS.ui.viewer.reset();
+    return LCMS.ui.viewer.init();
+  });
+  const msg = await page.textContent('#viewer-root .vw-msg');
+  assert.match(msg, /尚未打开数据文件/);
+  assert.equal(await page.locator('#viewer-root .vw-body').isVisible(), false);
+  await noProblems(t);
+  await t.close();
+  // without a store: the data API's "no run open" (E_INPUT) gives the same hint
+  const u = await open('viewer');
+  await u.page.evaluate(() => {
+    LCMS.view.chromatograms = () => Promise.reject({ code: 'E_INPUT', message: 'no run open', message_zh: '尚未打开数据文件' });
+    LCMS.ui.viewer.reset();
+    return LCMS.ui.viewer.init();
+  });
+  await u.page.waitForFunction(() => /尚未打开数据文件/.test(document.querySelector('#viewer-root .vw-msg').textContent));
+  assert.doesNotMatch(await u.page.textContent('#viewer-root .vw-msg'), /失败/);
+  await noProblems(u);
+  await u.close();
+});
+
+test('another run opened: the review and the viewer drop the previous result', async () => {
+  const run2 = { name: '第二个运行', file: 'second.mzML', n_scans: 10, rt_range: [0, 20], mz_range: [500, 2000], polarities: [-1], ms_levels: [1] };
+  const t = await open('review', '&store=1');
+  const { page } = t;
+  await selectSpecies(page, 1);
+  await page.evaluate((r) => { LCMS.store.setRun(r); LCMS.bus.emit('run:opened', { runInfo: r }); }, run2);
+  await page.waitForFunction(() => document.querySelector('#review-plots .rv-empty'));
+  assert.match(await page.textContent('#review-plots .rv-empty'), /尚无结果/);
+  assert.deepEqual(await page.evaluate(() => Object.keys(LCMS.ui.review.plots())), []);
+  // a species picked from a stale list does not resolve against the old result
+  await page.evaluate(() => LCMS.bus.emit('species:select', { species_id: 1 }));
+  assert.deepEqual(await page.evaluate(() => Object.keys(LCMS.ui.review.plots())), []);
+  await noProblems(t);
+  await t.close();
+
+  const v = await open('viewer', '&store=1');
+  await v.page.waitForFunction(() => LCMS.ui.viewer.plots().uv);
+  assert.match(await v.page.evaluate(() => LCMS.ui.viewer.plots().uv.spec.subtitle), /已按 UV→MS 延迟/);
+  await v.page.evaluate((r) => { LCMS.store.setRun(r); LCMS.bus.emit('run:opened', { runInfo: r }); }, run2);
+  await v.page.waitForFunction(() => LCMS.ui.viewer.plots().uv && /第二个运行/.test(LCMS.ui.viewer.plots().chrom.spec.fileBase));
+  assert.match(await v.page.evaluate(() => LCMS.ui.viewer.plots().uv.spec.subtitle), /无延迟信息/, 'no UV delay of the previous run');
+  await v.page.evaluate(() => LCMS.ui.viewer.setSpeciesOverlay(true));
+  assert.equal(await v.page.evaluate(() => (LCMS.ui.viewer.plots().chrom.spec.markers || []).length), 0, 'no species of the previous run');
+  await noProblems(v);
+  await v.close();
+});
+
+test('a cancelled save says nothing was saved', async () => {
+  const t = await open('review');
+  const { page } = t;
+  await selectSpecies(page, 1);
+  await page.evaluate(() => {
+    window.__events = [];
+    ['plot:exported', 'plot:export-cancelled'].forEach((n) => LCMS.bus.on(n, (p) => window.__events.push([n, p.kind])));
+    LCMS.saveFile = () => Promise.resolve({ saved: false, cancelled: true });
+  });
+  await page.click('#review-plots .lp-plot[data-plot="tic"] [data-tool="export-csv"]');
+  await page.waitForFunction(() => window.__events.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.__events), [['plot:export-cancelled', 'csv']]);
+  await noProblems(t);
+  await t.close();
+});
+
+test('a comb label at the right edge is drawn left of its stick, on screen and in the SVG', async () => {
+  const t = await open('unit');
+  const r = await t.page.evaluate(async () => {
+    const P = LCMS.ui.plots, root = document.getElementById('unit-root');
+    const box = document.createElement('div');
+    root.appendChild(box);
+    const xs = Array.from({ length: 200 }, (_, i) => 100 + i * 0.05), ys = xs.map((x) => 1 + Math.sin(x));
+    const plot = P.create(box, { id: 'spectrum', title: '边缘标签', x: { label: 'm/z' }, series: [{ label: '质谱', x: xs, y: ys }],
+                                 sticks: [{ x: 101, label: 'z=3', labelAt: 0.1 }, { x: 109.9, label: 'z=10', labelAt: 0.1 }] });
+    plot.setXRange(100, 109.95);
+    const calls = [];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+      if (/^z=/.test(text)) calls.push({ text, x, w: this.measureText(text).width });
+      return fill.apply(this, arguments);
+    };
+    plot.u.redraw(false);
+    await new Promise((res) => setTimeout(res, 100));   // uPlot draws on its next commit
+    CanvasRenderingContext2D.prototype.fillText = fill;
+    const b = plot.u.bbox;
+    const z10 = calls.find((c) => c.text === 'z=10'), z3 = calls.find((c) => c.text === 'z=3');
+    const stickPx = plot.u.valToPos(109.9, 'x', true), stick3Px = plot.u.valToPos(101, 'x', true);
+    const svg = LCMS.ui.plotexport.plotToSVG(plot);
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const texts = Array.from(doc.querySelectorAll('g.sticks text')).map((e) => ({ t: e.textContent, x: +e.getAttribute('x') }));
+    const lines = Array.from(doc.querySelectorAll('g.sticks line')).map((e) => +e.getAttribute('x1'));
+    const right = +doc.documentElement.getAttribute('width');
+    return { z10, z3, stickPx, stick3Px, right: b.left + b.width, texts, lines, svgW: right };
+  });
+  assert.ok(r.z10 && r.z3, 'both labels drawn');
+  assert.ok(r.z10.x + r.z10.w <= r.right, `z=10 inside the plot: ${r.z10.x}+${r.z10.w} <= ${r.right}`);
+  assert.ok(r.z10.x < r.stickPx, 'z=10 left of its stick');
+  assert.ok(r.z3.x > r.stick3Px, 'z=3 right of its stick as usual');
+  const t10 = r.texts.find((e) => e.t === 'z=10'), t3 = r.texts.find((e) => e.t === 'z=3');
+  assert.ok(t10 && t3, 'labels in the SVG');
+  assert.ok(t10.x < Math.max(...r.lines), 'SVG: z=10 left of its stick');
+  assert.ok(t3.x > Math.min(...r.lines), 'SVG: z=3 right of its stick');
   await noProblems(t);
   await t.close();
 });
