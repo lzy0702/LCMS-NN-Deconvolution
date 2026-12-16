@@ -43,6 +43,23 @@
     if (text != null) e.textContent = text;
     return e;
   }
+  // the "?" of an option: nothing on pages without the help panel (test harness pages)
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== "function") return null;
+    var o = opts || {};
+    return H.trigger(id, { label: label, target: o.target || null, small: !!o.small });
+  }
+  // a labelled control with its "?" right beside it (outside the label); the control alone
+  // where there is no help panel
+  function withHelp(lab, id, label) {
+    var q = helpBtn(id, label, { target: lab });
+    if (!q) return lab;
+    var g = h("span", "vw-g");
+    g.appendChild(lab);
+    g.appendChild(q);
+    return g;
+  }
   function fmt(v, d) { return v == null || !isFinite(v) ? "—" : Number(v).toFixed(d); }
   function pol(v) {
     if (v === 1 || v === -1) return v;
@@ -242,7 +259,7 @@
     var polSel = h("select");
     polSel.setAttribute("data-ctl", "polarity");
     pg.appendChild(polSel);
-    bar.appendChild(pg);
+    bar.appendChild(withHelp(pg, "viewer:polarity", "极性"));
     // traces
     var tg = h("span", "vw-g");
     tg.appendChild(h("span", "vw-l", "色谱"));
@@ -257,6 +274,8 @@
       lab.appendChild(document.createTextNode(k.toUpperCase()));
       tg.appendChild(lab);
     });
+    var tq = helpBtn("viewer:traces", "色谱 TIC / BPC / UV");
+    if (tq) tg.appendChild(tq);
     bar.appendChild(tg);
     var ovl = h("label");
     var ovcb = h("input");
@@ -267,7 +286,7 @@
     ovl.appendChild(ovcb);
     ovl.appendChild(document.createTextNode("显示物种标记"));
     ovl.title = "在色谱上标出结果中各物种的 RT 窗口，在质谱上标出该时间段内物种各电荷态的 m/z";
-    bar.appendChild(ovl);
+    bar.appendChild(withHelp(ovl, "viewer:species-overlay", "显示物种标记"));
     wrap.appendChild(bar);
     st.els.polSel = polSel;
     st.els.overlayCb = ovcb;
@@ -313,6 +332,8 @@
     pick.appendChild(h("span", "vw-l", "所选峰"));
     pick.appendChild(st.els.pickText);
     pick.appendChild(exBtn);
+    var pq = helpBtn("viewer:tic-exclude-peak", "从 TIC 中排除此离子", { target: exBtn });
+    if (pq) pick.appendChild(pq);
     pick.appendChild(st.els.pickStatus);
     st.els.pick = pick;
     body.appendChild(pick);
@@ -357,6 +378,8 @@
     clr.setAttribute("data-ctl", "eic-clear");
     er.appendChild(add);
     er.appendChild(clr);
+    var eq = helpBtn("viewer:eic", "EIC m/z ± 容差", { target: [ml, tl, add, clr] });
+    if (eq) er.appendChild(eq);
     var err = h("span", "vw-err");
     er.appendChild(err);
     st.els.eicHint = h("span", "vw-l", "单击上方质谱峰或输入 m/z 提取，可多条叠加显示");
@@ -565,9 +588,9 @@
         return { label: c.name || "UV", x: aligned ? Array.prototype.map.call(c.t, function (t) { return t - d; }) : c.t, y: c.y, color: UV_COLORS[i % UV_COLORS.length], width: 1.25, unit: c.unit };
       });
       var tools = known ? [
-        { id: "uv-aligned", label: "对齐", pressed: aligned, title: "按 UV→MS 延迟把 UV 移到 MS 时间轴",
+        { id: "uv-aligned", label: "对齐", pressed: aligned, title: "按 UV→MS 延迟把 UV 移到 MS 时间轴", help: "plot:uv-align",
           onClick: function () { if (!st.uvAligned) { st.uvAligned = true; renderChroms(true); refreshOverlays(); } } },
-        { id: "uv-raw", label: "原始", pressed: !aligned, title: "显示 UV 检测器的原始时间",
+        { id: "uv-raw", label: "原始", pressed: !aligned, title: "显示 UV 检测器的原始时间", help: "plot:uv-align",
           onClick: function () { if (st.uvAligned) { st.uvAligned = false; renderChroms(true); refreshOverlays(); } } },
       ] : [];
       st.plots.uv = plots.create(st.els.uv, Object.assign({

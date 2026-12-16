@@ -266,6 +266,7 @@
     if (!b) return;
     var run = b.run || S.runInfo || {};
     var sw = b.software || {};
+    var cols = columnPicker();
     box.appendChild(h('div', {class: 'summary-head'},
       h('span', {class: 'title'}, run.name || run.file || '运行'),
       h('span', null, '方法 ', h('strong', null, (b.method && b.method.name) || '—')),
@@ -273,7 +274,8 @@
       basisControl(b),
       sw.version || sw.lcmsdeconv ? h('span', {class: 'muted'}, 'lcmsdeconv ' + (sw.version || sw.lcmsdeconv)) : null,
       b._elapsed_ms ? h('span', {class: 'muted'}, '处理用时 ' + U.fmtTime(b._elapsed_ms)) : null,
-      columnPicker()));
+      // the column menu and its "?" together at the right end of the row
+      h('span', {class: 'colpick-wrap'}, cols, helpBtn('col-picker', '列', {target: cols}))));
     box.appendChild(h('div', {id: 'results-review-match-wrap'}));
     drawMatch();
     var rj = b.run_judgements || [];
@@ -320,6 +322,18 @@
     if (n) wrap.appendChild(n);
   }
 
+  // the "?" of an option: nothing on pages without the help panel (test harness pages)
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== 'function') return null;
+    var o = opts || {};
+    return H.trigger(id, {label: label, target: o.target || null, small: !!o.small});
+  }
+  // a heading and its "?" beside it (not inside: the heading's name stays its own)
+  function headRow(head, q) {
+    return q ? h('div', {class: 'head-row'}, head, q) : head;
+  }
+
   /** 含量基准: the switch between the base-form and the all-forms (merged) table, where the
    *  bundle holds both; display only, nothing is processed again. */
   function basisControl(b) {
@@ -335,7 +349,8 @@
       btn.addEventListener('click', function () { S.setBasis(x[0]); });
       seg.appendChild(btn);
     });
-    return h('span', {class: 'row'}, '含量基准', seg, (b.merged ? 'merged' : 'base') !== (merged ? 'merged' : 'base') ? h('span', {class: 'chip chip-info'}, '与处理时不同，仅显示') : null);
+    return h('span', {class: 'row'}, '含量基准', seg, (b.merged ? 'merged' : 'base') !== (merged ? 'merged' : 'base') ? h('span', {class: 'chip chip-info'}, '与处理时不同，仅显示') : null,
+      helpBtn('basis-switch', '含量基准'));
   }
 
   // Columns: what an analyst reads first (mass, RT, amount, the judgements) comes first; the
@@ -568,6 +583,8 @@
     if (!box) return;
     var keepScroll = box.querySelector('.rl-items') ? box.querySelector('.rl-items').scrollTop : 0;
     var hadFocus = document.activeElement && document.activeElement.id === 'rl-items';
+    // a focused "?" in the list head comes back after the redraw
+    var helpFocus = document.activeElement && box.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.help : null;
     U.clear(box);
     if (!S.bundle) {
       box.appendChild(S.stale ? emptyNote('small') : h('div', {class: 'empty small'}, '处理完成后在此列出物种。'));
@@ -580,10 +597,11 @@
     unrev.checked = S.filters.verdict === 'none';
     unrev.addEventListener('change', function () { S.setFilters({verdict: unrev.checked ? 'none' : 'all'}); });
     var pct = c.species ? Math.round(100 * c.reviewed / c.species) : 0;
+    var unrevLab = h('label', {class: 'switch small', title: '只列出尚未给出结论的物种'}, unrev, h('span', {class: 'track'}), '只看未审');
     box.appendChild(h('div', {class: 'rl-head'},
       h('div', {class: 'row', style: {justifyContent: 'space-between'}},
         h('strong', null, '物种 ', h('span', {id: 'rl-count'}, ids.length + ' / ' + c.species)),
-        h('label', {class: 'switch small', title: '只列出尚未给出结论的物种'}, unrev, h('span', {class: 'track'}), '只看未审')),
+        h('span', {class: 'row'}, unrevLab, helpBtn('rl-unreviewed', '只看未审', {target: unrevLab}))),
       h('div', {class: 'small muted', id: 'rl-progress-text'}, '已审 ' + c.reviewed + '/' + c.species + ' · 需关注已审 ' + c.warnReviewed + '/' + c.warn),
       h('div', {class: 'rl-progress'}, h('div', {style: {width: pct + '%'}})),
       h('div', {class: 'small faint'}, '列表跟随「结果」页的筛选与排序'),
@@ -616,6 +634,10 @@
     box.appendChild(list);
     list.scrollTop = keepScroll;
     if (hadFocus) list.focus({preventScroll: true});
+    else if (helpFocus) {
+      var q = box.querySelector('[data-help="' + CSS.escape(helpFocus) + '"]');
+      if (q) q.focus({preventScroll: true});
+    }
     scrollSelIntoView();
   }
   function scrollSelIntoView() {
@@ -636,16 +658,27 @@
     var j = i < 0 ? (dir > 0 ? 0 : ids.length - 1) : Math.max(0, Math.min(ids.length - 1, i + dir));
     if (j !== i) select(ids[j]);
   }
-  function nextUnreviewed() {
+  /** After a verdict on `cur`: the next species without a verdict below it in the list as it was
+   *  before the verdict (`before`; a verdict can take `cur` out of the list, e.g. with 只看未审),
+   *  never wrapping round to the top. None below: the next species, or where `cur` left the list
+   *  the one now at its place (the last one at the end). */
+  function nextUnreviewed(before, cur) {
     var ids = reviewIds();
-    var i = ids.findIndex(function (x) { return String(x) === String(S.selected); });
-    for (var k = 1; k <= ids.length; k++) {
-      var id = ids[(i + k) % ids.length];
-      if (i + k >= ids.length) break;  // do not wrap around to the top
+    var same = function (a) { return function (x) { return String(x) === String(a); }; };
+    var old = before || ids;
+    var c = cur === undefined ? S.selected : cur;
+    var i = old.findIndex(same(c));
+    for (var k = i + 1; i >= 0 && k < old.length; k++) {
+      var id = old[k];
+      if (ids.findIndex(same(id)) < 0) continue;
       var d = S.decision(id);
       if (!d || !d.verdict) return select(id);
     }
-    step(1);
+    if (ids.findIndex(same(c)) >= 0 || i < 0 || !ids.length) { step(1); return; }
+    // `cur` left the list: the species that now stands where it stood
+    var j = -1;
+    for (var m = i + 1; m < old.length && j < 0; m++) j = ids.findIndex(same(old[m]));
+    select(ids[j >= 0 ? j : ids.length - 1]);
   }
 
   // -------------------------------------------------------------- review panel
@@ -670,8 +703,9 @@
     }));
   }
   function decide(id, verdict) {
+    var before = verdict && R.autoAdvance ? reviewIds() : null;
     S.setDecision(id, verdict);
-    if (verdict && R.autoAdvance) nextUnreviewed();
+    if (before) nextUnreviewed(before, id);
   }
   function toggleInclude(id) {
     S.setInclude(id, !S.effectiveInclude(id));
@@ -702,7 +736,7 @@
       }
     });
     comment = {sid: String(id), ta: ta, saver: saver};
-    return h('section', {class: 'comment-section'}, h('h4', null, '备注 ', h('kbd', null, 'Enter')), ta);
+    return h('section', {class: 'comment-section help-target'}, headRow(h('h4', null, '备注 ', h('kbd', null, 'Enter')), helpBtn('review-comment', '备注')), ta);
   }
 
   function drawPanel() {
@@ -716,6 +750,7 @@
     if (active && active !== document.body && box.contains(active) && active.id !== 'review-comment') {
       if (active.id) focusSel = '#' + CSS.escape(active.id);
       else if (active.dataset && active.dataset.z) focusSel = '.states-table button[data-z="' + CSS.escape(active.dataset.z) + '"][data-v="' + CSS.escape(active.dataset.v || '') + '"]';
+      else if (active.dataset && active.dataset.help) focusSel = '[data-help="' + CSS.escape(active.dataset.help) + '"]';
     }
     // the comment box of the same species stays where it is
     var oldTa = comment.ta && box.contains(comment.ta) ? comment.ta : null;
@@ -778,16 +813,18 @@
     var hmBtn = h('button', {type: 'button', id: 'review-heatmap',
                              title: '在「二维图」页放大到该物种：m/z 图上是各电荷态，中性质量图上是物种的质量'}, '在二维图中查看');
     hmBtn.addEventListener('click', function () { bus.emit('heatmap:show', {species_id: id, kind: hmKind.value}); });
-    add(h('div', {class: 'hm-goto'}, hmBtn, hmKind));
+    add(h('div', {class: 'hm-goto'}, hmBtn, hmKind, helpBtn('review-heatmap', '在二维图中查看')));
 
     // verdict
     var auto = h('input', {type: 'checkbox', id: 'review-auto'});
     auto.checked = R.autoAdvance;
     auto.addEventListener('change', function () { R.autoAdvance = auto.checked; });
-    add(h('section', null,
-      h('h4', null, '人工结论', d && d.verdict ? h('span', {class: 'chip ' + (d.verdict === 'confirmed' ? 'chip-ok' : d.verdict === 'rejected' ? 'chip-bad' : 'chip-info'), id: 'review-verdict'}, U.VERDICT_ZH[d.verdict]) : h('span', {class: 'chip', id: 'review-verdict'}, '未审阅')),
+    var autoLab = h('label', {class: 'switch small', style: {marginTop: '6px'}}, auto, h('span', {class: 'track'}), '给出结论后跳到下一个未审物种');
+    add(h('section', {class: 'help-target'},
+      headRow(h('h4', null, '人工结论', d && d.verdict ? h('span', {class: 'chip ' + (d.verdict === 'confirmed' ? 'chip-ok' : d.verdict === 'rejected' ? 'chip-bad' : 'chip-info'), id: 'review-verdict'}, U.VERDICT_ZH[d.verdict]) : h('span', {class: 'chip', id: 'review-verdict'}, '未审阅')),
+        helpBtn('review-verdict', '人工结论')),
       verdictButtons(id, d),
-      h('label', {class: 'switch small', style: {marginTop: '6px'}}, auto, h('span', {class: 'track'}), '给出结论后跳到下一个未审物种')));
+      h('div', {class: 'row'}, autoLab, helpBtn('review-auto', '给出结论后跳到下一个未审物种', {target: autoLab}))));
 
     // include in total
     var inc = d && d.include_in_total !== null && d.include_in_total !== undefined ? d.include_in_total : null;
@@ -798,7 +835,7 @@
       b.addEventListener('click', function () { S.setInclude(id, x[0]); });
       segInc.appendChild(b);
     });
-    add(h('section', null, h('h4', null, '计入总量 ', h('kbd', null, 'T')),
+    add(h('section', {class: 'help-target'}, headRow(h('h4', null, '计入总量 ', h('kbd', null, 'T')), helpBtn('review-include', '计入总量')),
       h('div', {class: 'row'}, segInc, h('span', {class: 'small ' + (S.effectiveInclude(id) ? 'okline' : 'error-text'), id: 'include-effective'},
         S.effectiveInclude(id) ? '当前：计入' : '当前：不计入')),
       h('div', {class: 'hint'}, '默认：否决的物种不计入，其余计入。只用于「按审阅结果重算」的百分比，软件原始结果不变。')));
@@ -824,7 +861,7 @@
             (st.check ? ' · ' + (CHECK_ZH[st.check] || st.check) : '')),
           h('td', {style: {textAlign: 'right'}}, seg)));
       });
-      add(h('section', null, h('h4', null, '电荷态结论'), tbl));
+      add(h('section', {class: 'help-target'}, headRow(h('h4', null, '电荷态结论'), helpBtn('review-charge-verdicts', '电荷态结论')), tbl));
     }
 
     // judgements
@@ -856,7 +893,7 @@
       var where = (n.plot || '') + (Array.isArray(n.x) ? ' ' + U.fmt(n.x[0], '.3f') + '–' + U.fmt(n.x[1], '.3f') : n.x !== undefined && n.x !== null ? ' ' + U.fmt(n.x, '.3f') : '');
       return h('li', null, h('span', {class: 't'}, n.text || '（无文字）'), h('span', {class: 'faint small'}, where), del);
     }));
-    add(h('section', null, h('h4', null, '标注 ' + notes.length + ' 条 ', addNote), notes.length ? nl : h('p', {class: 'hint'}, '按 N 在图上添加标注。'),
+    add(h('section', {class: 'help-target'}, headRow(h('h4', null, '标注 ' + notes.length + ' 条 ', addNote), helpBtn('review-notes', '标注')), notes.length ? nl : h('p', {class: 'hint'}, '按 N 在图上添加标注。'),
       h('div', {id: 'review-note-form'})));
     add(keysHelp());
 

@@ -212,10 +212,21 @@ uiTest('process flow: file, method, settings, progress, results', async () => {
   await page.waitForFunction(() => /已修改 1 项/.test(document.querySelector('.set-count').textContent));
   const ov = await page.evaluate(() => Object.assign({}, LCMS.ui.settings.getOverrides(), LCMS.ui.settings.getRunOptions()));
   assert.equal(Object.keys(ov).length, 1);
-  // the help of a row opens; its 说明 link names a page of the documentation
-  await page.click('#settings-root .set-row .qbtn');
-  assert.equal(await page.isVisible('#settings-root .set-help'), true);
+  // the "?" of a row opens its explanation in the side panel (key, the program's default, a
+  // link to the documentation); Esc closes it again
+  const q = page.locator('#settings-root .set-row .qbtn[data-help^="setting:"]').first();
+  const key = (await q.getAttribute('data-help')).slice('setting:'.length);
+  await q.click();
+  await page.waitForSelector('#help-panel:not([hidden])');
+  assert.equal(await q.getAttribute('aria-expanded'), 'true');
+  const helpText = await page.textContent('#help-panel');
+  assert.ok(helpText.includes(key), 'the panel names the key ' + key);
+  assert.ok(helpText.includes('默认值'), 'the panel lists the program default');
+  assert.equal(await page.locator('#settings-root .set-help').count(), 0);
   await shot(page, '02_process_settings');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#help-panel', { state: 'hidden' });
+  assert.equal(await q.getAttribute('aria-expanded'), 'false');
   // reset puts the method's value back
   await page.click('.set-reset-all');
   await page.waitForFunction(() => /与方法相同/.test(document.querySelector('.set-count').textContent));

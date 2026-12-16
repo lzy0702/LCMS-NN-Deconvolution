@@ -1,6 +1,8 @@
 /* lcmsdeconv web page: the processing settings panel. Rows come from the engine's settings
  * registry (one per method setting, plus the three run switches cli.*); grouped, collapsible,
- * advanced rows behind a switch, each with its help text and a link to the documentation.
+ * advanced rows behind a switch, each with a "?" that shows its explanation in the option help
+ * panel (ui/helppanel.js: help text, key, current, method and default values, type, range,
+ * documentation excerpt) and a link to the documentation.
  * Changed values are marked and become the overrides sent with 开始处理.
  * The list of ions left out of the TIC (regions.tic_exclude, editor "tic_exclude") is a small
  * table with the row's presets, background-ion suggestions measured on the opened run
@@ -14,7 +16,9 @@
   var LCMS = window.LCMS;
   var U = LCMS.ui.util, bus = LCMS.bus, h = U.h;
 
-  var state = {rows: [], values: {}, invalid: {}, engine: {}, showAdvanced: false, query: '', open: {}};
+  // rows: the rows shown; allRows: also those shown elsewhere on the page (their help);
+  // open: the groups' open state ('group:<name>')
+  var state = {rows: [], allRows: [], values: {}, invalid: {}, engine: {}, showAdvanced: false, query: '', open: {}};
   var root = null;
 
   function same(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
@@ -37,7 +41,8 @@
     init: function () { root = document.getElementById('settings-root'); renderEmpty(); },
     /** Show the rows of a method (from LCMS.api.settings). Values start at the method's. */
     render: function (rows) {
-      state.rows = (Array.isArray(rows) ? rows : []).filter(function (r) { return !SHOWN_ELSEWHERE[r.key]; });
+      state.allRows = Array.isArray(rows) ? rows.slice() : [];
+      state.rows = state.allRows.filter(function (r) { return !SHOWN_ELSEWHERE[r.key]; });
       state.values = {};
       state.invalid = {};
       state.engine = {};
@@ -53,12 +58,30 @@
     },
     /** Empty the settings; `text` replaces the default hint (e.g. while a method is read). */
     clear: function (text) {
-      state.rows = []; state.values = {}; state.invalid = {}; state.engine = {};
+      state.rows = []; state.allRows = []; state.values = {}; state.invalid = {}; state.engine = {};
       renderEmpty(text);
       publishTic(true);
     },
     rows: function () { return state.rows; },
+    /** The row of `key` (also a row shown elsewhere on the page, e.g. cli.assume_polarity), or null. */
+    row: function (key) { return state.allRows.find(function (r) { return r.key === key; }) || null; },
     values: function () { return Object.assign({}, state.values); },
+    /** The value of `key` as it stands (the method's for a row not in this form); undefined without the row. */
+    value: function (key) {
+      if (key in state.values) return state.values[key];
+      var r = settings.row(key);
+      return r ? r.value : undefined;
+    },
+    /** A value of `row` as the form shows it (choice labels, 是/否, units, ranges). */
+    display: function (row, v) { return display(row, v); },
+    /** The row's name for its "?" and the help panel: its label, with its group where another
+     *  row has the same label (峰宽 of the UV, TIC and dEIC integration: 峰宽（积分 · TIC）). */
+    helpLabel: function (row) { return helpLabel(row); },
+    /** Whether `key` differs from the method's value. */
+    isChanged: function (key) {
+      var r = state.rows.find(function (x) { return x.key === key; });
+      return !!r && !same(state.values[key], r.value);
+    },
     /** Method settings that differ from the method: {"dotted.path": value}. */
     getOverrides: function () {
       var out = {};
@@ -163,14 +186,28 @@
 
   function display(row, v) {
     if (isTic(row)) return Array.isArray(v) && v.length ? v.length + ' 条' : '空（不排除）';
-    if (v === null || v === undefined) return '（未设）';
-    if (row.type === 'bool') return v ? '是' : '否';
+    // a choice may name the empty value too (e.g. 按方法 of the run switches)
     if (row.type === 'choice' && Array.isArray(row.choices)) {
-      var c = row.choices.find(function (x) { return same(x.value, v); });
+      var c = row.choices.find(function (x) { return same(x.value, v === undefined ? null : v); });
       if (c) return c.label_zh || String(c.value);
     }
-    if (Array.isArray(v)) return v.map(function (x) { return x === null ? 'null' : x; }).join(isRange(row) ? '–' : ', ');
+    if (v === null || v === undefined) return '（未设）';
+    if (row.type === 'bool') return v ? '是' : '否';
+    if (Array.isArray(v)) {
+      var none = function (x) { return x === null || x === undefined || x === ''; };
+      // a range with one end left open: from or up to the other end
+      if (isRange(row) && v.length === 2 && (none(v[0]) || none(v[1]))) {
+        if (none(v[0]) && none(v[1])) return '（未设）';
+        return none(v[1]) ? '≥ ' + v[0] : '≤ ' + v[1];
+      }
+      return v.map(function (x) { return none(x) ? '（空）' : x; }).join(isRange(row) ? '–' : ', ');
+    }
     return String(v) + (row.unit ? ' ' + row.unit : '');
+  }
+  function helpLabel(row) {
+    var name = row.label_zh || row.key;
+    var twin = state.allRows.some(function (r) { return r !== row && r.key !== row.key && (r.label_zh || r.key) === name; });
+    return twin && row.group_zh ? name + '（' + row.group_zh + '）' : name;
   }
 
   function control(row) {
@@ -309,7 +346,7 @@
     var resetBtn = changed ? h('button', {type: 'button', class: 'small', title: '恢复为方法中的值：' + display(row, row.value)}, '恢复') : null;
     if (resetBtn) resetBtn.addEventListener('click', function () { settings.reset(row.key); });
     return h('div', {class: 'set-meta'}, resetBtn, q,
-      row.doc ? h('a', {href: '#doc:' + row.doc, dataset: {doc: row.doc}, class: 'small', title: '打开说明文档'}, '说明') : null);
+      row.doc ? h('a', {href: '#doc:' + row.doc, dataset: {doc: row.doc}, class: 'small', title: '在「说明」页打开这一项所在的一节'}, '文档') : null);
   }
   // under the control: the value's own fault, then what the engine said about the row
   function notesEl(row) {
@@ -327,26 +364,20 @@
   }
   function tidy(zh) { return String(zh || '').replace(/^[a-z_.]+[：:]\s*/i, ''); }
 
+  // the row's "?": its explanation in the option help panel (none on a page without the panel)
+  function helpTrigger(row) {
+    var H = LCMS.help;
+    if (!H || typeof H.trigger !== 'function') return null;
+    return H.trigger('setting:' + row.key, {label: helpLabel(row)});
+  }
   function rowEl(row) {
     var changed = !same(state.values[row.key], row.value);
-    var helpId = 'help-' + row.key.replace(/[^a-z0-9]+/gi, '-');
-    var help = h('div', {class: 'set-help', id: helpId, hidden: !state.open[row.key]},
-      row.help_zh || '（暂无说明）',
-      h('div', {class: 'faint mono'}, row.key +
-        (row.default !== undefined && !same(row.default, row.value) ? '  · 程序默认值 default: ' + display(row, row.default) : '')));
-    var q = h('button', {type: 'button', class: 'qbtn', title: '显示/隐藏说明', 'aria-expanded': state.open[row.key] ? 'true' : 'false',
-                         'aria-controls': helpId}, '?');
-    q.addEventListener('click', function () {
-      state.open[row.key] = !state.open[row.key];
-      help.hidden = !state.open[row.key];
-      q.setAttribute('aria-expanded', state.open[row.key] ? 'true' : 'false');
-    });
-    var el = h('div', {class: 'set-row' + (changed ? ' changed' : '') + (isTic(row) ? ' tx-row' : '') +
+    var q = helpTrigger(row);
+    var el = h('div', {class: 'set-row help-target' + (changed ? ' changed' : '') + (isTic(row) ? ' tx-row' : '') +
                          (state.engine[row.key] ? ' engine-bad' : ''), dataset: {key: row.key}},
       labelEl(row, changed),
       h('div', {class: 'set-ctl'}, control(row), notesEl(row)),
-      metaEl(row, changed, q),
-      help);
+      metaEl(row, changed, q));
     el._q = q;
     return el;
   }
@@ -374,10 +405,12 @@
     var row = state.rows.find(function (r) { return r.key === key; });
     if (!old || !row) return draw();
     var focusId = document.activeElement && document.activeElement.id;
+    var onQ = !!old._q && document.activeElement === old._q;
     var el = rowEl(row);
     old.parentNode.replaceChild(el, old);
     updateHead();
-    if (focusId) { var f = document.getElementById(focusId); if (f) f.focus(); }
+    if (onQ && el._q) el._q.focus({preventScroll: true});
+    else if (focusId) { var f = document.getElementById(focusId); if (f) f.focus(); }
   }
 
   function updateHead() {
@@ -412,10 +445,13 @@
       draw();
     }, 200);
     var resetAll = h('button', {type: 'button', class: 'small set-reset-all'}, '全部恢复为方法值');
+    var advLabel = h('label', {class: 'switch'}, adv, h('span', {class: 'track'}), '显示高级设置');
+    var advHelp = LCMS.help && typeof LCMS.help.trigger === 'function'
+      ? LCMS.help.trigger('set-show-advanced', {label: '显示高级设置', target: advLabel}) : null;
     resetAll.addEventListener('click', function () { settings.reset(); });
     var bar = h('div', {class: 'settings-head'},
       h('span', {class: 'set-count chip'}), resetAll,
-      h('label', {class: 'switch'}, adv, h('span', {class: 'track'}), '显示高级设置'),
+      advLabel, advHelp,
       search);
     var list = h('div', {class: 'hint set-changed-list'});
     root.appendChild(bar);
@@ -426,6 +462,9 @@
   function draw() {
     if (!root) return;
     if (!state.rows.length) { head = null; return renderEmpty(); }
+    // a row's "?" that has the focus keeps it in the new rows
+    var ae = document.activeElement;
+    var focusHelp = ae && root.contains(ae) && ae.getAttribute ? ae.getAttribute('data-help') : null;
     if (!head || !root.contains(head.bar)) { U.clear(root); buildHead(); }
     else { while (head.list.nextSibling) root.removeChild(head.list.nextSibling); }
     head.adv.checked = state.showAdvanced;
@@ -459,6 +498,10 @@
     else if (!groups.length) root.appendChild(h('p', {class: 'hint'}, '本方法的 ' + hiddenAdv + ' 项设置都属于高级设置；一般无需改动，打开「显示高级设置」可查看和修改。'));
     else if (hiddenAdv) root.appendChild(h('p', {class: 'hint'}, '另有 ' + hiddenAdv + ' 项高级设置未显示（打开「显示高级设置」）。'));
     updateHead();
+    if (focusHelp && document.activeElement !== ae) {
+      var nq = root.querySelector('[data-help="' + CSS.escape(focusHelp) + '"]');
+      if (nq) nq.focus({preventScroll: true});
+    }
   }
 
   // ================================================================ regions.tic_exclude
@@ -677,7 +720,6 @@
     if (document.getElementById('tx-css')) return;
     var css = [
       '.set-row.tx-row .set-ctl{grid-column:1 / -1;grid-row:2;display:block}',
-      '.set-row.tx-row .set-help{grid-row:3}',
       '.tx{width:100%}',
       '.tx-scroll{overflow-x:auto;max-width:100%}',
       '.tx-table{border-collapse:collapse;font-size:12.5px}',

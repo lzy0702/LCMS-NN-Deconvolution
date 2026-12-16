@@ -24,6 +24,7 @@
 <!-- engine notices (a stalled engine, a run closed, results dropped): ui/shell.js fills this -->
 <div id="notices" class="notices" aria-live="polite"></div>
 
+<div class="workspace" id="workspace">
 <main id="main">
   <!-- 处理 -->
   <section id="pane-process" class="pane" role="tabpanel" aria-labelledby="tab-process" hidden>
@@ -91,6 +92,19 @@
   </section>
 </main>
 
+<!-- the explanation of an option, opened by its "?" button (ui/helppanel.js): docked at the right
+     edge on wide windows, over the page on narrow ones -->
+<aside id="help-panel" class="help-panel" role="dialog" aria-modal="false" aria-labelledby="help-title" hidden>
+  <div class="help-head">
+    <h2 id="help-title" tabindex="-1">说明</h2>
+    <button type="button" class="help-close" id="help-close" aria-label="关闭说明" title="关闭说明（Esc）">×</button>
+  </div>
+  <!-- the text: a region that takes the focus, so that the arrow and page keys scroll it -->
+  <div class="help-body" id="help-body" tabindex="0" role="region" aria-labelledby="help-title"></div>
+</aside>
+</div>
+<div class="help-scrim" id="help-scrim" hidden></div>
+
 <footer class="statusbar" aria-live="polite">
   <span id="st-engine" class="st">引擎：未启动</span>
   <span id="st-run" class="st">数据：未打开</span>
@@ -111,6 +125,8 @@
 <script src="src/tic_core.js"></script>
 <script src="src/ui/store.js"></script>
 <script src="src/ui/shell.js"></script>
+<script src="src/ui/helppanel.js"></script>
+<script src="src/ui/helptext.js"></script>
 <script src="docs.js"></script>
 <script src="src/ui/settings.js"></script>
 <script src="src/ui/sample.js"></script>

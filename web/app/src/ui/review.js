@@ -34,6 +34,13 @@
     return e;
   }
   function fmt(v, d) { return v == null || !isFinite(v) ? "—" : Number(v).toFixed(d); }
+  // the "?" of an option: nothing on pages without the help panel (test harness pages)
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== "function") return null;
+    var o = opts || {};
+    return H.trigger(id, { label: label, target: o.target || null, small: !!o.small });
+  }
   function pol(v) {
     if (v === 1 || v === -1) return v;
     if (typeof v === "string") return /^(neg|-)/i.test(v) ? -1 : 1;
@@ -315,9 +322,9 @@
       : "原始 UV 时间（未对齐；延迟 " + fmt(info.delay, 3) + " min）";
     var band = speciesBand(sp, view);
     var tools = info.known ? [
-      { id: "uv-aligned", label: "对齐", title: "按 UV→MS 延迟把 UV 移到 MS 时间轴", pressed: aligned,
+      { id: "uv-aligned", label: "对齐", title: "按 UV→MS 延迟把 UV 移到 MS 时间轴", pressed: aligned, help: "plot:uv-align",
         onClick: function () { if (!st.uvAligned) { st.uvAligned = true; rebuildUv(); } } },
-      { id: "uv-raw", label: "原始", title: "显示 UV 检测器的原始时间", pressed: !aligned,
+      { id: "uv-raw", label: "原始", title: "显示 UV 检测器的原始时间", pressed: !aligned, help: "plot:uv-align",
         onClick: function () { if (st.uvAligned) { st.uvAligned = false; rebuildUv(); } } },
     ] : [];
     var name = uv.name || "UV";
@@ -431,7 +438,7 @@
     if (st.eicScale) {
       tools.push({ id: "deconv-scale", label: st.eicScale.scaled ? "反卷积：已缩放" : "反卷积：原值",
                    title: "反卷积 EIC 按原值显示，或缩放到最强电荷态 EIC 的高度（便于比较峰形）",
-                   pressed: st.eicScale.scaled,
+                   pressed: st.eicScale.scaled, help: "plot:deconv-scale",
                    onClick: function () {
                      st.deconvScaled = !st.eicScale.scaled;
                      rebuildEic();
@@ -627,6 +634,8 @@
     all.setAttribute("data-z", "all");
     all.addEventListener("click", function () { selectState(null); });
     el.appendChild(all);
+    var q = helpBtn("review:states-zoom", "电荷态（单击缩放质谱）", { small: true, target: el });
+    if (q) el.appendChild(q);
     if (states.length > 8) el.appendChild(h("span", "rv-muted", "● 实心=已列出 ○ 空心=未确认"));
     if (c.envelope) {
       el.appendChild(h("span", "rv-muted rv-env", "· " + c.envelope.label + "（计算值，仅供比对）"));

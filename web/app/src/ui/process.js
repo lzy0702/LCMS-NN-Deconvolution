@@ -342,6 +342,14 @@
   }
 
   var BUSY_TITLE = '处理期间不能更改输入（会使引擎重新读入数据）';
+  // the "?" of an option: nothing on pages without the help panel (test harness pages)
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== 'function') return null;
+    var o = opts || {};
+    return H.trigger(id, {label: label, target: o.target || null, small: !!o.small});
+  }
+  // a file row; `id` is the file input's id and the help id of the row's "?"
   function filePick(label, accept, key, onPick, hint, id) {
     var inp = h('input', {type: 'file', accept: accept, id: id});
     var btn = h('button', {type: 'button', class: 'small', title: st.busy ? BUSY_TITLE : null}, st[key] ? '更换…' : '选择…');
@@ -356,7 +364,8 @@
     var rm = st[key] ? h('button', {type: 'button', class: 'small link'}, '移除') : null;
     if (rm) { rm.disabled = st.busy; rm.addEventListener('click', function () { if (!st.busy) onPick(null); }); }
     return h('div', {class: 'file-pick'}, h('span', {class: 'lbl'}, label), btn, inp,
-      st[key] ? h('span', {class: 'fname', title: st[key].name}, st[key].name) : h('span', {class: 'hint'}, hint || '未选择'), rm);
+      st[key] ? h('span', {class: 'fname', title: st[key].name}, st[key].name) : h('span', {class: 'hint'}, hint || '未选择'), rm,
+      id ? helpBtn(id, label) : null);
   }
 
   function sizeText(b) {
@@ -383,7 +392,8 @@
     var dz = h('div', {class: 'dropzone', id: 'dropzone'},
       choose, main, ' ',
       st.file ? h('span', null, h('strong', {class: 'fname'}, st.file.name), ' ', h('span', {class: 'muted'}, sizeText(st.file.size)))
-        : h('span', null, '或把文件拖放到这里'));
+        : h('span', null, '或把文件拖放到这里'),
+      helpBtn('file-run', '数据文件'));
     dz.addEventListener('dragover', function (e) { e.preventDefault(); dz.classList.add('over'); });
     dz.addEventListener('dragleave', function () { dz.classList.remove('over'); });
     dz.addEventListener('drop', function (e) {
@@ -404,7 +414,7 @@
       st.aliasFile = f;
       if (!f) { st.aliasText = null; drawInput(); if (st.file) openFile('已移除名称别名'); return; }
       f.text().then(function (t) { st.aliasText = t; drawInput(); if (st.file) openFile('已更换名称别名'); });
-    }, '每行「原名称<Tab>显示名称」；只在本页使用，不保存', 'file-alias'));
+    }, '每行「原文字=显示文字」；只在本页使用，不保存', 'file-alias'));
 
     var pol = h('select', {id: 'assume-polarity', title: st.busy ? BUSY_TITLE : null},
       h('option', {value: ''}, '按文件标注（默认）'), h('option', {value: 'positive'}, '正离子 positive'),
@@ -416,7 +426,8 @@
       st.polarity = pol.value;
       if (st.file) openFile('已更改未标极性扫描的解读');
     });
-    box.appendChild(h('div', {class: 'file-pick'}, h('span', {class: 'lbl'}, '未标极性的扫描按'), pol));
+    box.appendChild(h('div', {class: 'file-pick'}, h('span', {class: 'lbl'}, '未标极性的扫描按'), pol,
+      helpBtn('assume-polarity', '未标极性的扫描按')));
     drawRunInfo();
   }
 
@@ -480,7 +491,7 @@
     });
     sel.addEventListener('change', function () { selectMethod(sel.value); });
     els.methodSel = sel;
-    box.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '方法'), sel));
+    box.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '方法'), sel, helpBtn('method-select', '方法')));
     box.appendChild(h('div', {id: 'method-info'}));
     if (st.method) sel.value = st.method.name;
   }

@@ -92,6 +92,19 @@
     if (text != null) e.textContent = text;
     return e;
   }
+  // the "?" of an option: nothing on pages without the help panel (test harness pages)
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== "function") return null;
+    var o = opts || {};
+    return H.trigger(id, { label: label, target: o.target || null, small: !!o.small });
+  }
+  // a small "?" appended to `parent` (never inside a label or an .hm-seg); returns it or null
+  function addHelp(parent, id, label, target) {
+    var q = helpBtn(id, label, { small: true, target: target || null });
+    if (q) parent.appendChild(q);
+    return q;
+  }
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
   function polOf(v) {
     if (v === 1 || v === -1) return v;
@@ -231,6 +244,7 @@
     ".hm-tip .hm-v{font-variant-numeric:tabular-nums}",
     ".hm-legend{flex:0 0 250px;width:250px;display:flex;flex-direction:column;border-left:1px solid var(--hm-line);padding-left:8px;min-height:0;font-size:12px}",
     ".hm-legend h4{margin:2px 0 2px 0;font-size:12px;font-weight:600;color:var(--hm-fg)}",
+    ".hm-legend .hm-lhead{display:flex;align-items:center;gap:2px}",
     ".hm-legend h4.hm-apart{margin-top:8px;color:var(--hm-muted);font-weight:500}",
     ".hm-legend ul.hm-apart-list{flex:0 1 auto;max-height:35%}",
     ".hm-legend .hm-lhint{color:var(--hm-muted);margin:0 0 4px 0;line-height:1.4}",
@@ -399,6 +413,7 @@
     E.kind.addEventListener("change", function () { setKind(E.kind.value); });
     kindLab.appendChild(E.kind);
     bar1.appendChild(kindLab);
+    addHelp(bar1, "heatmap:kind", "图类型", kindLab);
     E.polLab = h("label");
     E.polLab.appendChild(h("span", "hm-l", "极性"));
     E.pol = h("select");
@@ -406,16 +421,19 @@
     E.pol.addEventListener("change", function () { setPolarity(+E.pol.value); });
     E.polLab.appendChild(E.pol);
     bar1.appendChild(E.polLab);
+    E.polQ = addHelp(bar1, "heatmap:polarity", "极性", E.polLab);
     var yg = h("span", "hm-g");
     yg.appendChild(h("span", "hm-l", "质量轴"));
     E.yscale = seg("yscale", [["linear", "线性"], ["log", "对数"]], function () { return S.yscale; }, setYScale, "质量（m/z 或中性质量）坐标轴");
     yg.appendChild(E.yscale);
+    addHelp(yg, "heatmap:yscale", "质量轴");
     bar1.appendChild(yg);
     var ig = h("span", "hm-g");
     ig.appendChild(h("span", "hm-l", "强度"));
     E.iscale = seg("iscale", [["linear", "线性"], ["log", "对数"], ["sqrt", "平方根"]], function () { return S.iscale; },
       function (v) { S.iscale = v; rebuildImage(); drawColorbar(); }, "强度到颜色的标度");
     ig.appendChild(E.iscale);
+    addHelp(ig, "heatmap:iscale", "强度标度");
     bar1.appendChild(ig);
     var rg = h("span", "hm-g");
     rg.appendChild(h("span", "hm-l", "色带"));
@@ -423,6 +441,7 @@
       function (v) { S.ramp = v; rebuildImage(); drawColorbar(); },
       "强度色带：灰度、蓝为单一色相（物种颜色在灰度上最醒目）；蓝绿黄、黑红黄为多色相，亮度随强度递增（此时物种标注带一圈底色描边）");
     rg.appendChild(E.ramp);
+    addHelp(rg, "heatmap:ramp", "色带");
     bar1.appendChild(rg);
     E.marks = check("marks", "物种标注", "在图上标出结果中的各物种（颜色对应右侧列表）", function () { return S.marks; }, function (v) { S.marks = v; draw(); });
     E.labels = check("labels", "标签", "标注文字（放不下或会压在其他物种框上的标签不画，指针所指或选中的物种除外；m/z 图上电荷状态较多时，只标出指针所指或选中物种的电荷）", function () { return S.labels; }, function (v) { S.labels = v; draw(); });
@@ -430,8 +449,11 @@
     E.hideEx = check("hide-excluded", "隐藏已排除的离子", "不画已从 TIC 中排除的背景离子（m/z 窗口）", function () { return S.hideExcluded; }, function (v) { S.hideExcluded = v; scheduleMap(0); });
     bar1.appendChild(E.marks);
     bar1.appendChild(E.labels);
+    addHelp(bar1, "heatmap:marks", "物种标注 / 标签", [E.marks, E.labels]);
     bar1.appendChild(E.adducts);
+    E.adductsQ = addHelp(bar1, "heatmap:adducts", "显示加合物形式", E.adducts);
     bar1.appendChild(E.hideEx);
+    E.hideExQ = addHelp(bar1, "heatmap:hide-excluded", "隐藏已排除的离子", E.hideEx);
     E.zg = h("span", "hm-g");
     E.zg.appendChild(h("span", "hm-l", "电荷 z"));
     E.zmin = numberBox("zmin", "最小电荷", 40);
@@ -441,6 +463,7 @@
     E.zg.appendChild(E.zmax);
     E.single = check("single", "无多电荷证据的峰按 z = 1", "电荷范围含 1 时：没有多电荷证据的峰按单电荷画出", function () { return S.single; }, function (v) { S.single = v; scheduleMap(0); });
     E.zg.appendChild(E.single);
+    addHelp(E.zg, "heatmap:charge", "电荷 z 范围");
     function zChanged() {
       var a = parseInt(E.zmin.value, 10), b = parseInt(E.zmax.value, 10);
       if (!(a >= 1)) a = 1;
@@ -466,6 +489,7 @@
     bar1.appendChild(mw);
     E.csv = button("导出数据", "export-csv", "导出当前视图的格子数据（CSV 矩阵）", function () { exportFile("csv"); });
     bar1.appendChild(E.csv);
+    addHelp(bar1, "heatmap:export", "保存二维图 / 导出数据", [E.save, E.csv]);
     root.appendChild(bar1);
 
     var bar2 = h("div", "hm-bar");
@@ -485,6 +509,7 @@
       });
       g.appendChild(sl);
       g.appendChild(nb);
+      addHelp(g, "heatmap:" + which, label);
       E[which + "Slider"] = sl;
       E[which + "Box"] = nb;
       return g;
@@ -533,6 +558,7 @@
     bar3.appendChild(mr);
     E.apply = button("应用", "apply", "按输入的范围显示", function () { applyRange(); }, "hm-primary");
     bar3.appendChild(E.apply);
+    addHelp(bar3, "heatmap:range", "时间 / 质量范围", [tr, mr, E.apply]);
     [E.t0, E.t1, E.y0, E.y1].forEach(function (inp) { inp.addEventListener("keydown", function (e) { if (e.key === "Enter") applyRange(); }); });
     E.status = h("span", "hm-status");
     E.status.setAttribute("data-role", "status");
@@ -713,7 +739,10 @@
       var all = polSpecies();
       var sp = all.filter(function (s) { return s.in_table !== false; });
       var apart = all.filter(function (s) { return s.in_table === false; });
-      L.appendChild(h("h4", null, "物种（" + sp.length + "）"));
+      // the heading and its "?" side by side (the "?" outside the heading)
+      var lh = L.appendChild(h("div", "hm-lhead"));
+      lh.appendChild(h("h4", null, "物种（" + sp.length + "）"));
+      addHelp(lh, "heatmap:legend", "物种列表", L);
       if (!all.length) {
         L.appendChild(h("div", "hm-empty", S.bundle ? "该极性没有物种结果。" : "没有物种结果。处理后，这里列出各物种并在图上用颜色标注。"));
         return;
@@ -1492,6 +1521,7 @@
       pols.forEach(function (p) { var o = h("option", null, polZh(p)); o.value = String(p); E.pol.appendChild(o); });
       if (S.polarity != null) E.pol.value = String(S.polarity);
       E.polLab.style.display = pols.length > 1 ? "" : "none";
+      if (E.polQ) E.polQ.style.display = E.polLab.style.display;
       [E.yscale, E.iscale, E.ramp].forEach(function (x) { x.sync(); });
       [E.marks, E.labels, E.adducts, E.hideEx, E.single].forEach(function (x) { x.sync(); });
       var neutral = S.kind === "neutral";
@@ -1502,6 +1532,8 @@
       var hasShifts = neutral && S.species.some(function (s) { return !!adductShifts(S.bundle, s); });
       E.adducts.style.display = hasShifts ? "" : "none";
       E.hideEx.style.display = exclusions() ? "" : "none";
+      if (E.adductsQ) E.adductsQ.style.display = E.adducts.style.display;
+      if (E.hideExQ) E.hideExQ.style.display = E.hideEx.style.display;
       E.note.style.display = neutral && !S.noRun ? "" : "none";
       E.yLabel.textContent = neutral ? "质量 从" : "m/z 从";
       E.yUnit.textContent = neutral ? "Da" : "";

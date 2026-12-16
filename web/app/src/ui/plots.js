@@ -262,6 +262,7 @@
     ".lp-title .lp-t{font-weight:600}",
     ".lp-title .lp-sub{color:" + cssVar("--plot-ink-2") + ";font-size:12px;margin-left:8px}",
     ".lp-tools{display:flex;gap:4px;align-items:center;flex-wrap:wrap;position:relative}",
+    ".lp-tools .lp-keep{display:inline-flex;gap:4px;align-items:center}",
     ".lp-btn{font:12px/1.3 " + FONT_FAMILY + ";padding:1px 7px;border:1px solid " + cssVar("--control-border") + ";border-radius:4px;background:" + cssVar("--bg") + ";color:" + cssVar("--fg") + ";cursor:pointer;white-space:nowrap}",
     ".lp-btn:hover{background:" + cssVar("--hover") + "}",
     ".lp-btn[aria-pressed=true]{background:" + cssVar("--sel") + ";border-color:" + cssVar("--sel-line") + ";color:" + cssVar("--fg") + "}",
@@ -303,6 +304,14 @@
     if (cls) e.className = cls;
     if (text != null) e.textContent = text;
     return e;
+  }
+  // the "?" of an option: nothing on pages without the help panel (test harness pages); a null
+  // label takes the help text's title
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== "function") return null;
+    var o = opts || {};
+    return H.trigger(id, { label: label, target: o.target || null, small: !!o.small });
   }
   // A small inline SVG swatch for legends and tooltips.
   function swatch(item) {
@@ -639,12 +648,29 @@
     function renderTools() {
       closeMenu(false);
       tools.innerHTML = "";
+      // one "?" after each run of tools that share a help id (t.help), marking that run; the
+      // run's last tool and the "?" stay on one line where the bar wraps
+      var run = [], runHelp = null;
+      function keepWith(b, q) {
+        var g = el("span", "lp-keep");
+        tools.insertBefore(g, b);
+        g.appendChild(b);
+        g.appendChild(q);
+      }
+      function endRun() {
+        var q = runHelp && run.length ? helpBtn(runHelp, null, { small: true, target: run.slice() }) : null;
+        if (q) keepWith(run[run.length - 1], q);
+        run = []; runHelp = null;
+      }
       (spec.tools || []).forEach(function (t) {
+        if ((t.help || null) !== runHelp) endRun();
         var b = button(t.label, t.title, function (btn, ev) { t.onClick(plot, btn, ev); });
         if (t.pressed != null) b.setAttribute("aria-pressed", t.pressed ? "true" : "false");
         if (t.id) b.setAttribute("data-tool", t.id);
         tools.appendChild(b);
+        if (t.help) { runHelp = t.help; run.push(b); }
       });
+      endRun();
       var save = button("保存图片 ▾", "保存为 SVG 或 PNG 图片（按当前缩放）。导出的图片始终为白底浅色样式，便于插入报告", function (btn) {
         if (menu) { closeMenu(true); return; }
         openMenu(btn, 0);
@@ -669,6 +695,8 @@
       tools.appendChild(csv);
       tools.appendChild(note);
       tools.appendChild(reset);
+      var common = helpBtn("plot:common", "图的操作", { small: true, target: root });
+      if (common) keepWith(reset, common);
     }
 
     // -------- legend
@@ -1227,7 +1255,13 @@
       canvasBox.appendChild(hintEl);
       var b = tools.querySelector('[data-tool="add-note"]');
       if (b) b.setAttribute("aria-pressed", "true");
-      escHandler = function (e) { if (e.key === "Escape") { e.stopPropagation(); endNoteMode(); } };
+      // Esc ends the note mode, except in the option help panel, where it closes the panel
+      escHandler = function (e) {
+        if (e.key !== "Escape") return;
+        if (e.target && e.target.closest && e.target.closest("#help-panel")) return;
+        e.stopPropagation();
+        endNoteMode();
+      };
       document.addEventListener("keydown", escHandler, true);
     };
     function finishNote(x, y) {
@@ -1378,10 +1412,10 @@
   // Recomputed on tic:exclude-changed, run:opened, process:done, results:cleared, run:closed.
   var TICX = { mode: "both", cache: new Map(), timer: 0 };
   var TIC_MODES = [
-    { id: "tic-all", mode: "all", label: "全部离子", title: "只显示全部离子的 TIC" },
+    { id: "tic-all", mode: "all", label: "全部离子", title: "只显示全部离子的 TIC", help: "plot:tic-mode" },
     { id: "tic-excluded", mode: "excluded", label: "已排除背景离子",
-      title: "只显示排除背景离子后的 TIC（处理时划分区域、积分 TIC 峰所用的 TIC）" },
-    { id: "tic-both", mode: "both", label: "两者", title: "同时显示全部离子和已排除背景离子的 TIC" },
+      title: "只显示排除背景离子后的 TIC（处理时划分区域、积分 TIC 峰所用的 TIC）", help: "plot:tic-mode" },
+    { id: "tic-both", mode: "both", label: "两者", title: "同时显示全部离子和已排除背景离子的 TIC", help: "plot:tic-mode" },
   ];
   var TIC_EXCLUDED_COLOR = PALETTE[1];
   var SCRIPT_SRC = (document.currentScript && document.currentScript.src) || "";
@@ -1510,7 +1544,7 @@
       var all = base.series.map(function (s) { return Object.assign({}, s, { label: "TIC（全部离子）", legendLabel: "全部离子" }); });
       var ex = { label: "TIC（已排除背景离子）", legendLabel: "已排除背景离子", x: x.t, y: x.y, color: TIC_EXCLUDED_COLOR, width: 1.25 };
       var tools = TIC_MODES.map(function (m) {
-        return { id: m.id, label: m.label, title: m.title, pressed: mode === m.mode, onClick: function () { setTicMode(m.mode); } };
+        return { id: m.id, label: m.label, title: m.title, help: m.help, pressed: mode === m.mode, onClick: function () { setTicMode(m.mode); } };
       });
       var info = "已排除背景离子" + (x.removed_share != null && isFinite(x.removed_share) ? "（去除 " + pct(x.removed_share) + " 的离子流）" : "");
       patch = {

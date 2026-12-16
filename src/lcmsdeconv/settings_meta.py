@@ -140,17 +140,23 @@ _s("instrument.resolution", "分辨率（半峰宽）",
    "谐波检验和电荷态检验的窗口。设得比实际高时，软件会警告“同位素峰宽是仪器模型的 N 倍”并不报告"
    "单同位素质量。", min=1.0, doc="instrument")
 _s("instrument.mz_ref", "分辨率的参考 m/z",
-   "上面的分辨率所对应的 m/z。方法文件不写此项（或写 1000）时，Orbitrap 按 200，FT-ICR 按 400。"
+   "「分辨率（半峰宽）」一项所对应的 m/z。方法文件不写此项（或写 1000）时，Orbitrap 按 200，"
+   "FT-ICR 按 400。"
    "只改分析器类型时，原类型的常用值会换成新类型的常用值，其他值保留。", unit="m/z", min=0.0,
    doc="instrument")
 _s("instrument.mz_exponent", "分辨率随 m/z 变化的指数",
    "R(m/z) = 分辨率 × (m/z / 参考 m/z)^指数。空：按分析器类型（ToF 0，Orbitrap -0.5，FT-ICR -1）。"
    "内置方法都写明了指数，表中显示的是方法的值；只改分析器类型时，指数随之按新类型取值，"
    "如需别的值请同时填写此项。", advanced=True, doc="instrument")
-_s("instrument.shape", "峰形", "仪器模型的峰形。",
+_s("instrument.shape", "峰形",
+   "仪器模型的峰形。拟合所用的理论谱型（模板）目前总是高斯峰形：选洛伦兹或混合只把"
+   "每个同位素峰模板的截断范围从 ±4σ 放宽到 ±10σ，不改变峰的形状；"
+   "「洛伦兹成分比例」目前也不参与处理。一般保持高斯。",
    choices=_c(("gaussian", "高斯"), ("lorentzian", "洛伦兹"), ("mixed", "高斯与洛伦兹混合")),
    advanced=True, doc="instrument")
-_s("instrument.eta", "洛伦兹成分比例", "峰形为“混合”时洛伦兹成分所占比例（0-1）。", min=0.0,
+_s("instrument.eta", "洛伦兹成分比例",
+   "峰形为“混合”时洛伦兹成分所占比例（0-1）。保留项：目前的处理不读取此值"
+   "（拟合模板总是高斯峰形）。", min=0.0,
    max=1.0, advanced=True, doc="instrument")
 _s("instrument.saturation_level", "检测器饱和电平（模型）",
    "仪器模型的检测器饱和电平，用于生成合成数据；处理时检测器饱和由“饱和”组的设置判断。空：不设。",
@@ -167,7 +173,8 @@ _s("acquisition.polarity", "处理的极性",
    choices=_c(("auto", "自动"), ("positive", "正离子"), ("negative", "负离子"),
               ("both", "两种极性")), doc="acquisition")
 _s("acquisition.uv_channel", "UV 通道",
-   "用于纯度与区域的 UV 色谱名称（如文件中所写）。空：第一个 UV 通道。", doc="acquisition")
+   "处理所用的 UV 色谱名称（如文件中所写）：UV 积分、面积纯度和效价用它。空：第一个"
+   " UV 通道。区域来源为 UV 时，区域总按运行中的第一个 UV 通道划分，不看此项。", doc="acquisition")
 _s("acquisition.lock_mass_mz", "锁定质量 m/z",
    "锁定喷雾参照离子的 m/z（Waters 数据，例如亮氨酸脑啡肽 [M-H]- 554.2615）。设定后，所有 MS 扫描的"
    " m/z 按同一个比值（观测值 / 参照值）校正；空：不校正。", unit="m/z", min=0.0,
@@ -212,12 +219,18 @@ _s("deconvolution.mono_min_spacing_fwhm", "读单同位素质量所需的同位�
    unit="× 峰宽", min=0.0, advanced=True, doc="mass-type")
 _s("deconvolution.min_relative_abundance", "最小相对丰度",
    "相对最强物种的丰度下限，低于此的组分不报告。", min=0.0, advanced=True, doc="deconvolution")
-_s("deconvolution.snr_threshold", "信噪比阈值", "谱图中的信号至少高于噪声的倍数。", min=0.0,
+_s("deconvolution.snr_threshold", "信噪比阈值",
+   "谱图中高于噪声这么多倍的点才参与质量投票；候选质量的精修（包括加合物候选的"
+   "检验）也只用高于噪声这么多倍的峰。默认 3.0。弱杂质被漏掉时调低；"
+   "噪声读出假物种时调高。",
+   min=0.0,
    advanced=True, doc="deconvolution")
 _s("deconvolution.model", "电荷网络模型",
    "电荷网络的 ONNX 文件；空：内置模型（未安装时用峰梳估计器）；comb：峰梳估计器。网页版只用峰梳"
    "估计器。", advanced=True, doc="deconvolution")
-_s("deconvolution.providers", "onnxruntime 执行后端", "运行电荷网络的后端。网页版只在 CPU 上运行。",
+_s("deconvolution.providers", "onnxruntime 执行后端",
+   "本机程序运行电荷网络所用的 onnxruntime 后端（如 CPU、CUDA）。网页版不运行电荷网络（只用峰梳估计"
+   "器），此项不起作用。",
    advanced=True, doc="deconvolution")
 _s("deconvolution.per_frame_nn", "逐扫描运行网络（保留项）", "保留项：当前处理不读取。",
    advanced=True, doc="deconvolution")
@@ -260,11 +273,18 @@ _s("deconvolution.isotope_offset_shared", "同位素偏移防护（共享证据�
 _s("deconvolution.coelution_subset", "允许共洗脱的电荷态子集",
    "候选的电荷态须与其最强电荷态共洗脱；开启后，剩下的太少时，彼此共洗脱的一组电荷态也可以。",
    advanced=True, doc="deconvolution")
-_s("deconvolution.refine_iterations", "精修迭代次数", "反卷积精修的迭代次数。", min=0,
+_s("deconvolution.refine_iterations", "精修迭代次数",
+   "拟合与查找的轮数：第一轮拟合检出的物种，之后每轮在拟合剩下的残差中再找被强物种拖尾掩盖的弱"
+   "物种。默认 2；0 按 1 计。漏掉了强峰旁的弱杂质时可加大，代价是处理更慢、假物种可能增多。", min=0,
    advanced=True, doc="deconvolution")
-_s("deconvolution.nn_probability_min", "网络概率下限", "电荷网络输出概率的下限。", min=0.0,
+_s("deconvolution.nn_probability_min", "网络概率下限",
+   "电荷读数（每个点的首选和次选电荷）的概率低于此值时不参与质量投票。默认 0.05。网页版只用峰梳"
+   "估计器，它的首选概率总不低于 0.5（同位素间距读出的为 0.9），所以此值低于 0.5 时只去掉弱的次选"
+   "读数。噪声多、出现由次选电荷读出的假物种时调高；弱物种的电荷态被漏掉时调低。", min=0.0,
    max=1.0, advanced=True, doc="deconvolution")
-_s("deconvolution.min_charge_support", "最少电荷态数", "一个物种至少需要的电荷态数。", min=1,
+_s("deconvolution.min_charge_support", "最少电荷态数",
+   "一个物种至少要在几个电荷态上有信号才保留（只带一个电荷的物种另有规则）。默认 2。只带少数电荷的"
+   "小分子或短链样品可设为 1，但单个峰被误读为物种的可能随之增加。", min=1,
    advanced=True, doc="deconvolution")
 _s("deconvolution.suppress_multimers", "去除多聚体读数", "去掉按谐波（另一电荷）读出的多聚体组分。",
    advanced=True, doc="deconvolution")
@@ -274,7 +294,9 @@ _s("deconvolution.harmonic_comb_test", "谐波峰梳检验",
    advanced=True, doc="deconvolution")
 _s("deconvolution.grid_step", "ln(m/z) 网格步长", "反卷积所用 ln(m/z) 网格的步长。", min=0.0,
    advanced=True, doc="deconvolution")
-_s("deconvolution.max_components", "每区域最多组分数", "每个区域最多拟合的组分数。", min=1,
+_s("deconvolution.max_components", "每区域最多组分数",
+   "每个区域每轮检出的候选按得分排序，最多保留这么多个进入拟合。默认 200，通常不必改；处理极复杂的"
+   "样品太慢时可调低，但较弱的物种可能被截掉。", min=1,
    advanced=True, doc="deconvolution")
 _s("deconvolution.quantify_frames", "逐扫描拟合定量",
    "在区域的每张扫描上拟合各物种并按此定量；同量物种拆分与加合物列修剪需要它。", advanced=True,
@@ -295,8 +317,8 @@ _s("deconvolution.second_charge_state_flag", "标记无第二电荷态的物种"
    "标记没有确认第二个电荷态的物种，并在报告中单独列出：多电荷分析物通常不会只有一个电荷态。不删除"
    "物种，不改变含量。", group="charge_check", doc="charge-check")
 _s("deconvolution.second_charge_state_min_mass", "无第二电荷态标记的质量下限",
-   "低于此质量的物种（以及小分子类别）不作上项标记。", unit="Da", min=0.0, group="charge_check",
-   doc="charge-check")
+   "低于此质量的物种（以及小分子类别）不作「标记无第二电荷态的物种」的标记。", unit="Da", min=0.0,
+   group="charge_check", doc="charge-check")
 _s("deconvolution.targeted_charge_search", "定向搜索电荷态",
    "从一个由同位素间距确定的电荷态出发，逐扫描在相邻电荷态应出现同位素峰的位置搜索（与对照位置比较）。"
    "只用于同位素分开的阈值化扫描。", group="charge_check", advanced=True, doc="charge-check")
@@ -324,7 +346,7 @@ _s("deconvolution.adducts.evidence_from_run", "加合物证据取自整个运行
    "开启后，运行中某个区域有证据的加合物种类可在每个区域拟合，由拟合决定每个物种含多少。需要先对各"
    "区域做一遍检验，较慢。默认关。", group="adducts", advanced=True, doc="adducts")
 _s("deconvolution.adducts.evidence_scope", "加合物证据的范围",
-   "上项开启时，哪些区域的证据算数：全部区域，或只看最强物种所在的区域。",
+   "「加合物证据取自整个运行」开启时，哪些区域的证据算数：全部区域，或只看最强物种所在的区域。",
    choices=_c(("all", "全部区域"), ("main", "最强物种所在区域")), group="adducts",
    advanced=True, doc="adducts")
 _s("deconvolution.adducts.coincident_by_evidence", "重合加合物列按证据归属",
@@ -340,10 +362,12 @@ _s("deconvolution.adducts.identify_only", "仅识别用的加合物态",
    group="adducts", advanced=True, doc="adducts")
 _s("deconvolution.adduct_ratio_bound", "加合物列比例上限",
    "拟合物种的一个加合物列最多含：区域最强物种中该加合物态与基础形式之比的这么多倍 × 本物种的基础形式"
-   "（且不少于下项乘以基础形式）；超出部分按该质量处的独立物种计。0：不设上限（默认）；实测值为 10。",
+   "（且不少于「加合物列比例下限」乘以基础形式）；超出部分按该质量处的独立物种计。0：不设上限"
+   "（默认）；实测值为 10。",
    min=0.0, group="adducts", advanced=True, doc="adducts")
 _s("deconvolution.adduct_ratio_floor", "加合物列比例下限",
-   "设了上项时，一个加合物态无论最强物种如何至少可含其基础形式的这么多倍：1 表示可达到其基础形式。",
+   "设了「加合物列比例上限」时，一个加合物态无论最强物种如何至少可含其基础形式的这么多倍：1 表示可达到"
+   "其基础形式（默认 1）。",
    min=0.0, group="adducts", advanced=True, doc="adducts")
 
 # --- regions
@@ -367,7 +391,8 @@ _s("regions.mass_traces", "也由质量迹线划分区域",
    "总离子流把所有离子加在一起：高背景下，一个在自身质量通道上升百倍的物种可能不在 TIC 上形成峰。开启"
    "后，质量迹线色谱（每个 1 m/z 通道高出其自身背景部分之和）中峰顶不在任何区域内的峰也成为区域。这样"
    "发现的物种会标记“仅由质量迹线发现”。", doc="regions")
-_s("regions.max_mass_trace_regions", "质量迹线区域数上限", "这样增加的区域最多几个（最高的峰优先）。",
+_s("regions.max_mass_trace_regions", "质量迹线区域数上限",
+   "「也由质量迹线划分区域」开启时，这样增加的区域最多几个（最高的峰优先）。",
    min=1, advanced=True, doc="regions")
 _s("regions.rt_window", "分析时间窗",
    "[起点, 终点]（分钟，任一端可空表示从运行开始 / 到运行结束）；空：分析整个运行。只在窗内划分区域、"
@@ -383,7 +408,9 @@ _s("regions.tic_exclude", "从 TIC 中排除的离子",
 # --- linking
 _s("linking.mass_tolerance_ppm", "关联的质量容差（ppm）", "跨扫描、跨区域把读数关联为同一物种的容差。",
    unit="ppm", min=0.0, advanced=True, doc="linking")
-_s("linking.mass_tolerance_da", "关联的质量容差（Da）", "同上，以道尔顿计。", unit="Da", min=0.0,
+_s("linking.mass_tolerance_da", "关联的质量容差（Da）",
+   "跨扫描、跨区域把读数关联为同一物种的容差（道尔顿）；实际容差取「关联的质量容差（ppm）」"
+   "换算的值与此值中较大者，所以它决定低质量处的容差。", unit="Da", min=0.0,
    advanced=True, doc="linking")
 _s("linking.min_frames", "物种最少扫描数", "一个物种至少出现在几张扫描中。", min=1, advanced=True,
    doc="linking")
@@ -414,8 +441,8 @@ _s("linking.isobaric_min_percent", "拆分的运行份额下限",
    advanced=True, doc="isobaric")
 _s("linking.isobaric_min_form_percent", "拆分的形式份额下限",
    "低于其形式列所含数量这一份额的拆分也仍作为候选（该数量包括拆分本身和共洗脱物种放入该列的部分）；"
-   "0：只用上项作下限。", unit="%", min=0.0, max=100.0, group="isobaric", advanced=True,
-   doc="isobaric")
+   "0：只用「拆分的运行份额下限」作下限。", unit="%", min=0.0, max=100.0, group="isobaric",
+   advanced=True, doc="isobaric")
 _s("linking.isobaric_decoder_evidence", "以解码器结果确认拆分",
    "拆分开启时：超出部分的离子高于形式的电荷态不足三个时，由解码器自己的发现确认（它在三个或更多电荷态上"
    "找到、后被计入该形式的物种）。", group="isobaric", advanced=True, doc="isobaric")
@@ -448,7 +475,8 @@ _s("integration.*.tangent_skim_mode", "切线撇峰方式（保留项）", "保�
 _s("integration.*.tail_skim_height_ratio", "后切线撇峰的峰高比",
    "母峰与子峰的峰高比高于此值时，母峰拖尾上的子峰用切线撇峰（0 = 关）。", min=0.0, advanced=True,
    doc="integration")
-_s("integration.*.front_skim_height_ratio", "前切线撇峰的峰高比", "同上，用于母峰前沿上的子峰（0 = 关）。",
+_s("integration.*.front_skim_height_ratio", "前切线撇峰的峰高比",
+   "母峰与子峰的峰高比高于此值时，母峰前沿上的子峰用切线撇峰（0 = 关）。",
    min=0.0, advanced=True, doc="integration")
 _s("integration.*.skim_valley_ratio", "撇峰的峰谷比",
    "谷高须超过子峰高度的这个百分比才撇峰。", unit="%", min=0.0, advanced=True, doc="integration")
@@ -489,7 +517,11 @@ _s("integration.*.derivative", "求导方式",
    doc="integration")
 
 # --- quant
-_s("quant.purity_signal", "纯度所用信号", "按哪条色谱曲线计算面积纯度。",
+_s("quant.purity_signal", "纯度所用信号",
+   "按哪条色谱曲线的峰表计算面积纯度，以及设了校准时的效价（potency）；物种的含量"
+   "百分比不受影响。UV（默认；运行没有 UV 时改用第一条 TIC）；TIC；反卷积 EIC："
+   "目前没有与之对应的峰表，按第一条 TIC 计算。没有 UV 检测器、或 UV 上有不出"
+   " MS 信号的干扰时选 TIC。",
    choices=_c(("uv", "UV"), ("tic", "TIC"), ("deic", "反卷积 EIC")), doc="quant")
 _s("quant.impurity_floor_pct", "杂质表下限", "低于此份额的物种不列入杂质表。", unit="%", min=0.0,
    doc="quant")
@@ -525,7 +557,9 @@ _s("quant.calibration.mode", "校准方式",
    group="calibration", doc="calibration")
 _s("quant.calibration.levels", "校准级别",
    "外标曲线的各级，JSON 列表 [[量, 面积], ...]。", group="calibration", doc="calibration")
-_s("quant.calibration.weighting", "回归加权", "外标曲线的回归加权。",
+_s("quant.calibration.weighting", "回归加权",
+   "外标曲线（面积对量的最小二乘）的加权：不加权，或按 1/x、1/x² 加权，x 为量。校准级别跨几个数量级、"
+   "低浓度点的相对误差要求较严时用 1/x 或 1/x²。",
    choices=_c(("none", "不加权"), ("1/x", "1/x"), ("1/x2", "1/x²")), group="calibration",
    doc="calibration")
 _s("quant.calibration.force_zero", "过原点", "外标曲线强制过原点。", group="calibration",
@@ -549,7 +583,10 @@ _s("saturation.uv_delay_min", "UV 与 MS 的时间差",
    "未知时由运行估计。", unit="min", doc="uv-delay")
 
 # --- report
-_s("report.title", "报告标题", "报告的标题；空：用运行名。", doc="report")
+_s("report.title", "报告标题",
+   "保留项：目前本机程序的 HTML 报告不读取此值，标题总是“LC-MS deconvolution report:"
+   " 运行名”。网页版 Word/PDF 报告的标题在「报告与导出」页填写。",
+   doc="report")
 _s("report.plots", "报告中绘图", "本机程序的 HTML 报告是否附图。网页版的图在界面中查看和保存。",
    advanced=True, doc="report")
 _s("report.max_species_plots", "报告中的物种图数上限", "本机程序的报告最多为几个物种绘图。", min=0,

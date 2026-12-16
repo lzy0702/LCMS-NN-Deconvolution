@@ -13,6 +13,8 @@ the machine.
 | `src/ui/theme.js` | light / dark appearance (跟随系统 · 浅色 · 深色); loaded first in `<head>`, so `<html data-theme>` is set before the first paint |
 | `src/ui/store.js` | event bus (`LCMS.bus`), shared helpers, the page state: run, result, review (kept apart from the result), filters, the browser draft of the review |
 | `src/ui/shell.js` | tabs, deep links, shortcuts, toasts, the error dialog and the engine notices (a quiet engine, a run the restarted engine could not open again, results dropped) |
+| `src/ui/helppanel.js` | the option help (`LCMS.help`): the "?" button of every option (`LCMS.help.trigger(id)`, `data-help`) and the panel at the right edge it opens (`#help-panel`): name, key, what the option does, facts (for a settings row: current, method and default value, type, unit, range, choices), when to change it, and the start of the documentation section with a link to it; docked beside the tabs from a 1200 px wide window, over the page below that; Esc, × or the same "?" closes it. Pages without it (the test harnesses) show no "?" |
+| `src/ui/helptext.js` | the texts of the options outside the settings rows (`LCMS.helpText`, keyed by help id); the settings rows' texts come from the engine's settings registry (`settings_meta.py`) |
 | `src/ui/*.js` | the other page modules: settings, sample information, processing, filters, results and review panel, exports, documentation, plots (`plots.js`, `plotexport.js`, `review.js`, `viewer.js`) and the 2D map (`heatmap.js`) |
 | `src/heatmap_core.js` | 2D map computation (m/z × time and neutral mass × time) and the species colours; pure, used by the page and packed into the View worker |
 | `src/tic_core.js` | TIC without background ions (`regions.tic_exclude` windows, traces, suggestions); pure, used by the page and packed into the View worker |
@@ -163,6 +165,7 @@ Chromium saves a download with a Chinese name as `download`), with Playwright's 
     node --test web/app/tests/plots.spec.mjs     # review plots and free viewer (plots_harness.html)
     node --test web/app/tests/heatmap.spec.mjs   # the 2D map (heatmap_harness.html) and its page tab
     node --test web/app/tests/tic_ui.spec.mjs    # background ions left out of the TIC: settings editor, viewer, TIC switch
+    node --test web/app/tests/help.spec.mjs      # the option help: a "?" for every option, the panel docked and over the page, keys, contrast
     node --test web/app/tests/boot.spec.mjs      # the built folder: Pyodide end to end (build first)
     node web/app/tests/heatmap_core.test.mjs     # 2D map computation, plain Node
     node web/app/tests/tic_core.test.mjs         # TIC exclusion, plain Node, compared with the Python side
@@ -237,4 +240,5 @@ panel's 「在二维图中查看」) and emits `viewer:goto` and `species:select
 'heatmap'}`; it reads the ions left out of the TIC from `LCMS.store.ticExclude` (the valid
 `regions.tic_exclude` entries the settings panel holds; null before a method is shown, then the
 result's `tic_exclude.entries`), and asks again on `tic:exclude-changed {entries, windows(polarity),
-all, invalid}`, which the settings panel emits.
+all, invalid}`, which the settings panel emits. The option help panel emits `help:changed {id, open,
+docked}` when it opens, shows another option, closes or moves between docked and over the page.

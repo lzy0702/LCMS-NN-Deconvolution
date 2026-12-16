@@ -6,7 +6,9 @@
  * 'heatmap:show' {species_id?, kind?} switches to it (and zooms to the species), 'viewer:goto'
  * switches to 自由浏览. Engine notices (#notices): engine:stalled (继续等待 / 取消) until
  * engine:resumed or the call ends; run:closed and results:dropped (what was lost, that the
- * review is kept, and the way back). */
+ * review is kept, and the way back).
+ * The option help panel (ui/helppanel.js, LCMS.help) closes on Esc from the page only where Esc
+ * means nothing else (below); its documentation links open here like any a[data-doc]. */
 (function () {
   'use strict';
 
@@ -466,7 +468,26 @@
   });
 
   // ------------------------------------------------------------------ shortcuts
+  // Esc and the option help panel: the panel handles Esc pressed inside it. From the page, Esc
+  // closes it only where Esc means nothing else: not with the error dialog open (the dialog
+  // closes first), not when a control took it (defaultPrevented: a plot's menu or note prompt),
+  // and, while the panel is docked, only from a "?" button or with the focus nowhere (a field,
+  // a plot or the 2D map keep their own Esc). Over the page the rest is inert: Esc closes it.
+  // From a "?" the focus stays on that "?" (it need not be the one that opened the panel).
+  function helpEsc(e) {
+    var H = LCMS.help;
+    if (e.key !== 'Escape' || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || e.isComposing) return false;
+    if (!H || typeof H.isOpen !== 'function' || !H.isOpen()) return false;
+    if (document.querySelector('dialog[open]')) return false;
+    var t = e.target;
+    var onQ = !!(t && t.closest && t.closest('[data-help]'));
+    if (!onQ && t && t !== document.body && t !== document.documentElement && H.docked()) return false;
+    e.preventDefault();
+    H.close({restoreFocus: !onQ});
+    return true;
+  }
   document.addEventListener('keydown', function (e) {
+    if (helpEsc(e)) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code) && Number(e.code.slice(5)) <= TABS.length) {
       shell.show(TABS[Number(e.code.slice(5)) - 1].name);
       e.preventDefault();
@@ -508,6 +529,10 @@
       T.CHOICES.map(function (c) { return h('option', {value: c}, T.LABELS_ZH[c]); }));
     var wrap = h('label', {class: 'theme-pick'}, h('span', null, '外观'), sel);
     box.appendChild(wrap);
+    // its "?" (option help panel) beside the label, not inside it
+    if (LCMS.help && typeof LCMS.help.trigger === 'function') {
+      box.appendChild(LCMS.help.trigger('theme-select', {label: '外观', target: wrap}));
+    }
     function sync() {
       sel.value = T.get();
       var sys = sel.querySelector('option[value="system"]');

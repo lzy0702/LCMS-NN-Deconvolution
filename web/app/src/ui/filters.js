@@ -192,6 +192,20 @@
     cb.addEventListener('change', function () { setF(obj(key, cb.checked)); });
     return h('label', {class: 'switch', title: title || ''}, cb, h('span', {class: 'track'}), label);
   }
+  // the "?" of an option: nothing on pages without the help panel (test harness pages)
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== 'function') return null;
+    var o = opts || {};
+    return H.trigger(id, {label: label, target: o.target || null, small: !!o.small});
+  }
+  // a switch and its "?" beside it (never inside the label: a click there would toggle it), the
+  // two kept on one line
+  function swHelp(key, label, title) {
+    var lab = sw(key, label, title);
+    var q = helpBtn('flt-' + key, label, {target: lab});
+    root.appendChild(q ? h('span', {class: 'fgroup'}, lab, q) : lab);
+  }
 
   function draw() {
     if (!root) return;
@@ -206,21 +220,25 @@
     var bothPol = Object.keys(pols).length > 1;
     var reset = h('button', {type: 'button', class: 'small', id: 'flt-reset'}, '重置筛选');
     reset.addEventListener('click', function () { S.resetFilters(); });
-    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '搜索'), search));
-    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '含量 ≥'), numInput('minPct', '%', '最低含量 %'), '%'));
-    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, 'RT'), numInput('rtMin', '起', 'RT 起'), '–', numInput('rtMax', '止', 'RT 止'), 'min'));
-    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '质量'), numInput('massMin', '起', '质量 起'), '–', numInput('massMax', '止', '质量 止'), 'Da'));
+    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '搜索'), search, helpBtn('flt-text', '搜索')));
+    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '含量 ≥'), numInput('minPct', '%', '最低含量 %'), '%',
+      helpBtn('flt-minPct', '含量 ≥')));
+    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, 'RT'), numInput('rtMin', '起', 'RT 起'), '–', numInput('rtMax', '止', 'RT 止'), 'min',
+      helpBtn('flt-rt', 'RT 起–止')));
+    root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '质量'), numInput('massMin', '起', '质量 起'), '–', numInput('massMax', '止', '质量 止'), 'Da',
+      helpBtn('flt-mass', '质量 起–止')));
     if (bothPol || S.filters.polarity !== 'all') {
       root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '极性'),
-        sel('polarity', [['all', '全部'], ['positive', '正离子'], ['negative', '负离子']], '极性')));
+        sel('polarity', [['all', '全部'], ['positive', '正离子'], ['negative', '负离子']], '极性'), helpBtn('flt-polarity', '极性')));
     }
     root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '判别'),
-      sel('level', [['any', '全部'], ['warn', '需关注及问题'], ['problem', '仅问题']], '判别意见级别')));
+      sel('level', [['any', '全部'], ['warn', '需关注及问题'], ['problem', '仅问题']], '判别意见级别'), helpBtn('flt-level', '判别')));
     root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '审阅'),
-      sel('verdict', [['all', '全部'], ['none', '未审阅'], ['confirmed', '确认'], ['rejected', '否决'], ['uncertain', '存疑']], '审阅结论')));
-    root.appendChild(sw('hideForms', '隐藏加合物形式行', '不显示列在物种下方的加合物形式子行'));
-    root.appendChild(sw('onlyTarget', '只看与样品相符', '只显示与「样品信息」理论值相符的物种（需先填写样品信息）'));
-    root.appendChild(sw('hideRejected', '隐藏已否决'));
+      sel('verdict', [['all', '全部'], ['none', '未审阅'], ['confirmed', '确认'], ['rejected', '否决'], ['uncertain', '存疑']], '审阅结论'),
+      helpBtn('flt-verdict', '审阅')));
+    swHelp('hideForms', '隐藏加合物形式行', '不显示列在物种下方的加合物形式子行');
+    swHelp('onlyTarget', '只看与样品相符', '只显示与「样品信息」理论值相符的物种（需先填写样品信息）');
+    swHelp('hideRejected', '隐藏已否决');
     root.appendChild(reset);
     root.appendChild(h('span', {class: 'counts', id: 'flt-counts'}));
     updateCounts();

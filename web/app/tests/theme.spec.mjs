@@ -515,6 +515,8 @@ pageTest('every main view in both themes (screenshots)', async () => {
       document.getElementById('settings-root').scrollIntoView();
     });
     await shot(page, `${th}_03_settings`);
+    // the explanation opened above stays in the side panel until closed
+    await page.evaluate(() => LCMS.help && LCMS.help.close());
     await page.evaluate(() => document.getElementById('sample-root').scrollIntoView());
     await shot(page, `${th}_04_sample`);
     // results with a filter set

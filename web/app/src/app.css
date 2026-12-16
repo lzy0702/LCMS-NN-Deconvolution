@@ -33,6 +33,8 @@
   /* categorical series colours: fixed order, a series keeps its slot in both themes */
   --plot-cat-1: #2a78d6; --plot-cat-2: #eb6834; --plot-cat-3: #1baf7a; --plot-cat-4: #eda100;
   --plot-cat-5: #e87ba4; --plot-cat-6: #008300; --plot-cat-7: #6250d6; --plot-cat-8: #e34948;
+  /* width of the option help panel (ui/helppanel.js) beside the page: 320 px at a 1200 px window, 416 at 1600 */
+  --help-w: clamp(320px, 26vw, 420px);
   --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
   --font: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
 }
@@ -118,7 +120,10 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--line-strong); border-bot
   .topbar { flex-wrap: wrap; height: auto; row-gap: 4px; padding-top: 6px; }
   .tabs { order: 3; flex: 1 0 100%; height: 34px; }
 }
-main { flex: 1 1 auto; min-height: 0; position: relative; }
+/* the page's tabs (main) and, on wide windows, the option help panel beside them; main is the
+   container the layouts below query, so they follow the room the panel leaves */
+.workspace { flex: 1 1 auto; min-height: 0; display: flex; position: relative; }
+main { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; container-type: inline-size; container-name: main; }
 .pane { position: absolute; inset: 0; overflow: auto; padding: 12px 14px 20px; }
 .pane-full { overflow: hidden; padding: 0; }
 .statusbar { flex: 0 0 auto; display: flex; gap: 14px; align-items: center; height: 26px; padding: 0 12px;
@@ -195,7 +200,7 @@ label { cursor: pointer; }
 .step { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--on-accent);
         font-size: 12px; align-items: center; justify-content: center; flex: 0 0 auto; align-self: center; }
 .process-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; align-items: start; }
-@media (max-width: 1100px) { .process-grid { grid-template-columns: 1fr; } }
+@container main (max-width: 1100px) { .process-grid { grid-template-columns: 1fr; } }
 .empty { color: var(--muted); padding: 40px 20px; text-align: center; font-size: 14px; }
 .notice { border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); }
@@ -248,10 +253,89 @@ label { cursor: pointer; }
 .set-row .set-label .dot { color: var(--warn); font-size: 10px; }
 .set-row .set-ctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .set-row .set-ctl input[type=text] { width: 100%; max-width: 22em; }
+/* a choice with long names narrows with its cell (the docked panel narrows the page) instead of
+   running over the row's "?" */
+.set-row .set-ctl > select { min-width: 0; max-width: 100%; }
 .set-row .set-meta { display: flex; gap: 6px; align-items: center; }
-.set-row .set-help { grid-column: 1 / -1; color: var(--muted); font-size: 12px; padding: 2px 0 4px 2px; }
 .set-row .adv { font-size: 11px; color: var(--unc); border: 1px solid var(--adv-line); border-radius: 3px; padding: 0 3px; }
 .qbtn { width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 16px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- option help (ui/helppanel.js) */
+/* the "?" of an option: <button class="qbtn help-q" data-help="…" aria-expanded> next to it;
+   filled while its explanation is shown; it keeps its size where a container stretches its buttons
+   (.hm-goto button) */
+.qbtn.help-q { margin-left: 4px; flex: 0 0 auto; vertical-align: middle; position: relative; }
+.help-q-sm { width: 16px; height: 16px; font-size: 10px; line-height: 14px; }
+/* the circle stays small; what takes the click is the 24 x 24 px square around it (the insets
+   count from inside the 1 px border) */
+.qbtn.help-q::before { content: ""; position: absolute; inset: -5px; }
+.qbtn.help-q:not(.help-q-sm)::before { inset: -4px; }
+/* a long method name shrinks with the narrower page instead of leaving its card or widening the
+   page (the docked panel takes --help-w from the page): no width of its own below its text's */
+#process-method .field { flex-wrap: nowrap; }
+#process-method .field > select { flex: 1 1 auto; width: 0; min-width: 0; max-width: max-content; }
+/* a heading and its "?" side by side (the "?" outside the heading, which keeps its own name) */
+.head-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.head-row > h2, .head-row > h4 { margin: 0; min-width: 0; }
+.card > .head-row:has(> h2) { margin: 0 0 8px; }
+.review-panel .head-row { margin: 0 0 6px; }
+.help-q[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.help-q[aria-expanded="true"]:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
+/* the option (its row, group or buttons) whose explanation is shown */
+.help-current { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.set-row.help-current { outline-offset: -2px; }
+/* the panel: a column beside the tabs on wide windows (body.help-docked), over the page with a
+   scrim on narrow ones (.is-overlay) */
+.help-panel { flex: 0 0 var(--help-w); width: var(--help-w); min-width: 0; min-height: 0; display: flex; flex-direction: column;
+              border-left: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.help-panel.is-overlay { position: fixed; top: 0; right: 0; bottom: 0; width: min(var(--help-w), calc(100vw - 48px)); z-index: 45;
+                         box-shadow: -6px 0 24px var(--shadow-lg); }
+.help-scrim { position: fixed; inset: 0; background: var(--backdrop); z-index: 44; }
+.help-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px;
+             border-bottom: 1px solid var(--line); background: var(--panel); }
+#help-title { flex: 1 1 auto; margin: 0; display: block; font-size: 15px; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
+.help-close { flex: 0 0 auto; font-size: 18px; line-height: 1; padding: 3px 8px; border-color: transparent; background: none; color: var(--muted); }
+.help-close:hover:not(:disabled) { color: var(--fg); }
+.help-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 14px 24px; font-size: 13px; line-height: 1.6; }
+.help-body:focus-visible { outline-offset: -2px; }
+.help-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.help-key code { font-family: var(--mono); font-size: 12px; color: var(--fg); background: var(--panel); border-radius: 3px;
+                 padding: 0 4px; overflow-wrap: anywhere; }
+.help-key .adv { font-size: 11px; color: var(--unc); border: 1px solid var(--adv-line); border-radius: 3px; padding: 0 3px; }
+.help-text p { margin: 0 0 6px; }
+.help-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 10px 0; padding: 8px 10px;
+              background: var(--panel); border-radius: 6px; font-size: 12.5px; }
+.help-facts dt { color: var(--muted); }
+.help-facts dd { margin: 0; overflow-wrap: anywhere; color: var(--fg); }
+.help-facts .chip { margin-left: 6px; }
+.help-when { margin: 8px 0; }
+.help-when > strong { font-weight: 600; }
+.help-doc { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.help-doc > h3 { font-size: 13px; margin: 0 0 6px; }
+.help-excerpt { margin: 6px 0 8px; padding: 6px 10px; background: var(--panel); border-left: 3px solid var(--line-strong);
+                border-radius: 0 4px 4px 0; font-size: 12.5px; line-height: 1.6; color: var(--fg); white-space: pre-line; }
+.help-doclink { display: inline-block; }
+.help-see { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.help-see a { margin-right: 10px; }
+.help-missing { color: var(--muted); }
+@media screen {
+  /* docked: the review's side columns give up some room to the plots */
+  body.help-docked .review-layout { grid-template-columns: 220px minmax(0, 1fr) 290px; }
+  body.help-docked .toasts { right: calc(var(--help-w) + 14px); }
+}
+/* over the page the toasts keep left of the panel too, where the window leaves them room */
+@media screen and (min-width: 720px) { body.help-open .toasts { right: calc(min(var(--help-w), 100vw - 48px) + 14px); } }
+/* narrower, the toasts lie over the panel's foot: its text ends above them and what takes the
+   focus scrolls clear of them (--help-toast-h: their height there, from ui/helppanel.js) */
+@media screen and (max-width: 719.98px) {
+  .help-panel.is-overlay .help-body { padding-bottom: calc(24px + var(--help-toast-h, 0px));
+                                      scroll-padding-bottom: calc(8px + var(--help-toast-h, 0px)); }
+}
+/* printed pages and exports show the page without the panel and the "?" buttons */
+@media print {
+  .help-panel, .help-scrim, .help-q { display: none !important; }
+  .help-current { outline: none !important; }
+}
 
 /* ---------------------------------------------------------------- sample information */
 .sample-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px 8px; }
@@ -322,6 +406,7 @@ table.static tbody tr { cursor: default; }
 .summary-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; margin-bottom: 6px; }
 .summary-head .title { font-size: 15px; font-weight: 600; }
 /* column picker of the species table */
+.colpick-wrap { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
 .colpick { position: relative; margin-left: auto; }
 .colpick > summary { cursor: pointer; list-style: none; border: 1px solid var(--line-strong); border-radius: 4px;
   padding: 1px 8px; font-size: 12px; color: var(--muted); background: var(--panel); }
@@ -397,7 +482,9 @@ details.runj-info[open] > summary .muted { display: none; }
 
 /* ---------------------------------------------------------------- export */
 .export-grid { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 12px; align-items: start; }
-@media (max-width: 1100px) { .export-grid { grid-template-columns: 1fr; } }
+/* one column that is never wider than the page (the preview table scrolls in its own box) */
+@container main (max-width: 1100px) { .export-grid { grid-template-columns: minmax(0, 1fr); } }
+.export-grid .q-keep { display: inline-flex; align-items: center; min-width: 0; }
 .export-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .export-buttons button { text-align: left; white-space: normal; min-width: 0; line-height: 1.35; padding-top: 5px; padding-bottom: 5px; }
 .export-buttons .sub { display: block; font-size: 11px; color: var(--muted); font-weight: normal; }

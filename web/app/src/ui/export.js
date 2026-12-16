@@ -291,6 +291,18 @@
     }
   }
 
+  // the "?" of an option: nothing on pages without the help panel (test harness pages)
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== 'function') return null;
+    var o = opts || {};
+    return H.trigger(id, {label: label, target: o.target || null, small: !!o.small});
+  }
+  // a heading and its "?" beside it (not inside: the heading's name stays its own)
+  function headRow(head, q) {
+    return q ? h('div', {class: 'head-row'}, head, q) : head;
+  }
+
   // -------------------------------------------------------------- drawing
   function draw() {
     if (!root) return;
@@ -316,12 +328,16 @@
 
     var left = h('div', null,
       h('section', {class: 'card'}, h('h2', null, '报告选项'),
-        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '报告标题'), title),
-        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '分析人员'), analyst),
-        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '逐物种页'), which),
-        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '图'), h('label', {class: 'switch'}, figs, h('span', {class: 'track'}), '在 Word / PDF 报告中包含图')),
+        // the title box takes the whole width: its "?" stays beside the label
+        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '报告标题', helpBtn('exp-title', '报告标题', {target: title})), title),
+        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '分析人员'), analyst, helpBtn('exp-analyst', '分析人员')),
+        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '逐物种页'), which, helpBtn('exp-species', '逐物种页')),
+        // the switch and its "?" stay on one line where the field wraps
+        h('div', {class: 'field'}, h('span', {class: 'lbl'}, '图'), h('span', {class: 'q-keep'},
+          h('label', {class: 'switch'}, figs, h('span', {class: 'track'}), '在 Word / PDF 报告中包含图'),
+          helpBtn('exp-figures', '在 Word / PDF 报告中包含图'))),
         h('div', {id: 'export-unreviewed'})),
-      h('section', {class: 'card'}, h('h2', null, '导出文件'),
+      h('section', {class: 'card help-target'}, headRow(h('h2', null, '导出文件'), helpBtn('export-files', '导出文件')),
         h('div', {class: 'export-buttons', id: 'export-buttons'}, EXPORTS.map(function (x) {
           var b = h('button', {type: 'button', class: x.primary ? 'primary' : '', id: 'exp-' + x.kind, dataset: {kind: x.kind}}, x.zh, h('span', {class: 'sub'}, x.sub));
           b.disabled = !S.bundle;
@@ -387,7 +403,7 @@
     newBtn.addEventListener('click', function () {
       LCMS.ui.shell.ask('新建空白审阅', '清除当前运行的全部结论和标注（样品信息保留）？', '清除', '取消').then(function (yes) { if (yes) S.clearReview(); });
     });
-    return h('section', {class: 'card'}, h('h2', null, '审阅文件'),
+    return h('section', {class: 'card help-target'}, headRow(h('h2', null, '审阅文件'), helpBtn('review-file', '审阅文件')),
       h('div', {class: 'row'}, saveBtn, loadBtn, inp, newBtn),
       h('p', {class: 'hint'}, '文件名：' + S.reviewFilename() + '。审阅文件记录结论、电荷态结论、备注、计入总量、标注和样品信息，可在之后载入继续审阅。'),
       h('div', {id: 'review-file-msg'}),
