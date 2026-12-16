@@ -2,7 +2,16 @@
  * (formula; nucleic acid by sequence or base composition; peptide by sequence or amino-acid
  * composition; an expected mass). The engine computes the theoretical masses as the form is
  * filled in, and matches them against the species once a result exists. The target never changes
- * processing; it is kept in the review file and the reports. */
+ * processing; it is kept in the review file and the reports.
+ *
+ * Nucleic acids: the sequence is read by the engine, either as one-letter text (A*C*G*T) or as
+ * tokens (mA* fC* dMeC, GalNAc dG …). The form adds what that reading needs: what '*' stands for
+ * (linkage_convention), the user's end groups (end_groups: SMILES with '*' for the oligo's terminal
+ * oxygen, the formula of R, a net change, a library name, or a mass alone), the paper's mass to
+ * compare with (reference_mass), and a box that reads pasted table rows (name, sequence, mass).
+ * Under the sequence the engine's reading is shown: a chip per residue, the PS/PO linkage between
+ * them, the end groups and a legend of the codes. The engine's messages are shown under the field
+ * they concern. */
 (function () {
   'use strict';
 
@@ -21,15 +30,50 @@
   var AA3 = {A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', E: 'Glu', Q: 'Gln', G: 'Gly', H: 'His', I: 'Ile',
              L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val'};
 
+  var LINKAGE = [['star_ps', '* = 硫代（PS），未标出的为磷酸二酯（PO）'],
+                 ['star_po', '* = 磷酸二酯（PO），未标出的为硫代（PS）']];
+  var LINK_ZH = {star_ps: '* = 硫代（PS）', star_po: '* = 磷酸二酯（PO）'};
+  var MASS_KIND_ZH = {average: '平均', mono: '单同位素'};
+  // the ways a user end group is defined: the engine's end_groups keys (exactly one per group)
+  var END_TYPES = [
+    {value: 'smiles', zh: 'SMILES', ph: '例如 *P(=O)(O)OCCCCCCN',
+     hint: 'SMILES 中的 * = 寡核苷酸末端的氧（O），端基取代该羟基上的 H。例：5′-氨基 C6 写作 *P(=O)(O)OCCCCCCN。'},
+    {value: 'r_formula', zh: 'R 的分子式', ph: '例如 C6H15NO3P',
+     hint: 'R = 取代末端羟基上 H 的基团（R–O–寡核苷酸）的分子式。例：磷酸 H2O3P，5′-氨基 C6 为 C6H15NO3P。'},
+    {value: 'net_formula', zh: '净增组成', ph: '例如 C6H14NO3P',
+     hint: '端基使分子增加的组成（相对于末端为 OH），可写以 - 开头的部分表示减去。例：磷酸 HO3P。'},
+    {value: 'name', zh: '库中端基', ph: '例如 amino_c6、Amino-C6、5AmMC6',
+     hint: '库中端基的名称、别名或合成单代码。'},
+    {value: 'mass', zh: '只给质量', ph: '例如 1631.70',
+     hint: '只知道端基使分子增加的质量（Da）时填写：结果只有这一种质量，没有分子式和同位素分布。'}
+  ];
+  var END_TYPE = {};
+  END_TYPES.forEach(function (t) { END_TYPE[t.value] = t; });
+  var END_KEYS = END_TYPES.map(function (t) { return t.value; });
+  var END_POS = [['five_prime', "5'", '5′'], ['three_prime', "3'", '3′']];
+  var BUILTIN_END = {phosphate: {name_zh: '磷酸', net_formula: 'HO3P'}};
+  var PREVIEW_MAX = 200;   // residues drawn in the preview; the legend counts them all
+  var PREVIEW_HEAD = 100, PREVIEW_TAIL = 20;   // drawn of a longer sequence
+
+  // backbone '' = not given: a sequence goes without it (the engine reads the backbone from the
+  // notation), a composition counts as DNA; comp_other: residue codes and counts of a composition
+  // beyond the four letters ('dMeC 4, mA 2').
   // ps_count '' = not given (a sequence then counts its '*'); extra_formula: a composition added
   // to the formula, oligo or peptide (a conjugate, protecting group or modification; '-' parts
-  // remove atoms), sent only when filled in.
+  // remove atoms), sent only when filled in. end_groups: rows {key, name, type, value, mass_kind}
+  // (key and an `implied` mass from a pasted table are the page's own); reference_mass '' = none.
   var form = {
-    kind: 'formula', name: '', formula: '', sequence: '', backbone: 'dna', composition: {}, ps_count: '',
+    kind: 'formula', name: '', formula: '', sequence: '', backbone: '', composition: {}, comp_other: '', ps_count: '',
     five_prime: 'OH', three_prime: 'OH', n_term: 'H', c_term: 'OH', disulfides: 0, mass: '', mass_kind: 'average',
-    extra_formula: '', tol: '', tolUnit: 'Da'
+    extra_formula: '', tol: '', tolUnit: 'Da',
+    linkage_convention: 'star_ps', end_groups: [], reference_mass: '', reference_mass_kind: 'average'
   };
-  var root = null, out = null, seq = 0, pending = false;
+  var root = null, out = null, seq = 0, pending = false, egSeq = 0;
+  var lib = null, libState = '';          // the engine's residue and end-group library ('' | loading | ok | failed)
+  var legendOpen = true;
+  // the pasted table: kept while the page is open, not saved
+  var paste = {open: false, text: '', res: null, conv: null, detected: null, switched: null, used: -1, busy: false,
+               err: null, msg: null, seq: 0, convSel: '', kindSel: ''};
 
   /** The match tolerance of the form, as final-results options ({tol_da} or {tol_ppm}), or null. */
   S.sampleTolerance = function () {
@@ -50,16 +94,120 @@
     compute: function () { return compute(); }
   };
 
+  function isOligo(k) { return k === 'oligo_sequence' || k === 'oligo_composition'; }
+  function starPo() { return form.kind === 'oligo_sequence' && form.linkage_convention === 'star_po'; }
+
   function psGiven() {
     var t = String(form.ps_count === null || form.ps_count === undefined ? '' : form.ps_count).trim();
     if (t === '') return null;
     var n = Number(t);
     return isFinite(n) ? n : t;   // a bad entry goes to the engine, which says what is wrong
   }
+  /** A number typed in a text field, read as the engine and the table reader read it
+   *  ('2,601.80', '1631,73', '1631.73 Da', a minus sign '−'): a number when it reads as one,
+   *  else the text (the engine says what is wrong), null when empty. */
+  function numberGiven(v) {
+    var t = String(v === null || v === undefined ? '' : v);
+    if (t.normalize) t = t.normalize('NFKC');
+    t = t.replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-').trim();
+    if (t === '') return null;
+    var s = t.replace(/\s*(?:Da|g\/mol)\.?$/, '').replace(/ /g, '');
+    if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    else if (/^[+-]?\d+,\d+$/.test(s)) s = s.replace(',', '.');
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return t;
+    var n = Number(s);
+    return isFinite(n) ? n : t;
+  }
+  /** The residue codes and counts typed beyond the four letters ({code: count}); null when the
+   *  text does not read as code-count pairs (it then goes to the engine as text). */
+  function otherResidues(text) {
+    var t = String(text || '').trim(), o = {};
+    if (!t) return o;
+    var rest = t.replace(/([^\s,;:=，；：、]+?)\s*[:=：]?\s*(\d+)(?=[\s,;，；、]|$)/g, function (m, code, n) {
+      o[code] = (o[code] || 0) + Number(n);
+      return ' ';
+    });
+    return /[^\s,;，；、]/.test(rest) ? null : o;
+  }
+
+  // -------------------------------------------------------------- end-group rows
+  function endName(r) { return String(r.name === null || r.name === undefined ? '' : r.name).trim(); }
+  function rowByName(name) {
+    var lo = String(name || '').trim().toLowerCase();
+    if (!lo) return null;
+    for (var i = 0; i < form.end_groups.length; i++) if (endName(form.end_groups[i]).toLowerCase() === lo) return form.end_groups[i];
+    return null;
+  }
+  /** The row a name stands for: the first row of that exact name (a later one is not sent). */
+  function firstOfName(r) {
+    var n = endName(r);
+    for (var i = 0; i < form.end_groups.length; i++) if (endName(form.end_groups[i]) === n) return form.end_groups[i];
+    return null;
+  }
+  function userNames() {
+    var seen = {}, outNames = [];
+    form.end_groups.forEach(function (r) {
+      var n = endName(r);
+      if (n && !seen[n]) { seen[n] = true; outNames.push(n); }
+    });
+    return outNames;
+  }
+  function addEndRow(name, type) {
+    var r = {key: 'k' + (++egSeq), name: name || '', type: type || 'smiles', value: '', mass_kind: 'average'};
+    form.end_groups.push(r);
+    return r;
+  }
+  function uniqueName(base) {
+    if (!rowByName(base)) return base;
+    for (var i = 2; ; i++) if (!rowByName(base + '_' + i)) return base + '_' + i;
+  }
+  /** The end a row is chosen for in the 5′/3′ lists ('five_prime', 'three_prime') or ''. */
+  function boundEnd(r) {
+    var n = endName(r);
+    if (!n || firstOfName(r) !== r) return '';
+    if (form.kind !== 'oligo_sequence' && form.kind !== 'oligo_composition') return '';
+    if (form.five_prime === n) return 'five_prime';
+    if (form.three_prime === n) return 'three_prime';
+    return '';
+  }
+  function defOf(r) {
+    var d = {}, type = END_TYPE[r.type] ? r.type : 'smiles';
+    if (type === 'mass') {
+      var n = numberGiven(r.value);
+      d.mass = n === null ? '' : n;
+      d.mass_kind = r.mass_kind === 'mono' ? 'mono' : 'average';
+    } else d[type] = String(r.value === null || r.value === undefined ? '' : r.value).trim();
+    return d;
+  }
+  /** The end-group definitions as the engine's end_groups ({name: {smiles | r_formula |
+   *  net_formula | name | mass (+ mass_kind)}}), or null. A row without a name, and a second row
+   *  of the same name, is not sent (the form says so under the row). */
+  function endGroupsSpec() {
+    var o = {}, any = false;
+    form.end_groups.forEach(function (r) {
+      var n = endName(r);
+      if (!n || Object.prototype.hasOwnProperty.call(o, n)) return;
+      o[n] = defOf(r);
+      any = true;
+    });
+    return any ? o : null;
+  }
+  function rowsFromSpec(eg) {
+    if (!eg || typeof eg !== 'object' || Array.isArray(eg)) return [];
+    return Object.keys(eg).map(function (name) {
+      var d = eg[name] && typeof eg[name] === 'object' ? eg[name] : {};
+      var type = END_KEYS.filter(function (k) { return d[k] !== undefined && d[k] !== null; })[0] || 'smiles';
+      return {key: 'k' + (++egSeq), name: name, type: type,
+              value: d[type] === undefined || d[type] === null ? '' : String(d[type]),
+              mass_kind: d.mass_kind === 'mono' ? 'mono' : 'average'};
+    });
+  }
 
   /** The form as a TargetSpec. Sequences go to the engine as typed (trimmed): its parsers read
    *  separators, three-letter codes, end groups and position numbers (ASP-ARG-VAL,
-   *  H-DRVYIHPF-OH, Ac-DRVYIHPF-NH2, "1 DRVYIHPF 8", d(ACGT), A*C*G). */
+   *  H-DRVYIHPF-OH, Ac-DRVYIHPF-NH2, "1 DRVYIHPF 8", d(ACGT), A*C*G, mA* fC* dMeC). Keys added
+   *  for nucleic acids (linkage_convention, end_groups, reference_mass) are sent only when set,
+   *  so a sample saved before they existed comes back unchanged. */
   function toSpec() {
     var f = form, spec = {kind: f.kind};
     if (f.name.trim()) spec.name = f.name.trim();
@@ -71,26 +219,41 @@
       if (!s) return null;
       spec.sequence = s;
     } else if (f.kind === 'oligo_composition' || f.kind === 'peptide_composition') {
-      var letters = f.kind === 'oligo_composition' ? (f.backbone === 'rna' ? ['A', 'C', 'G', 'U'] : ['A', 'C', 'G', 'T']) : AA;
+      var letters = f.kind === 'oligo_composition' ? compLetters() : AA;
       var comp = {}, any = false;
       letters.forEach(function (k) {
         var n = Number(f.composition[k] || 0);
         if (n > 0) { comp[k] = n; any = true; }
       });
-      if (!any) return null;
-      spec.composition = comp;
+      var other = f.kind === 'oligo_composition' ? otherResidues(f.comp_other) : {};
+      if (other === null) {
+        // text the page cannot split: the engine reads it (and says what is wrong)
+        spec.composition = Object.keys(comp).map(function (k) { return k + ' ' + comp[k]; })
+          .concat([String(f.comp_other).trim()]).join(' ');
+      } else {
+        Object.keys(other).forEach(function (k) {
+          if (other[k] > 0) { comp[k] = (comp[k] || 0) + other[k]; any = true; }
+        });
+        if (!any) return null;
+        spec.composition = comp;
+      }
     } else if (f.kind === 'mass') {
       if (f.mass === '' || !isFinite(Number(f.mass))) return null;
       spec.mass = Number(f.mass);
       spec.mass_kind = f.mass_kind;
     }
-    if (f.kind === 'oligo_sequence' || f.kind === 'oligo_composition') {
-      spec.backbone = f.backbone;
+    if (isOligo(f.kind)) {
+      // a sequence without a chosen backbone goes without one (the engine reads the notation)
+      if (f.kind === 'oligo_composition') spec.backbone = f.backbone || 'dna';
+      else if (f.backbone) spec.backbone = f.backbone;
       spec.five_prime = f.five_prime;
       spec.three_prime = f.three_prime;
       var ps = psGiven();
       if (f.kind === 'oligo_composition') spec.ps_count = ps === null ? 0 : ps;
-      else if (ps !== null) spec.ps_count = ps;   // checked by the engine against the '*' count
+      else if (ps !== null && !starPo()) spec.ps_count = ps;   // checked by the engine against the '*' count
+      if (starPo()) spec.linkage_convention = 'star_po';
+      var defs = endGroupsSpec();
+      if (defs) spec.end_groups = defs;
     }
     if (f.kind === 'peptide_sequence' || f.kind === 'peptide_composition') {
       spec.n_term = f.n_term;
@@ -98,6 +261,13 @@
       spec.disulfides = Number(f.disulfides) || 0;
     }
     if (f.kind !== 'mass' && String(f.extra_formula || '').trim()) spec.extra_formula = String(f.extra_formula).trim();
+    if (f.kind !== 'mass') {
+      var ref = numberGiven(f.reference_mass);
+      if (ref !== null) {
+        spec.reference_mass = ref;
+        spec.reference_mass_kind = f.reference_mass_kind === 'mono' ? 'mono' : 'average';
+      }
+    }
     return spec;
   }
 
@@ -108,8 +278,21 @@
     form.name = spec.name || '';
     form.formula = spec.formula || '';
     form.sequence = spec.sequence || '';
-    form.backbone = spec.backbone || 'dna';
-    form.composition = Object.assign({}, spec.composition || {});
+    form.backbone = spec.backbone === 'dna' || spec.backbone === 'rna' ? spec.backbone
+      : spec.kind === 'oligo_composition' ? 'dna' : '';
+    form.composition = {};
+    form.comp_other = '';
+    if (spec.kind === 'oligo_composition' && typeof spec.composition === 'string') {
+      form.comp_other = spec.composition;
+    } else if (spec.kind === 'oligo_composition') {
+      // the four letters in their boxes, every other code (dMeC, mA, …) in the text field
+      var lt = compLetters(), others = [];
+      Object.keys(spec.composition || {}).forEach(function (c) {
+        if (lt.indexOf(c) >= 0) form.composition[c] = spec.composition[c];
+        else others.push(c + ' ' + spec.composition[c]);
+      });
+      form.comp_other = others.join(', ');
+    } else form.composition = Object.assign({}, spec.composition || {});
     form.ps_count = spec.ps_count === undefined || spec.ps_count === null ? '' : String(spec.ps_count);
     form.five_prime = spec.five_prime || 'OH';
     form.three_prime = spec.three_prime || 'OH';
@@ -119,9 +302,21 @@
     form.mass = spec.mass === undefined || spec.mass === null ? '' : String(spec.mass);
     form.mass_kind = spec.mass_kind || 'average';
     form.extra_formula = spec.extra_formula || '';
+    form.linkage_convention = String(spec.linkage_convention || '').toLowerCase() === 'star_po' ? 'star_po' : 'star_ps';
+    form.end_groups = rowsFromSpec(spec.end_groups);
+    form.reference_mass = spec.reference_mass === undefined || spec.reference_mass === null ? '' : String(spec.reference_mass);
+    form.reference_mass_kind = spec.reference_mass_kind === 'mono' ? 'mono' : 'average';
     draw();
     compute();
+    // a PS count beside '*' = PO is not used (the '*' give it): the stored sample says the same
+    // as the form, so that exports describe what was computed
+    if (form.kind === 'oligo_sequence' && form.linkage_convention === 'star_po' &&
+        spec.ps_count !== undefined && spec.ps_count !== null) {
+      var norm = toSpec();
+      if (norm) S.setSample(norm);
+    }
   }
+  function compLetters() { return form.backbone === 'rna' ? ['A', 'C', 'G', 'U'] : ['A', 'C', 'G', 'T']; }
 
   bus.on('sample:changed', function (p) {
     if (!root) return;
@@ -132,17 +327,38 @@
     }
     fromSpec(spec);
   });
-  bus.on('process:done', function () { if (root && toSpec()) compute(); });
+  // process:done and process:error come while the run is still marked busy (the processing
+  // view clears its flag right after): wait for that, or compute() would only say "busy"
+  function whenIdle(fn) {
+    if (!root) return;
+    if (!engineBusy() || !LCMS.api) { fn(); return; }
+    setTimeout(function () { whenIdle(fn); }, 50);
+  }
+  bus.on('process:done', function () {
+    whenIdle(function () {
+      if (isOligo(form.kind)) loadLibrary();
+      if (toSpec()) compute();
+    });
+  });
+  bus.on('boot:ready', function () { if (root && isOligo(form.kind)) loadLibrary(); });
   // the result was dropped (input changed): its matches go with it
   bus.on('results:cleared', function () {
     if (!root || !out) return;
-    showResult(S.targetResult && JSON.stringify(S.targetResult._spec) === JSON.stringify(toSpec()) ? S.targetResult : null);
+    showResult(currentResult());
   });
-  bus.on('process:error', function () { if (pending) compute(); });
+  bus.on('process:error', function () { whenIdle(function () { if (pending) compute(); }); });
 
   function resetForm() {
-    form.name = ''; form.formula = ''; form.sequence = ''; form.composition = {}; form.ps_count = '';
+    form.name = ''; form.formula = ''; form.sequence = ''; form.composition = {}; form.comp_other = ''; form.ps_count = '';
     form.mass = ''; form.disulfides = 0; form.extra_formula = '';
+    END_POS.forEach(function (p) { if (rowByName(form[p[0]])) form[p[0]] = 'OH'; });
+    form.end_groups = []; form.reference_mass = '';
+  }
+
+  /** The engine's last result when it belongs to the form as it is now, else null. */
+  function currentResult() {
+    var r = S.targetResult;
+    return r && r._spec && JSON.stringify(r._spec) === JSON.stringify(toSpec()) ? r : null;
   }
 
   // -------------------------------------------------------------- form
@@ -164,7 +380,12 @@
   function seqBox(attrs) {
     var ta = h('textarea', attrs);
     ta.value = form.sequence;
-    U.onText(ta, function () { form.sequence = ta.value; onEditSoon(); seqInfo(); }, 0);
+    U.onText(ta, function () {
+      form.sequence = ta.value;
+      if (paste.used >= 0) { paste.used = -1; renderPaste(); }
+      onEditSoon();
+      seqInfo();
+    }, 0);
     return ta;
   }
   function select(key, options, attrs) {
@@ -177,6 +398,9 @@
   function field(label, ctl, hint) {
     return h('div', {class: 'field'}, h('span', {class: 'lbl'}, label), ctl, hint ? h('span', {class: 'hint'}, hint) : null);
   }
+  /** Where the engine's messages about one field are shown (filled by renderMessages). */
+  function msgBox(key) { return h('div', {class: 'field-msg', 'data-msg': key}); }
+  function docLink(target, text) { return h('a', {href: '#', 'data-doc': target}, text); }
 
   function draw() {
     if (!root) return;
@@ -196,35 +420,85 @@
     if (k === 'formula') {
       root.appendChild(field('分子式', input('formula', {id: 'sample-formula', placeholder: '例如 C10H13N5O4', class: 'seq-input', style: {maxWidth: '24em'}}),
         '中性分子的元素组成'));
+      root.appendChild(msgBox('formula'));
     }
-    if (k === 'oligo_sequence' || k === 'oligo_composition') {
+    if (isOligo(k)) {
+      loadLibrary();
+      var bbOpts = k === 'oligo_sequence' ? [['', '自动（按序列）'], ['dna', 'DNA'], ['rna', 'RNA']] : [['dna', 'DNA'], ['rna', 'RNA']];
+      var bbSel = select('backbone', bbOpts, {id: 'sample-backbone', 'aria-label': '骨架'});
+      if (k !== 'oligo_sequence' && !form.backbone) bbSel.value = 'dna';
       root.appendChild(h('div', {class: 'row'},
-        field('骨架', select('backbone', [['dna', 'DNA'], ['rna', 'RNA']], {id: 'sample-backbone'})),
-        field('5′ 端', select('five_prime', [['OH', '羟基 OH'], ['phosphate', '磷酸 phosphate']], {id: 'sample-5p'})),
-        field('3′ 端', select('three_prime', [['OH', '羟基 OH'], ['phosphate', '磷酸 phosphate']], {id: 'sample-3p'}))));
+        field('骨架', bbSel),
+        field('5′ 端', h('span', {class: 'row end-pick'}, endSelect('five_prime', "5'", 'sample-5p'), endNewBtn('five_prime', "5'", 'sample-5p'))),
+        field('3′ 端', h('span', {class: 'row end-pick'}, endSelect('three_prime', "3'", 'sample-3p'), endNewBtn('three_prime', "3'", 'sample-3p')))));
+      if (k === 'oligo_sequence' && !form.backbone) {
+        root.appendChild(h('p', {class: 'hint', id: 'sample-backbone-auto'}, '骨架“自动”：普通字母（A、C、G、T/U）的糖按序列判断，序列中有 U、Ψ、帽子、5′-三磷酸等 RNA 记号时按 RNA，否则按 DNA；需要时请明确选择。'));
+      }
+      END_POS.forEach(function (p) {
+        var r = form.end_groups.filter(function (x) { return boundEnd(x) === p[0]; })[0];
+        if (r) root.appendChild(h('div', {class: 'eg-bound'}, h('div', {class: 'eg-bound-lbl'}, p[2] + ' 端自定义端基'), egRow(r)));
+        root.appendChild(msgBox(p[0] === 'five_prime' ? '5p' : '3p'));
+      });
+      root.appendChild(endDatalist());
     }
     if (k === 'oligo_sequence') {
-      var ta = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, placeholder: form.backbone === 'rna' ? '例如 ACGU*U*A…' : '例如 A*C*G*T*TGCA…'});
+      root.appendChild(field('* 的含义', select('linkage_convention', LINKAGE, {id: 'sample-linkage', 'aria-label': '* 的含义'})));
+      root.appendChild(h('p', {class: 'hint'}, '多数序列写法中 * 标出硫代（PS）连接；全硫代的寡核苷酸有时只用 * 标出少数磷酸二酯（PO）连接，' +
+        '表注会说明（例如一项关于模型 PS 寡核苷酸的 IP-HILIC 研究的 Table S1）。请按来源选择。'));
+      root.appendChild(msgBox('linkage'));
+      var ta = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, spellcheck: 'false', 'aria-label': '序列 5′→3′',
+        placeholder: form.backbone === 'rna' ? '例如 ACGU*U*A…，或 mA* fC* mG rU…' : '例如 A*C*G*T*TGCA…，或 dG dMeC dA dT…、mA* fC* dMeC…'});
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 5′→3′'), ta));
+      root.appendChild(msgBox('sequence'));
       root.appendChild(h('p', {class: 'hint', id: 'sample-seqinfo'}));
-      var psq = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow', placeholder: '按 *'});
-      psq.value = form.ps_count;
-      psq.addEventListener('input', function () { form.ps_count = psq.value; onEditSoon(); });
-      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, 'PS 连接数'), psq,
-        h('span', {class: 'hint'}, '序列未用 * 标出硫代位置时填写；留空则按序列中的 * 计数')));
-      root.appendChild(h('p', {class: 'hint'}, '两个碱基之间的 * 表示硫代磷酸酯（PS）连接；空格、连字符和下划线忽略；也可写 d(ACGT) 或 dAdCdGdT。'));
+      root.appendChild(h('div', {id: 'sample-seqhints'}));
+      root.appendChild(h('div', {id: 'sample-seqpreview', class: 'sq-preview'}));
+      if (starPo()) {
+        root.appendChild(h('p', {class: 'hint', id: 'sample-ps-note'}, 'PS 连接数由序列得出：未标 * 的连接为硫代（PS）。'));
+      } else {
+        var psq = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow', placeholder: '按 *', 'aria-label': 'PS 连接数'});
+        psq.value = form.ps_count;
+        psq.addEventListener('input', function () { form.ps_count = psq.value; onEditSoon(); });
+        root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, 'PS 连接数'), psq,
+          h('span', {class: 'hint'}, '序列未用 * 标出硫代位置时填写；留空则按序列中的 * 计数')));
+        root.appendChild(msgBox('ps'));
+      }
+      root.appendChild(h('p', {class: 'hint'}, '可写单字母（A*C*G*T、d(ACGT)）或记号（dA dC、mA*fC、dMeC、+T、/5Phos/ 等，见',
+        docLink('sample#oligo-tokens', '可用的记号'), '）；空格、连字符和下划线忽略。序列开头或末尾的端基可写名称，在下面的“端基定义”中说明。'));
     }
     if (k === 'oligo_composition') {
-      var letters = form.backbone === 'rna' ? ['A', 'C', 'G', 'U'] : ['A', 'C', 'G', 'T'];
+      var letters = compLetters();
       var grid = h('div', {class: 'sample-grid'});
       letters.forEach(function (L) { grid.appendChild(compInput(L, L)); });
-      var ps = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow'});
+      var ps = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow', 'aria-label': 'PS 连接数'});
       ps.value = form.ps_count === '' ? 0 : form.ps_count;
       ps.addEventListener('input', function () { form.ps_count = ps.value; onEditSoon(); });
       grid.appendChild(h('label', {title: '硫代磷酸酯连接数'}, 'PS', ps));
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '碱基数'), grid));
+      root.appendChild(field('其他残基', input('comp_other', {id: 'sample-comp-other', class: 'seq-input', spellcheck: 'false',
+        placeholder: '可选，例如 dMeC 4, mA 2', 'aria-label': '其他残基及个数', style: {maxWidth: '24em'}}),
+        '修饰核苷酸等，写记号和个数（记号见“可用的记号”）'));
+      root.appendChild(msgBox('composition'));
+      root.appendChild(msgBox('ps'));
       root.appendChild(h('p', {class: 'hint'}, 'PS = 硫代磷酸酯连接的个数（其余为磷酸二酯 PO）。'));
     }
+    if (isOligo(k)) {
+      var unbound = form.end_groups.filter(function (r) { return !boundEnd(r); });
+      if (k === 'oligo_sequence' || unbound.length) {
+        var addBtn = h('button', {type: 'button', class: 'small', id: 'sample-eg-add'}, '添加端基定义');
+        addBtn.addEventListener('click', function () {
+          var r = addEndRow('', 'smiles');
+          draw();
+          focusEg(r, 'name');
+        });
+        root.appendChild(h('div', {class: 'field eg-field'}, h('span', {class: 'lbl'}, '端基定义'),
+          h('div', {class: 'grow'},
+            h('div', {class: 'eg-list', id: 'sample-endgroups'}, unbound.map(function (r) { return egRow(r); })),
+            h('div', {class: 'row'}, addBtn,
+              h('span', {class: 'hint'}, '为序列中以名称写出的端基（如 GalNAc）给出结构、组成或质量；也可在“5′ 端”“3′ 端”中新建。')))));
+      }
+    }
+    if (k === 'oligo_sequence') root.appendChild(pasteBox());
     if (k === 'peptide_sequence' || k === 'peptide_composition') {
       root.appendChild(h('div', {class: 'row'},
         field('N 端', select('n_term', [['H', '游离 H'], ['acetyl', '乙酰化 acetyl']], {id: 'sample-nterm'})),
@@ -237,8 +511,9 @@
         })())));
     }
     if (k === 'peptide_sequence') {
-      var pt = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, placeholder: '例如 GIVEQCCTSICSLYQLENYCN、H-Asp-Arg-Val-OH 或 Ac-DRVYIHPF-NH2'});
+      var pt = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, 'aria-label': '序列 N→C', placeholder: '例如 GIVEQCCTSICSLYQLENYCN、H-Asp-Arg-Val-OH 或 Ac-DRVYIHPF-NH2'});
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 N→C'), pt));
+      root.appendChild(msgBox('sequence'));
       root.appendChild(h('p', {class: 'hint', id: 'sample-seqinfo'}));
       root.appendChild(h('p', {class: 'hint'}, '单字母或三字母代码（三字母用连字符或空格分隔，或首字母大写连写）；序列中写出的端基 H-/Ac- 和 -OH/-NH2 会被识别；位置编号忽略。'));
     }
@@ -246,17 +521,26 @@
       var g2 = h('div', {class: 'sample-grid'});
       AA.forEach(function (L) { g2.appendChild(compInput(L, L, AA3[L])); });
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '氨基酸个数'), g2));
+      root.appendChild(msgBox('composition'));
     }
     if (k === 'mass') {
       var m = input('mass', {id: 'sample-mass', type: 'number', step: 'any', placeholder: '例如 7012.35', style: {width: '10em'}});
       root.appendChild(h('div', {class: 'row'}, field('期望质量', h('span', {class: 'row'}, m, 'Da')),
         field('质量类型', select('mass_kind', [['average', '平均质量'], ['mono', '单同位素质量']], {id: 'sample-masskind'}))));
+      root.appendChild(msgBox('mass'));
     }
 
     // extra composition (formula, nucleic acid, peptide)
     if (k !== 'mass') {
       root.appendChild(field('附加组成', input('extra_formula', {id: 'sample-extra', class: 'seq-input', placeholder: '可选，例如 C2H4O 或 -H2O', style: {maxWidth: '16em'}}),
         '可选：缀合物、保护基或序列写法表示不了的修饰，加到组成上（以 - 开头的部分减去）'));
+      root.appendChild(msgBox('extra'));
+      // the paper's mass, compared with the computed one
+      var rm = input('reference_mass', {id: 'sample-refmass', inputmode: 'decimal', placeholder: '可选', 'aria-label': '文献质量（Da）', style: {width: '8em'}});
+      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '文献质量'), rm, 'Da',
+        select('reference_mass_kind', [['average', '平均质量'], ['mono', '单同位素质量']], {id: 'sample-refkind', 'aria-label': '文献质量类型'}),
+        h('span', {class: 'hint'}, '可选：论文或合成单给出的质量，与计算值比较')));
+      root.appendChild(msgBox('ref'));
     }
 
     // match tolerance
@@ -271,9 +555,16 @@
 
     out = h('div', {id: 'sample-result', class: 'target-result', 'aria-live': 'polite'});
     root.appendChild(out);
-    showResult(S.targetResult && JSON.stringify(S.targetResult._spec) === JSON.stringify(toSpec()) ? S.targetResult : null);
+    showResult(currentResult());
     seqInfo();
+    renderPaste();
     if (focusId) { var f = document.getElementById(focusId); if (f && f !== document.activeElement) f.focus(); }
+  }
+  /** Moves the focus to the element of that id (after draw() rebuilt the form). */
+  function focusEl(id) {
+    var el = id && document.getElementById(id);
+    if (el) el.focus();
+    return !!el;
   }
 
   function compInput(letter, label, title) {
@@ -283,23 +574,268 @@
     return h('label', {title: title || ''}, h('span', {class: 'mono'}, label), el);
   }
 
+  // -------------------------------------------------------------- 5′/3′ ends and definitions
+  /** The 5′ or 3′ list: OH, phosphate, the library's end groups for that end and the user's
+   *  definitions (a new definition has its own button, so that browsing the list with the
+   *  arrow keys only chooses). */
+  function endSelect(key, end, id) {
+    var el = h('select', {id: id, class: 'end-select', 'aria-label': (end === "5'" ? '5′' : '3′') + ' 端'});
+    fillEndSelect(el, key, end);
+    el.addEventListener('change', function () {
+      form[key] = el.value;
+      draw();
+      onEdit();
+    });
+    return el;
+  }
+  function endNewBtn(key, end, id) {
+    var b = h('button', {type: 'button', class: 'small end-new', id: id + '-new',
+                         'aria-label': '新建' + (end === "5'" ? '5′' : '3′') + ' 端自定义端基（SMILES、分子式…）'}, '新建…');
+    b.addEventListener('click', function () {
+      var r = addEndRow(uniqueName(end === "5'" ? 'Mod5' : 'Mod3'), 'smiles');
+      form[key] = r.name;
+      draw();
+      focusEg(r, 'value');
+      onEdit();
+    });
+    return b;
+  }
+  function fillEndSelect(el, key, end) {
+    U.clear(el);
+    var cur = form[key], seen = {};
+    var opt = function (parent, v, label) { seen[v] = true; parent.appendChild(h('option', {value: v}, label)); };
+    opt(el, 'OH', '羟基 OH');
+    opt(el, 'phosphate', '磷酸 phosphate');
+    var libEnds = (lib && lib.end_groups || []).filter(function (e) {
+      return e && e.id && e.id !== 'phosphate' && (e.ends || []).indexOf(end) >= 0;
+    });
+    if (libEnds.length) {
+      var g = h('optgroup', {label: '库中端基'});
+      libEnds.forEach(function (e) { opt(g, e.id, e.name_zh || e.id); });
+      el.appendChild(g);
+    }
+    var names = userNames().filter(function (n) { return !seen[n]; });
+    if (names.length) {
+      var g2 = h('optgroup', {label: '自定义端基'});
+      names.forEach(function (n) { opt(g2, n, n); });
+      el.appendChild(g2);
+    }
+    // a library end typed by an alias or vendor code ('Amino-C6', '/5Phos/'): shown as its entry
+    var shown = cur && !seen[cur] ? libEndOf(cur) : null;
+    if (shown && seen[shown.id]) { el.value = shown.id; return; }
+    if (cur && !seen[cur]) opt(el, cur, cur);   // a name the library (not loaded yet) or a saved sample gives
+    el.value = cur;
+  }
+  function refreshEndSelects() {
+    END_POS.forEach(function (p) {
+      var el = document.getElementById(p[0] === 'five_prime' ? 'sample-5p' : 'sample-3p');
+      if (el && el !== document.activeElement) fillEndSelect(el, p[0], p[1]);
+    });
+  }
+  function endDatalist() {
+    var dl = h('datalist', {id: 'sample-eg-lib'});
+    fillDatalist(dl);
+    return dl;
+  }
+  function fillDatalist(dl) {
+    dl = dl || document.getElementById('sample-eg-lib');
+    if (!dl) return;
+    U.clear(dl);
+    var seen = {};
+    (lib && lib.end_groups || []).forEach(function (e) {
+      [e.id].concat(e.aliases || [], e.vendor_codes || []).forEach(function (a) {
+        if (!a || seen[a]) return;
+        seen[a] = true;
+        dl.appendChild(h('option', {value: a}, e.name_zh || ''));
+      });
+    });
+  }
+  function focusEg(r, part) {
+    var el = document.getElementById('sample-eg-' + r.key + '-' + part);
+    if (el) el.focus();
+  }
+
+  /** One end-group definition: name, how it is given, the value (and the mass kind for a mass),
+   *  a hint for that way, and the engine's reading of it. */
+  function egRow(r) {
+    var id = 'sample-eg-' + r.key;
+    var row = h('div', {class: 'eg-row', 'data-key': r.key, 'data-name': endName(r)});
+    var name = h('input', {type: 'text', id: id + '-name', class: 'eg-name', 'aria-label': '端基名称', placeholder: '名称，如 GalNAc',
+                           spellcheck: 'false', autocomplete: 'off'});
+    name.value = r.name;
+    // a rename follows into the 5′/3′ choice; an emptied name waits for the new one
+    U.onText(name, function () { rename(r, name.value); row.setAttribute('data-name', endName(r)); onEditSoon(); }, 0);
+    name.addEventListener('change', function () {
+      rename(r, name.value);
+      name.value = r.name;
+      r.badName = null;
+      badNameNote(r);
+      row.setAttribute('data-name', endName(r));
+    });
+    var type = h('select', {id: id + '-type', class: 'eg-type', 'aria-label': '定义方式'});
+    END_TYPES.forEach(function (t) { type.appendChild(h('option', {value: t.value}, t.zh)); });
+    type.value = END_TYPE[r.type] ? r.type : 'smiles';
+    type.addEventListener('change', function () { r.type = type.value; draw(); onEdit(); });
+    var t = END_TYPE[type.value];
+    var value = h('input', {type: 'text', id: id + '-value', class: 'eg-value' + (t.value === 'smiles' || /formula/.test(t.value) ? ' seq-input' : ''),
+                            'aria-label': '端基定义（' + t.zh + '）', placeholder: t.ph, spellcheck: 'false', autocomplete: 'off',
+                            inputmode: t.value === 'mass' ? 'decimal' : null, list: t.value === 'name' ? 'sample-eg-lib' : null});
+    value.value = r.value;
+    U.onText(value, function () { r.value = value.value; onEditSoon(); }, 0);
+    var kindSel = null;
+    if (t.value === 'mass') {
+      kindSel = h('select', {id: id + '-kind', class: 'eg-kind', 'aria-label': '质量类型'},
+        h('option', {value: 'average'}, '平均'), h('option', {value: 'mono'}, '单同位素'));
+      kindSel.value = r.mass_kind === 'mono' ? 'mono' : 'average';
+      kindSel.addEventListener('change', function () { r.mass_kind = kindSel.value; onEdit(); });
+    }
+    var del = h('button', {type: 'button', class: 'small eg-del', id: id + '-del', 'aria-label': '删除端基定义'}, '删除');
+    del.addEventListener('click', function () { removeRow(r); });
+    row.appendChild(h('div', {class: 'eg-line'}, name, type, value, kindSel, del));
+    row.appendChild(h('div', {class: 'hint eg-hint'}, t.hint));
+    var im = r.implied;
+    if (im && isFinite(im.net) && (r.type === 'mass' || !String(r.value === null || r.value === undefined ? '' : r.value).trim())) {
+      var kz = MASS_KIND_ZH[im.kind] || '平均';
+      var use = h('button', {type: 'button', class: 'small eg-implied'},
+        '采用表中推得的质量 ' + U.fmt(im.net, '.2f') + ' Da（' + kz + '，按“' + LINK_ZH[im.conv || 'star_ps'] + '”读取）');
+      use.addEventListener('click', function () {
+        r.type = 'mass'; r.value = im.net.toFixed(2); r.mass_kind = im.kind === 'mono' ? 'mono' : 'average';
+        r.implied_used = {value: r.value, source: im.source, ref: String(form.reference_mass)};
+        delete r.implied;
+        draw();
+        onEdit();
+      });
+      row.appendChild(h('div', {class: 'row'}, use,
+        h('span', {class: 'hint'}, im.source === 'pair'
+          ? '表中第 ' + im.line + ' 行与第 ' + im.pair + ' 行的质量差（两行只差这一端基）；文献没有给出结构时可用。'
+          : '由表中这一行的质量减去其余部分的计算值推得：采用后，这一行文献质量的比较不再是独立的检验。' +
+            (im.zeroPs ? '这一行按当前读法没有 PS 连接，推得的值取决于 * 的含义。' : ''))));
+    }
+    var mb = msgBox('eg:' + r.key);
+    row.appendChild(mb);
+    return row;
+  }
+  function rename(r, text) {
+    var old = endName(r), now = String(text || '').trim();
+    // an emptied name is not taken (the 5′/3′ choice keeps the row); once the field is left,
+    // it shows the old name again. Nor is a builtin name (OH, phosphate, p): the end would turn
+    // into the builtin one without a word
+    r.badName = builtinName(now) ? now : null;
+    badNameNote(r);
+    if (!now || r.badName) return;
+    if (now === old) { r.name = text; return; }
+    var wasBound = firstOfName(r) === r;
+    r.name = now;
+    if (old && wasBound) END_POS.forEach(function (p) { if (form[p[0]] === old) form[p[0]] = now; });
+    refreshEndSelects();
+  }
+  function removeRow(r) {
+    var n = endName(r), bound = boundEnd(r);
+    var rest = form.end_groups.filter(function (x) { return x !== r && !boundEnd(x); });
+    var after = rest.filter(function (x) { return form.end_groups.indexOf(x) > form.end_groups.indexOf(r); })[0] || null;
+    form.end_groups = form.end_groups.filter(function (x) { return x !== r; });
+    if (n && !rowByName(n)) END_POS.forEach(function (p) { if (form[p[0]] === n) form[p[0]] = 'OH'; });
+    draw();
+    // the focus stays in the list: the next definition, else the add button (or the end's list)
+    if (bound) focusEl(bound === 'five_prime' ? 'sample-5p' : 'sample-3p');
+    else if (!(after && focusEl('sample-eg-' + after.key + '-name'))) focusEl('sample-eg-add') || focusEl('sample-kind');
+    onEdit();
+  }
+  /** The builtin end a name stands for (OH, phosphate, p), which a definition cannot take. */
+  function builtinName(n) {
+    var lo = String(n || '').trim().toLowerCase();
+    return lo === 'oh' ? '羟基 OH' : lo === 'phosphate' || lo === 'p' ? '磷酸' : null;
+  }
+  /** The note under a row whose name field holds a builtin name (the rename was not taken). */
+  function badNameNote(r) {
+    var box = root && root.querySelector('[data-msg="eg:' + r.key + '"]');
+    if (!box) return;
+    var old = box.querySelector('.eg-badname');
+    if (old) old.remove();
+    if (r.badName) {
+      box.insertBefore(h('div', {class: 'm-warn eg-badname'}, '名称 \'' + r.badName + '\' 是内置端基（' + builtinName(r.badName) +
+        '）的写法，不能用作自定义端基的名称：未改名，请换一个名称。'), box.firstChild);
+    }
+  }
+  /** A definition for a word the engine did not know (or the row of that name). */
+  function defineEnd(name) {
+    var r = rowByName(name) || addEndRow(name, 'smiles');
+    draw();
+    focusEg(r, 'value');
+    onEdit();
+  }
+
+  // -------------------------------------------------------------- the engine's library
+  function loadLibrary() {
+    if (lib || libState === 'loading' || !LCMS.api || !LCMS.api.targetLibrary || engineBusy()) return;
+    libState = 'loading';
+    LCMS.api.targetLibrary().then(function (L) {
+      lib = L && typeof L === 'object' && Array.isArray(L.end_groups) ? L : null;
+      libState = lib ? 'ok' : 'failed';
+      if (!root || !isOligo(form.kind)) return;
+      refreshEndSelects();
+      fillDatalist();
+      renderPreview(currentResult());
+    }, function () { libState = 'failed'; });
+  }
+  function libResidue(letter, backbone) {
+    var list = lib && lib.residues || [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (r.group === backbone && (r.backbone_aliases || []).indexOf(letter) >= 0) return r;
+    }
+    return null;
+  }
+  function libEnd(id) {
+    var list = lib && lib.end_groups || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  /** The library end group a text names (id, alias or vendor code, any case, slashes dropped). */
+  function libEndOf(text) {
+    var t = String(text || '').trim().replace(/^\/|\/$/g, '').toLowerCase();
+    if (!t) return null;
+    if (t === 'p') t = 'phosphate';
+    var list = lib && lib.end_groups || [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      var names = [e.id].concat(e.aliases || [], e.vendor_codes || []);
+      for (var j = 0; j < names.length; j++) if (String(names[j]).toLowerCase() === t) return e;
+    }
+    return t === 'phosphate' ? {id: 'phosphate', name_zh: BUILTIN_END.phosphate.name_zh} : null;
+  }
+  /** A name to type for a residue code: its first alias that reads the same in DNA and RNA
+   *  ('mC' is 2'-OMe-C or 5-Me-dC, so 'oC' is shown). */
+  function typeable(code) {
+    var list = lib && lib.residues || [], hit = null, count = {};
+    list.forEach(function (r) {
+      (r.aliases || []).concat(r.backbone_aliases || []).forEach(function (a) { count[a] = (count[a] || 0) + 1; });
+      if (r.code === code) hit = r;
+    });
+    if (!hit) return code;
+    var ok = (hit.aliases || []).filter(function (a) { return a !== 'mC' && count[a] === 1; });
+    return ok[0] || code;
+  }
+
   /** A line under the sequence: residues and PS linkages. The engine's reading where it has
    *  one for this spec, else a quick count for plain one-letter text; other notations
-   *  (three-letter codes, end groups, d(…)) wait for the engine. */
+   *  (tokens, three-letter codes, end groups, d(…)) wait for the engine. */
   function seqInfo() {
     var el = document.getElementById('sample-seqinfo');
     if (!el) return;
     var raw = form.sequence.trim();
+    seqHints();
     if (!raw) { el.textContent = ''; return; }
-    var res = S.targetResult;
-    var det = res && res.ok !== false && res._spec && JSON.stringify(res._spec) === JSON.stringify(toSpec()) ? res.details || null : null;
+    var res = currentResult();
+    var det = res && res.ok !== false ? res.details || null : null;
     if (form.kind === 'oligo_sequence') {
-      if (det && det.n_residues) { el.textContent = det.n_residues + ' nt · PS ' + (det.ps_count || 0) + ' 个'; return; }
+      if (det && det.n_residues) { el.textContent = oligoCount(det); return; }
       var s = raw.replace(/[\s\-_]+/g, '');
-      if (!/^[A-Za-z*]+$/.test(s) || /^[dD]/.test(s)) { el.textContent = '（由引擎解析）'; return; }
+      var plain = /^[A-Za-z*]+$/.test(s) && !/^[dD]/.test(s) && (s === s.toUpperCase() || /^[ACGTUacgtu*]+$/.test(s));
+      if (!plain || starPo()) { el.textContent = '（由引擎解析）'; return; }
       var bases = s.replace(/\*/g, '');
       var ps = (s.match(/\*/g) || []).length;
-      var bad = bases.replace(form.backbone === 'rna' ? /[ACGU]/gi : /[ACGT]/gi, '');
+      var bad = bases.replace(form.backbone === 'rna' ? /[ACGU]/gi : form.backbone === 'dna' ? /[ACGT]/gi : /[ACGTU]/gi, '');
       el.textContent = bases.length + ' nt · PS ' + ps + ' 个' + (bad ? ' · 无法识别的字符：' + Array.from(new Set(bad.split(''))).join(' ') : '');
     } else {
       if (det && det.n_residues) { el.textContent = det.n_residues + ' 个氨基酸（' + (det.sequence || '') + '）'; return; }
@@ -307,6 +843,38 @@
       if (/^[ACDEFGHIKLMNPQRSTVWYU]+$/.test(p)) el.textContent = p.length + ' 个氨基酸';
       else el.textContent = '（由引擎解析）';
     }
+  }
+  /** Hints under the sequence the engine does not give: mixed case in plain letters, and a few
+   *  '*' among many linkages under '* = PS'. */
+  function seqHints() {
+    var box = document.getElementById('sample-seqhints');
+    if (!box) return;
+    U.clear(box);
+    var raw = form.sequence.trim();
+    if (!raw || form.kind !== 'oligo_sequence') return;
+    var words = raw.split(/[\s\-_]+/).filter(Boolean);
+    if (words.length && words.every(function (w) { return /^[ACGTUIacgtui*]+$/.test(w); }) && /[a-z]/.test(raw) && /[A-Z]/.test(raw)) {
+      box.appendChild(h('p', {class: 'm-warn', id: 'sample-casehint'}, '序列中大小写混用：单字母写法不区分大小写，按普通核苷酸计算。' +
+        '有些写法用大小写表示修饰（siRNA 中小写常表示 2′-OMe，LNA 缺口体中大写常表示 LNA）；如是这样，请把修饰核苷酸写成记号，例如 mU 或 oU（2′-OMe-U）、+A（LNA）。'));
+    }
+    var res = currentResult();
+    var det = res && res.ok !== false ? res.details || null : null;
+    var stars = (raw.match(/\*/g) || []).length;
+    if (!starPo() && det && det.n_residues >= 4 && typeof det.n_linkages === 'number' && stars >= 1 && stars <= 2 &&
+        psGiven() === null && det.n_linkages - (det.ps_count || 0) >= 2) {
+      var b = h('button', {type: 'button', class: 'small', id: 'sample-to-starpo'}, '改为 * = 磷酸二酯（PO）');
+      b.addEventListener('click', function () { form.linkage_convention = 'star_po'; draw(); onEdit(); focusEl('sample-linkage'); });
+      box.appendChild(h('p', {class: 'notice info', id: 'sample-convhint'}, '序列中只有 ' + stars + ' 个 \'*\'：按当前的“* 的含义”（* = 硫代 PS），其余 ' +
+        (det.n_linkages - (det.ps_count || 0)) + ' 个连接按磷酸二酯（PO）计算。如来源中 * 标出的是 PO（未标出的为 PS，表注常这样说明），请改选。 ', b));
+    }
+  }
+  function oligoCount(det) {
+    var sp = det.n_spacers || 0, ps = det.ps_count || 0;
+    var t = (det.n_residues - sp) + ' nt · PS ' + ps + ' 个';
+    if (typeof det.n_linkages === 'number') t += ' · PO ' + Math.max(0, det.n_linkages - ps) + ' 个';
+    if (sp) t += ' · 间隔臂 ' + sp + ' 个';
+    if (det.ps_positions_known === false) t += '（PS 位置未知，只给了个数）';
+    return t;
   }
 
   // -------------------------------------------------------------- engine calls
@@ -336,6 +904,8 @@
     }, function (err) {
       if (my !== seq) return null;
       S.targetResult = null;
+      renderMessages(null);
+      renderPreview(null);
       showMessage(null, err);
       return null;
     });
@@ -357,6 +927,479 @@
     }, function (err) {
       showMatches(null, err);
     });
+  }
+
+  // -------------------------------------------------------------- messages by field
+  /** The field an engine message is about: a key of a [data-msg] box ('sequence', '5p',
+   *  'eg:<row>', 'ref', …), or '' for the list under the result. */
+  function msgPlace(text) {
+    var t = String(text || '');
+    if (/文献质量/.test(t)) return 'ref';
+    if (/（five_prime）/.test(t)) return '5p';
+    if (/（three_prime）/.test(t)) return '3p';
+    var m = /^(?:端基定义有误（未使用）：)?(?:自定义)?端基(?:名称)? '([^']+)'/.exec(t);
+    if (m) {
+      var exact = form.end_groups.filter(function (x) { return endName(x) === m[1]; })[0];
+      var r = exact || rowByName(m[1]);
+      if (r) return 'eg:' + (firstOfName(r) || r).key;
+      if (sameEnd(form.five_prime, m[1])) return '5p';
+      if (sameEnd(form.three_prime, m[1])) return '3p';
+    }
+    if (/相关产物|端基都只给出质量|端基定义（end_groups）|端基定义最多/.test(t)) return '';
+    if (/ps_count|硫代连接数|未用 '\*' 标出硫代位置/.test(t)) return starPo() ? 'linkage' : 'ps';
+    if (/连接约定/.test(t)) return 'linkage';
+    if (/附加组成/.test(t)) return 'extra';
+    if (/碱基组成|组成文字/.test(t)) return 'composition';
+    var k = form.kind;
+    if (k === 'formula') return 'formula';
+    if (k === 'mass') return 'mass';
+    return /_sequence$/.test(k) ? 'sequence' : 'composition';
+  }
+  /** Whether a 5′/3′ field value and a name in a message are the same end group (the same
+   *  text, or one library entry by its id, alias or vendor code). */
+  function sameEnd(v, name) {
+    if (!v || v === 'OH') return false;
+    if (v === name || String(v).toLowerCase() === String(name).toLowerCase()) return true;
+    var a = libEndOf(v), b = libEndOf(name);
+    return !!(a && b && a.id === b.id);
+  }
+  /** Puts the result's errors and warnings under their fields and each definition's reading
+   *  under its row; returns those that belong to no field shown ({text, level}). */
+  function renderMessages(res) {
+    var boxes = {}, general = [];
+    if (!root) return general;
+    U.$$('[data-msg]', root).forEach(function (b) { U.clear(b); boxes[b.getAttribute('data-msg')] = b; });
+    form.end_groups.forEach(badNameNote);
+    if (!res) return general;
+    var seen = {};
+    var put = function (text, level) {
+      var key = msgPlace(text);
+      if (seen[level + '|' + text]) return;
+      seen[level + '|' + text] = true;
+      if (key && boxes[key]) boxes[key].appendChild(h('div', {class: 'm-' + level}, text));
+      else general.push({text: text, level: level});
+    };
+    (res.errors_zh || []).forEach(function (t) { put(t, 'error'); });
+    (res.warnings_zh || []).forEach(function (t) { put(t, 'warn'); });
+    var d = res.details || {};
+    var defs = d.end_group_defs || {};
+    form.end_groups.forEach(function (r) {
+      var box = boxes['eg:' + r.key];
+      if (!box) return;
+      var n = endName(r);
+      if (!n) { box.appendChild(h('div', {class: 'm-warn'}, '请填写名称：序列中或“5′ 端”“3′ 端”中用这个名称引用端基。')); return; }
+      if (firstOfName(r) !== r) { box.appendChild(h('div', {class: 'm-warn'}, '名称与上面的端基定义重复：此条未使用。')); return; }
+      var def = defs[n];
+      if (!def) return;
+      var has = function (t) { return box.textContent.indexOf(t) >= 0; };
+      (def.errors_zh || []).forEach(function (t) { if (!has(t)) box.appendChild(h('div', {class: 'm-error'}, t)); });
+      (def.warnings_zh || []).forEach(function (t) { if (!has(t)) box.appendChild(h('div', {class: 'm-warn'}, t)); });
+      if (def.ok) box.insertBefore(h('div', {class: 'm-ok'}, defText(def)), box.firstChild);
+    });
+    // a word the engine did not know at an end: offer to define it
+    if (boxes.sequence) (d.unknown_tokens || []).forEach(function (u) {
+      if ((u.where !== "5'" && u.where !== "3'") || rowByName(u.text)) return;
+      var b = h('button', {type: 'button', class: 'small eg-define', 'data-name': u.text}, '定义端基 \'' + u.text + '\'…');
+      b.addEventListener('click', function () { defineEnd(u.text); });
+      boxes.sequence.appendChild(h('div', {class: 'm-act'}, b));
+    });
+    return general;
+  }
+  function defText(def) {
+    var t;
+    if (def.mass_only) {
+      var mk = def.mass_kind === 'mono' ? 'mono' : 'average';
+      var v = mk === 'mono' ? def.net_mono : def.net_average;
+      t = '只给出质量：' + U.fmt(v === null || v === undefined ? def.definition : v, '+.4f') + ' Da（' + MASS_KIND_ZH[mk] + '），没有组成';
+    } else {
+      t = '净增 ' + (def.net_formula || '—') + '（单同位素 ' + U.fmt(def.net_mono, '+.4f') + ' Da，平均 ' + U.fmt(def.net_average, '+.4f') + ' Da）';
+      if (def.r_formula && def.type !== 'r_formula') t += ' · R = ' + def.r_formula;
+    }
+    if (def.used === false) t += ' · 序列中未用到';
+    return t;
+  }
+
+  // -------------------------------------------------------------- the sequence as read
+  function chip(u) {
+    var title = [u.name, u.formula].filter(Boolean).join(' · ');
+    return h('span', {class: 'sq-chip g-' + String(u.group || 'other').replace(/[^a-z0-9_-]/gi, ''), title: title || null},
+      h('span', {class: 'sq-code'}, u.text),
+      u.label && u.label !== u.text ? h('span', {class: 'sq-lbl'}, u.label) : null);
+  }
+  function endChip(e, pos) {
+    var sub = e.net_formula ? '+' + e.net_formula
+      : (e.mass_only ? U.fmt(e.mass_kind === 'mono' ? e.net_mono : e.net_average, '+.2f') + ' Da' : '');
+    var title = pos + ' 端：' + (e.name_zh || e.name) + (e.net_formula ? ' · 净增 ' + e.net_formula : '');
+    return h('span', {class: 'sq-chip sq-end', title: title}, h('span', {class: 'sq-code'}, endLabel(e)), sub ? h('span', {class: 'sq-lbl'}, sub) : null);
+  }
+  /** How an end group is shown: as typed in the 5′/3′ field, else the library's first alias. */
+  function endLabel(e) {
+    if (e.source !== 'library' && !libEnd(e.name)) return e.name;
+    var id = e.id || e.name;
+    var typed = END_POS.map(function (p) { return form[p[0]]; }).filter(function (v) {
+      return v && v !== id && libEndOf(v) && libEndOf(v).id === id;
+    })[0];
+    if (typed) return typed;
+    var le = libEnd(id);
+    return le && le.aliases && le.aliases.length ? le.aliases[0] : e.name;
+  }
+  /** The ends of a result: {five_prime, three_prime} as {name, name_zh, net_formula, …} or null. */
+  function endsOf(d) {
+    var o = {};
+    END_POS.forEach(function (p) {
+      var e = d.end_groups && d.end_groups[p[0]];
+      if (e) { o[p[0]] = e; return; }
+      var n = d[p[0]];
+      if (!n || n === 'OH') { o[p[0]] = null; return; }
+      var b = BUILTIN_END[n] || libEnd(n) || {};
+      o[p[0]] = {name: n, name_zh: b.name_zh || null, net_formula: b.net_formula || null};
+    });
+    return o;
+  }
+  /** The residues of a result as {text, code, label, name, formula, group}. */
+  function unitsOf(d) {
+    if (Array.isArray(d.residues)) {
+      return d.residues.map(function (r) {
+        return {text: r.text || r.code, code: r.code, label: r.label_en, name: r.name_zh, formula: r.formula, group: r.group};
+      });
+    }
+    if (typeof d.sequence !== 'string') return [];
+    var bb = d.backbone === 'rna' ? 'rna' : 'dna';
+    return d.sequence.replace(/[^A-Za-z]/g, '').split('').map(function (L) {
+      var e = libResidue(L.toUpperCase(), bb);
+      return e ? {text: L, code: e.code, label: e.label_en, name: e.name_zh, formula: e.formula, group: e.group}
+               : {text: L, code: L, group: bb};
+    });
+  }
+  function renderPreview(res) {
+    var box = document.getElementById('sample-seqpreview');
+    if (!box) return;
+    U.clear(box);
+    if (!res || !res.details) return;
+    var d = res.details;
+    if (res.ok === false) {
+      if (Array.isArray(d.tokens) && d.tokens.length) box.appendChild(tokenLine(d));
+      return;
+    }
+    var units = unitsOf(d);
+    if (!units.length) return;
+    var ends = endsOf(d), links = Array.isArray(d.linkages) ? d.linkages : [];
+    var known = d.ps_positions_known !== false;
+    var line = h('div', {class: 'sq-line', id: 'sample-seqchips', role: 'group', 'aria-label': '序列的读法'});
+    if (ends.five_prime) line.appendChild(endChip(ends.five_prime, '5′'));
+    // a long sequence: its first PREVIEW_HEAD and last PREVIEW_TAIL units, so both ends show
+    var cut = units.length > PREVIEW_MAX;
+    var shown = [];
+    for (var i = 0; i < units.length; i++) if (!cut || i < PREVIEW_HEAD || i >= units.length - PREVIEW_TAIL) shown.push(i);
+    shown.forEach(function (i, j) {
+      line.appendChild(chip(units[i]));
+      if (i === units.length - 1) return;
+      if (cut && shown[j + 1] !== i + 1) {
+        line.appendChild(h('span', {class: 'sq-more'}, '…（中间 ' + (units.length - PREVIEW_HEAD - PREVIEW_TAIL) + ' 个未画出，共 ' + units.length + ' 个）'));
+        return;
+      }
+      var lk = links[i];
+      var cls = !known ? 'unk' : lk === 'PS' ? 'ps' : lk === 'PO' ? 'po' : 'unk';
+      line.appendChild(h('span', {class: 'sq-link ' + cls,
+        title: cls === 'unk' ? 'PS 位置未知（只给了个数）' : lk === 'PS' ? '硫代磷酸酯（PS）连接' : '磷酸二酯（PO）连接'},
+        cls === 'unk' ? '?' : lk));
+    });
+    if (ends.three_prime) line.appendChild(endChip(ends.three_prime, '3′'));
+    box.appendChild(line);
+    box.appendChild(legend(units, ends));
+  }
+  /** Each code once: how it was written, what it is read as, its residue formula and count;
+   *  then the end groups with what they add. */
+  function legend(units, ends) {
+    var byCode = {}, order = [];
+    units.forEach(function (u) {
+      var c = u.code || u.text;
+      if (!byCode[c]) { byCode[c] = {u: u, texts: [], n: 0}; order.push(c); }
+      var b = byCode[c];
+      b.n++;
+      if (b.texts.indexOf(u.text) < 0) b.texts.push(u.text);
+    });
+    var rows = order.map(function (c) {
+      var b = byCode[c], u = b.u;
+      var read = [u.name, u.label && u.label !== u.name && u.label !== c && b.texts.indexOf(u.label) < 0 ? u.label : null]
+        .filter(Boolean).join(' · ') || '—';
+      var ty = typeable(c);   // a name that can be typed for it ('dMeC', 'oC'; not the ambiguous 'mC')
+      return h('tr', null, h('td', {class: 'mono'}, b.texts.join('、') + (b.texts.indexOf(ty) < 0 ? '（' + ty + '）' : '')),
+        h('td', null, read), h('td', {class: 'mono'}, u.formula || '—'), h('td', {class: 'num'}, b.n));
+    });
+    END_POS.forEach(function (p) {
+      var e = ends[p[0]];
+      if (!e) return;
+      var add = e.net_formula ? '净增 ' + e.net_formula
+        : e.mass_only ? '只给出质量 ' + U.fmt(e.mass_kind === 'mono' ? e.net_mono : e.net_average, '+.2f') + ' Da' : '—';
+      rows.push(h('tr', {class: 'sq-endrow'}, h('td', {class: 'mono'}, p[2] + ' 端 ' + endLabel(e)),
+        h('td', null, e.name_zh || (e.source === 'user' ? '自定义端基' : '端基')), h('td', {class: 'mono'}, add), h('td', {class: 'num'}, 1)));
+    });
+    var t = h('table', {class: 'grid static sq-legend', id: 'sample-residues'},
+      h('thead', null, h('tr', null, h('th', null, '记号'), h('th', null, '读作'), h('th', null, '残基组成'), h('th', {class: 'num'}, '个数'))),
+      h('tbody', null, rows));
+    var det = h('details', {class: 'sq-legend-box'}, h('summary', {class: 'small'}, '记号对照（' + order.length + ' 种残基）'), t);
+    det.open = legendOpen;
+    det.addEventListener('toggle', function () { legendOpen = det.open; });
+    return det;
+  }
+  /** A sequence the engine could not read: its words, the unknown ones marked (those at an end
+   *  can be defined with a click). */
+  function tokenLine(d) {
+    var unknown = {};
+    (d.unknown_tokens || []).forEach(function (u) { unknown[u.start] = u; });
+    var line = h('div', {class: 'sq-line sq-failed', role: 'group', 'aria-label': '序列中的记号'});
+    var bad = d.bad_ends || [];
+    var endTok = {end5: false, end3: false};
+    d.tokens.forEach(function (tk) { if (tk.role === 'end5' || tk.role === 'end3') endTok[tk.role] = true; });
+    var badField = function (key, pos) {   // an end group given in the 5′/3′ field that failed
+      return h('span', {class: 'sq-unknown sq-badend', title: pos + ' 端的端基有误（见“' + pos + ' 端”下的说明）'}, form[key]);
+    };
+    if (bad.indexOf('five_prime') >= 0 && !endTok.end5 && form.five_prime && form.five_prime !== 'OH') line.appendChild(badField('five_prime', '5′'));
+    d.tokens.slice(0, PREVIEW_MAX * 2).forEach(function (tk) {
+      var u = unknown[tk.start];
+      if (tk.role === 'unknown' || u) {
+        var atEnd = u && (u.where === "5'" || u.where === "3'");
+        var title = u && u.hint_zh || '无法识别';
+        if (atEnd) {
+          var b = h('button', {type: 'button', class: 'sq-unknown', title: title, 'data-name': tk.text}, tk.text);
+          b.addEventListener('click', function () { defineEnd(tk.text); });
+          line.appendChild(b);
+        } else line.appendChild(h('span', {class: 'sq-unknown', title: title}, tk.text));
+      } else if (tk.role === 'residue') line.appendChild(h('span', {class: 'sq-chip g-other'}, h('span', {class: 'sq-code'}, tk.text)));
+      else if (tk.role === 'end5' || tk.role === 'end3') {
+        var isBad = bad.indexOf(tk.role === 'end5' ? 'five_prime' : 'three_prime') >= 0;
+        line.appendChild(h('span', {class: 'sq-chip sq-end' + (isBad ? ' sq-badend' : ''), title: isBad ? '这个端基有误（见序列下的说明）' : null},
+          h('span', {class: 'sq-code'}, tk.text)));
+      } else line.appendChild(h('span', {class: 'sq-tok'}, tk.text));
+    });
+    if (bad.indexOf('three_prime') >= 0 && !endTok.end3 && form.three_prime && form.three_prime !== 'OH') line.appendChild(badField('three_prime', '3′'));
+    return line;
+  }
+
+  // -------------------------------------------------------------- pasted table rows
+  function pasteBox() {
+    var det = h('details', {id: 'sample-paste', class: 'paste-box'});
+    det.open = paste.open;
+    det.addEventListener('toggle', function () { paste.open = det.open; });
+    det.appendChild(h('summary', null, '从论文表格粘贴（名称、序列、质量）'));
+    var ta = h('textarea', {id: 'sample-paste-text', class: 'seq-input', rows: 4, spellcheck: 'false', 'aria-label': '粘贴的表格行',
+      placeholder: '把表格的若干行粘贴到这里，表头和表注也可一并粘贴，例如：\nNC dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5162.25'});
+    ta.value = paste.text;
+    ta.addEventListener('input', function () { paste.text = ta.value; });
+    var btn = h('button', {type: 'button', id: 'sample-paste-parse'}, '读取表格行');
+    btn.addEventListener('click', parsePaste);
+    // how the table is read: automatic (footnote, header, masses) or as chosen here
+    var conv = h('select', {id: 'sample-paste-convsel', 'aria-label': '表中 * 的含义'},
+      h('option', {value: ''}, '自动（按表注或表中质量）'), h('option', {value: 'star_ps'}, LINK_ZH.star_ps),
+      h('option', {value: 'star_po'}, LINK_ZH.star_po));
+    conv.value = paste.convSel;
+    conv.addEventListener('change', function () { paste.convSel = conv.value; if (paste.res || paste.err) parsePaste(); });
+    var kind = h('select', {id: 'sample-paste-kind', 'aria-label': '表中质量的类型'},
+      h('option', {value: ''}, '自动（按表头，否则平均）'), h('option', {value: 'average'}, '平均质量'),
+      h('option', {value: 'mono'}, '单同位素质量'));
+    kind.value = paste.kindSel;
+    kind.addEventListener('change', function () { paste.kindSel = kind.value; if (paste.res || paste.err) parsePaste(); });
+    det.appendChild(h('div', {class: 'paste-body'},
+      h('p', {class: 'hint'}, '每行读出名称、序列和质量；选“使用此行”填入上方（名称、序列、文献质量和 * 的含义）。按上方的骨架和端基定义读取；* 的含义和质量类型可在下面指定，选“自动”时按表注、表头和表中质量判断，读取结果上方写明用了哪一种。见',
+        docLink('sample#oligo-paste', '粘贴论文中的序列'), '。'),
+      ta, h('div', {class: 'row'}, btn, h('span', {class: 'lbl muted'}, '* 的含义'), conv, h('span', {class: 'lbl muted'}, '表中质量'), kind),
+      h('div', {id: 'sample-paste-out', 'aria-live': 'polite'})));
+    return det;
+  }
+  /** The convention the table shows reliably: a footnote, or the rows whose mass only one
+   *  convention reproduces, with nothing pointing the other way; else null. */
+  function detectConvention(res) {
+    if (!res || !res.ok) return null;
+    var hint = res.convention_hint && res.convention_hint.value, chk = res.convention_check || {};
+    var c = ['star_ps', 'star_po'].filter(function (v) {
+      var o = v === 'star_ps' ? 'star_po' : 'star_ps';
+      return (hint === v || (chk[v] || 0) > 0) && !((chk[o] || 0) > 0) && hint !== o;
+    });
+    return c.length === 1 ? c[0] : null;
+  }
+  function readRows(text, conv) {
+    return LCMS.api.targetRows(text, {backbone: form.backbone || null, linkageConvention: conv, endGroups: endGroupsSpec(),
+                                      massKind: paste.kindSel || null});
+  }
+  function parsePaste() {
+    var text = paste.text;
+    paste.res = null; paste.err = null; paste.msg = null; paste.used = -1;
+    if (!text.trim()) paste.err = '请先把表格行粘贴到上面的文本框中。';
+    else if (!LCMS.api || !LCMS.api.targetRows) paste.err = '处理引擎未加载，无法读取。';
+    else if (engineBusy()) paste.err = '正在处理数据，处理结束后再读取。';
+    if (paste.err) { renderPaste(); return; }
+    paste.busy = true;
+    renderPaste();
+    var my = ++paste.seq, conv = paste.convSel || form.linkage_convention;
+    var done = function (res, used, detected, switched) {
+      if (my !== paste.seq) return;
+      paste.busy = false; paste.res = res; paste.conv = used; paste.detected = detected; paste.switched = switched;
+      renderPaste();
+    };
+    readRows(text, conv).then(function (res) {
+      if (my !== paste.seq) return null;
+      if (paste.convSel) { done(res, conv, null, null); return null; }   // as chosen: nothing detected
+      var det = detectConvention(res);
+      if (det && det !== conv) {
+        // the table says otherwise: read it again so that its masses and implied end groups fit
+        return readRows(text, det).then(function (res2) { done(res2, det, det, conv); });
+      }
+      done(res, conv, det, null);
+      return null;
+    }).catch(function (err) {
+      if (my !== paste.seq) return;
+      paste.busy = false; paste.res = null; paste.err = '读取失败：' + U.errorText(err);
+      renderPaste();
+    });
+  }
+  function convNote() {
+    var res = paste.res, hint = res.convention_hint, chk = res.convention_check || {};
+    var t;
+    if (paste.convSel) {
+      t = '按所选的“' + LINK_ZH[paste.conv] + '”读取';
+      if (hint && hint.value !== paste.conv) t += '（表注说明的是“' + LINK_ZH[hint.value] + '”）';
+      else if (chk[paste.conv === 'star_ps' ? 'star_po' : 'star_ps'] && !chk[paste.conv]) t += '（表中质量更符合另一种）';
+      t += '。';
+    } else if (paste.detected) {
+      var v = paste.detected, parts = [];
+      if (hint && hint.value === v) parts.push('表注（第 ' + hint.line + ' 行）说明 ' + LINK_ZH[v]);
+      if (chk[v]) parts.push('表中 ' + chk[v] + ' 行的质量只在“' + LINK_ZH[v] + '”下与计算值相符');
+      t = parts.join('；') + '：按此读取' + (paste.switched ? '（上方原选择为“' + LINK_ZH[paste.switched] + '”，使用某行时一并改过来）' : '') + '。';
+    } else if (hint || chk.star_ps || chk.star_po) {
+      t = '表注与表中质量对 * 的含义说法不一，按上方的选择（' + LINK_ZH[paste.conv] + '）读取，请核对。';
+    } else {
+      t = '表格没有说明 * 的含义，表中质量也不能区分：按上方的选择（' + LINK_ZH[paste.conv] + '）读取，请核对。';
+    }
+    return t;
+  }
+  function renderPaste() {
+    var box = document.getElementById('sample-paste-out');
+    if (!box) return;
+    U.clear(box);
+    if (paste.busy) { box.appendChild(h('p', {class: 'muted'}, '正在读取…')); return; }
+    if (paste.err) { box.appendChild(h('p', {class: 'error-text'}, paste.err)); return; }
+    var res = paste.res;
+    if (!res) return;
+    if (!res.ok) {
+      box.appendChild(h('ul', {class: 'error-text'}, (res.errors_zh && res.errors_zh.length ? res.errors_zh : ['无法读取表格行。']).map(function (e) { return h('li', null, e); })));
+      return;
+    }
+    var kind = (res.rows[0] && res.rows[0].mass_kind) === 'mono' ? 'mono' : 'average';
+    var kindWhy = paste.kindSel ? '所选' : res.mass_kind_hint ? '表头中有 \'' + res.mass_kind_hint.word + '\'' : '表头没有说明，默认';
+    box.appendChild(h('p', {class: 'paste-conv ' + (paste.detected || paste.convSel ? 'muted' : 'm-warn'), id: 'sample-paste-conv'}, convNote()));
+    box.appendChild(h('p', {class: 'paste-conv ' + (paste.kindSel || res.mass_kind_hint ? 'muted' : 'm-warn'), id: 'sample-paste-kindnote'},
+      '表中质量按' + MASS_KIND_ZH[kind] + '质量比较（' + kindWhy + '）' + (paste.kindSel || res.mass_kind_hint ? '。' : '；如是单同位素质量，请在上面选择。')));
+    var tbody = h('tbody', null, res.rows.map(function (r, i) {
+      var c = r.result || {};
+      var got = kind === 'mono' ? c.mono_mass : c.average_mass;
+      var diff;
+      if (c.unknown_end) {
+        var x = c.unknown_end.implied_net;
+        diff = h('td', {class: 'pr-warn', title: '序列中的 \'' + c.unknown_end.text + '\' 未定义'},
+          '缺 \'' + c.unknown_end.text + '\'' + (x === null || x === undefined ? '' : '（推得 ' + U.fmt(x, '+.2f') + ' Da）'));
+      } else if (c.errors_zh && c.errors_zh.length) {
+        diff = h('td', {class: 'pr-bad', title: c.errors_zh.join('\n')}, '有误：' + c.errors_zh[0].slice(0, 30) + (c.errors_zh[0].length > 30 ? '…' : ''));
+      } else if (c.delta_da !== null && c.delta_da !== undefined && r.mass) {
+        var tol = kind === 'mono' ? Math.max(0.05, 10e-6 * r.mass) : Math.max(0.5, 50e-6 * r.mass);
+        diff = h('td', {class: 'num ' + (Math.abs(c.delta_da) <= tol ? 'pr-ok' : 'pr-warn')}, U.fmt(c.delta_da, '+.2f'));
+      } else diff = h('td', {class: 'num'}, '—');
+      var use = h('button', {type: 'button', class: 'small paste-use', 'data-i': String(i), id: 'sample-paste-use-' + i,
+                             'aria-label': (paste.used === i ? '已填入' : '使用') + '第 ' + r.line + ' 行' + (r.name ? ' ' + r.name : '')},
+        paste.used === i ? '已填入' : '使用此行');
+      use.addEventListener('click', function () { useRow(i); });
+      var s = String(r.sequence || '');
+      return h('tr', {class: paste.used === i ? 'used' : null}, h('td', null, use),
+        h('td', {class: 'num'}, r.line), h('td', null, r.name || '—'),
+        h('td', {class: 'paste-seq', title: s}, s.length > 48 ? s.slice(0, 46) + '…' : s),
+        h('td', {class: 'num'}, r.mass === null || r.mass === undefined ? '—' : U.fmt(r.mass, ',.2f')),
+        h('td', {class: 'num'}, c.ok === false && !c.unknown_end ? '—' : U.fmt(got, ',.2f')),
+        diff);
+    }));
+    box.appendChild(h('div', {class: 'paste-wrap'}, h('table', {class: 'grid static paste-rows', id: 'sample-paste-rows'},
+      h('thead', null, h('tr', null, h('th', null, ''), h('th', {class: 'num'}, '行'), h('th', null, '名称'), h('th', null, '序列'),
+        h('th', {class: 'num'}, '表中质量'), h('th', {class: 'num'}, '计算值（' + MASS_KIND_ZH[kind] + '）'),
+        h('th', null, '计算 − 表中 (Da)'))),
+      tbody)));
+    if (res.skipped_lines && res.skipped_lines.length) {
+      box.appendChild(h('p', {class: 'hint'}, '未作为序列行读取：' + res.skipped_lines.map(function (s) {
+        return '第 ' + s.line + ' 行（' + s.reason_zh + '）';
+      }).join('、')));
+    }
+    if (res.warnings_zh && res.warnings_zh.length) {
+      box.appendChild(h('details', {class: 'paste-notes'}, h('summary', {class: 'small'}, '读取说明（' + res.warnings_zh.length + ' 条）'),
+        h('ul', {class: 'small'}, res.warnings_zh.map(function (e) { return h('li', null, e); }))));
+    }
+    if (paste.msg) box.appendChild(h('p', {class: 'notice info', id: 'sample-paste-msg'}, paste.msg));
+  }
+  /** Fills the form from a table row: name, sequence, the table's mass as the paper's mass, and
+   *  the '*' convention when the table shows it; an undefined end word gets a definition row
+   *  (with the mass the table implies for it). */
+  function useRow(i) {
+    var r = paste.res && paste.res.rows && paste.res.rows[i];
+    if (!r) return;
+    var msg = ['已填入第 ' + r.line + ' 行' + (r.name ? '（' + r.name + '）' : '') + '。'];
+    form.kind = 'oligo_sequence';
+    form.name = r.name || '';
+    form.sequence = r.sequence || '';
+    form.ps_count = '';
+    form.reference_mass = r.mass === null || r.mass === undefined ? '' : String(r.mass);
+    form.reference_mass_kind = r.mass_kind === 'mono' ? 'mono' : 'average';
+    // the row's sequence carries its own ends (the table's masses were computed so)
+    END_POS.forEach(function (p) {
+      if (form[p[0]] !== 'OH') msg.push(p[2] + ' 端改为羟基 OH（原为 ' + form[p[0]] + '），表中这一行的端基写在序列中。');
+      form[p[0]] = 'OH';
+    });
+    if (String(form.extra_formula || '').trim()) msg.push('附加组成 ' + String(form.extra_formula).trim() + ' 仍加在组成上，表中质量不含它。');
+    if (paste.convSel || paste.detected) {
+      var to = paste.convSel ? paste.conv : paste.detected;
+      if (form.linkage_convention !== to) msg.push('“* 的含义”已按' + (paste.convSel ? '所选' : '表格') + '改为：' + LINK_ZH[to] + '。');
+      form.linkage_convention = to;
+    } else {
+      msg.push('表格没有可靠地说明 * 的含义，保留当前选择（' + LINK_ZH[form.linkage_convention] + '），请核对。');
+    }
+    var u = r.result && r.result.unknown_end;
+    if (u && u.text) {
+      var had = rowByName(u.text);
+      var row = had || addEndRow(u.text, 'smiles');
+      var filled = had && String(had.value === null || had.value === undefined ? '' : had.value).trim();
+      var pair = pairRow(r, u);
+      var zeroPs = paste.conv === 'star_ps' && String(r.sequence || '').indexOf('*') < 0;
+      if (pair) {
+        row.implied = {net: r.mass - pair.mass, kind: form.reference_mass_kind, conv: paste.conv, source: 'pair', line: r.line, pair: pair.line};
+      } else if (u.implied_net !== null && u.implied_net !== undefined && isFinite(u.implied_net)) {
+        row.implied = {net: Number(u.implied_net), kind: u.kind === 'mono' ? 'mono' : form.reference_mass_kind, conv: paste.conv,
+                       source: 'row', line: r.line, zeroPs: zeroPs};
+      }
+      if (filled) msg.push('序列中的 \'' + u.text + '\' 已在“端基定义”中定义（' + (END_TYPE[had.type] || END_TYPE.smiles).zh + '），按该定义计算。');
+      else if (had) msg.push('序列中的 \'' + u.text + '\' 在“端基定义”中已有一条，但还没有填写：请填写其结构、组成或质量。');
+      else msg.push('序列中的 \'' + u.text + '\' 需要定义：已在“端基定义”中加了一条，请填写其结构、组成或质量。');
+      if (zeroPs && row.implied && row.implied.source === 'row') {
+        msg.push('注意：按“' + LINK_ZH.star_ps + '”这一行没有 PS 连接（全部按 PO 计算），表中推得的端基质量取决于这一读法；如表中 * 表示 PO，请在粘贴框中选择后再读取。');
+      }
+    }
+    paste.used = i;
+    paste.msg = msg.join('');
+    draw();
+    focusEl('sample-sequence');
+    onEdit();
+  }
+  /** Another row of the table that differs from row r only by its undefined end word u (the
+   *  same sequence without it, a mass of the same kind): their mass difference is the end
+   *  group's, independent of the computed sequence. */
+  function pairRow(r, u) {
+    var norm = function (t) { return String(t || '').replace(/\s+/g, ' ').trim(); };
+    var seqT = norm(r.sequence), w = u.text, rest = null;
+    if (u.where === "5'" && seqT.indexOf(w) === 0) rest = seqT.slice(w.length);
+    else if (u.where === "3'" && seqT.slice(-w.length) === w) rest = seqT.slice(0, seqT.length - w.length);
+    if (rest === null || typeof r.mass !== 'number') return null;
+    rest = norm(rest.replace(/^[\s\-_]+|[\s\-_]+$/g, ''));
+    var rows = paste.res && paste.res.rows || [];
+    for (var k = 0; k < rows.length; k++) {
+      var o = rows[k];
+      if (o !== r && typeof o.mass === 'number' && o.mass_kind === r.mass_kind && norm(o.sequence) === rest) return o;
+    }
+    return null;
   }
 
   // -------------------------------------------------------------- display
@@ -405,37 +1448,71 @@
     return svg;
   }
 
+  /** The paper's mass beside the computed ones: the difference, within the engine's tolerance
+   *  (average: 0.5 Da or 50 ppm, mono: 0.05 Da or 10 ppm, the larger) or not. */
+  function refCell(res) {
+    var r = res.details && res.details.reference;
+    if (!r || r.mass === null || r.mass === undefined) return null;
+    var mono = r.kind === 'mono', dd = r.delta_da;
+    var tol = mono ? Math.max(0.05, 10e-6 * r.mass) : Math.max(0.5, 50e-6 * r.mass);
+    var has = dd !== null && dd !== undefined && isFinite(dd);
+    var ok = has && Math.abs(dd) <= tol;
+    // an end-group mass derived from this very paper mass: the comparison checks nothing
+    var dep = form.end_groups.filter(function (x) {
+      var u = x.implied_used, n = endName(x);
+      return u && u.source === 'row' && x.type === 'mass' && String(x.value).trim() === u.value &&
+        String(form.reference_mass) === u.ref && n && (boundEnd(x) || form.sequence.indexOf(n) >= 0);
+    })[0];
+    return h('div', {id: 'sample-refcmp', class: 'refcmp ' + (!has || dep ? '' : ok ? 'ref-ok' : 'ref-warn')},
+      h('div', {class: 'k'}, '文献质量（' + MASS_KIND_ZH[mono ? 'mono' : 'average'] + '）'),
+      h('div', {class: 'v'}, U.fmt(r.mass, mono ? ',.4f' : ',.2f')),
+      h('div', {class: 'd'}, !has ? '无法比较（目标没有这种质量）'
+        : '计算 − 文献 = ' + U.fmt(dd, mono ? '+.4f' : '+.2f') + ' Da（' + U.fmt(r.delta_ppm, '+.1f') + ' ppm）' +
+          (dep ? '：端基 \'' + endName(dep) + '\' 的质量由这一文献质量推得，不是独立的比较' : ok ? '，相符' : '，超出容差')));
+  }
+
   function showResult(res) {
     if (!out) return;
     U.clear(out);
+    var general = renderMessages(res);
+    renderPreview(res);
     if (!res) { out.hidden = true; return; }
     out.hidden = false;
+    var genErr = general.filter(function (g) { return g.level === 'error'; });
+    var genWarn = general.filter(function (g) { return g.level !== 'error'; });
     if (res.ok === false) {
       out.appendChild(h('p', {class: 'error-text'}, '无法计算理论值：'));
-      out.appendChild(h('ul', {class: 'error-text'}, (res.errors_zh && res.errors_zh.length ? res.errors_zh : ['输入有误']).map(function (e) { return h('li', null, e); })));
-      if (res.warnings_zh && res.warnings_zh.length) {
-        out.appendChild(h('ul', {class: 'notice warn'}, res.warnings_zh.map(function (e) { return h('li', null, e); })));
+      if (genErr.length) out.appendChild(h('ul', {class: 'error-text'}, genErr.map(function (e) { return h('li', null, e.text); })));
+      else if (!(res.errors_zh && res.errors_zh.length)) out.appendChild(h('ul', {class: 'error-text'}, h('li', null, '输入有误')));
+      if ((res.errors_zh || []).length > genErr.length) {
+        out.appendChild(h('p', {class: 'hint'}, '输入有误之处已在上方相应各栏下说明。'));
       }
+      if (genWarn.length) out.appendChild(h('ul', {class: 'notice warn'}, genWarn.map(function (e) { return h('li', null, e.text); })));
       return;
     }
-    out.appendChild(h('div', {class: 'masses'},
+    var ref = refCell(res);
+    out.appendChild(h('div', {class: 'masses' + (ref ? ' with-ref' : '')},
       h('div', null, h('div', {class: 'k'}, '单同位素质量 mono'), h('div', {class: 'v', id: 'sample-mono'}, U.fmt(res.mono_mass, ',.4f'))),
       h('div', null, h('div', {class: 'k'}, '平均质量 average'), h('div', {class: 'v', id: 'sample-average'}, U.fmt(res.average_mass, ',.2f'))),
-      h('div', null, h('div', {class: 'k'}, '最高同位素峰 most abundant'), h('div', {class: 'v'}, U.fmt(res.most_abundant_mass, ',.4f')))));
+      h('div', null, h('div', {class: 'k'}, '最高同位素峰 most abundant'), h('div', {class: 'v'}, U.fmt(res.most_abundant_mass, ',.4f'))),
+      ref));
     out.appendChild(h('div', {class: 'row'},
       res.formula ? h('span', null, '分子式 ', h('span', {class: 'mono', id: 'sample-formula-out'}, res.formula)) : null,
       res.description_zh ? h('span', {class: 'muted'}, res.description_zh) : null));
     var svg = patternSvg(res.pattern);
     if (svg) out.appendChild(svg);
-    var notes = (res.errors_zh || []).concat(res.warnings_zh || []);
-    if (notes.length) {
-      out.appendChild(h('ul', {class: 'notice warn', id: 'sample-warnings'}, notes.map(function (e) { return h('li', null, e); })));
+    if (general.length) {
+      out.appendChild(h('ul', {class: 'notice warn', id: 'sample-warnings'}, general.map(function (e) { return h('li', null, e.text); })));
     }
     if (res.related && res.related.length) {
       var t = h('table', {class: 'grid static related'},
         h('thead', null, h('tr', null, h('th', null, '相关形式'), h('th', {class: 'num'}, 'Δ (Da)'), h('th', {class: 'num'}, '单同位素'), h('th', {class: 'num'}, '平均'))),
         h('tbody', null, res.related.map(function (r) {
-          return h('tr', null, h('td', null, r.label_zh), h('td', {class: 'num'}, U.fmt(r.delta, '+.4f')),
+          // a related product of a target with a mass-only end group has an average difference only
+          var dlt = r.delta === null || r.delta === undefined
+            ? (r.delta_average === null || r.delta_average === undefined ? '—' : U.fmt(r.delta_average, '+.4f') + '（平均）')
+            : U.fmt(r.delta, '+.4f');
+          return h('tr', null, h('td', null, r.label_zh), h('td', {class: 'num'}, dlt),
                    h('td', {class: 'num'}, U.fmt(r.mono_mass, ',.4f')), h('td', {class: 'num'}, U.fmt(r.average_mass, ',.2f')));
         })));
       out.appendChild(h('details', null, h('summary', {class: 'small'}, '相关形式 ' + res.related.length + ' 个（计算值，仅供比对）'), t));

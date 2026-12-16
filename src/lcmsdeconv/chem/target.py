@@ -13,7 +13,13 @@ Composition rules:
 * Oligonucleotides are built from phosphodiester residues (the nucleoside 5'-monophosphate less
   water; :data:`DNA_RESIDUES`, :data:`RNA_RESIDUES`). A linear oligonucleotide with a 5'-OH and a
   3'-OH is the sum of its residues less HPO3 plus H2O; a 5'- or a 3'-phosphate adds HPO3 each; a
-  phosphorothioate linkage replaces one non-bridging O by S.
+  phosphorothioate linkage replaces one non-bridging O by S. Besides the one-letter notation a
+  sequence may be written residue by residue (``mA*fC*dG dMeC``, :mod:`.oligo_tokens`) from the
+  library of :mod:`.oligo_library`, with end groups from that library or defined in the spec
+  (``end_groups``: a SMILES read by :mod:`.smiles`, a formula or a mass alone), the linkage
+  convention of the source (``linkage_convention``) and a published mass to compare with
+  (``reference_mass``). A spec that uses none of these is computed exactly as before they
+  existed (:func:`_is_legacy_spec`). :func:`library` lists the library for the page.
 * Peptides are the residues of :data:`lcmsdeconv.synth.compounds.AA_FORMULA` (and
   selenocysteine U, pyrrolysine as Pyl) plus H2O (free acid) or NH3 (C-terminal amide); an
   N-terminal acetyl adds C2H2O, a disulfide removes H2. Sequences are one-letter or three-letter
@@ -36,6 +42,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 
 from ..synth.compounds import AA_FORMULA
+from . import oligo_library, oligo_tokens, smiles
 from .elements import ISOTOPES, lightest_mass
 from .formula import Formula
 from .isotopes import isotope_pattern
@@ -561,8 +568,11 @@ def _apply_extra(f: Formula, extra: Formula | None, errors: list[str]) -> Formul
     return out
 
 
-def _oligo(spec: Mapping, errors: list[str], warnings: list[str]) -> tuple[Formula, dict, str]:
-    """An oligonucleotide's composition, its details and its description."""
+def _oligo_legacy(spec: Mapping, errors: list[str],
+                  warnings: list[str]) -> tuple[Formula, dict, str]:
+    """An oligonucleotide's composition, its details and its description: the letter notation
+    with the builtin end groups (OH, phosphate). A spec that holds only these (see
+    :func:`_is_legacy_spec`) is computed here alone, so that its result never changes."""
     kind = spec["kind"]
     five = _ends(spec.get("five_prime"), _OLIGO_END, "5' 端（five_prime）", errors, "OH")
     three = _ends(spec.get("three_prime"), _OLIGO_END, "3' 端（three_prime）", errors, "OH")
@@ -623,6 +633,790 @@ def _oligo(spec: Mapping, errors: list[str], warnings: list[str]) -> tuple[Formu
     if kind == "oligo_sequence" and stars == 0 and 0 < ps < n - 1:
         warnings.append("序列中未用 '*' 标出硫代位置：质量按硫代连接数计算，"
                         "但无法确定 5'/3' 端缺一个核苷酸的产物含几个硫代，这两项未列出。")
+    return f, details, desc
+
+
+# ------------------------------------------------------------- oligo: tokens and end groups
+#: the oligonucleotide options after the letter notation; a spec that leaves them at their
+#: defaults and names only the builtin end groups is computed by :func:`_oligo_legacy` alone
+_OLIGO_OPTION_KEYS = ("notation", "notation_styles", "linkage_convention", "end_groups")
+#: most end-group definitions (``end_groups``) in a spec
+MAX_END_GROUP_DEFS = 20
+#: most tokens of a failed sequence returned for the page's preview
+MAX_PREVIEW_TOKENS = 1000
+#: largest net change (Da, either sign) of an end group defined by its mass alone
+MAX_END_GROUP_MASS = 100000.0
+_END_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+.()\-]{0,39}")
+_END_FIELD_ZH = {"5'": "5' 端（five_prime）", "3'": "3' 端（three_prime）"}
+_END_KEY = {"5'": "five_prime", "3'": "three_prime"}
+_DEF_FIELD_ZH = {"smiles": " SMILES ", "r_formula": " R 分子式", "net_formula": "净增组成",
+                 "name": "库中名称", "mass": "质量"}
+_MASS_KIND_ZH = {"average": "平均", "mono": "单同位素"}
+_LIB_ORDER = {r["id"]: i for i, r in enumerate(oligo_library.RESIDUES + oligo_library.SPACERS)}
+_LIB_RESIDUE = {r["id"]: r for r in oligo_library.RESIDUES + oligo_library.SPACERS}
+_LIB_END = {e["id"]: e for e in oligo_library.END_GROUPS}
+#: reference-mass tolerance by mass kind: (Da, ppm), the larger applies
+REFERENCE_TOL = {"average": (0.5, 50.0), "mono": (0.05, 10.0)}
+
+
+def _blank(v) -> bool:
+    """Whether a spec value is absent: None, blank text or an empty list or mapping."""
+    if v is None:
+        return True
+    if isinstance(v, str):
+        return not _text(v)
+    if isinstance(v, (Mapping, list, tuple)):
+        return len(v) == 0
+    return False
+
+
+def _builtin_end(value) -> str | None:
+    """"OH" or "phosphate" for one of the builtin end-group names (blank is OH), else None."""
+    t = _text(value).lower()
+    if not t:
+        return "OH"
+    for key, names in _OLIGO_END.items():
+        if t in names:
+            return key
+    return None
+
+
+def _is_legacy_spec(spec: Mapping) -> bool:
+    """Whether a spec uses only the letter-notation features: its options at their defaults and
+    builtin end groups (it is then computed exactly as before the token notation existed)."""
+    if _text(spec.get("notation")).lower() not in ("", "auto"):
+        return False
+    if _text(spec.get("linkage_convention")).lower() not in ("", "star_ps"):
+        return False
+    if not (_blank(spec.get("notation_styles")) and _blank(spec.get("end_groups"))):
+        return False
+    return (_builtin_end(spec.get("five_prime")) is not None
+            and _builtin_end(spec.get("three_prime")) is not None)
+
+
+def _oligo(spec: Mapping, errors: list[str], warnings: list[str]) -> tuple[Formula, dict, str]:
+    """An oligonucleotide's composition (less any end group given by its mass alone), its
+    details and its description.
+
+    A spec with only the letter-notation features is read by :func:`_oligo_legacy`; when that
+    fails, or the spec uses the token notation's options, :func:`_oligo_ext` reads it (which
+    tries the letter reader first, then the token reader)."""
+    if _is_legacy_spec(spec):
+        e: list[str] = []
+        w: list[str] = []
+        out = _oligo_legacy(spec, e, w)
+        if not e:
+            warnings.extend(w)
+            return out
+    return _oligo_ext(spec, errors, warnings)
+
+
+def _options(spec: Mapping, errors: list[str]) -> tuple[str, str]:
+    """The notation ("auto", "letters", "tokens") and the linkage convention ("star_ps",
+    "star_po") of an oligonucleotide spec."""
+    nt = _text(spec.get("notation")).lower() or "auto"
+    if nt not in ("auto", "letters", "tokens"):
+        errors.append("序列写法（notation）只能是 auto、letters 或 tokens"
+                      f"（收到 {_shown(spec.get('notation'))!r}）。")
+        nt = "auto"
+    if not _blank(spec.get("notation_styles")):
+        errors.append("notation_styles 暂不支持。")
+    conv = _text(spec.get("linkage_convention")).lower() or "star_ps"
+    if conv not in ("star_ps", "star_po"):
+        errors.append("连接约定（linkage_convention）只能是 star_ps 或 star_po"
+                      f"（收到 {_shown(spec.get('linkage_convention'))!r}）。")
+        conv = "star_ps"
+    return nt, conv
+
+
+def _mass_kind(value, default: str | None = "average") -> str | None:
+    t = _text(value).lower()
+    if not t:
+        return default
+    if t in ("mono", "monoisotopic", "单同位素"):
+        return "mono"
+    if t in ("average", "avg", "平均"):
+        return "average"
+    return None
+
+
+_MINUS = str.maketrans({c: "-" for c in "‐‑‒–—―−"})
+
+
+def _mass_number(raw) -> float | None:
+    """A mass given as a number or as text: ``1631.73``, ``1,631.73``, ``1631,73``,
+    ``1631.73 Da``, ``−1631.7`` (any dash as the sign); None when it does not read as one."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if not isinstance(raw, str):
+        return None
+    t = unicodedata.normalize("NFKC", raw).translate(_MINUS).strip()
+    t = re.sub(r"\s*(?:Da|g/mol)\.?$", "", t).replace(" ", "")
+    if re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?", t):
+        t = t.replace(",", "")
+    elif re.fullmatch(r"[+-]?\d+,\d+", t):
+        t = t.replace(",", ".")
+    if not re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", t):
+        return None
+    try:
+        return float(t)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _formula_info(net: Formula) -> dict:
+    return {"net_formula": _signed_formula(net) or "0", "net_mono": float(net.mono_mass),
+            "net_average": float(net.avg_mass)}
+
+
+def _end_group_defs(raw, errors: list[str], warnings: list[str]) -> dict[str, dict]:
+    """The spec's end-group definitions, each evaluated: name -> ``{info, errors, warnings,
+    net, mass, mass_kind, library, token}``. ``info`` is what ``details.end_group_defs``
+    shows; ``net`` the change to the molecule (None for a mass alone); ``token`` whether the
+    sequence reader may read the name. Errors that concern the whole mapping go to ``errors``;
+    a definition's own errors count only where it is used."""
+    if _blank(raw):
+        return {}
+    if not isinstance(raw, Mapping):
+        errors.append("端基定义（end_groups）格式不正确：应为“名称 → 定义”的对象。")
+        return {}
+    if len(raw) > MAX_END_GROUP_DEFS:
+        errors.append(f"端基定义最多 {MAX_END_GROUP_DEFS} 条（收到 {len(raw)} 条）。")
+        return {}
+    out: dict[str, dict] = {}
+    seen: set[str] = set()
+    for key, d in raw.items():
+        name = _text(key)
+        e: list[str] = []
+        w: list[str] = []
+        ent = {"errors": e, "warnings": w, "net": None, "mass": None, "mass_kind": None,
+               "library": None, "token": False,
+               "info": {"type": None, "definition": None, "r_formula": None, "charge": None,
+                        "net_formula": None, "net_mono": None, "net_average": None,
+                        "attach_atom": None, "mass_only": False, "mass_kind": None}}
+        shown = _shown(name, 40)
+        if not _END_NAME.fullmatch(name):
+            e.append(f"端基名称 '{shown}' 无效：须为 1–40 个字符，以字母开头，只含字母、数字和 "
+                     "_ + . ( ) -。")
+        elif name.lower() in seen:
+            e.append(f"端基名称 '{shown}' 重复（名称不区分大小写）。")
+        elif _builtin_end(name) is not None:
+            e.append(f"端基名称 '{shown}' 与内置端基（OH、磷酸）的名称相同：请换一个名称。")
+        elif oligo_tokens.clashes_with_residue(name):
+            e.append(f"端基名称 '{shown}' 与库中的核苷酸记号相同，或本身可读作序列：请换一个名称。")
+        else:
+            ent["token"] = True
+            if oligo_tokens.lookup_end_name(name) is not None:
+                warnings.append(f"自定义端基 '{shown}' 覆盖了库中的同名端基。")
+        seen.add(name.lower())
+        out[name] = ent
+        if not isinstance(d, Mapping):
+            e.append(f"端基 '{shown}' 的定义格式不正确：应为包含 smiles、r_formula、net_formula、"
+                     "name 或 mass 之一的对象。")
+            continue
+        fields = ("smiles", "r_formula", "net_formula", "name", "mass")
+        given = [f for f in fields if not _blank(d.get(f))]
+        present = [f for f in fields if f in d]
+        if not given and len(present) == 1:
+            e.append(f"端基 '{shown}' 的{_DEF_FIELD_ZH[present[0]]}为空：请填写"
+                     + ("（Da）。" if present[0] == "mass" else "。"))
+            continue
+        if len(given) != 1:
+            e.append(f"端基 '{shown}' 须用以下一种方式定义（只填一项）：SMILES、R 的分子式、净增组成、"
+                     "库中名称或质量。")
+            continue
+        field = given[0]
+        value = d.get(field)
+        info = ent["info"]
+        info["type"] = field
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        info["definition"] = (value if number and math.isfinite(value) else
+                              repr(value) if number else _text(value))
+        if field != "mass" and not isinstance(value, str) and not (
+                field in ("r_formula", "net_formula") and isinstance(value, Mapping)):
+            e.append(f"端基 '{shown}' 的{_DEF_FIELD_ZH[field]}须是文字（收到 {_shown(value)!r}）。")
+            continue
+        _evaluate_end_def(name, shown, field, value, d, ent)
+        if ent["net"] is not None:
+            info.update(_formula_info(ent["net"]))
+    return out
+
+
+def _evaluate_end_def(name: str, shown: str, field: str, value, d: Mapping, ent: dict) -> None:
+    e, w, info = ent["errors"], ent["warnings"], ent["info"]
+    if field == "smiles":
+        try:
+            g = smiles.end_group(value)
+        except smiles.SmilesError as x:
+            e.append(f"端基 '{shown}'：{x.msg_zh}")
+            return
+        info.update(r_formula=g["r_formula"], charge=g["charge"], attach_atom=g["attach_atom"])
+        if g["unsupported"]:
+            for sym in g["unsupported"]:
+                e.append(f"端基 '{shown}'：{_unknown_element_zh(sym, 'SMILES')}")
+            return
+        ent["net"] = g["net"]
+        if "attach_oxygen" in g["warnings"]:
+            w.append(f"端基 '{shown}' 中与 * 相连的是氧原子：* 已代表寡核苷酸末端的氧，这样会多算一个 O"
+                     "（形成 O–O 键）。例如 5'-磷酸应写成 *P(=O)(O)O。")
+        if g["charge"]:
+            q = g["charge"]
+            w.append(f"端基 '{shown}' 带 {q:+d} 电荷：按{'失去' if q > 0 else '得到'} {abs(q)} 个质子后的"
+                     f"中性形式计算（净增 {g['net_formula'] or '0'}）。SMILES 中不要写反离子。")
+        if g["dropped_parts"]:
+            w.append(f"端基 '{shown}' 的 SMILES 中有 {g['dropped_parts']} 个不含连接点 * 的部分"
+                     "（如反离子），已忽略。")
+    elif field in ("r_formula", "net_formula"):
+        try:
+            f = parse_formula(value, allow_negative=field == "net_formula")
+        except TargetError as x:
+            what = "R 分子式" if field == "r_formula" else "净增组成"
+            e.extend(f"端基 '{shown}' 的{what}：{m}" for m in x.messages_zh)
+            return
+        if field == "r_formula":
+            info.update(r_formula=f.hill(), charge=0)
+            f = f - Formula("H")
+        ent["net"] = f
+    elif field == "name":
+        ref = _library_end_ref(value)
+        if ref is None:
+            e.append(f"端基 '{shown}' 引用的库中名称 '{_shown(value)}' 不存在。")
+            return
+        if ref == ("builtin", "OH"):
+            ent["net"] = Formula()
+        elif ref == ("builtin", "phosphate"):
+            ent["net"] = _HPO3
+            ent["library"] = "phosphate"
+            info.update(r_formula="H2O3P", charge=0, attach_atom="P")
+        else:
+            lib = _LIB_END[ref[1]]
+            ent["net"] = parse_formula(lib["net_formula"], allow_negative=True)
+            ent["library"] = ref[1]
+            info.update(r_formula=lib["r_formula"], charge=0,
+                        attach_atom=_library_attach_atom(ref[1]))
+    else:  # mass
+        raw = d.get("mass")
+        m = _mass_number(raw)
+        mk = _mass_kind(d.get("mass_kind"))
+        if m is None:
+            e.append(f"端基 '{shown}' 的质量无法读成数字（收到 {_shown(raw)!r}）：请写成如 1631.73 的数（Da）。")
+        elif not math.isfinite(m) or abs(m) > MAX_END_GROUP_MASS:
+            e.append(f"端基 '{shown}' 的质量须是 −100000 到 100000 之间的数（Da；收到 {_shown(raw)!r}）。")
+        if mk is None:
+            e.append(f"端基 '{shown}' 的质量类型只能是 mono 或 average"
+                     f"（收到 {_shown(d.get('mass_kind'))!r}）。")
+        if e:
+            return
+        if m == 0:
+            w.append(f"端基 '{shown}' 的净增质量为 0。")
+        ent["mass"], ent["mass_kind"] = m, mk
+        info.update(mass_only=True, mass_kind=mk, net_formula=None,
+                    net_mono=m if mk == "mono" else None,
+                    net_average=m if mk == "average" else None)
+
+
+def _library_end_ref(value) -> tuple[str, str] | None:
+    """A builtin or library end-group name: ("builtin", "OH"|"phosphate") or ("library", id)."""
+    b = _builtin_end(value)
+    if b is not None:
+        return ("builtin", b)
+    hit = oligo_tokens.lookup_end_name(_text(value))
+    if hit and hit[0] == "end":
+        return ("builtin", "phosphate") if hit[1] == "phosphate" else ("library", hit[1])
+    return None
+
+
+_ATTACH_CACHE: dict[str, str | None] = {}
+
+
+def _library_attach_atom(eid: str) -> str | None:
+    if eid not in _ATTACH_CACHE:
+        try:
+            _ATTACH_CACHE[eid] = smiles.end_group(_LIB_END[eid]["smiles"])["attach_atom"]
+        except smiles.SmilesError:  # pragma: no cover - the library's SMILES are tested
+            _ATTACH_CACHE[eid] = None
+    return _ATTACH_CACHE[eid]
+
+
+def _end_field(value, end: str, defs: dict, errors: list[str]) -> tuple[str, str] | None:
+    """The end group a 5'/3' field names: ("builtin", "OH"|"phosphate"), ("user", name) or
+    ("library", id); None (with an error) for an unknown name."""
+    b = _builtin_end(value)
+    if b is not None:
+        return ("builtin", b)
+    low = _text(value).lower()
+    for nm in defs:
+        if nm.lower() == low:
+            return ("user", nm)
+    ref = _library_end_ref(value)
+    if ref is None:
+        errors.append(f"{_END_FIELD_ZH[end]}填写的 '{_shown(value)}' 不是库中的端基，也未在“端基定义”中定义。")
+        return None
+    written_for = oligo_tokens.vendor_end(_text(value))
+    if written_for is not None and written_for != end:
+        errors.append(f"{_END_FIELD_ZH[end]}填写的修饰代码 '{_shown(value)}' 是 {written_for} 端的代码。")
+    elif ref[0] == "library" and end not in _LIB_END[ref[1]]["ends"]:
+        errors.append(f"端基 '{_shown(_end_label(ref), 40)}' 只能用于 {_LIB_END[ref[1]]['ends'][0]} 端。")
+    return ref
+
+
+def _end_label(ref: tuple[str, str]) -> str:
+    """How an end group is named in messages: its user name, or its first symbol."""
+    if ref[0] != "library":
+        return ref[1]
+    syms = _LIB_END[ref[1]]["aliases"].get("symbol") or ()
+    return syms[0] if syms else ref[1]
+
+
+def _backbone_given(spec: Mapping, errors: list[str]) -> str | None:
+    t = _text(spec.get("backbone")).lower()
+    if t in ("dna", "d", "脱氧核糖核酸"):
+        return "dna"
+    if t in ("rna", "r", "核糖核酸"):
+        return "rna"
+    if t:
+        errors.append(f"骨架（backbone）只能是 dna 或 rna（收到 {_shown(spec.get('backbone'))!r}）。")
+    return None
+
+
+def _token_chain(spec: Mapping, conv: str, names: list[str], errors: list[str],
+                 warnings: list[str], rna_ends=()) -> dict:
+    """A sequence read by the token reader, with its PS count: the reader's result with
+    ``ps``, ``ps_known`` and the linkages as chemistry."""
+    bb = _backbone_given(spec, errors)
+    # the PS count is checked whatever the reading gives (its errors are listed together)
+    ps_given = _count(spec.get("ps_count"), "硫代连接数（ps_count）", errors)
+    seq = spec.get("sequence") or ""
+    if conv == "star_po" and isinstance(seq, str) and re.fullmatch(r"[ACGTUacgtu*\s_-]+", seq):
+        seq = seq.upper()  # one-letter text ignores case, whatever '*' means
+    r = oligo_tokens.read(seq, backbone=bb, user_names=names, convention=conv, rna_ends=rna_ends)
+    errors.extend(r["errors"])
+    warnings.extend(r["warnings"])
+    if not r["ok"] or errors:
+        return r
+    groups = {_LIB_RESIDUE[u["id"]]["group"] for u in r["units"]} - {"spacer"}
+    if bb == "rna" and groups == {"dna"}:  # as the letter reader: an all-DNA chain on RNA
+        errors.append("序列用 'd' 写法标出了脱氧核苷酸，但骨架选的是 RNA。")
+        return r
+    n = len(r["units"])
+    stars = sum(r["stars"])
+    links = list(r["linkages"])
+    if conv == "star_po":
+        ps = links.count("PS")
+        if ps_given is not None and ps_given != ps:
+            errors.append(f"连接约定为 '*' = PO 时，硫代连接数由序列确定（{ps}），不能另填 {ps_given}。")
+        known = True
+    else:
+        if stars:
+            if ps_given == 0:
+                warnings.append(f"序列中有 {stars} 个 '*'：按序列计硫代连接数（未采用填写的 0）。")
+            elif ps_given is not None and ps_given != stars:
+                errors.append(f"硫代连接数（ps_count = {ps_given}）与序列中 '*' 的个数（{stars}）"
+                              "不一致：只填其中一个，或使两者一致。")
+            ps = stars
+        else:
+            ps = ps_given or 0
+        if n and ps > n - 1:
+            errors.append(f"硫代连接数（{ps}）大于连接数（{n} 个核苷酸只有 {max(n - 1, 0)} 个连接）。")
+        known = bool(stars) or ps in (0, n - 1)
+        if not stars and n > 1 and ps == n - 1:
+            links = ["PS"] * (n - 1)
+        elif not stars and 0 < ps < n - 1:
+            warnings.append("序列中未用 '*' 标出硫代位置：质量按硫代连接数计算，"
+                            "但无法确定 5'/3' 端缺一个核苷酸的产物含几个硫代，这两项未列出。")
+    r.update(ps=ps, ps_known=known, links=links)
+    return r
+
+
+def _rna_end_warning(names) -> str:
+    return ("未指定骨架：端基为 RNA 特有的（" + "、".join(f"'{_shown(x)}'" for x in names)
+            + "），普通字母按 RNA 计算。")
+
+
+def _rna_end_on_dna(name) -> str:
+    return (f"端基 '{_shown(name)}' 是 RNA 特有的，而普通字母按 DNA（脱氧核糖）计算：如为 RNA，"
+            "请把骨架改为 RNA；如确为 DNA，请把这些字母写成 dA、dC 等明确的记号。")
+
+
+def _code_composition(spec: Mapping, errors: list[str], warnings: list[str],
+                      rna_ends=()) -> dict:
+    """A composition keyed by residue codes (``{"dMeC": 4, "dA": 3}`` or ``"dMeC 4, dA 3"``):
+    ``counts`` by library id, ``backbone`` and ``evidence`` (whether a key is a code the
+    letter reader lacks)."""
+    comp = spec.get("composition")
+    n0 = len(errors)
+    pairs: list[tuple[str, tuple | None, object]] = []
+    if isinstance(comp, str) and _text(comp):
+        found, errs = oligo_tokens.composition_pairs(comp)
+        errors.extend(errs)
+        for code, ent, num in found:
+            if num is None:  # the code that stopped the reading: evidence only
+                pairs.append((code, ent, 0))
+            else:
+                pairs.append((code, ent, int(num) if len(num) <= _MAX_DIGITS else float(num)))
+    elif isinstance(comp, Mapping) and comp:
+        for k, v in comp.items():
+            pairs.append((_text(k), oligo_tokens.lookup_residue_code(_text(k)), v))
+    else:
+        errors.append("请输入核酸碱基组成（每种残基的个数）。")
+    evidence = False
+    for code, ent, _v in pairs:
+        if ent is None:
+            errors.append(f"碱基组成中的 '{_shown(code)}' 不是库中的残基记号。")
+        elif not (ent[0] == "plain" and ent[1] in "ACGTU"
+                  or ent[0] == "res" and ent[1] in ("dA", "dC", "dG", "dT")):
+            evidence = True
+    bb = _backbone_given(spec, errors)
+    plain = {ent[1] for _c, ent, _v in pairs if ent and ent[0] == "plain"}
+    loose = [ent for _c, ent, _v in pairs if ent and ent[0] in ("plain", "bbdep")]
+    fixed = {_LIB_RESIDUE[ent[1]]["group"] for _c, ent, _v in pairs
+             if ent and ent[0] in ("res", "sfx")}
+    if bb is None:
+        if "T" in plain and "U" in plain:
+            errors.append("组成中同时有 T 和 U：请选择骨架（DNA 或 RNA）。")
+        if "U" in plain and "T" not in plain:
+            bb = "rna"
+        elif not plain & {"T", "U"} and "rna" in fixed and "dna" not in fixed:
+            bb = "rna"  # the sugar of the other residues (rA, Ψ ...)
+        elif not plain & {"T", "U"} and rna_ends and "dna" not in fixed:
+            bb = "rna"  # an RNA-only end group in a field (a cap, a 5'-triphosphate)
+            if loose:
+                warnings.append(_rna_end_warning(rna_ends))
+        else:
+            bb = "dna"
+            if loose and not plain & {"T", "U"} and "dna" not in fixed:
+                warnings.append("未指定骨架，组成中也没有 T 或 U：按 DNA 计算。")
+    elif bb == "dna" and rna_ends and loose and "T" not in plain:
+        errors.append(_rna_end_on_dna(rna_ends[0]))
+    # a bare 'mC' among DNA residues: 2'-OMe-C or 5-Me-dC
+    groups = [_LIB_RESIDUE[oligo_tokens.PLAIN[bb].get(ent[1]) or "dA"]["group"]
+              if ent[0] == "plain" else "dna" if ent[0] == "bbdep" and bb == "dna"
+              else _LIB_RESIDUE[ent[1]]["group"] if ent[0] in ("res", "sfx") else None
+              for code, ent, _v in pairs if ent and not (ent == ("res", "mC") and code == "mC")]
+    if any(ent == ("res", "mC") and code == "mC" for code, ent, _v in pairs) and groups and all(
+            g in ("dna", "spacer") for g in groups) and "dna" in groups:
+        errors.append(oligo_tokens.MC_AMBIGUOUS)
+    counts: dict[str, int] = {}
+    for code, ent, v in pairs:
+        if ent is None:
+            continue
+        if ent[0] == "plain":
+            rid = oligo_tokens.PLAIN[bb].get(ent[1])
+            if rid is None:
+                errors.append(f"{_BACKBONE_ZH[bb]} 骨架的组成中不应有 '{ent[1]}'："
+                              + ("请写成 dU 或 rU，或把骨架改为 RNA。" if ent[1] == "U" else
+                                 "请写成 dT 或 m5U，或把骨架改为 DNA。"))
+                continue
+        elif ent[0] == "bbdep":
+            rid = oligo_tokens.BBDEP[ent[1]][bb]
+            if rid is None:
+                errors.append(f"DNA 的组成中不应有 '{_shown(code)}'：库中只有 RNA 的 N6-甲基腺苷（rm6A）；"
+                              "如为 RNA 请写成 rm6A 或把骨架改为 RNA。")
+                continue
+        else:
+            rid = ent[1]
+        k = _count(v, f"碱基组成中 {_shown(code)} 的个数", errors)
+        if k is not None:
+            counts[rid] = counts.get(rid, 0) + k
+    n = sum(counts.values())
+    if len(errors) == n0 and n == 0:
+        errors.append("碱基组成的总数为 0。")
+    ps = _count(spec.get("ps_count"), "硫代连接数（ps_count）", errors) or 0
+    if n and ps > n - 1:
+        errors.append(f"硫代连接数（{ps}）大于连接数（{n} 个核苷酸只有 {max(n - 1, 0)} 个连接）。")
+    return {"counts": counts, "backbone": bb, "evidence": evidence, "ps": ps}
+
+
+def _oligo_ext(spec: Mapping, errors: list[str], warnings: list[str]) -> tuple[Formula, dict, str]:
+    """An oligonucleotide read with the token notation's options: the chain (by the letter
+    reader where it can, else by the token reader or the residue-code composition), its end
+    groups (builtin, library or user-defined, given in the 5'/3' fields or as tokens at the
+    ends of the sequence), the formula, details and description. On failure the details are
+    what the page's preview needs (marked ``_failed``)."""
+    kind = spec["kind"]
+    notation, conv = _options(spec, errors)
+    defs = _end_group_defs(spec.get("end_groups"), errors, warnings)
+    field_refs = {end: _end_field(spec.get(key), end, defs, errors) for end, key in _END_KEY.items()}
+    names = [nm for nm, d in defs.items() if d["token"]]
+    fail: dict = {"_failed": True}
+    if defs:
+        fail["end_group_defs"] = {nm: dict(d["info"], ok=not d["errors"], errors_zh=d["errors"],
+                                           warnings_zh=d["warnings"], used=False)
+                                  for nm, d in defs.items()}
+    # an RNA-only end group in a field (a cap, a 5'-triphosphate) weighs on the backbone as it
+    # does written in the sequence: plain letters without T or U are then RNA
+    rna_ends = [_text(spec.get(_END_KEY[e])) for e, r in field_refs.items()
+                if r is not None and r[0] == "library" and r[1] in oligo_tokens.RNA_ENDS]
+    bb_given = _backbone_given(spec, [])
+    # the chain: the letter reader first (its '*' is PS), then the token reader
+    le: list[str] = []
+    lw: list[str] = []
+    legacy = None
+    if notation != "tokens" and conv == "star_ps":
+        bare = dict(spec, five_prime=None, three_prime=None)
+        f0, det0, desc0 = _oligo_legacy(bare, le, lw)
+        if (not le and rna_ends and det0.get("backbone") == "dna"
+                and not (det0.get("composition") or {}).get("T")):
+            if bb_given is None:
+                le, lw = [], []
+                f0, det0, desc0 = _oligo_legacy(dict(bare, backbone="rna"), le, lw)
+                lw.append(_rna_end_warning(rna_ends))
+            else:
+                le.append(_rna_end_on_dna(rna_ends[0]))
+        if not le:
+            legacy = (f0, det0, desc0)
+            warnings.extend(lw)
+    chain = None
+    if legacy is None:
+        if notation == "letters":
+            if conv == "star_po":
+                errors.append("连接约定为 '*' = PO 时只能用记号写法（notation 为 auto 或 tokens）。")
+            errors.extend(le)
+            warnings.extend(lw)
+            return Formula(), fail, ""
+        te: list[str] = []
+        tw: list[str] = []
+        if kind == "oligo_sequence":
+            chain = _token_chain(spec, conv, names, te, tw, rna_ends)
+            evidence = chain["evidence"]
+        else:
+            chain = _code_composition(spec, te, tw, rna_ends)
+            evidence = chain["evidence"]
+        if te:
+            if le and not evidence and notation == "auto":
+                errors.extend(le)
+                warnings.extend(lw)
+                hint = _mixed_case_hint(spec.get("sequence"))
+                if hint:
+                    errors.append(hint)
+            else:
+                errors.extend(te)
+                warnings.extend(tw)
+                if kind == "oligo_sequence":
+                    fail.update(notation="tokens", normalized=chain["normalized"],
+                                tokens=chain["tokens"], unknown_tokens=chain["unknown_tokens"])
+            return Formula(), fail, ""
+        warnings.extend(tw)
+    # the end groups: a 5'/3' field and a token at that end of the sequence name one group
+    ends: dict[str, tuple | None] = {}
+    given_in: dict[str, str] = {}
+    for end, key in (("5'", "five"), ("3'", "three")):
+        fref = field_refs[end]
+        tok = chain.get(key) if chain is not None and kind == "oligo_sequence" else None
+        tref = None
+        if tok:
+            if tok["kind"] == "user":
+                tref = ("user", tok["ref"])
+            elif tok["ref"] == "phosphate":
+                tref = ("builtin", "phosphate")
+            else:
+                tref = ("library", tok["ref"])
+        if fref is None:
+            ends[end] = None
+            continue
+        if tref is None or fref == tref:
+            ends[end] = fref
+            given_in[end] = "both" if tref else "field"
+        elif fref == ("builtin", "OH"):
+            ends[end] = tref
+            given_in[end] = "sequence"
+        else:
+            side = "开头" if end == "5'" else "末尾"
+            errors.append(f"序列{side}写了 {end} 端基 '{_shown(tok['text'])}'，而 {_END_FIELD_ZH[end]}"
+                          f"选的是 '{_shown(spec.get(_END_KEY[end]))}'：只保留一处。")
+            ends[end] = None
+    # resolve each end group to its change of the molecule
+    n_before = len(errors)
+    bad_ends: list[str] = [_END_KEY[e] for e in ("5'", "3'") if field_refs[e] is None]
+    nets: dict[str, Formula] = {}
+    mass_only: dict[str, tuple[str, float]] = {}
+    end_details: dict[str, dict] = {}
+    for end, ref in ends.items():
+        if ref is None or ref == ("builtin", "OH"):
+            continue
+        if ref[0] == "builtin":
+            nets[end] = _HPO3
+            if given_in.get(end) != "field":
+                end_details[end] = {"name": "phosphate", "source": "builtin", "id": "phosphate",
+                                    "name_zh": "磷酸", "given_in": given_in.get(end),
+                                    "definition": None, "type": "builtin", "r_formula": "H2O3P",
+                                    "charge": 0,
+                                    "attach_atom": "P", "mass_only": False, "mass_kind": None,
+                                    **_formula_info(_HPO3)}
+            continue
+        lib_id = ref[1] if ref[0] == "library" else None
+        if ref[0] == "user":
+            d = defs[ref[1]]
+            if fail.get("end_group_defs"):
+                fail["end_group_defs"][ref[1]]["used"] = True
+            if d["errors"]:
+                errors.extend(d["errors"])
+                bad_ends.append(_END_KEY[end])
+                continue
+            warnings.extend(d["warnings"])
+            lib_id = d["library"]
+            info = d["info"]
+            entry = {"name": ref[1], "source": "user", "id": lib_id,
+                     "name_zh": _LIB_END[lib_id]["name_zh"] if lib_id in _LIB_END else None,
+                     "given_in": given_in.get(end), "definition": info["definition"],
+                     "type": info["type"], "r_formula": info["r_formula"],
+                     "charge": info["charge"], "attach_atom": info["attach_atom"],
+                     "mass_only": info["mass_only"], "mass_kind": info["mass_kind"],
+                     "net_formula": info["net_formula"], "net_mono": info["net_mono"],
+                     "net_average": info["net_average"]}
+            if d["net"] is None:
+                mass_only[end] = (d["mass_kind"], d["mass"])
+                warnings.append(f"端基 '{_shown(ref[1], 40)}' 只给出质量：没有组成，因此只有"
+                                f"{_MASS_KIND_ZH[d['mass_kind']]}质量，没有同位素分布。")
+            else:
+                nets[end] = d["net"]
+        else:
+            lib = _LIB_END[lib_id]
+            net = parse_formula(lib["net_formula"], allow_negative=True)
+            nets[end] = net
+            entry = {"name": lib_id, "source": "library", "id": lib_id, "name_zh": lib["name_zh"],
+                     "given_in": given_in.get(end), "definition": lib["smiles"], "type": "library",
+                     "r_formula": lib["r_formula"], "charge": 0,
+                     "attach_atom": _library_attach_atom(lib_id), "mass_only": False,
+                     "mass_kind": None, **_formula_info(net)}
+        if lib_id is not None and lib_id in _LIB_END and end not in _LIB_END[lib_id]["ends"]:
+            errors.append(f"端基 '{_shown(_end_label(ref), 40)}' 只能用于 {_LIB_END[lib_id]['ends'][0]} 端。")
+            bad_ends.append(_END_KEY[end])
+        end_details[end] = entry
+    if fail.get("end_group_defs"):
+        for nm, d in defs.items():
+            if not fail["end_group_defs"][nm]["used"] and d["errors"]:
+                warnings.append(f"端基定义有误（未使用）：{d['errors'][0]}")
+    kinds = {k for k, _m in mass_only.values()}
+    if len(kinds) > 1:
+        errors.append("5' 端和 3' 端的端基都只给出质量，且质量类型不同（平均/单同位素）：无法合并计算。")
+    if len(errors) > n_before:
+        bad_ends.extend(_END_KEY[e] for e, ref in ends.items() if ref is None and field_refs[e])
+    if errors:
+        if kind == "oligo_sequence":  # the chain as read, for the page's preview
+            got = chain if chain is not None else oligo_tokens.read(
+                spec.get("sequence") or "", backbone=_backbone_given(spec, []),
+                user_names=names, convention=conv)
+            if got.get("tokens"):
+                fail.update(notation="tokens", normalized=got["normalized"], tokens=got["tokens"],
+                            unknown_tokens=got.get("unknown_tokens") or [])
+            if bad_ends:
+                fail["bad_ends"] = sorted(set(bad_ends))
+        return Formula(), fail, ""
+    # formula, details, description
+    if legacy is not None:
+        f, details, desc = legacy
+        details = dict(details)
+        suffix = f"，{_FIVE_ZH['OH']}，{_THREE_ZH['OH']}"
+        desc = desc[: -len(suffix)] if desc.endswith(suffix) else desc
+    else:
+        f, details, desc = _token_formula(kind, chain, conv)
+    for end in ("5'", "3'"):
+        if end in nets:
+            f = f + nets[end]
+    ref5, ref3 = ends["5'"] or ("builtin", "OH"), ends["3'"] or ("builtin", "OH")
+    details["five_prime"] = ref5[1]
+    details["three_prime"] = ref3[1]
+    if end_details:
+        details["end_groups"] = {("five_prime" if e == "5'" else "three_prime"): v
+                                 for e, v in end_details.items()}
+    if fail.get("end_group_defs"):
+        details["end_group_defs"] = fail["end_group_defs"]
+    texts = []
+    for end, ref in (("5'", ref5), ("3'", ref3)):
+        table = _FIVE_ZH if end == "5'" else _THREE_ZH
+        if ref[0] == "builtin":
+            texts.append(table[ref[1]])
+        elif ref[0] == "library":
+            nm = _LIB_END[ref[1]]["name_zh"]
+            texts.append(nm if nm.startswith(end) else f"{end}-{nm}")
+        else:
+            t = f"{end}-{ref[1]}"
+            if end in mass_only:
+                mk, m = mass_only[end]
+                t += f"（仅给出质量：净增 {m:+.2f} Da，{_MASS_KIND_ZH[mk]}）"
+            texts.append(t)
+    desc = f"{desc}，{texts[0]}，{texts[1]}"
+    if mass_only:
+        mk = next(iter(kinds))
+        details["_mass_only"] = (mk, sum(m for _k, m in mass_only.values()))
+    return f, details, desc
+
+
+def _mixed_case_hint(seq) -> str | None:
+    """A hint for a one-letter sequence that fails and mixes upper and lower case: some papers
+    mark modified residues by case (lower case 2'-OMe in siRNA, upper case LNA in gapmers),
+    which the one-letter reading ignores."""
+    if not isinstance(seq, str):
+        return None
+    t = re.sub(r"[dr](?=[ACGTUI])", "", seq)
+    if not (re.search(r"[acgtu]", t) and re.search(r"[ACGTU]", t)):
+        return None
+    return ("序列中大小写混用：有些写法用大小写表示修饰（siRNA 中小写常表示 2'-OMe，LNA 缺口体中大写常表示 "
+            "LNA），单字母写法不区分大小写。修饰核苷酸请写成记号，例如 mU 或 oU（2'-OMe-U）、+A（LNA）、dT。")
+
+
+def _token_formula(kind: str, chain: dict, conv: str) -> tuple[Formula, dict, str]:
+    """The chain's formula (5'-OH, 3'-OH), its details and description (without the end
+    groups), from the token reader or a residue-code composition."""
+    ps, bb = chain["ps"], chain["backbone"]
+    if kind == "oligo_sequence":
+        units = chain["units"]
+        counts: dict[str, int] = {}
+        for u in units:
+            counts[u["id"]] = counts.get(u["id"], 0) + 1
+    else:
+        counts = chain["counts"]
+    order = sorted(counts, key=lambda k: _LIB_ORDER[k])
+    n = sum(counts.values())
+    f = Formula()
+    for rid in order:
+        f = f + Formula(_LIB_RESIDUE[rid]["formula"]) * counts[rid]
+    f = f - _HPO3 + _H2O + _S_FOR_O * ps
+    n_sp = sum(k for rid, k in counts.items() if _LIB_RESIDUE[rid]["group"] == "spacer")
+    # DNA or RNA: every nucleotide with that sugar (and, in RNA, a natural base); else modified
+    nts = [_LIB_RESIDUE[rid] for rid in counts if _LIB_RESIDUE[rid]["group"] != "spacer"]
+    if nts and all(r["group"] == "dna" for r in nts):
+        prefix = "DNA "
+    elif nts and all(r["group"] == "rna" and not r["base_mod"] for r in nts):
+        prefix = "RNA "
+    else:
+        prefix = "修饰"
+    nt = f"{n - n_sp} nt" + (f" + {n_sp} 个间隔臂" if n_sp else "")
+    details: dict = {"backbone": bb}
+    if kind == "oligo_sequence":
+        links = chain["links"]
+        residues = []
+        for i, u in enumerate(units):
+            lib = _LIB_RESIDUE[u["id"]]
+            item = {"pos": i + 1, "code": u["id"], "id": u["id"], "group": lib["group"],
+                    "base_mod": bool(lib.get("base_mod")), "name_zh": lib["name_zh"],
+                    "label_en": lib["label_en"], "formula": lib["formula"], "text": u["text"],
+                    "start": u["start"], "end": u["end"]}
+            if u.get("vendor"):
+                item["vendor"] = True
+            residues.append(item)
+        seq = units[0]["id"] + "".join(("*" if ln == "PS" else " ") + u["id"]
+                                       for ln, u in zip(links, units[1:]))
+        details.update(n_residues=n, n_linkages=max(n - 1, 0), ps_count=ps,
+                       composition={k: counts[k] for k in order}, sequence=seq,
+                       ps_positions_known=chain["ps_known"], linkages=links, notation="tokens",
+                       linkage_convention=conv, normalized=chain["normalized"],
+                       residues=residues, tokens=chain["tokens"])
+        src = "序列给定"
+    else:
+        details.update(n_residues=n, n_linkages=max(n - 1, 0), ps_count=ps,
+                       composition={k: counts[k] for k in order}, notation="codes",
+                       residues_table={k: {"id": k, "name_zh": _LIB_RESIDUE[k]["name_zh"],
+                                           "label_en": _LIB_RESIDUE[k]["label_en"],
+                                           "formula": _LIB_RESIDUE[k]["formula"]}
+                                       for k in order})
+        src = "碱基组成 " + "、".join(f"{k}×{counts[k]}" for k in order)
+    if n_sp:
+        details["n_spacers"] = n_sp
+    desc = (f"{prefix}寡核苷酸，{nt}（{src}），硫代（PS）连接 {details['ps_count']}/{max(n - 1, 0)}")
     return f, details, desc
 
 
@@ -841,8 +1635,15 @@ def compute(spec: Mapping) -> dict:
     residue counts, linkages, termini) and ``note_zh``. A spec that cannot be computed gives
     ``ok`` False with the reasons in ``errors_zh`` and None masses; so does a composition larger
     than :data:`MAX_ATOMS` atoms or :data:`MAX_MASS` Da (its isotope pattern would take too
-    long). It never raises: an unforeseen failure is reported the same way, with the
-    original message. JSON-able throughout."""
+    long). The ``details`` of a failure are empty, except for a nucleic-acid sequence the token
+    reader read (or tried as tokens), whose details keep that reading for the page's preview:
+    ``notation``, ``normalized``, ``tokens``, ``unknown_tokens``, ``bad_ends`` (the end fields
+    whose end group failed) and ``end_group_defs``, the token lists cut to their first
+    :data:`MAX_PREVIEW_TOKENS` and 100 items (``tokens_truncated``,
+    ``unknown_tokens_truncated``); this holds for a spec in the letter shape too (``dGdG*dA``
+    with a wrong backbone). A text in the letter notation that fails keeps ``{}``. It never
+    raises: an unforeseen failure is reported the same way, with the original message.
+    JSON-able throughout."""
     try:
         return _compute(spec)
     except TargetError as e:
@@ -893,6 +1694,7 @@ def _compute(spec: Mapping) -> dict:
     if kind == "mass":
         return _compute_mass(spec, name, errors, warnings)
     extra = _extra(spec, errors)
+    reference = _reference_spec(spec, errors)
     details: dict = {}
     if kind == "formula":
         text = spec.get("formula")
@@ -910,6 +1712,8 @@ def _compute(spec: Mapping) -> dict:
         f, details, desc = _oligo(spec, errors, warnings)
     else:
         f, details, desc = _peptide(spec, errors, warnings)
+    failed = details.pop("_failed", False)
+    mass_only = details.pop("_mass_only", None)
     if not errors:
         f = _apply_extra(f, extra, errors)
     if not errors and not len(f):
@@ -917,20 +1721,149 @@ def _compute(spec: Mapping) -> dict:
     if not errors:
         errors.extend(_size_errors(f))
     if errors:
-        return _empty_result(spec, errors, warnings)
+        out = _empty_result(spec, oligo_tokens.cap_messages(errors),
+                            oligo_tokens.cap_messages(warnings))
+        if failed:  # what the page's preview shows of a sequence the token reader failed on
+            for key, limit in (("tokens", MAX_PREVIEW_TOKENS), ("unknown_tokens", 100)):
+                if len(details.get(key) or ()) > limit:
+                    details[key] = details[key][:limit]
+                    details[key + "_truncated"] = True
+            out["details"] = details
+        return out
     out = _empty_result(spec, [], warnings)
-    out.update(_masses(f))
+    if mass_only:  # an end group given by one mass alone: no formula, one mass kind
+        mk, m = mass_only
+        out["mono_mass"] = float(f.mono_mass) + m if mk == "mono" else None
+        out["average_mass"] = float(f.avg_mass) + m if mk == "average" else None
+        details["part_formula"] = f.hill()
+    else:
+        out.update(_masses(f))
     out["ok"] = True
     if extra is not None:
         details["extra_formula"] = _signed_formula(extra)
         desc += f"，另加组成 {_signed_formula(extra)}"
     out["details"] = details
     title = f"{name}：" if name else ""
-    out["description_zh"] = (f"{title}{desc}；分子式 {out['formula']}，单同位素质量 "
-                             f"{out['mono_mass']:.4f} Da，平均质量 {out['average_mass']:.2f} Da"
-                             f"（{COMPUTED_NOTE_ZH}）")
-    out["related"] = related(out, _formula=f)
+    if mass_only:
+        mk = mass_only[0]
+        m = out["mono_mass"] if mk == "mono" else out["average_mass"]
+        mtext = f"{m:.4f}" if mk == "mono" else f"{m:.2f}"
+        out["description_zh"] = (f"{title}{desc}；{_MASS_KIND_ZH[mk]}质量 {mtext} Da"
+                                 f"（{COMPUTED_NOTE_ZH}；端基只给出质量，没有分子式和同位素分布）")
+    else:
+        out["description_zh"] = (f"{title}{desc}；分子式 {out['formula']}，单同位素质量 "
+                                 f"{out['mono_mass']:.4f} Da，平均质量 {out['average_mass']:.2f} Da"
+                                 f"（{COMPUTED_NOTE_ZH}）")
+    if reference is not None:
+        _compare_reference(out, reference, details, warnings)
+    out["related"] = related(out, _formula=f, _warnings=warnings)
     return out
+
+
+def _reference_spec(spec: Mapping, errors: list[str]) -> tuple[float, str] | None:
+    """The paper's mass to compare with (``reference_mass``, ``reference_mass_kind``)."""
+    raw = spec.get("reference_mass")
+    if _blank(raw):
+        return None
+    m = _mass_number(raw)
+    if m is None or math.isnan(m):
+        errors.append(f"文献质量（reference_mass）无法读成数字（收到 {_shown(raw)!r}）。")
+        return None
+    if m <= 0:
+        errors.append(f"文献质量（reference_mass）须是正数（收到 {_shown(raw)!r}）。")
+        return None
+    if m > MAX_MASS:
+        errors.append(f"文献质量（reference_mass）过大（收到 {_shown(raw)!r}，最大 {MAX_MASS:,.0f} Da）。")
+        return None
+    mk = _mass_kind(spec.get("reference_mass_kind"))
+    if mk is None:
+        errors.append("文献质量类型（reference_mass_kind）只能是 mono 或 average"
+                      f"（收到 {_shown(spec.get('reference_mass_kind'))!r}）。")
+        return None
+    return m, mk
+
+
+def _reference_tol(mass: float, kind: str) -> float:
+    da, ppm = REFERENCE_TOL[kind]
+    return max(da, abs(mass) * ppm * 1e-6)
+
+
+def _compare_reference(out: dict, reference: tuple[float, str], details: dict,
+                       warnings: list[str]) -> None:
+    """``details.reference`` (the paper's mass against the computed one of the same kind) and,
+    where they differ by more than :data:`REFERENCE_TOL`, a warning with the likely cause: a
+    whole number of PS<->PO steps (the linkage convention) or the other mass kind."""
+    ref, mk = reference
+    computed = out["mono_mass" if mk == "mono" else "average_mass"]
+    info = {"mass": ref, "kind": mk, "computed": computed, "delta_da": None, "delta_ppm": None}
+    details["reference"] = info
+    if computed is None:
+        have = "单同位素" if out.get("mono_mass") is not None else "平均"
+        warnings.append(f"无法与文献质量比较：目标只有{have}质量。")
+        return
+    d = computed - ref
+    info.update(delta_da=d, delta_ppm=d / ref * 1e6)
+    tol = _reference_tol(ref, mk)
+    if abs(d) <= tol:
+        return
+    msg = (f"计算的{_MASS_KIND_ZH[mk]}质量与文献质量相差 {d:+.2f} Da（{d / ref * 1e6:+.0f} ppm）。")
+    step = float(_S_FOR_O.mono_mass if mk == "mono" else _S_FOR_O.avg_mass)
+    k = round(d / step)
+    n_link = details.get("n_linkages") if out.get("kind", "").startswith("oligo") else None
+    other = "average" if mk == "mono" else "mono"
+    other_mass = out.get(f"{other}_mass")
+    if n_link and 1 <= abs(k) <= n_link and abs(d - k * step) <= tol:
+        msg += (f"差值约为 {abs(k)} 个 PS↔PO 之差：请检查 '*' 表示 PS 还是 PO（连接约定）"
+                "以及骨架默认的连接。")
+    elif other_mass is not None and abs(other_mass - ref) <= _reference_tol(ref, other):
+        msg += (f"文献质量与计算的{_MASS_KIND_ZH[other]}质量相符：文献质量类型是否应为"
+                f"{_MASS_KIND_ZH[other]}？")
+    warnings.append(msg)
+
+
+#: alias kinds of optional notation styles the sequence reader does not read yet
+_STYLE_ALIASES = ("suffix_ionis", "suffix_alnylam", "suffix_biochem", "case_alnylam")
+#: alias kinds whose meaning depends on the backbone
+_BACKBONE_ALIASES = ("plain_dna", "plain_rna", "backbone_dependent")
+_NOT_PLAIN_ALIASES = _STYLE_ALIASES + _BACKBONE_ALIASES + ("vendor_code",)
+
+
+def library() -> dict:
+    """The residue, spacer and end-group library as the page lists it: ``residues`` and
+    ``spacers`` (``{id, code, group, base_mod, name_zh, name_en, label_en, formula, mono,
+    average, aliases, backbone_aliases, vendor_codes, style_aliases}``), ``end_groups`` (``{id, name_zh, name_en,
+    ends, smiles, r_formula, net_formula, net_mono, net_average, aliases, vendor_codes,
+    certainty}``) and ``styles`` (the optional notation styles that can be switched on: none
+    yet). ``aliases`` are the forms the sequence reader accepts; ``backbone_aliases`` those
+    that mean this residue only on its backbone (``A``, ``MeC``); ``vendor_codes`` are written
+    between slashes (``/iMe-dC/``); ``style_aliases`` are forms of styles not read yet. The
+    masses come from :class:`Formula`, as the target masses do; the result is static."""
+    def unit(r: dict) -> dict:
+        f = Formula(r["formula"])
+        al = r.get("aliases") or {}
+        return {"id": r["id"], "code": r["id"], "group": r["group"],
+                "base_mod": bool(r.get("base_mod")), "name_zh": r["name_zh"],
+                "name_en": r.get("name_en"), "label_en": r.get("label_en"),
+                "formula": f.hill(), "mono": float(f.mono_mass), "average": float(f.avg_mass),
+                "aliases": [a for k, v in al.items() if k not in _NOT_PLAIN_ALIASES for a in v],
+                "backbone_aliases": [a for k in _BACKBONE_ALIASES for a in al.get(k) or ()],
+                "vendor_codes": list(al.get("vendor_code") or ()),
+                "style_aliases": {k: list(al[k]) for k in _STYLE_ALIASES if al.get(k)}}
+
+    ends = []
+    for e in oligo_library.END_GROUPS:
+        net = Formula(e["net_formula"])
+        al = e.get("aliases") or {}
+        ends.append({"id": e["id"], "name_zh": e["name_zh"], "name_en": e.get("name_en"),
+                     "ends": list(e["ends"]), "smiles": e.get("smiles"),
+                     "r_formula": e.get("r_formula"), "net_formula": _signed_formula(net),
+                     "net_mono": float(net.mono_mass), "net_average": float(net.avg_mass),
+                     "aliases": list(al.get("symbol") or ()),
+                     "vendor_codes": list(al.get("vendor_code") or ()),
+                     "certainty": e.get("certainty")})
+    return {"residues": [unit(r) for r in oligo_library.RESIDUES],
+            "spacers": [unit(r) for r in oligo_library.SPACERS],
+            "end_groups": ends, "styles": []}
 
 
 def _signed_formula(f: Formula) -> str:
@@ -983,14 +1916,16 @@ def _compute_mass(spec: Mapping, name: str | None, errors: list[str],
 
 # ---------------------------------------------------------------------------------- related
 def _related_item(kind: str, label_zh: str, label_en: str, base: Formula, f: Formula) -> dict:
+    """A related product; ``_f`` (its Formula) is removed before :func:`related` returns."""
     d = f - base
     return {"kind": kind, "label_zh": label_zh, "label_en": label_en,
             "delta": float(d.mono_mass), "delta_average": float(d.avg_mass),
             "formula": f.hill(), "mono_mass": float(f.mono_mass),
-            "average_mass": float(f.avg_mass), "note_zh": COMPUTED_NOTE_ZH}
+            "average_mass": float(f.avg_mass), "note_zh": COMPUTED_NOTE_ZH, "_f": f}
 
 
-def related(target: Mapping, _formula: Formula | None = None) -> list[dict]:
+def related(target: Mapping, _formula: Formula | None = None,
+            _warnings: list[str] | None = None) -> list[dict]:
     """The small, chemically certain set of products related to a computed target, each with its
     computed masses (``label_zh``, ``label_en``, ``kind``, ``delta`` and ``delta_average`` (Da,
     product less target), ``formula``, ``mono_mass``, ``average_mass``, ``note_zh``):
@@ -998,14 +1933,36 @@ def related(target: Mapping, _formula: Formula | None = None) -> list[dict]:
     * oligonucleotides with phosphorothioate linkages: one and two PS -> PO (S replaced by O);
     * oligonucleotides given by sequence: the products lacking the 5'-terminal or the 3'-terminal
       nucleotide (same end groups; the lost linkage's PS is counted where the sequence marks it);
-    * peptides with Met: +O (oxidation); with Asn or Gln: deamidation (+O -NH, +0.984 Da).
+    * peptides with Met: +O (oxidation); with Asn or Gln: deamidation (+O -NH, +0.984 Da);
+    * oligonucleotides with an end group other than phosphate (from the library or defined in
+      the spec): the product that lost it (5'-OH or 3'-OH).
+
+    Read by the token reader, an oligonucleotide's n-1 products remove the terminal residue's own
+    formula and name it (``2'-OMe A``). Where an end group is given by its mass alone the target
+    has one mass kind: each product then has that kind only (and no formula), with exact
+    ``delta`` and ``delta_average`` where the end group stays (it cancels out). A product whose
+    composition would hold a negative count is left out (noted in ``_warnings``).
 
     Formula and mass targets have none."""
-    if not target or not target.get("ok") or not target.get("formula"):
+    items = _related_items(target, _formula, _warnings)
+    for it in items:
+        it.pop("_f", None)
+    return items
+
+
+def _related_items(target: Mapping, _formula: Formula | None,
+                   _warnings: list[str] | None) -> list[dict]:
+    if not target or not target.get("ok"):
         return []
-    base = _formula if _formula is not None else Formula(target["formula"])
-    kind = target.get("kind")
     det = target.get("details") or {}
+    egs = det.get("end_groups") or {}
+    if not target.get("formula") and not det.get("part_formula"):
+        return []
+    if _formula is not None:
+        base = _formula
+    else:
+        base = Formula(target.get("formula") or det["part_formula"])
+    kind = target.get("kind")
     out: list[dict] = []
     if kind in ("oligo_sequence", "oligo_composition"):
         ps = int(det.get("ps_count") or 0)
@@ -1017,7 +1974,20 @@ def related(target: Mapping, _formula: Formula | None = None) -> list[dict]:
                     base, base - _S_FOR_O * k))
         seq = det.get("sequence")
         n = int(det.get("n_residues") or 0)
-        if kind == "oligo_sequence" and seq and n >= 2 and det.get("ps_positions_known"):
+        res = det.get("residues")
+        if kind == "oligo_sequence" and isinstance(res, list) and n >= 2 \
+                and det.get("ps_positions_known"):
+            links = det.get("linkages") or []
+            for end, r, lost_ps in (("5", res[0], links[0] == "PS"),
+                                    ("3", res[-1], links[-1] == "PS")):
+                f = base - Formula(r["formula"]) - (_S_FOR_O if lost_ps else Formula())
+                unit = "单元" if r.get("group") == "spacer" else "核苷酸"
+                lab = r.get("label_en") or r.get("code")
+                out.append(_related_item(
+                    f"n_minus_1_{end}p", f"{end}' 端少一个{unit}（缺 {lab}"
+                    + ("，含一个 PS 连接" if lost_ps else "") + "）",
+                    f"n-1 ({lab}), {end}' end", base, f))
+        elif kind == "oligo_sequence" and seq and n >= 2 and det.get("ps_positions_known"):
             bb = det.get("backbone", "dna")
             table = DNA_RESIDUES if bb == "dna" else RNA_RESIDUES
             residues = [c for c in seq if c != "*"]
@@ -1033,6 +2003,8 @@ def related(target: Mapping, _formula: Formula | None = None) -> list[dict]:
                     f"n_minus_1_{end}p", f"{end}' 端少一个核苷酸（缺 {rn}"
                     + ("，含一个 PS 连接" if lost_ps else "") + "）",
                     f"n-1 ({rn}), {end}' end", base, f))
+        if egs or isinstance(res, list):
+            return _related_ext(out, base, target, egs, _warnings)
     elif kind in ("peptide_sequence", "peptide_composition"):
         comp = det.get("composition") or {}
         if comp.get("M"):
@@ -1042,6 +2014,59 @@ def related(target: Mapping, _formula: Formula | None = None) -> list[dict]:
             which = "/".join(x for x, k in (("Asn", "N"), ("Gln", "Q")) if comp.get(k))
             out.append(_related_item("deamidation", f"脱酰胺 +0.984 Da（{which}）",
                                      "deamidation", base, base + _DEAMIDATION))
+    return out
+
+
+def _net_formula(group: Mapping) -> Formula:
+    t = group.get("net_formula")
+    return Formula() if t in (None, "", "0") else parse_formula(t, allow_negative=True)
+
+
+def _related_ext(items: list[dict], base: Formula, target: Mapping, egs: Mapping,
+                 warnings: list[str] | None) -> list[dict]:
+    """The related products of an oligonucleotide with end groups or read by the token reader:
+    ``items`` (computed on ``base``) plus the products that lost an end group; products with a
+    negative count are left out; for an end group given by its mass alone, each product's
+    masses are completed (one kind, no formula)."""
+    mo = {k: g for k, g in egs.items() if isinstance(g, Mapping) and g.get("mass_only")}
+    lost: dict[int, str] = {}
+    for end, key in (("5", "five_prime"), ("3", "three_prime")):
+        g = egs.get(key)
+        if not isinstance(g, Mapping) or g.get("source") == "builtin" or g.get("id") == "phosphate":
+            continue
+        name = g["name"] if g.get("source") == "user" else _end_label(("library", g["id"]))
+        f = base if g.get("mass_only") else base - _net_formula(g)
+        if not g.get("mass_only") and f == base:
+            continue
+        lost[len(items)] = key
+        items.append(_related_item(f"end_group_lost_{end}p", f"缺 {end}' 端基 {name}（{end}'-OH）",
+                                   f"{end}' end group {name} lost", base, f))
+    out = []
+    for i, it in enumerate(items):
+        if any(v < 0 for _el, v in it["_f"].items()):
+            if warnings is not None:
+                warnings.append(f"相关产物 '{it['label_zh']}' 的组成出现负数，未列出。")
+            continue
+        if mo:
+            mk = next(iter(mo.values()))["mass_kind"]
+            key = "net_mono" if mk == "mono" else "net_average"
+            total = sum(float(g[key]) for g in mo.values())
+            kept = total - (float(mo[lost[i]][key]) if lost.get(i) in mo else 0.0)
+            mass_key = "mono_mass" if mk == "mono" else "average_mass"
+            t_mass = target.get(mass_key)
+            p_mass = it[mass_key] + kept
+            if lost.get(i) in mo:  # the end group given by mass is lost
+                if kept:  # the other end's group is given by mass too
+                    it.update(formula=None, mono_mass=None, average_mass=None)
+                    it[mass_key] = p_mass
+                d = p_mass - t_mass
+                it["delta"] = d if mk == "mono" else None
+                it["delta_average"] = d if mk == "average" else None
+            else:  # one mass kind: the change of the other kind would sit beside no mass
+                it.update(formula=None, mono_mass=None, average_mass=None)
+                it[mass_key] = p_mass
+                it["delta_average" if mk == "mono" else "delta"] = None
+        out.append(it)
     return out
 
 

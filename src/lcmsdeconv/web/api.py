@@ -688,6 +688,25 @@ class Session:
 
         return plain(compute(spec))
 
+    def target_library(self) -> dict:
+        """The oligonucleotide residue, spacer and end-group library the sequence notation
+        reads (:func:`lcmsdeconv.chem.target.library`); static, fetched once by the page."""
+        from ..chem.target import library
+        from .bundle import plain
+
+        return plain(library())
+
+    def target_rows(self, text: str, backbone: str | None = None,
+                    linkage_convention: str | None = None, end_groups: dict | None = None,
+                    mass_kind: str | None = None) -> dict:
+        """The rows of a pasted table of oligonucleotides (name, sequence, mass), each computed
+        (:func:`lcmsdeconv.chem.oligo_table.rows`)."""
+        from ..chem.oligo_table import rows
+        from .bundle import plain
+
+        return plain(rows(text, backbone=backbone, linkage_convention=linkage_convention,
+                          end_groups=end_groups, mass_kind=mass_kind))
+
     def match_target(self, spec: dict, tol_da: float | None = None,
                      tol_ppm: float | None = None) -> dict:
         """The species of the last result that match the target or a related product

@@ -21,11 +21,13 @@ from .final import (
     PERCENT_FINAL_LABEL,
     PERCENT_RULE_EN,
     PERCENT_RULE_ZH,
+    SPEC_ZH,
     VERDICT_ORDER,
     VERDICT_ZH,
     adducts_text,
     cell_text,
     final_results,
+    spec_value_text,
     species_of,
 )
 
@@ -35,13 +37,6 @@ STATE_STATUS_ZH = {"listed": "已列出", "unconfirmed": "未确认", "fitted": 
 CHECK_STATUS_ZH = {"confirmed": "已确认", "not confirmed": "未确认", "not_confirmed": "未确认",
                    "untested": "未检验", "reference": "参照", "tested": "已检验",
                    "not tested": "未检验"}
-SPEC_ZH = {"kind": "类型", "name": "名称", "formula": "分子式", "sequence": "序列",
-           "backbone": "骨架", "composition": "组成", "ps_count": "硫代磷酸酯 (PS) 数",
-           "five_prime": "5' 端", "three_prime": "3' 端", "n_term": "N 端", "c_term": "C 端",
-           "disulfides": "二硫键数", "mass": "质量 (Da)", "mass_kind": "质量类型",
-           "extra_formula": "另加组成"}
-KIND_ZH = {"formula": "分子式", "oligo_sequence": "核酸序列", "oligo_composition": "核酸碱基组成",
-           "peptide_sequence": "肽序列", "peptide_composition": "氨基酸组成", "mass": "已知质量"}
 PLOT_ZH = {"tic": "TIC", "bpc": "BPC", "uv": "UV", "eic": "EIC", "spectrum": "质谱",
            "deconv": "去卷积 EIC"}
 NO_SECOND_FLAG = "no_second_charge_state"
@@ -448,13 +443,9 @@ def _sample_section(doc: Document, final: dict) -> None:
         return
     rows = []
     for k, v in (spec or {}).items():
-        if v in (None, "", {}):
+        if v in (None, "", {}, []):
             continue
-        if k == "kind":
-            v = KIND_ZH.get(v, v)
-        elif k == "composition" and isinstance(v, dict):
-            v = " ".join(f"{a}{n}" for a, n in v.items())
-        rows.append((SPEC_ZH.get(k, k), str(v)))
+        rows.append((SPEC_ZH.get(k, k), spec_value_text(k, v)))
     if rows:
         doc.add(Heading(3, "样品信息"), KeyValue(rows))
     if not target:
@@ -463,12 +454,21 @@ def _sample_section(doc: Document, final: dict) -> None:
         doc.add(Para("样品信息有误，无法计算理论值：" + "；".join(target.get("errors_zh") or []),
                      "warn"))
         return
-    doc.add(Heading(3, "理论值（计算值，仅供比对）"), KeyValue([
-        ("分子式", target.get("formula") or "—"),
-        ("单同位素质量", f"{fmt(target.get('mono_mass'), 4)} Da"),
-        ("平均质量", f"{fmt(target.get('average_mass'), 2)} Da"),
-        ("最高丰度质量", f"{fmt(target.get('most_abundant_mass'), 4)} Da"),
-    ]))
+    def da(v, nd):  # a mass-only target (an end group given by its mass) has one kind
+        return "—" if v is None else f"{fmt(v, nd)} Da"
+
+    mass_only = bool((target.get("details") or {}).get("part_formula"))
+    kv = [("分子式", target.get("formula")
+           or ("—（端基只给出质量，没有分子式）" if mass_only else "—")),
+          ("单同位素质量", da(target.get("mono_mass"), 4)),
+          ("平均质量", da(target.get("average_mass"), 2)),
+          ("最高丰度质量", da(target.get("most_abundant_mass"), 4))]
+    ref = (target.get("details") or {}).get("reference")
+    if isinstance(ref, dict) and ref.get("mass") is not None:
+        kind = {"mono": "单同位素", "average": "平均"}.get(ref.get("kind"), "")
+        kv.append(("文献质量", f"{fmt(ref['mass'], 4)} Da（{kind}），计算值减文献值 "
+                              f"{fmt(ref.get('delta_da'), 2)} Da"))
+    doc.add(Heading(3, "理论值（计算值，仅供比对）"), KeyValue(kv))
     if target.get("description_zh"):
         doc.add(Para(target["description_zh"], "small"))
     for w in target.get("warnings_zh") or ():
@@ -476,7 +476,7 @@ def _sample_section(doc: Document, final: dict) -> None:
     rel = target.get("related") or []
     if rel:
         doc.add(Table(["相关产物（计算值，仅供比对）", "Δ (Da)", "单同位素质量 (Da)", "平均质量 (Da)"],
-                      [[r.get("label_zh") or "", fmt(r.get("delta"), 4),
+                      [[r.get("label_zh") or "", _related_delta(r),
                         fmt(r.get("mono_mass"), 4), fmt(r.get("average_mass"), 2)] for r in rel],
                       widths=[3, 1.2, 1.6, 1.6], align=["l", "r", "r", "r"]))
     if match is not None:
@@ -493,6 +493,15 @@ def _sample_section(doc: Document, final: dict) -> None:
                           align=["l", "l", "l", "r", "r", "r", "r"]))
         for n in match.get("notes_zh") or ():
             doc.add(Para(n, "note"))
+
+
+def _related_delta(r: dict) -> str:
+    """A related product's change: the monoisotopic one, else the average one (marked)."""
+    if r.get("delta") is not None:
+        return fmt(r.get("delta"), 4)
+    if r.get("delta_average") is not None:
+        return f"{fmt(r.get('delta_average'), 2)}（平均）"
+    return "—"
 
 
 def _peak_table(doc: Document, t: dict) -> None:

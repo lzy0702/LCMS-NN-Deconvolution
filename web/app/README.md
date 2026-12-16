@@ -212,6 +212,11 @@ await LCMS.api.boot();                         // {versions, boot_ms, route}
 const methods = await LCMS.api.methods();      // [{name, title, title_zh, yaml}]
 const info = await LCMS.api.openRun(file, {uvCsv, aliases, assumePolarity});
 const bundle = await LCMS.api.process({methodYaml, overrides}, (ev) => show(ev.text));
+const t = await LCMS.api.target(spec);         // the sample's computed values (see docs/sample.md)
+const lib = await LCMS.api.targetLibrary();    // residue codes, spacers, end groups, notations
+const rows = await LCMS.api.targetRows(text, {backbone, linkageConvention, endGroups, massKind});
+                                               // rows pasted from a paper's table: name, sequence,
+                                               // the table's mass and the computed values per row
 const {filename, mime, bytes} = await LCMS.api.exportFile('xlsx', {review, options});
 await LCMS.saveFile(bytes, filename, mime);    // also Blob or string, e.g. an SVG or PNG of a plot;
                                                // {saved: true, method, name} (name as saved, the type's

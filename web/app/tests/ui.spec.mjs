@@ -856,6 +856,404 @@ uiTest('sample sequences go to the engine as typed, with PS count and extra form
   await ctx.close();
 });
 
+// Rows of a paper's table as pasted (four rows of Table S1 of an IP-HILIC study of model PS oligonucleotides):
+// a title, the header, the rows and the footnote that says '*' marks PO linkages.
+const TABLE_S1 = `Table S1. Model oligonucleotides.
+Name Sequence (5'→3') Avg. MW (Da)
+FLP GalNAc dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 6793.98
+PO GalNAc dG dMeC dA dT dT dMeC dT dA *dA dT dA dG dMeC dA dG dMeC 6777.92
+NC dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5162.25
+8-mer oC fA oA *oG *oU *fC *fG *dT 2,601.80
+* PO linkage; all other linkages are phosphorothioate (PS).`;
+const NC_SEQ = 'dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC';
+const textOf = (page, sel) => page.evaluate((s) => { const e = document.querySelector(s); return e ? e.textContent : ''; }, sel);
+
+uiTest('nucleic-acid notation: what * marks, residue codes as read, an undefined code', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  const spec = () => page.evaluate(() => LCMS.store.sample);
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  assert.equal(await page.inputValue('#sample-linkage'), 'star_ps');
+  assert.ok(await page.$('#sample-ps'));
+  // a row of the table as written there: '*' marks PO, every other linkage is PS
+  await page.selectOption('#sample-linkage', 'star_po');
+  assert.equal(await page.$('#sample-ps'), null, 'no PS count under * = PO');
+  assert.ok(await page.$('#sample-ps-note'));
+  await page.fill('#sample-sequence', NC_SEQ);
+  await page.waitForFunction(() => /16 nt · PS 15 个 · PO 0 个/.test(document.getElementById('sample-seqinfo').textContent));
+  await page.waitForFunction(() => document.getElementById('sample-average') && document.getElementById('sample-average').textContent === '5,162.28');
+  const s = await spec();
+  assert.equal(s.linkage_convention, 'star_po');
+  assert.equal(s.sequence, NC_SEQ);
+  assert.ok(!('ps_count' in s));
+  // the reading: a chip per residue, the linkages, and the codes with what they stand for
+  assert.equal(await page.$$eval('#sample-seqchips .sq-chip', (x) => x.length), 16);
+  assert.equal(await page.$$eval('#sample-seqchips .sq-link.ps', (x) => x.length), 15);
+  const legend = await page.$$eval('#sample-residues tbody tr', (rows) => rows.map((r) => Array.from(r.cells).map((c) => c.textContent)));
+  const mec = legend.find((r) => /^dMeC/.test(r[0]));
+  assert.ok(mec && /5-甲基/.test(mec[1]) && mec[3] === '4', JSON.stringify(legend));
+  await shot(page, '06b_sample_tokens');
+  // the 8-mer: 2'-OMe, 2'-F and DNA residues; under * = PO two PS, five PO
+  await page.fill('#sample-sequence', 'oC fA oA *oG *oU *fC *fG *dT');
+  await page.waitForFunction(() => /8 nt · PS 2 个 · PO 5 个/.test(document.getElementById('sample-seqinfo').textContent));
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent === 'C81H102F3N30O48P7S2');
+  // the same text under * = PS
+  await page.selectOption('#sample-linkage', 'star_ps');
+  await page.waitForFunction(() => /8 nt · PS 5 个 · PO 2 个/.test(document.getElementById('sample-seqinfo').textContent));
+  assert.ok(!('linkage_convention' in await spec()));
+  // a code that is neither a residue nor a defined end group: said under the sequence, marked in the reading
+  await page.fill('#sample-sequence', 'dG dX dA');
+  await page.waitForFunction(() => /无法计算理论值/.test(document.getElementById('sample-result').textContent));
+  await page.waitForFunction(() => /dX/.test((document.querySelector('[data-msg="sequence"] .m-error') || {}).textContent || ''));
+  assert.match(await textOf(page, '.sq-unknown'), /dX/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('nucleic-acid end groups by SMILES, by formula, and a name in the sequence', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  const spec = () => page.evaluate(() => LCMS.store.sample);
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.fill('#sample-sequence', 'ACGT');
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent === 'C39H50N15O22P3');
+  // 5′: a new definition by SMILES ('*' is the oligo's terminal oxygen)
+  assert.equal(await page.$('#sample-5p option[value="__new__"]'), null, 'a new definition has its own button');
+  await page.click('#sample-5p-new');
+  await page.waitForSelector('.eg-bound .eg-row[data-name="Mod5"]');
+  assert.match(await textOf(page, '.eg-row[data-name="Mod5"] .eg-hint'), /\* = 寡核苷酸末端的氧/);
+  await page.fill('.eg-row[data-name="Mod5"] .eg-value', '*P(=O)(O)OCCCCCCN');
+  // 3′: by the formula of R
+  await page.click('#sample-3p-new');
+  await page.waitForSelector('.eg-row[data-name="Mod3"]');
+  await page.selectOption('.eg-row[data-name="Mod3"] .eg-type', 'r_formula');
+  await page.fill('.eg-row[data-name="Mod3"] .eg-value', 'C3H7O');
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent === 'C48H70N16O26P4');
+  let s = await spec();
+  assert.equal(s.five_prime, 'Mod5');
+  assert.equal(s.three_prime, 'Mod3');
+  assert.deepEqual(s.end_groups, { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, Mod3: { r_formula: 'C3H7O' } });
+  assert.match(await textOf(page, '.eg-row[data-name="Mod5"] [data-msg]'), /净增 C6H14NO3P/);
+  assert.match(await textOf(page, '#sample-seqchips'), /Mod5.*Mod3/);
+  // a SMILES the engine cannot read: said under that definition
+  await page.fill('.eg-row[data-name="Mod5"] .eg-value', '*P(=O)(O)OCCC(');
+  await page.waitForFunction(() => document.querySelector('.eg-row[data-name="Mod5"] [data-msg] .m-error'));
+  await page.fill('.eg-row[data-name="Mod5"] .eg-value', '*P(=O)(O)OCCCCCCN');
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent === 'C48H70N16O26P4');
+  // removing a definition gives the end back its hydroxyl
+  await page.click('.eg-row[data-name="Mod5"] .eg-del');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.five_prime === 'OH');
+  assert.equal(await page.inputValue('#sample-5p'), 'OH');
+  await page.click('.eg-row[data-name="Mod3"] .eg-del');
+  // a name at the 5′ end of the sequence, defined from the message under it: by SMILES, then by formula
+  await page.selectOption('#sample-linkage', 'star_po');
+  await page.fill('#sample-sequence', 'GalNAc ' + NC_SEQ);
+  await page.waitForSelector('.eg-define[data-name="GalNAc"]');
+  await page.click('.eg-define[data-name="GalNAc"]');
+  await page.waitForSelector('#sample-endgroups .eg-row[data-name="GalNAc"]');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('eg-value')), true);
+  await page.fill('.eg-row[data-name="GalNAc"] .eg-value', '*P(=O)(O)OCCCCCCOC1OC(CO)C(O)C(O)C1NC(C)=O');
+  await page.waitForFunction(() => /净增 C14H26NO9P/.test(document.querySelector('.eg-row[data-name="GalNAc"] [data-msg]').textContent));
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent === 'C174H231N61O87P16S15');
+  await page.selectOption('.eg-row[data-name="GalNAc"] .eg-type', 'net_formula');
+  await page.fill('.eg-row[data-name="GalNAc"] .eg-value', 'C14H26NO9P');
+  await page.waitForFunction(() => LCMS.store.sample.end_groups && LCMS.store.sample.end_groups.GalNAc.net_formula === 'C14H26NO9P');
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent === 'C174H231N61O87P16S15');
+  s = await spec();
+  assert.deepEqual(s.end_groups, { GalNAc: { net_formula: 'C14H26NO9P' } });
+  assert.equal(s.five_prime, 'OH');
+  assert.match(await textOf(page, '#sample-residues'), /5′ 端 GalNAc/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('rows pasted from a paper table: pick one, * as the footnote says, the paper mass beside the computed', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  const spec = () => page.evaluate(() => LCMS.store.sample);
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  assert.equal(await page.inputValue('#sample-linkage'), 'star_ps');
+  await page.click('#sample-paste > summary');
+  await page.fill('#sample-paste-text', TABLE_S1);
+  await page.click('#sample-paste-parse');
+  await page.waitForSelector('#sample-paste-rows tbody tr');
+  const names = await page.$$eval('#sample-paste-rows tbody tr', (rows) => rows.map((r) => r.cells[2].textContent));
+  assert.deepEqual(names, ['FLP', 'PO', 'NC', '8-mer']);
+  assert.match(await textOf(page, '#sample-paste-conv'), /表注.*磷酸二酯（PO）/);
+  assert.match(await textOf(page, '#sample-paste-out'), /表头/);
+  // NC: name, sequence and the table's mass go into the form; * is switched to PO
+  await page.click('.paste-use[data-i="2"]');
+  await page.waitForFunction(() => document.getElementById('sample-refcmp'));
+  assert.equal(await page.inputValue('#sample-name'), 'NC');
+  assert.equal(await page.inputValue('#sample-sequence'), NC_SEQ);
+  assert.equal(await page.inputValue('#sample-linkage'), 'star_po');
+  assert.equal(await page.inputValue('#sample-refmass'), '5162.25');
+  assert.equal(await page.inputValue('#sample-refkind'), 'average');
+  assert.match(await textOf(page, '#sample-refcmp'), /5,162\.25.*\+0\.03 Da.*相符/);
+  assert.match(await textOf(page, '#sample-paste-msg'), /已按表格改为/);
+  let s = await spec();
+  assert.equal(s.reference_mass, 5162.25);
+  assert.equal(s.linkage_convention, 'star_po');
+  // FLP: its GalNAc gets a definition row with the mass the table implies for it; NC is the same
+  // sequence without GalNAc, so the two rows' difference gives it (1631.73, as the docs derive it)
+  await page.click('.paste-use[data-i="0"]');
+  await page.waitForSelector('.eg-row[data-name="GalNAc"] .eg-implied');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'sample-sequence', 'the focus goes to the sequence');
+  assert.match(await textOf(page, '.eg-row[data-name="GalNAc"]'), /第 3 行与第 5 行的质量差/);
+  await page.waitForFunction(() => document.querySelector('.eg-row[data-name="GalNAc"] [data-msg] .m-error'));
+  await page.click('.eg-row[data-name="GalNAc"] .eg-implied');
+  await page.waitForFunction(() => /相符/.test((document.getElementById('sample-refcmp') || {}).textContent || ''));
+  assert.doesNotMatch(await textOf(page, '#sample-refcmp'), /不是独立/);
+  s = await spec();
+  assert.equal(s.name, 'FLP');
+  assert.equal(s.end_groups.GalNAc.mass, 1631.73);
+  assert.equal(s.end_groups.GalNAc.mass_kind, 'average');
+  assert.equal(await page.textContent('#sample-mono'), '—', 'an end group given by its mass alone: no monoisotopic mass');
+  await shot(page, '06c_sample_paste');
+  // a table that does not say what * marks: the choice in the form is kept, and the page says so
+  await page.selectOption('#sample-linkage', 'star_ps');
+  await page.fill('#sample-paste-text', 'X1 dA*dC dG dT\nX2 dT dT');
+  await page.click('#sample-paste-parse');
+  await page.waitForFunction(() => /没有说明/.test((document.getElementById('sample-paste-conv') || {}).textContent || ''));
+  await page.click('.paste-use[data-i="0"]');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.name === 'X1');
+  assert.equal(await page.inputValue('#sample-linkage'), 'star_ps');
+  assert.match(await textOf(page, '#sample-paste-msg'), /保留当前选择/);
+  assert.equal(await page.inputValue('#sample-refmass'), '');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('sample with notation and end groups: kept in the review and its draft; an earlier sample loads unchanged', async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true });
+  let { page, errors } = await openPage('?mock=1&fast=1', ctx);
+  await processRun(page, 'demo_oligo.mzML');
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.selectOption('#sample-linkage', 'star_po');
+  await page.fill('#sample-sequence', 'GalNAc dG dMeC dA *dT');
+  await page.click('.eg-define[data-name="GalNAc"]');
+  await page.selectOption('.eg-row[data-name="GalNAc"] .eg-type', 'mass');
+  await page.fill('.eg-row[data-name="GalNAc"] .eg-value', '1631.70');
+  await page.click('#sample-3p-new');
+  await page.selectOption('.eg-row[data-name="Mod3"] .eg-type', 'r_formula');
+  await page.fill('.eg-row[data-name="Mod3"] .eg-value', 'C3H7O');
+  await page.fill('#sample-refmass', '3200');
+  await page.selectOption('#sample-refkind', 'average');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.reference_mass === 3200 &&
+    LCMS.store.sample.end_groups && LCMS.store.sample.end_groups.Mod3 && LCMS.store.sample.end_groups.Mod3.r_formula === 'C3H7O');
+  const want = {
+    kind: 'oligo_sequence', sequence: 'GalNAc dG dMeC dA *dT', five_prime: 'OH', three_prime: 'Mod3',
+    linkage_convention: 'star_po',
+    end_groups: { GalNAc: { mass: 1631.7, mass_kind: 'average' }, Mod3: { r_formula: 'C3H7O' } },
+    reference_mass: 3200, reference_mass_kind: 'average',
+  };
+  assert.deepEqual(await page.evaluate(() => LCMS.store.sample), want);
+  assert.deepEqual(JSON.parse(await page.evaluate(() => LCMS.store.serialise())).sample, want);
+  // the review file holds it
+  await page.evaluate(() => LCMS.ui.shell.show('export'));
+  const file = await saveDownload(page, () => page.click('#btn-save-review'));
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(saved.sample, want);
+  // the draft brings the form back after a reload
+  await page.evaluate(() => LCMS.store.flushAutosave());
+  assert.deepEqual(errors, []);
+  await page.close();
+  ({ page, errors } = await openPage('?mock=1&fast=1', ctx));
+  await processRun(page, 'demo_oligo.mzML');
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.waitForFunction(() => document.getElementById('sample-linkage') && document.getElementById('sample-linkage').value === 'star_po');
+  assert.equal(await page.inputValue('#sample-sequence'), 'GalNAc dG dMeC dA *dT');
+  assert.equal(await page.inputValue('.eg-row[data-name="GalNAc"] .eg-type'), 'mass');
+  assert.equal(await page.inputValue('.eg-row[data-name="GalNAc"] .eg-value'), '1631.7');
+  assert.equal(await page.inputValue('#sample-3p'), 'Mod3');
+  assert.equal(await page.inputValue('.eg-bound .eg-row[data-name="Mod3"] .eg-value'), 'C3H7O');
+  assert.equal(await page.inputValue('#sample-refmass'), '3200');
+  await page.waitForSelector('#sample-refcmp');
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.sample.spec()), want);
+  assert.deepEqual(await page.evaluate(() => LCMS.store.sample), want);
+  // a sample saved before these fields existed loads as it was, and stays so
+  for (const old of [
+    { kind: 'oligo_sequence', name: '旧样品', sequence: 'A*C*G*T*ACGT', backbone: 'dna', five_prime: 'OH', three_prime: 'phosphate' },
+    { kind: 'oligo_sequence', sequence: 'acgt-acgt', backbone: 'dna', five_prime: 'OH', three_prime: 'OH', ps_count: 3 },
+    { kind: 'oligo_composition', composition: { A: 2, C: 1 }, backbone: 'dna', five_prime: 'OH', three_prime: 'OH', ps_count: 1 },
+  ]) {
+    await page.evaluate((o) => {
+      const obj = JSON.parse(LCMS.store.serialise());
+      obj.sample = o;
+      LCMS.store.loadReview(obj);
+    }, old);
+    await page.waitForFunction((o) => document.getElementById('sample-kind').value === o.kind &&
+      document.getElementById('sample-average') && LCMS.store.targetResult && LCMS.store.targetResult.ok, old);
+    await page.waitForTimeout(450);   // longer than the form's debounce: nothing rewrites the sample
+    assert.deepEqual(await page.evaluate(() => LCMS.ui.sample.spec()), old);
+    assert.deepEqual(await page.evaluate(() => LCMS.store.sample), old);
+    assert.equal(await page.$$eval('.eg-row', (x) => x.length), 0);
+    if (old.kind === 'oligo_sequence') assert.equal(await page.inputValue('#sample-linkage'), 'star_ps');
+  }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('sample form: backbone left to the notation, case and * hints, names for the controls, a composition with residue codes', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  const spec = () => page.evaluate(() => LCMS.store.sample);
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  // no backbone unless one is chosen: the engine reads it from the notation
+  assert.equal(await page.inputValue('#sample-backbone'), '');
+  assert.ok(await page.$('#sample-backbone-auto'));
+  await page.fill('#sample-sequence', 'ACGtacgt');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.sequence === 'ACGtacgt');
+  assert.ok(!('backbone' in await spec()));
+  await page.waitForSelector('#sample-casehint');
+  assert.match(await textOf(page, '#sample-casehint'), /大小写混用.*2′-OMe.*LNA/);
+  await page.selectOption('#sample-backbone', 'dna');
+  await page.waitForFunction(() => LCMS.store.sample.backbone === 'dna');
+  // one '*' among many linkages under '* = PS': the page says how it is read and offers the switch
+  await page.fill('#sample-sequence', 'dG*dMeC dA dT dT dMeC');
+  await page.waitForSelector('#sample-convhint');
+  assert.match(await textOf(page, '#sample-convhint'), /只有 1 个 '\*'.*其余 4 个连接按磷酸二酯/);
+  await page.click('#sample-to-starpo');
+  await page.waitForFunction(() => LCMS.store.sample.linkage_convention === 'star_po');
+  assert.equal(await page.$('#sample-convhint'), null);
+  // every control has a name
+  for (const id of ['sample-linkage', 'sample-sequence', 'sample-5p', 'sample-3p', 'sample-backbone']) {
+    assert.ok(await page.$eval('#' + id, (e) => e.labels.length > 0 || !!e.getAttribute('aria-label')), id);
+  }
+  await page.selectOption('#sample-linkage', 'star_ps');
+  await page.waitForFunction(() => LCMS.store.sample.linkage_convention !== 'star_po');
+  await page.waitForSelector('#sample-ps');
+  assert.ok(await page.$eval('#sample-ps', (e) => !!e.getAttribute('aria-label')));
+  await page.waitForSelector('#sample-seqchips');
+  assert.equal(await page.$eval('#sample-seqchips', (e) => e.getAttribute('role')), 'group');
+  // a composition with residue codes: the codes go in their own field and stay in the sample
+  await page.selectOption('#sample-kind', 'oligo_composition');
+  await page.fill('#sample-comp-A', '5');
+  await page.fill('#sample-comp-other', 'dMeC 4');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.composition && LCMS.store.sample.composition.dMeC === 4);
+  assert.deepEqual((await spec()).composition, { A: 5, dMeC: 4 });
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent === 'C90H117N37O47P8');
+  const saved = { kind: 'oligo_composition', composition: { A: 5, G: 4, T: 3, dMeC: 4 }, backbone: 'dna', five_prime: 'OH', three_prime: 'OH', ps_count: 11 };
+  await page.evaluate((o) => { const obj = JSON.parse(LCMS.store.serialise()); obj.sample = o; LCMS.store.loadReview(obj); }, saved);
+  await page.waitForFunction(() => document.getElementById('sample-comp-other') && document.getElementById('sample-comp-other').value === 'dMeC 4');
+  await page.fill('#sample-name', 'mix');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.name === 'mix');
+  assert.deepEqual((await spec()).composition, saved.composition);
+  // a sample saved with a PS count beside '* = PO': the stored sample drops it, as the form does
+  const po = { kind: 'oligo_sequence', sequence: 'dA*dC dG dT', backbone: 'dna', five_prime: 'OH', three_prime: 'OH', ps_count: 3, linkage_convention: 'star_po' };
+  await page.evaluate((o) => { const obj = JSON.parse(LCMS.store.serialise()); obj.sample = o; LCMS.store.loadReview(obj); }, po);
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.linkage_convention === 'star_po' && !('ps_count' in LCMS.store.sample));
+  assert.deepEqual(await spec(), Object.fromEntries(Object.entries(po).filter(([k]) => k !== 'ps_count')));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('sample end groups: the new button, keyboard focus, numbers as typed, builtin names, messages at the 3′ field, the preview of a failure', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  const spec = () => page.evaluate(() => LCMS.store.sample);
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.fill('#sample-sequence', 'dG*dA*dC');
+  await page.waitForFunction(() => (document.getElementById('sample-formula-out') || {}).textContent);
+  // the arrow keys only choose in the 5′ list: no definition appears
+  await page.focus('#sample-5p');
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
+  assert.equal(await page.$$eval('.eg-row', (x) => x.length), 0);
+  await page.selectOption('#sample-5p', 'OH');
+  // a 5′ definition left empty: the reading still shows, the end marked
+  await page.click('#sample-5p-new');
+  await page.waitForSelector('.eg-bound .eg-row[data-name="Mod5"]');
+  await page.waitForFunction(() => /无法计算理论值/.test(document.getElementById('sample-result').textContent));
+  await page.waitForSelector('#sample-seqpreview .sq-failed .sq-badend');
+  assert.match(await textOf(page, '#sample-seqpreview .sq-failed'), /Mod5.*dG.*dA.*dC/);
+  // a mass typed with a unit, a minus sign or a decimal comma reads as the number
+  await page.selectOption('.eg-row[data-name="Mod5"] .eg-type', 'mass');
+  await page.fill('.eg-row[data-name="Mod5"] .eg-value', '1631.73 Da');
+  await page.waitForFunction(() => LCMS.store.sample.end_groups && LCMS.store.sample.end_groups.Mod5.mass === 1631.73);
+  await page.fill('.eg-row[data-name="Mod5"] .eg-value', '1631,7');
+  await page.waitForFunction(() => LCMS.store.sample.end_groups.Mod5.mass === 1631.7);
+  await page.fill('#sample-refmass', '2,229.40 Da');
+  await page.waitForFunction(() => LCMS.store.sample.reference_mass === 2229.4);
+  await page.fill('#sample-refmass', '');
+  // a builtin name is not taken as a definition's name
+  await page.fill('.eg-row[data-name="Mod5"] .eg-name', 'p');
+  await page.waitForSelector('.eg-row .eg-badname');
+  assert.equal((await spec()).five_prime, 'Mod5');
+  await page.focus('#sample-sequence');
+  await page.waitForFunction(() => !document.querySelector('.eg-badname'));
+  assert.equal(await page.inputValue('.eg-bound .eg-name'), 'Mod5');
+  // deleting a definition keeps the focus in the list
+  await page.click('#sample-eg-add');
+  await page.click('#sample-eg-add');
+  const keys = await page.$$eval('#sample-endgroups .eg-row', (x) => x.map((r) => r.getAttribute('data-key')));
+  assert.equal(keys.length, 2);
+  await page.focus('#sample-eg-' + keys[0] + '-del');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((k) => document.activeElement && document.activeElement.id === 'sample-eg-' + k + '-name', keys[1]);
+  await page.focus('#sample-eg-' + keys[1] + '-del');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'sample-eg-add');
+  // a library end group at the wrong end: the message (which names it 'Amino-C6') under the 3′ field
+  const lib = { kind: 'oligo_sequence', sequence: 'dG*dA*dC', five_prime: 'OH', three_prime: 'amino_c6' };
+  await page.evaluate((o) => { const obj = JSON.parse(LCMS.store.serialise()); obj.sample = o; LCMS.store.loadReview(obj); }, lib);
+  await page.waitForFunction(() => /'Amino-C6' 只能用于/.test((document.querySelector('[data-msg="3p"]') || {}).textContent || ''));
+  assert.doesNotMatch(await textOf(page, '[data-msg="sequence"]'), /只能用于/);
+  // given by an alias at its end: chosen as the library entry (no second option), the alias on the chip
+  await page.evaluate(() => { const obj = JSON.parse(LCMS.store.serialise()); obj.sample = { kind: 'oligo_sequence', sequence: 'dG*dA*dC', five_prime: 'Amino-C6', three_prime: 'OH' }; LCMS.store.loadReview(obj); });
+  await page.waitForFunction(() => /Amino-C6/.test((document.querySelector('#sample-seqchips .sq-end') || {}).textContent || ''));
+  assert.equal(await page.inputValue('#sample-5p'), 'amino_c6');
+  assert.equal(await page.$$eval('#sample-5p option', (o) => o.filter((x) => x.value === 'Amino-C6').length), 0);
+  assert.equal((await spec()).five_prime, 'Amino-C6');
+  // a long sequence shows both ends; the legend names a code that can be typed
+  await page.fill('#sample-sequence', Array(250).fill('dA').join(' ') + ' oC');
+  await page.waitForFunction(() => document.querySelectorAll('#sample-seqchips .sq-chip:not(.sq-end)').length === 120);
+  assert.match(await textOf(page, '#sample-seqchips .sq-more'), /中间 131 个/);
+  assert.match(await page.$$eval('#sample-seqchips .sq-chip:not(.sq-end)', (x) => x[x.length - 1].textContent), /oC/);
+  const legend = await page.$$eval('#sample-residues tbody tr', (rows) => rows.map((r) => r.cells[0].textContent));
+  assert.ok(legend.includes('oC'), JSON.stringify(legend));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('pasted rows: mass kind and * chosen in the box, messages by case, a mass derived from the same row marked', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.click('#sample-paste > summary');
+  await page.fill('#sample-paste-text', 'FLP GalNAc dG*dA*dC 1300.00\nX2 GalNAc dG dA dC 1300.00');
+  await page.click('#sample-paste-parse');
+  await page.waitForSelector('#sample-paste-rows tbody tr');
+  assert.match(await textOf(page, '#sample-paste-kindnote'), /平均质量比较（表头没有说明，默认）/);
+  assert.equal(await page.$eval('#sample-paste-use-0', (b) => b.getAttribute('aria-label')), '使用第 1 行 FLP');
+  await page.selectOption('#sample-paste-kind', 'mono');
+  await page.waitForFunction(() => /单同位素质量比较（所选）/.test((document.getElementById('sample-paste-kindnote') || {}).textContent || ''));
+  await page.selectOption('#sample-paste-kind', 'average');
+  await page.selectOption('#sample-paste-convsel', 'star_ps');
+  await page.waitForFunction(() => /按所选的/.test((document.getElementById('sample-paste-conv') || {}).textContent || ''));
+  // the implied mass of a row without a partner: the comparison it makes is not independent
+  await page.click('#sample-paste-use-0');
+  await page.waitForSelector('.eg-row[data-name="GalNAc"] .eg-implied');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'sample-sequence');
+  await page.click('.eg-row[data-name="GalNAc"] .eg-implied');
+  await page.waitForFunction(() => /不是独立的比较/.test((document.getElementById('sample-refcmp') || {}).textContent || ''));
+  assert.doesNotMatch(await textOf(page, '#sample-refcmp'), /相符/);
+  // the marker of the row used goes once the sequence is edited
+  assert.match(await textOf(page, '#sample-paste-use-0'), /已填入/);
+  await page.fill('#sample-sequence', 'GalNAc dG*dA*dT');
+  await page.waitForFunction(() => /使用此行/.test(document.getElementById('sample-paste-use-0').textContent));
+  // a row without '*' read as '* = PS': the derived mass rests on that reading, said so
+  await page.click('#sample-paste-use-1');
+  await page.waitForFunction(() => /已在“端基定义”中定义（只给质量）/.test((document.getElementById('sample-paste-msg') || {}).textContent || ''));
+  assert.match(await textOf(page, '#sample-paste-msg'), /没有 PS 连接/);
+  assert.equal(await page.$('.eg-row[data-name="GalNAc"] .eg-implied') !== null, true, 'a mass row may take the new value');
+  await page.selectOption('.eg-row[data-name="GalNAc"] .eg-type', 'smiles');
+  await page.fill('.eg-row[data-name="GalNAc"] .eg-value', '*P(=O)(O)OCCCCCCN');
+  await page.waitForFunction(() => !document.querySelector('.eg-row[data-name="GalNAc"] .eg-implied'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('reading the data again drops the shown results and keeps the review; inputs wait while processing', async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page);

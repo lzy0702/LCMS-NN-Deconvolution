@@ -318,6 +318,119 @@ def test_target_and_match(processed):
     _dumps(t), _dumps(m)
 
 
+def test_target_library_and_modified_sequence():
+    pytest.importorskip("lcmsdeconv.chem.target")
+    from lcmsdeconv.web import worker_entry
+
+    lib = Session().target_library()
+    assert len(lib["residues"]) == 41 and len(lib["spacers"]) == 4
+    assert len(lib["end_groups"]) == 15 and lib["styles"] == []
+    reply = json.loads(json.dumps(worker_entry.dispatch("target_library", {})))
+    assert reply == lib
+    spec = {"kind": "oligo_sequence", "sequence": "GalNAc dG*dMeC dA",
+            "end_groups": {"GalNAc": {"mass": 1631.73}}}
+    t = worker_entry.dispatch("target", {"spec": spec})
+    assert t["ok"] and t["formula"] is None and t["mono_mass"] is None
+    assert t["details"]["end_groups"]["five_prime"]["name"] == "GalNAc"
+    _dumps(lib), _dumps(t)
+
+
+TABLE_S1_TEXT = """Table S1. Model oligonucleotides.
+Name Sequence (5'→3') Avg. MW (Da)
+FLP GalNAc dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 6793.98
+PO GalNAc dG dMeC dA dT dT dMeC dT dA *dA dT dA dG dMeC dA dG dMeC 6777.92
+Switch (dT/dG) GalNAc dT dMeC dA dG dG dMeC dG dA dA dG dA dT dMeC dA dT dMeC 6819.00
+NC dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5162.25
+8-mer oC fA oA *oG *oU *fC *fG *dT 2,601.80
+* PO linkage; all other linkages are phosphorothioate (PS).
+"""
+
+
+def test_target_rows_reads_a_pasted_table():
+    pytest.importorskip("lcmsdeconv.chem.target")
+    from lcmsdeconv.web import worker_entry
+
+    s = Session()
+    # as pasted: '*' read as PS (the default), GalNAc undefined
+    r = s.target_rows(TABLE_S1_TEXT)
+    assert r["ok"] and [x["name"] for x in r["rows"]] == ["FLP", "PO", "Switch (dT/dG)", "NC",
+                                                         "8-mer"]
+    assert r["convention_hint"]["value"] == "star_po" and r["convention_hint"]["line"] == 8
+    assert r["mass_kind_hint"]["value"] == "average"
+    assert [x["reason_zh"] for x in r["skipped_lines"]] == ["无法解析", "表头", "表注"]
+    assert r["rows"][4]["mass"] == pytest.approx(2601.80)
+    flp = r["rows"][0]["result"]["unknown_end"]
+    assert flp["text"] == "GalNAc" and flp["where"] == "5'"
+    assert r["convention_check"] == {"star_ps": 0, "star_po": 2}  # NC and the 8-mer
+    # under the paper's convention the implied conjugate is FLP less NC
+    r = s.target_rows(TABLE_S1_TEXT, linkage_convention="star_po")
+    assert r["rows"][0]["result"]["unknown_end"]["implied_net"] == pytest.approx(1631.70,
+                                                                                abs=0.06)
+    assert abs(r["rows"][3]["result"]["delta_da"]) < 0.06
+    # with GalNAc defined every row matches; the dispatch reaches the same function
+    args = {"text": TABLE_S1_TEXT, "linkage_convention": "star_po",
+            "end_groups": {"GalNAc": {"mass": 1631.73}}}
+    r = worker_entry.dispatch("target_rows", args)
+    assert r["convention_check"] == {"star_ps": 0, "star_po": 5}
+    assert all(abs(x["result"]["delta_da"]) < 0.06 for x in r["rows"])
+    assert r["rows"][1]["result"]["po_count"] == 1 and r["rows"][1]["spec"]["name"] == "PO"
+    assert s.target(r["rows"][1]["spec"])["details"]["reference"]["mass"] == 6777.92
+    _dumps(r)
+
+
+def test_target_rows_tabs_wrapped_rows_and_limits():
+    s = Session()
+    tab = "Name\tSequence\tMonoisotopic mass\nNC\tdG dMeC dA dT\t1234.5\n"
+    r = s.target_rows(tab)
+    assert r["mass_kind_hint"]["value"] == "mono" and r["rows"][0]["name"] == "NC"
+    assert r["rows"][0]["mass_kind"] == "mono" and r["rows"][0]["sequence"] == "dG dMeC dA dT"
+    wrapped = ("NC dG dMeC dA dT dT dMeC dT dA\ndA dT dA dG dMeC dA dG dMeC 5162.25\n"
+               "DA-NC dG dT dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5163.23")
+    r = s.target_rows(wrapped, linkage_convention="star_po")
+    assert [x["name"] for x in r["rows"]] == ["NC", "DA-NC"]
+    assert r["rows"][0]["result"]["n_residues"] == 16 and r["rows"][0]["line"] == 1
+    assert not s.target_rows("no sequence here")["ok"]
+    assert "文本过长" in s.target_rows("x" * 200_001)["errors_zh"][0]
+    many = s.target_rows("dA dC 600.1\n" * 250)
+    assert len(many["rows"]) == 200 and "行数过多" in many["warnings_zh"][0]
+
+
+FLP_WORDS = "GalNAc dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC".split()
+
+
+def test_target_rows_as_tables_are_copied():
+    s = Session()
+    one = lambda r: [(x["name"], x["result"]["n_residues"], x["mass"]) for x in r["rows"]]  # noqa: E731
+    # a cell per residue (a table copied from a word processor)
+    r = s.target_rows("\t".join(["FLP", *FLP_WORDS, "6793.98"]), linkage_convention="star_po")
+    assert one(r) == [("FLP", 16, 6793.98)]
+    assert r["rows"][0]["result"]["unknown_end"]["implied_net"] == pytest.approx(1631.70, abs=0.06)
+    # a row without a name keeps its leading conjugate in the sequence
+    r = s.target_rows(" ".join([*FLP_WORDS, "6793.98"]), linkage_convention="star_po")
+    assert r["rows"][0]["name"] is None and r["rows"][0]["sequence"].startswith("GalNAc ")
+    assert r["rows"][0]["result"]["unknown_end"]["text"] == "GalNAc"
+    # a wrapped row whose next line starts with '*', and a mass on a line of its own
+    r = s.target_rows("FLP " + " ".join(FLP_WORDS[:9]) + "\n*" + " ".join(FLP_WORDS[9:])
+                      + " 6777.92", linkage_convention="star_po")
+    assert one(r) == [("FLP", 16, 6777.92)] and r["rows"][0]["result"]["po_count"] == 1
+    assert one(s.target_rows("8-mer oC fA oA *oG *oU\n*fC *fG *dT 2601.80")) == \
+        [("8-mer", 8, 2601.80)]
+    assert one(s.target_rows("8-mer oC fA oA *oG *oU *fC *fG *dT\n2601.80")) == \
+        [("8-mer", 8, 2601.80)]
+    # one cell per line (a table copied from a PDF viewer)
+    r = s.target_rows("FLP\nGalNAc\ndG\ndMeC\ndA\ndT\n6793.98\nNC\ndG\ndMeC\ndA\n5162.25\n")
+    assert one(r) == [("FLP", 4, 6793.98), ("NC", 3, 5162.25)]
+    # the footnote as printed, with a superscript mark
+    r = s.target_rows("FLP GalNAc dG*dMeC dA dT 6793.98\n¹PO linkage (*)")
+    assert r["convention_hint"]["value"] == "star_po"
+    # names with numbers, and a name that could be read as letters
+    for text, name in (("ASO 1 dG*dA*dC*dT 1300.00", "ASO 1"), ("Oligo 3 dG*dA 600", "Oligo 3"),
+                       ("SEQ ID NO: 5 dG*dA 600", "SEQ ID NO: 5")):
+        assert s.target_rows(text)["rows"][0]["name"] == name, text
+    row = s.target_rows("CT dG dMeC dA dT 1300.0")["rows"][0]
+    assert row["name"] == "CT" and "可读作行名" in row["notes_zh"][0]
+
+
 def test_final_results_and_exports(processed):
     pytest.importorskip("lcmsdeconv.report.final")
     s, _info, bundle, _texts = processed

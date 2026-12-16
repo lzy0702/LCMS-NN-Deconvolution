@@ -344,9 +344,90 @@ label { cursor: pointer; }
 .seq-input { width: 100%; font-family: var(--mono); font-size: 12.5px; letter-spacing: .5px; }
 .target-result { margin-top: 8px; background: var(--panel); border-radius: 6px; padding: 8px 10px; }
 .target-result .masses { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0; }
-.target-result .masses div { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; }
+.target-result .masses.with-ref { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.target-result .masses > div { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; }
 .target-result .masses .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .target-result .masses .k { font-size: 11.5px; color: var(--muted); }
+.target-result .masses .d { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.refcmp.ref-ok .d { color: var(--ok-text); }
+.target-result .masses > .refcmp.ref-warn { border-color: var(--warn); }
+.refcmp.ref-warn .d { color: var(--warn-text); }
+/* the engine's messages under the field they concern */
+.field-msg { margin: 0 0 4px; font-size: 12px; }
+.field-msg:empty { display: none; }
+.field-msg > div { margin: 1px 0; }
+.m-error { color: var(--bad-text); }
+.m-warn { color: var(--warn-text); }
+.m-ok { color: var(--muted); }
+.end-select { max-width: min(16em, 100%); }
+.end-pick { flex-wrap: nowrap; gap: 4px; max-width: 100%; }
+.end-pick .end-select { min-width: 0; }
+/* the sequence as the engine read it: a chip per residue (underlined by its kind of sugar), the
+   linkage between them, the end groups */
+.sq-preview { margin: 2px 0 6px; }
+.sq-preview:empty { display: none; }
+.sq-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px 0; }
+.sq-chip { display: inline-flex; flex-direction: column; align-items: center; min-width: 2.2em; padding: 1px 4px 0;
+           border: 1px solid var(--line); border-bottom: 3px solid var(--plot-grey); border-radius: 4px;
+           background: var(--bg); color: var(--fg); font: 12px/1.35 var(--mono); }
+.sq-chip .sq-lbl { font: 10px/1.25 var(--font); color: var(--muted); white-space: nowrap; }
+.sq-chip.g-dna { border-bottom-color: var(--plot-cat-1); }
+.sq-chip.g-rna { border-bottom-color: var(--plot-cat-3); }
+.sq-chip.g-ome { border-bottom-color: var(--plot-cat-2); }
+.sq-chip.g-f { border-bottom-color: var(--plot-cat-7); }
+.sq-chip.g-moe { border-bottom-color: var(--plot-cat-4); }
+.sq-chip.g-lna { border-bottom-color: var(--plot-cat-5); }
+.sq-chip.g-cet { border-bottom-color: var(--plot-cat-6); }
+.sq-chip.g-spacer { border-bottom-style: dashed; }
+.sq-chip.sq-end { background: var(--info-bg); color: var(--info-text); border-color: transparent; border-bottom-color: var(--info); }
+.sq-chip.sq-end .sq-lbl { color: inherit; }
+.sq-link { font: 10px/1 var(--font); padding: 0 2px 7px; }
+.sq-link.ps { color: var(--info-text); font-weight: 600; }
+.sq-link.po { color: var(--muted); }
+.sq-chip.sq-badend { border: 1px dashed var(--bad); border-bottom: 3px solid var(--bad); }
+.sq-link.unk { color: var(--warn-text); }
+.sq-more { font-size: 12px; color: var(--muted); align-self: center; padding-left: 4px; }
+.sq-tok { font: 12px/1.35 var(--mono); padding: 0 3px; color: var(--fg); align-self: center; }
+.sq-unknown { font: 12px/1.35 var(--mono); padding: 1px 4px; border: 1px dashed var(--bad); border-radius: 4px;
+              background: var(--bad-bg); color: var(--bad-text); align-self: center; }
+button.sq-unknown:hover:not(:disabled) { background: var(--bad-bg); text-decoration: underline; }
+.sq-failed { gap: 3px; }
+.sq-legend-box { margin-top: 4px; }
+.sq-legend-box > summary { cursor: pointer; color: var(--muted); }
+table.sq-legend { width: auto; margin-top: 2px; }
+table.sq-legend thead th { position: static; cursor: default; }
+table.sq-legend tr.sq-endrow td { background: var(--panel); }
+/* end-group definitions */
+.eg-field { align-items: flex-start; }
+.eg-field > .lbl { padding-top: 4px; }
+.eg-list { display: flex; flex-direction: column; gap: 6px; }
+.eg-list:empty { display: none; }
+.eg-list + .row { margin-top: 4px; }
+.eg-row { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; background: var(--panel); }
+.eg-line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.eg-line .eg-name { width: 9em; }
+.eg-line .eg-value { flex: 1 1 16em; min-width: 10em; width: auto; }
+.eg-hint { margin: 2px 0 0; }
+.eg-row .field-msg { margin: 2px 0 0; }
+.eg-row > .row { margin-top: 3px; }
+.eg-bound { margin: 0 0 6px 1.5em; }
+.eg-bound-lbl { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+/* rows pasted from a paper's table */
+.paste-box { border: 1px solid var(--line); border-radius: 6px; margin: 6px 0; }
+.paste-box > summary { cursor: pointer; padding: 4px 10px; background: var(--panel); border-radius: 6px; color: var(--fg); }
+.paste-box[open] > summary { border-radius: 6px 6px 0 0; border-bottom: 1px solid var(--line); }
+.paste-body { padding: 6px 10px 8px; }
+.paste-body > .row { margin: 4px 0; }
+.paste-wrap { overflow: auto; max-height: 280px; border: 1px solid var(--line-soft); border-radius: 4px; margin: 4px 0; }
+.paste-rows td.paste-seq { max-width: 16em; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11.5px; }
+.paste-rows thead th { cursor: default; }
+.paste-rows tr.used td { font-weight: 600; }
+.paste-rows tr.used td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.pr-ok { color: var(--ok-text); }
+.pr-warn { color: var(--warn-text); }
+.pr-bad { color: var(--bad-text); }
+.paste-conv { font-size: 12px; }
+.paste-notes ul { margin: 2px 0; padding-left: 18px; }
 .pattern-svg { display: block; margin: 4px 0; }
 .pattern-svg .pt-base { stroke: var(--line-strong); }
 .pattern-svg .pt-bar { stroke: var(--target); }
@@ -571,6 +652,8 @@ html { background: var(--bg); }
 /* Windows high contrast: the system's colours win; keep borders visible and the status chips' text */
 @media (forced-colors: active) {
   .chip, .jb, .vmark, .tmark, .seg button.on, .verdict-btns button.on { forced-color-adjust: auto; border: 1px solid CanvasText; }
+  .sq-chip, .sq-unknown { border: 1px solid CanvasText; }
+  .sq-link.ps { text-decoration: underline; }
   .switch .track { border: 1px solid CanvasText; }
   .rl-item.sel, table.grid tbody tr.sel td { outline: 2px solid Highlight; outline-offset: -2px; }
 }

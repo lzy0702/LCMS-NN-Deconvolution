@@ -21,11 +21,13 @@ from .final import (
     COLUMN_ZH,
     PERCENT_RULE_EN,
     PERCENT_RULE_ZH,
+    SPEC_ZH,
     VERDICT_ZH,
     adducts_text,
     basis_table,
     cell_text,
     csv_columns,
+    spec_value_text,
     species_of,
     xml_text,
 )
@@ -319,8 +321,10 @@ def _sample_sheet(wb, taken: set, final: dict) -> None:
     rows: list[list] = []
     if not spec and not target:
         rows.append(["样品信息", "未填写", ""])
-    for k, v in (spec or {}).items():
-        rows.append(["样品信息", k, cell_text(k, v)])
+    for k, v in (spec or {}).items():  # the raw key and value, then a Chinese reading
+        rows.append(["样品信息", k, cell_text(k, v),
+                     f"{SPEC_ZH[k]}：{spec_value_text(k, v)}" if k in SPEC_ZH
+                     else spec_value_text(k, v)])
     if target:
         rows.append(["理论值", "计算是否成功", "是" if target.get("ok") else "否"])
         for e in target.get("errors_zh") or ():
@@ -331,9 +335,18 @@ def _sample_sheet(wb, taken: set, final: dict) -> None:
                          ("description_zh", "说明")):
             if target.get(k) is not None:
                 rows.append(["理论值（计算值，仅供比对）", label, target.get(k)])
+        ref = (target.get("details") or {}).get("reference")
+        if isinstance(ref, dict) and ref.get("mass") is not None:
+            kind = {"mono": "单同位素", "average": "平均"}.get(ref.get("kind"), "")
+            d = ref.get("delta_da")
+            rows.append(["理论值（计算值，仅供比对）", "文献质量 (Da)",
+                         f"{ref['mass']}（{kind}）；计算值减文献值 "
+                         + (f"{d:+.2f}" if isinstance(d, (int, float)) else "—") + " Da"])
         for r in target.get("related") or ():
+            delta = (f"Δ {r.get('delta')}" if r.get("delta") is not None else
+                     f"Δ（平均）{r.get('delta_average')}")
             rows.append(["相关产物（计算值，仅供比对）", r.get("label_zh") or "",
-                         f"Δ {r.get('delta')}  单同位素 {r.get('mono_mass')}  平均 "
+                         f"{delta}  单同位素 {r.get('mono_mass')}  平均 "
                          f"{r.get('average_mass')}"])
     for m in (match or {}).get("matches") or ():
         d, ppm = m.get("delta_da"), m.get("delta_ppm")
@@ -344,8 +357,9 @@ def _sample_sheet(wb, taken: set, final: dict) -> None:
                      + (f"（{ppm:+.1f} ppm）" if ppm is not None else "")])
     for n in (match or {}).get("notes_zh") or ():
         rows.append(["比对", "说明", n])
-    ws = _sheet(wb, taken, "样品信息与理论值", ["类别", "项目", "值"], ["cat", "item", "value"],
-                rows, widths={"cat": 26, "item": 30, "value": 70})
+    ws = _sheet(wb, taken, "样品信息与理论值", ["类别", "项目", "值", "说明"],
+                ["cat", "item", "value", "note"], rows,
+                widths={"cat": 26, "item": 30, "value": 70, "note": 60})
     pat = (target or {}).get("pattern") or {}
     masses, ab = pat.get("mass") or [], pat.get("abundance") or []
     if masses:

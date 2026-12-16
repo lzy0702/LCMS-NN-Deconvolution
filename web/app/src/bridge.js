@@ -526,6 +526,15 @@
       });
     },
     target: function (spec) { return call('target', { spec: spec }); },
+    /** The residue, spacer and end-group library the oligonucleotide notation reads (static). */
+    targetLibrary: function () { return call('target_library', {}); },
+    /** Pasted table rows (name, sequence, mass), each computed: o = {backbone, linkageConvention,
+     *  endGroups, massKind}, each optional. */
+    targetRows: function (text, o) {
+      o = o || {};
+      return call('target_rows', { text: String(text || ''), backbone: o.backbone || null,
+        linkage_convention: o.linkageConvention || null, end_groups: o.endGroups || null, mass_kind: o.massKind || null });
+    },
     matchTarget: function (spec, tol) {
       tol = tol || {};
       return call('match_target', { spec: spec, tol_da: tol.tolDa == null ? null : tol.tolDa,

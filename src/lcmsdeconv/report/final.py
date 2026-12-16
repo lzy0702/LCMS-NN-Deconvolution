@@ -444,6 +444,73 @@ def cell_text(key: str, v) -> str:
     return str(v)
 
 
+#: the sample-information (target spec) keys as the documents and the workbook name them
+SPEC_ZH = {"kind": "类型", "name": "名称", "formula": "分子式", "sequence": "序列",
+           "backbone": "骨架", "composition": "组成", "ps_count": "硫代磷酸酯 (PS) 数",
+           "five_prime": "5' 端", "three_prime": "3' 端", "n_term": "N 端", "c_term": "C 端",
+           "disulfides": "二硫键数", "mass": "质量 (Da)", "mass_kind": "质量类型",
+           "extra_formula": "另加组成", "notation": "序列写法", "notation_styles": "写法风格",
+           "linkage_convention": "连接约定", "end_groups": "端基定义",
+           "reference_mass": "文献质量 (Da)", "reference_mass_kind": "文献质量类型"}
+SPEC_KIND_ZH = {"formula": "分子式", "oligo_sequence": "核酸序列",
+                "oligo_composition": "核酸碱基组成", "peptide_sequence": "肽序列",
+                "peptide_composition": "氨基酸组成", "mass": "已知质量"}
+_SPEC_VALUE_ZH = {
+    "notation": {"auto": "自动识别", "letters": "单字母", "tokens": "记号"},
+    "linkage_convention": {"star_ps": "'*' = 硫代（PS），未标出的为磷酸二酯（PO）",
+                           "star_po": "'*' = 磷酸二酯（PO），未标出的为硫代（PS）"},
+    "mass_kind": {"average": "平均", "avg": "平均", "mono": "单同位素",
+                  "monoisotopic": "单同位素"},
+}
+_SPEC_VALUE_ZH["reference_mass_kind"] = _SPEC_VALUE_ZH["mass_kind"]
+_END_DEF_ZH = (("smiles", "SMILES"), ("r_formula", "R 的分子式"), ("net_formula", "净增组成"),
+               ("name", "库中端基"), ("mass", "质量"))
+
+
+def _end_group_def_text(name, d) -> str:
+    """One end-group definition: ``GalNAc：质量 +1631.73 Da（平均）``."""
+    if not isinstance(d, dict):
+        return f"{name}：{cell_text('', d)}"
+    parts = []
+    for key, label in _END_DEF_ZH:
+        v = d.get(key)
+        if v in (None, ""):
+            continue
+        if key == "mass":
+            try:
+                v = f"{float(v):+.2f} Da"
+            except (TypeError, ValueError):
+                v = cell_text("", v)
+            kind = _SPEC_VALUE_ZH["mass_kind"].get(str(d.get("mass_kind") or "average").lower())
+            if kind:
+                v += f"（{kind}）"
+        parts.append(f"{label} {cell_text('', v)}")
+    for k, v in d.items():  # keys the engine does not know are shown as given
+        if k not in dict(_END_DEF_ZH) and k != "mass_kind" and v not in (None, ""):
+            parts.append(f"{k} {cell_text('', v)}")
+    return f"{name}：" + ("，".join(parts) or "—")
+
+
+def spec_value_text(key: str, v) -> str:
+    """A sample-information value as the documents and the workbook show it: the kind and
+    the options in Chinese, a residue composition as ``A3 C2`` (one-letter keys) or
+    ``dMeC 3, dA 3``, the end-group definitions one per entry."""
+    if key == "kind":
+        return SPEC_KIND_ZH.get(v, cell_text(key, v)) if isinstance(v, str) else cell_text(key, v)
+    if key == "composition" and isinstance(v, dict):
+        if all(isinstance(a, str) and len(a) == 1 for a in v):
+            return " ".join(f"{a}{n}" for a, n in v.items())
+        return ", ".join(f"{a} {cell_text('', n)}" for a, n in v.items())
+    if key in _SPEC_VALUE_ZH and isinstance(v, str):
+        return _SPEC_VALUE_ZH[key].get(v.strip().lower(), v)
+    if key == "end_groups" and isinstance(v, dict):
+        return "；".join(_end_group_def_text(n, d) for n, d in v.items())
+    if key == "reference_mass" and isinstance(v, (int, float)) and not isinstance(v, bool) \
+            and math.isfinite(v):
+        return f"{v:,.4f}".rstrip("0").rstrip(".")
+    return cell_text(key, v)
+
+
 def bundle_columns(bundle: dict) -> list[dict]:
     """The species table's columns as ``{key, en, zh}``: the bundle's, else the defaults."""
     cols = bundle.get("columns") or [{"key": k, "en": k} for k in DEFAULT_KEYS]

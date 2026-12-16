@@ -648,6 +648,13 @@ const DOM_AUDIT = () => {
   return { checked, low: [...new Set(low)] };
 };
 
+// rows as a paper's supporting table prints them (the footnote says what * marks)
+const SI_TABLE = `Name Sequence (5'→3') Avg. MW (Da)
+FLP GalNAc dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 6793.98
+NC dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5162.25
+8-mer oC fA oA *oG *oU *fC *fG *dT 2,601.80
+* PO linkage; all other linkages are phosphorothioate (PS).`;
+
 pageTest('contrast of every text shown on the main views in both themes (WCAG AA)', async () => {
   const ctx = await newContext();
   await ctx.addInitScript(() => {
@@ -681,6 +688,37 @@ pageTest('contrast of every text shown on the main views in both themes (WCAG AA
       });
     },
     sample: async () => { await page.evaluate(() => { LCMS.ui.shell.show('process'); document.getElementById('sample-root').scrollIntoView(); }); },
+    // residue chips, PS/PO marks, end-group rows (one unused), a paper mass outside tolerance
+    sample_oligo: async () => {
+      await page.evaluate(() => {
+        LCMS.ui.shell.show('process');
+        LCMS.store.setSample({
+          kind: 'oligo_sequence', sequence: 'oC fA oA *oG *oU *fC *fG *dT', backbone: 'dna', five_prime: 'Mod5', three_prime: 'Mod3',
+          linkage_convention: 'star_po', reference_mass: 2500, reference_mass_kind: 'average',
+          end_groups: { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, Mod3: { r_formula: 'C3H7O' }, X1: { smiles: '*OC' } },
+        });
+      });
+      await page.waitForSelector('#sample-refcmp');
+      await page.waitForSelector('#sample-seqchips .sq-chip');
+      await page.evaluate(() => { const d = document.querySelector('details.sq-legend-box'); if (d) d.open = true; document.getElementById('sample-root').scrollIntoView(); });
+    },
+    // a code the engine does not know: marked in the line, a button to define it, the error
+    sample_unknown: async () => {
+      await page.evaluate(() => LCMS.store.setSample({ kind: 'oligo_sequence', sequence: 'GalNAc dG dX dA', backbone: 'dna', five_prime: 'OH', three_prime: 'OH' }));
+      await page.waitForSelector('#sample-seqpreview .sq-unknown');
+    },
+    // rows pasted from a table: computed beside the table's mass; a row with an undefined end used
+    sample_paste: async () => {
+      await page.evaluate(() => LCMS.store.setSample(null));
+      await page.evaluate(() => { const d = document.getElementById('sample-paste'); if (d && !d.open) d.querySelector('summary').click(); });
+      await page.fill('#sample-paste-text', SI_TABLE);
+      await page.click('#sample-paste-parse');
+      await page.waitForSelector('#sample-paste-rows .paste-use');
+      await page.click('#sample-paste-rows .paste-use[data-i="0"]');
+      await page.waitForSelector('#sample-paste-rows tr.used');
+      await page.waitForSelector('.eg-implied');
+      await page.evaluate(() => document.getElementById('sample-paste').scrollIntoView());
+    },
     results_selected_hovered: async () => {
       await page.evaluate((id) => { LCMS.ui.shell.show('results'); LCMS.bus.emit('species:select', { species_id: id }); }, sids[0]);
       const rows = page.locator('#species-table tbody tr[data-sid]:not(.sel)');

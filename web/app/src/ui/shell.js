@@ -231,7 +231,8 @@
 
   // the engine has said nothing for a long time (bridge.js counts only while the page is shown)
   var OP_ZH = {process: '处理', open_run: '读取数据文件', boot: '启动', export: '导出', final_results: '计算最终结果',
-               target: '计算样品信息', match_target: '比对样品信息', settings: '读取设置', methods: '读取方法'};
+               target: '计算样品信息', match_target: '比对样品信息', settings: '读取设置', methods: '读取方法',
+               target_rows: '解析粘贴的序列表', target_library: '读取修饰库'};
   bus.on('engine:stalled', function (p) {
     p = p || {};
     var min = Math.max(1, Math.round((p.counted_ms || p.quiet_ms || 0) / 60000));

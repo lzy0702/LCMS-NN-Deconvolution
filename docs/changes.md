@@ -647,6 +647,41 @@ the method sets none.
   95-scan region of a thresholded time-of-flight run holds 1.3 million); in the sliced sum the
   values differ from a single sweep's in the rounding (results within 3e-7 relative on the run
   measured, the same species). A 1.5 GB full-profile peptide run went from 8.4 to 6.0 GB.
+- **Oligonucleotide sample information with modified residues and end groups**
+  (`lcmsdeconv.chem.target`; the notation is described in Chinese in `web/app/docs/sample.md`).
+  A sequence can be written residue by residue as papers and order forms print it
+  (`mA*fC*dG dMeC`, `/5AmMC6/dAdC`, `5'-dA-dC-3'`), from a library of 41 residues, 4 spacers
+  and 15 end groups (`lcmsdeconv.chem.oligo_library`; formulas as nucleoside monophosphates
+  less water). Codes that name a base modification without the sugar (`m5C`, `5mC`, `MeC`,
+  `m5U`) follow the backbone (`m6A`, an RNA residue of the library, is an error in a DNA
+  chain); a sequence with RNA-only units or ends (`Ψ`, `m1Ψ`, `rm6A`, a cap, a 5'-triphosphate,
+  in the sequence or in the 5'/3' field) and no backbone is read as RNA with a warning, and with
+  backbone `dna` it is an error. Further
+  spec keys: `linkage_convention` (`star_ps`, the default: `*` marks a PS
+  linkage; `star_po`: `*` marks a PO linkage and the rest are PS, as in Table S1 of an
+  IP-HILIC study of model PS oligonucleotides), `end_groups` (named end groups given by a
+  SMILES whose `*` is the terminal oxygen, the formula of R, the net change, a library name or a
+  mass alone), `reference_mass` and `reference_mass_kind` (a published mass, compared with the
+  computed one, with a hint at a PS/PO or mass-kind mix-up), and `notation`. SMILES are read by
+  a small reader of the package's own (`lcmsdeconv.chem.smiles`, standard library only).
+  A target whose end group is given by its mass alone has that kind of mass only (no formula,
+  no isotope pattern). Residue compositions take residue codes (`{"dMeC": 4, "dA": 3}` or
+  `"dMeC 4, dA 3"`). Related products: n-1 of a modified sequence with the lost residue's own
+  composition, and the product without each end group other than phosphate. A spec that uses
+  none of this (letters, OH or phosphate ends, no new keys) gives exactly the result it gave
+  before; specs that failed before may now succeed (`AC+GT`, `ACGI`, `pACGT`, `ACGTp`, codes
+  such as `dMeC`) or fail with a different message. The Word and PDF reports print the sample in
+  Chinese (keys, values and mass kinds; a mass that is not given reads `—`, not `— Da`). The
+  spreadsheet's `样品信息与理论值` sheet keeps each key and value of the sample as before (columns
+  `项目` and `值`, so a script that reads them by key still works) and adds the Chinese reading
+  in a fourth column `说明`.
+  Two engine operations for the browser page: `target_library` (the library with masses) and
+  `target_rows` (`lcmsdeconv.chem.oligo_table`: a pasted table split into name, sequence and
+  mass per row, each row computed with the table's mass as its reference; rows copied with a
+  cell per residue, a cell per line, a wrapped line that starts with `*` or a mass on a line of
+  its own are read as one row each; a footnote saying
+  what `*` marks and a header naming the mass kind are reported as hints, and a row with one
+  undefined end-group name gets the net mass the table implies for it).
 
 ## Changes in 0.1.3
 

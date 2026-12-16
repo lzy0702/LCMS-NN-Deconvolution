@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -376,3 +377,67 @@ def test_notes_with_a_position_that_is_not_a_number_are_skipped():
     for which in ("overview", "eic"):
         _, _, data = export("figure_png", make_bundle(), rv, {"figure": which, "species_id": 4})
         assert data.startswith(b"\x89PNG")
+
+
+# ------------------------------------------------------------------ modified oligonucleotides
+OLIGO_SAMPLE = {"kind": "oligo_sequence", "name": "FLP",
+                "sequence": "GalNAc dG dMeC dA dT dT dMeC dT dA *dA dT dA dG dMeC dA dG dMeC",
+                "linkage_convention": "star_po", "reference_mass": 6777.92,
+                "end_groups": {"GalNAc": {"mass": 1631.73, "mass_kind": "average"},
+                               "Amino6": {"smiles": "*P(=O)(O)OCCCCCCN"}}}
+
+
+def test_sample_with_modified_residues_and_end_groups():
+    from lcmsdeconv.report.document import build_document
+    from lcmsdeconv.report.final import spec_value_text
+
+    assert spec_value_text("linkage_convention", "star_po").startswith("'*' = 磷酸二酯（PO）")
+    assert spec_value_text("composition", {"dMeC": 4, "dA": 3}) == "dMeC 4, dA 3"
+    assert spec_value_text("composition", {"A": 3, "C": 2}) == "A3 C2"
+    ends = spec_value_text("end_groups", OLIGO_SAMPLE["end_groups"])
+    assert ends == "GalNAc：质量 +1631.73 Da（平均）；Amino6：SMILES *P(=O)(O)OCCCCCCN"
+    review = make_review()
+    review["sample"] = OLIGO_SAMPLE
+    b = make_bundle()
+    text = build_document(b, review, {"figures": False}, final=final_results(b, review)).text()
+    for s in ("连接约定", "'*' = 磷酸二酯（PO），未标出的为硫代（PS）", "端基定义",
+              "GalNAc：质量 +1631.73 Da（平均）", "文献质量", "6,777.92",
+              "—（端基只给出质量，没有分子式）", "（平均）"):
+        assert s in text, s
+    openpyxl = pytest.importorskip("openpyxl")
+    _, _, data = export("xlsx", b, review, {})
+    rows = list(openpyxl.load_workbook(io.BytesIO(data))["样品信息与理论值"].iter_rows(
+        values_only=True))
+    # the key and the value as before, the Chinese reading beside them
+    assert ("样品信息", "kind", "oligo_sequence", "类型：核酸序列") in rows
+    assert any(r[:2] == ("样品信息", "end_groups") and "GalNAc" in str(r[2])
+               and r[3] == "端基定义：" + ends for r in rows)
+    ref = [r for r in rows if r[1] == "文献质量 (Da)"]
+    assert len(ref) == 1 and str(ref[0][2]).startswith("6777.92（平均）")
+    assert re.search(r"计算值减文献值 [+-]\d+\.\d\d Da$", ref[0][2]), ref[0][2]
+    assert any(r[0] == "相关产物（计算值，仅供比对）" and "Δ（平均）" in str(r[2]) for r in rows)
+
+
+def test_sample_sheet_keeps_the_keys_and_values_of_an_earlier_sample():
+    openpyxl = pytest.importorskip("openpyxl")
+    review = make_review()
+    review["sample"] = {"kind": "oligo_composition", "composition": {"A": 3, "C": 2, "G": 4, "T": 1},
+                        "mass_kind": "average"}
+    _, _, data = export("xlsx", make_bundle(), review, {})
+    ws = openpyxl.load_workbook(io.BytesIO(data))["样品信息与理论值"]
+    assert [c.value for c in ws[1]] == ["类别", "项目", "值", "说明"]
+    rows = {r[1]: r for r in ws.iter_rows(min_row=2, values_only=True) if r[0] == "样品信息"}
+    assert rows["kind"][2] == "oligo_composition" and rows["kind"][3] == "类型：核酸碱基组成"
+    assert rows["composition"][2] == "A: 3; C: 2; G: 4; T: 1"
+    assert rows["composition"][3] == "组成：A3 C2 G4 T1"
+    assert rows["mass_kind"][2] == "average" and rows["mass_kind"][3] == "质量类型：平均"
+
+
+def test_formula_line_of_a_sample_given_by_its_mass():
+    from lcmsdeconv.report.document import build_document
+
+    b = make_bundle()
+    review = make_review()
+    review["sample"] = {"kind": "mass", "mass": 5162.25, "mass_kind": "average", "name": "NC"}
+    text = build_document(b, review, {"figures": False}, final=final_results(b, review)).text()
+    assert "分子式" in text and "端基只给出质量" not in text

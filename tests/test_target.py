@@ -196,7 +196,7 @@ def test_oligo_errors_in_chinese():
     assert "开头" in err({"kind": "oligo_sequence", "sequence": "*ACGT"})
     assert "结尾" in err({"kind": "oligo_sequence", "sequence": "ACGT*"})
     assert "连续" in err({"kind": "oligo_sequence", "sequence": "AC**GT"})
-    assert "无法识别" in err({"kind": "oligo_sequence", "sequence": "AC+GT"})
+    assert "无法识别" in err({"kind": "oligo_sequence", "sequence": "AC@GT"})
     assert "整数" in err({"kind": "oligo_sequence", "sequence": "ACGT", "ps_count": 1.5})
     assert "整数" in err({"kind": "oligo_sequence", "sequence": "ACGT", "ps_count": -1})
     assert "大于连接数" in err({"kind": "oligo_composition", "composition": {"A": 3},
@@ -587,3 +587,455 @@ def test_results_are_json():
         for key in ("ok", "errors_zh", "formula", "mono_mass", "average_mass",
                     "most_abundant_mass", "pattern", "description_zh", "related"):
             assert key in r
+
+
+# ------------------------------------------------- modified residues, end groups, conventions
+# Table S1 of an IP-HILIC study of model PS oligonucleotides: name, sequence as printed (backbone
+# PS; '*' before a residue marks a PO linkage), average mass, PS and PO linkages
+TABLE_S1 = [
+    ("FLP", "GalNAc dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC", 6793.98, 15, 0),
+    ("DA", "GalNAc dG dT dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC", 6794.96, 15, 0),
+    ("PO", "GalNAc dG dMeC dA dT dT dMeC dT dA *dA dT dA dG dMeC dA dG dMeC", 6777.92, 14, 1),
+    ("N+1", "GalNAc dG dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC", 7139.25, 16, 0),
+    ("N-1", "GalNAc dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC", 6448.71, 14, 0),
+    ("Switch (dT/dG)", "GalNAc dT dMeC dA dG dG dMeC dG dA dA dG dA dT dMeC dA dT dMeC", 6819.00,
+     15, 0),
+    ("NC", "dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC", 5162.25, 15, 0),
+    ("DA-NC", "dG dT dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC", 5163.23, 15, 0),
+    ("8-mer", "oC fA oA *oG *oU *fC *fG *dT", 2601.80, 2, 5),
+]
+TABLE = {name: (seq, mass, ps, po) for name, seq, mass, ps, po in TABLE_S1}
+# the conjugate's structure is not given: its net change is FLP less NC (average masses)
+GALNAC = {"GalNAc": {"mass": round(6793.98 - 5162.25, 2), "mass_kind": "average"}}
+
+
+def _s1(name, **kw):
+    seq = TABLE[name][0]
+    spec = {"kind": "oligo_sequence", "name": name, "sequence": seq,
+            "linkage_convention": "star_po", "reference_mass": TABLE[name][1]}
+    if "GalNAc" in seq:
+        spec["end_groups"] = GALNAC
+    spec.update(kw)
+    return ok(spec)
+
+
+@pytest.mark.parametrize("name", list(TABLE))
+def test_table_s1_rows(name):
+    seq, mass, ps, po = TABLE[name]
+    r = _s1(name)
+    assert abs(r["average_mass"] - mass) < 0.06
+    det = r["details"]
+    assert det["ps_count"] == ps and det["linkages"].count("PO") == po
+    assert det["notation"] == "tokens" and det["linkage_convention"] == "star_po"
+    assert abs(det["reference"]["delta_da"]) < 0.06
+    assert not any("文献质量" in w for w in r["warnings_zh"])
+    if "GalNAc" in seq:  # a mass-only end group: average mass only, no formula or pattern
+        assert r["formula"] is None and r["mono_mass"] is None and r["pattern"]["mass"] == []
+        eg = det["end_groups"]["five_prime"]
+        assert eg["source"] == "user" and eg["mass_only"] and eg["given_in"] == "sequence"
+        assert any("只给出质量" in w for w in r["warnings_zh"])
+        assert "GalNAc" in r["description_zh"]
+    else:
+        assert r["formula"] and len(r["pattern"]["mass"]) > 3
+
+
+def test_table_s1_differences_to_flp():
+    flp = _s1("FLP")["average_mass"]
+    for name in ("DA", "PO", "N+1", "N-1", "Switch (dT/dG)"):
+        d = _s1(name)["average_mass"] - flp
+        assert abs(d - (TABLE[name][1] - TABLE["FLP"][1])) < 0.06, name
+    nc = _s1("NC")
+    assert nc["formula"] == "C160H205N60O78P15S15"
+    assert _s1("8-mer")["formula"] == "C81H102F3N30O48P7S2"
+
+
+def test_table_s1_related_products_and_matches():
+    flp = _s1("FLP")
+    rel = {x["kind"]: x for x in flp["related"]}
+    assert set(rel) == {"ps_to_po_1", "ps_to_po_2", "n_minus_1_5p", "n_minus_1_3p",
+                        "end_group_lost_5p"}
+    # the products keep the conjugate: average masses only, so average deltas only
+    assert rel["ps_to_po_1"]["delta"] is None
+    assert rel["ps_to_po_1"]["delta_average"] == pytest.approx(
+        Formula("O").avg_mass - Formula("S").avg_mass, abs=1e-4)
+    assert rel["ps_to_po_1"]["formula"] is None and rel["ps_to_po_1"]["mono_mass"] is None
+    assert abs(rel["ps_to_po_1"]["average_mass"] - TABLE["PO"][1]) < 0.06  # the PO row
+    assert abs(rel["n_minus_1_5p"]["average_mass"] - TABLE["N-1"][1]) < 0.06  # the N-1 row
+    assert "dG" in rel["n_minus_1_5p"]["label_zh"] and "5-Me-dC" in rel["n_minus_1_3p"]["label_en"]
+    lost = rel["end_group_lost_5p"]  # the conjugate lost: NC, with its full composition
+    assert lost["formula"] == "C160H205N60O78P15S15" and abs(lost["average_mass"] - 5162.25) < 0.06
+    assert lost["delta"] is None and lost["delta_average"] == pytest.approx(-1631.73)
+    m = match(flp, [_sp(1, avg=6794.0), _sp(2, avg=5162.3), _sp(3, avg=6448.7)])
+    labels = {h["species_id"]: h["label_en"] for h in m["matches"]}
+    assert m["best"] == 1 and "lost" in labels[2] and labels[3].startswith("n-1")
+
+
+def test_table_s1_without_its_convention_or_conjugate():
+    nc = {"kind": "oligo_sequence", "sequence": TABLE["NC"][0], "reference_mass": 5162.25}
+    r = ok(nc)  # '*' = PS (the default) reads no PS linkage: 15 x (S - O) less
+    assert r["details"]["ps_count"] == 0
+    assert any("15 个 PS↔PO" in w for w in r["warnings_zh"])
+    # the paper's mass given as the wrong kind
+    r = ok(dict(nc, linkage_convention="star_po", reference_mass=5158.58))
+    assert any("单同位素" in w and "相符" in w for w in r["warnings_zh"])
+    # GalNAc not defined: an error naming it, and the unknown token for the page
+    r = compute({"kind": "oligo_sequence", "sequence": TABLE["FLP"][0],
+                 "linkage_convention": "star_po"})
+    assert not r["ok"] and "'GalNAc'" in r["errors_zh"][0] and "端基定义" in r["errors_zh"][0]
+    unk = r["details"]["unknown_tokens"]
+    assert unk[0]["text"] == "GalNAc" and unk[0]["where"] == "5'"
+    # run together as in a PDF copy
+    r = compute({"kind": "oligo_sequence", "sequence": "GalNAcdMeC dA"})
+    assert not r["ok"] and r["details"]["unknown_tokens"][0]["text"] == "GalNAc"
+    assert ok({"kind": "oligo_sequence", "sequence": "GalNAcdMeC dA", "end_groups": GALNAC})
+
+
+def test_token_notation_equals_letters():
+    acgt = ok({"kind": "oligo_sequence", "sequence": "ACGT"})["formula"]
+    for text in ("dA dC dG dT", "dAdCdGdT", "5'-dA-dC-dG-dT-3'", "5′–dA–dC–dG–dT–3′",
+                 "d(ACGT)", "dA C G dT", "[dA] dC dG dT"):
+        assert ok({"kind": "oligo_sequence", "sequence": text})["formula"] == acgt, text
+    ps = ok({"kind": "oligo_sequence", "sequence": "A*C*GT"})["formula"]
+    for text in ("dA*dC*dG dT", "dA* dC *dG-dT", "dA * dC * dG dT"):
+        assert ok({"kind": "oligo_sequence", "sequence": text})["formula"] == ps, text
+    p5 = ok({"kind": "oligo_sequence", "sequence": "ACGT", "five_prime": "phosphate"})
+    for text in ("pACGT", "p dA dC dG dT", "/5Phos/dAdCdGdT", "5'-p-ACGT"):
+        r = ok({"kind": "oligo_sequence", "sequence": text})
+        assert r["formula"] == p5["formula"] and r["details"]["five_prime"] == "phosphate", text
+    assert ok({"kind": "oligo_sequence", "sequence": "ACGTp"})["details"]["three_prime"] == \
+        "phosphate"
+    # a legacy spec keeps its legacy details (no token keys)
+    assert "notation" not in ok({"kind": "oligo_sequence", "sequence": "A*CGT"})["details"]
+
+
+def test_modified_residues():
+    r = ok({"kind": "oligo_sequence", "sequence": "mA*mC*rG*+T*dA"})
+    det = r["details"]
+    assert [x["code"] for x in det["residues"]] == ["mA", "mC", "rG", "lT", "dA"]
+    assert [x["label_en"] for x in det["residues"]][:2] == ["2'-OMe A", "2'-OMe C"]
+    assert det["ps_count"] == 4 and det["sequence"] == "mA*mC*rG*lT*dA"
+    assert r["description_zh"].startswith("修饰寡核苷酸")
+    # the canonical text reads back to the same molecule
+    assert ok({"kind": "oligo_sequence", "sequence": det["sequence"]})["formula"] == r["formula"]
+    # the residue formulas are the library's: 2'-OMe A = rA + CH2
+    rna = Formula(ok({"kind": "oligo_sequence", "sequence": "rA rA"})["formula"])
+    ome = Formula(ok({"kind": "oligo_sequence", "sequence": "mA mA"})["formula"])
+    assert ome - rna == Formula("C2H4")
+    # names, vendor codes, spacers, base modifications
+    same = [ok({"kind": "oligo_sequence", "sequence": t})["formula"]
+            for t in ("dA dMeC dG", "dA d5mC dG", "dA /iMe-dC/ dG", "dA 5-Me-dC dG")]
+    assert len(set(same)) == 1
+    sp = ok({"kind": "oligo_sequence", "sequence": "dA SpC3 dC"})
+    assert sp["details"]["n_spacers"] == 1 and "间隔臂" in sp["description_zh"]
+    assert ok({"kind": "oligo_sequence", "sequence": "ΨΨU", "backbone": "rna"})["details"][
+        "composition"] == {"rU": 1, "rPsi": 2}
+    w = ok({"kind": "oligo_sequence", "sequence": "+A +C"})["warnings_zh"]
+    assert any("+MeC" in x for x in w)
+
+
+def test_both_linkage_conventions():
+    ps = ok({"kind": "oligo_sequence", "sequence": "dA*dC dG"})["details"]
+    po = ok({"kind": "oligo_sequence", "sequence": "dA*dC dG",
+             "linkage_convention": "star_po"})["details"]
+    assert ps["linkages"] == ["PS", "PO"] and po["linkages"] == ["PO", "PS"]
+    assert ps["ps_count"] == po["ps_count"] == 1
+    # under star_po the count comes from the sequence alone
+    assert ok({"kind": "oligo_sequence", "sequence": "dA*dC dG", "ps_count": 1,
+               "linkage_convention": "star_po"})
+    assert "不能另填" in err({"kind": "oligo_sequence", "sequence": "dA*dC dG", "ps_count": 2,
+                               "linkage_convention": "star_po"})
+    # a plain letter text under star_po is read by the token reader: unmarked = PS
+    r = ok({"kind": "oligo_sequence", "sequence": "ACGT", "linkage_convention": "star_po"})
+    assert r["details"]["ps_count"] == 3
+    assert "linkage_convention" in err({"kind": "oligo_sequence", "sequence": "ACGT",
+                                        "linkage_convention": "ps"})
+    # star_ps with a count and no stars: as for letters, the count is used as given
+    r = ok({"kind": "oligo_sequence", "sequence": "dA dC dG", "ps_count": 2})
+    assert r["details"]["ps_count"] == 2 and r["details"]["ps_positions_known"]
+    assert r["formula"] == ok({"kind": "oligo_sequence", "sequence": "A*C*G"})["formula"]
+
+
+def test_end_groups_by_library_smiles_and_formula():
+    amino = ok({"kind": "oligo_sequence", "sequence": "ACGT", "five_prime": "amino_c6"})
+    defs = {"Amino6": {"smiles": "*P(=O)(O)OCCCCCCN"}, "AmR": {"r_formula": "C6H15NO3P"},
+            "AmN": {"net_formula": "C6H14NO3P"}, "AmL": {"name": "Amino-C6"}}
+    for name in defs:
+        r = ok({"kind": "oligo_sequence", "sequence": "ACGT", "five_prime": name,
+                "end_groups": defs})
+        assert r["formula"] == amino["formula"], name
+        assert r["details"]["end_group_defs"][name]["used"]
+        assert r["details"]["end_group_defs"][name]["net_formula"] == "C6H14NO3P"
+    for text in ("Amino-C6 ACGT", "/5AmMC6/ACGT", "amino-c6 dA dC dG dT"):
+        assert ok({"kind": "oligo_sequence", "sequence": text})["formula"] == amino["formula"]
+    r = ok({"kind": "oligo_sequence", "sequence": "Amino6 dA dC dG dT", "end_groups": defs})
+    assert r["formula"] == amino["formula"]
+    assert r["details"]["end_groups"]["five_prime"]["given_in"] == "sequence"
+    # both ends; 3' by a vendor code, by the field and by an R formula
+    c3 = ok({"kind": "oligo_sequence", "sequence": "ACGT /3SpC3/", "five_prime": "Amino6",
+             "end_groups": defs})
+    assert c3["formula"] == ok({"kind": "oligo_sequence", "sequence": "ACGT",
+                                "five_prime": "amino_c6", "three_prime": "spacer_c3"})["formula"]
+    assert c3["formula"] == ok({"kind": "oligo_sequence", "sequence": "ACGT",
+                                "five_prime": "amino_c6", "three_prime": "C3",
+                                "end_groups": {"C3": {"r_formula": "C3H8O4P"}}})["formula"]
+    kinds = [x["kind"] for x in c3["related"]]
+    assert "end_group_lost_5p" in kinds and "end_group_lost_3p" in kinds
+    # the builtin phosphate: no lost-group product (as before)
+    p = ok({"kind": "oligo_sequence", "sequence": "pACGT"})
+    assert not [x for x in p["related"] if x["kind"].startswith("end_group")]
+    # a library group at the wrong end; a field and a token that disagree
+    assert "只能用于 5' 端" in err({"kind": "oligo_sequence", "sequence": "ACGT",
+                                    "three_prime": "ppp"})
+    assert "只保留一处" in err({"kind": "oligo_sequence", "sequence": "pACGT",
+                                 "five_prime": "amino_c6"})
+    assert ok({"kind": "oligo_sequence", "sequence": "pACGT", "five_prime": "phosphate"})[
+        "formula"] == p["formula"]
+    assert "未在“端基定义”中定义" in err({"kind": "oligo_sequence", "sequence": "ACGT",
+                                          "five_prime": "Chol"})
+
+
+def test_end_group_smiles_checks():
+    base = {"kind": "oligo_sequence", "sequence": "ACGT", "five_prime": "Q"}
+    r = ok(dict(base, end_groups={"Q": {"smiles": "*CCC[N+](C)(C)C.[Cl-]"}}))
+    eg = r["details"]["end_groups"]["five_prime"]
+    assert eg["charge"] == 1 and eg["net_formula"] == "C6H13N"
+    assert any("+1 电荷" in w for w in r["warnings_zh"]) and any("反离子" in w
+                                                                for w in r["warnings_zh"])
+    r = ok(dict(base, end_groups={"Q": {"smiles": "*OP(=O)(O)O"}}))
+    assert any("O–O" in w for w in r["warnings_zh"])
+    assert "SMILES" in err(dict(base, end_groups={"Q": {"smiles": "*C(C"}}))
+    assert "Au" in err(dict(base, end_groups={"Q": {"smiles": "*[Au]"}}))
+    assert "只填一项" in err(dict(base, end_groups={"Q": {"smiles": "*C", "mass": 15}}))
+    assert "无法读成数字" in err(dict(base, end_groups={"Q": {"mass": "x"}}))
+    # a broken definition stops the calculation only where it is used
+    r = ok({"kind": "oligo_sequence", "sequence": "ACGT", "end_groups": {"Q": {"smiles": "*C("}}})
+    assert any("未使用" in w for w in r["warnings_zh"])
+    assert not r["details"]["end_group_defs"]["Q"]["ok"]
+    # names: invalid, read as a sequence, builtin
+    for name in ("1abc", "ACG", "phos", "a b"):
+        r = ok({"kind": "oligo_sequence", "sequence": "ACGT", "end_groups": {name: {"mass": 5}}})
+        assert not r["details"]["end_group_defs"][name]["ok"], name
+    assert "最多 20 条" in err({"kind": "oligo_sequence", "sequence": "ACGT",
+                                "end_groups": {f"G{i}": {"mass": i} for i in range(21)}})
+
+
+def test_token_errors_in_chinese():
+    e = err({"kind": "oligo_sequence", "sequence": "dA dX dC"})
+    assert "'dX'" in e
+    assert "dMeC" in err({"kind": "oligo_sequence", "sequence": "dA dMEC"})  # case hint
+    assert "两种可能" in err({"kind": "oligo_sequence", "sequence": "dA mC dG"})
+    assert "多种读法" in err({"kind": "oligo_sequence", "sequence": "GalNAcdAdC",
+                              "end_groups": {"GalNAc": {"mass": 1}, "GalNAcd": {"mass": 2}}})
+    assert "两个 '*'" in err({"kind": "oligo_sequence", "sequence": "dA* *dC"})
+    assert "第一个核苷酸前" in err({"kind": "oligo_sequence", "sequence": "* dA dC",
+                                    "linkage_convention": "star_po"})
+    assert "最后一个核苷酸后" in err({"kind": "oligo_sequence", "sequence": "dA dC *",
+                                      "linkage_convention": "star_po"})
+    assert "端基" in err({"kind": "oligo_sequence", "sequence": "p *dA dC"})
+    assert "简并" in err({"kind": "oligo_sequence", "sequence": "dA N dC"})
+    assert "3'→5'" in err({"kind": "oligo_sequence", "sequence": "3'-dA dC-5'"})
+    assert "链中间" in err({"kind": "oligo_sequence", "sequence": "dA Q dC",
+                            "end_groups": {"Q": {"mass": 1}}})
+    r = compute({"kind": "oligo_sequence", "sequence": "dA dX dC"})
+    assert r["details"]["tokens"] and r["details"]["normalized"] == "dA dX dC"
+    # texts in the letter notation keep their messages
+    assert "不允许的字母" in err({"kind": "oligo_sequence", "sequence": "ACGX"})
+    assert "连续" in err({"kind": "oligo_sequence", "sequence": "AC**GT"})
+    assert "notation_styles" in err({"kind": "oligo_sequence", "sequence": "ACGT",
+                                     "notation_styles": ["ionis_suffix"]})
+
+
+def test_related_of_modified_sequence():
+    r = ok({"kind": "oligo_sequence", "sequence": "mA*fC*dG dT"})
+    rel = {x["kind"]: x for x in r["related"]}
+    n5, n3 = rel["n_minus_1_5p"], rel["n_minus_1_3p"]
+    assert n5["label_en"] == "n-1 (2'-OMe A), 5' end" and "含一个 PS 连接" in n5["label_zh"]
+    assert n5["formula"] == ok({"kind": "oligo_sequence", "sequence": "fC*dG dT"})["formula"]
+    assert n3["formula"] == ok({"kind": "oligo_sequence", "sequence": "mA*fC*dG"})["formula"]
+    assert rel["ps_to_po_2"]["delta"] == pytest.approx(-2 * S_FOR_O_MONO, abs=1e-4)
+    sp = ok({"kind": "oligo_sequence", "sequence": "SpC3 dA dC"})["related"]
+    assert "少一个单元" in sp[0]["label_zh"]
+
+
+def test_composition_with_modified_residues():
+    seq = ok({"kind": "oligo_sequence", "sequence": "dMeC dA dMeC dA dA dMeC", "ps_count": 5})
+    for comp in ({"dMeC": 3, "dA": 3}, "dMeC 3, dA 3", "dMeC:3 dA×3", {"d5mC": 3, "A": 3}):
+        r = ok({"kind": "oligo_composition", "composition": comp, "ps_count": 5})
+        assert r["formula"] == seq["formula"], comp
+        assert r["details"]["composition"] == {"dA": 3, "d5mC": 3}
+        assert r["details"]["residues_table"]["d5mC"]["formula"]
+    r = ok({"kind": "oligo_composition", "composition": {"mA": 2, "fU": 1, "Sp18": 1}})
+    assert r["details"]["n_spacers"] == 1 and [x["kind"] for x in r["related"]] == []
+    assert "不是库中的残基记号" in err({"kind": "oligo_composition",
+                                        "composition": {"dMeC": 2, "Xyz": 1}})
+    assert "以数字结尾" in err({"kind": "oligo_composition", "composition": "Sp182"})
+    # the letter compositions are read as before
+    assert ok({"kind": "oligo_composition", "composition": "A3C2"})["details"][
+        "composition"] == {"A": 3, "C": 2}
+
+
+def test_token_results_are_json_and_fast():
+    specs = [_s1("FLP"), _s1("8-mer"),
+             compute({"kind": "oligo_sequence", "sequence": "GalNAc dA"}),
+             compute({"kind": "oligo_sequence", "sequence": "ACGT", "five_prime": "Q",
+                      "end_groups": {"Q": {"smiles": "*CCN"}, "B": {"smiles": "*C("}}})]
+    for r in specs:
+        text = json.dumps(r, allow_nan=False, ensure_ascii=False)
+        assert json.loads(text) == r
+    t0 = time.perf_counter()
+    long = " ".join(["mA", "*fC", "dG", "*dMeC"] * 2500)  # 10000 residues
+    r = ok({"kind": "oligo_sequence", "sequence": long})
+    assert r["details"]["n_residues"] == 10000
+    bad = compute({"kind": "oligo_sequence", "sequence": "Q" * 100_000 + " dA"})
+    assert not bad["ok"]
+    assert time.perf_counter() - t0 < 20
+
+
+def test_library_listing_matches_the_targets():
+    from lcmsdeconv.chem.target import library
+
+    lib = library()
+    ids = [r["id"] for r in lib["residues"] + lib["spacers"]]
+    assert len(ids) == len(set(ids)) == 45 and len(lib["end_groups"]) == 15
+    by = {r["id"]: r for r in lib["residues"] + lib["spacers"]}
+    assert by["d5mC"]["vendor_codes"] == ["iMe-dC"] and "dMeC" in by["d5mC"]["aliases"]
+    assert "MeC" in by["d5mC"]["backbone_aliases"] and "MeC" not in by["d5mC"]["aliases"]
+    assert by["eA"]["style_aliases"] == {"suffix_ionis": ["Ae"]}
+    # a dimer's mass is the two residues' less HPO3 plus H2O, as the target computes it
+    two = ok({"kind": "oligo_sequence", "sequence": "mA fC"})
+    hpo3_h2o = Formula("H2O").mono_mass - Formula("HPO3").mono_mass
+    assert two["mono_mass"] == pytest.approx(by["mA"]["mono"] + by["fC"]["mono"] + hpo3_h2o)
+    amino = next(e for e in lib["end_groups"] if e["id"] == "amino_c6")
+    assert amino["vendor_codes"] == ["5AmMC6"] and amino["ends"] == ["5'"]
+    acgt = ok({"kind": "oligo_sequence", "sequence": "ACGT"})["mono_mass"]
+    assert ok({"kind": "oligo_sequence", "sequence": "/5AmMC6/ACGT"})["mono_mass"] == \
+        pytest.approx(acgt + amino["net_mono"])
+    json.dumps(lib, allow_nan=False)
+
+
+# ----------------------------------------------------------------------------- notation edge cases
+def seq(text, **kw):
+    return dict(kind="oligo_sequence", sequence=text, **kw)
+
+
+def test_methylated_residues_follow_the_backbone():
+    # m5C in a DNA chain is 5-methyl-dC, as 5mC and dMeC are; in an RNA chain it is 5-methyl-C
+    dna = {ok(seq(t, backbone="dna"))["formula"] for t in ("A m5C G T", "A 5mC G T", "dA dMeC dG dT")}
+    assert len(dna) == 1
+    rna = Formula(ok(seq("rA m5C rG", backbone="rna"))["formula"])
+    assert rna - Formula(ok(seq("rA rC rG"))["formula"]) == Formula("CH2")
+    assert ok(seq("dA m5U dG", backbone="dna"))["formula"] == ok(seq("dA dT dG"))["formula"]
+    assert ok(seq("A m6A G", backbone="rna"))["formula"] == ok(seq("rA rm6A rG"))["formula"]
+    assert "rm6A" in err(seq("dA m6A dG", backbone="dna"))
+
+
+def test_rna_only_units_and_the_backbone():
+    assert "RNA 特有" in err(seq("G G A m1Ψ A G C", backbone="dna"))
+    r = ok(seq("G G A m1Ψ A G C"))
+    assert any("未指定骨架" in w and "按 RNA" in w for w in r["warnings_zh"])
+    assert r["formula"] == ok(seq("G G A m1Ψ A G C", backbone="rna"))["formula"]
+
+
+def test_rna_only_end_groups_in_the_fields_weigh_as_in_the_sequence():
+    for five in ("cap0", "triphosphate"):
+        in_field = ok(seq("A C G", five_prime=five))
+        assert in_field["details"]["backbone"] == "rna", five
+        assert any("未指定骨架" in w and "按 RNA" in w for w in in_field["warnings_zh"])
+        assert in_field["formula"] == ok(seq("A C G", five_prime=five, backbone="rna"))["formula"]
+        assert "RNA 特有" in err(seq("A C G", five_prime=five, backbone="dna"))
+    assert ok(seq("ACG", five_prime="cap0"))["formula"] == ok(seq("cap0 A C G"))["formula"]
+    assert ok(seq("dA dC", five_prime="triphosphate"))["details"]["backbone"] == "dna"
+    comp = ok({"kind": "oligo_composition", "composition": {"A": 3, "C": 2}, "five_prime": "cap0"})
+    assert comp["formula"] == ok({"kind": "oligo_composition", "composition": {"A": 3, "C": 2},
+                                  "five_prime": "cap0", "backbone": "rna"})["formula"]
+    assert "RNA 特有" in err({"kind": "oligo_composition", "composition": {"A": 3, "C": 2},
+                              "five_prime": "cap0", "backbone": "dna"})
+
+
+def test_mC_is_ambiguous_in_every_form():
+    assert "两种可能" in err({"kind": "oligo_composition", "composition": {"mC": 2, "dA": 3}})
+    assert "两种可能" in err(seq("dA [mC] dG", backbone="dna"))
+    assert "两种可能" in err(seq("dA dC SpC3 mC", backbone="dna"))
+
+
+def test_mixed_case_letters():
+    # a text that read before reads the same; a failing one says how to write the modifications
+    assert ok(seq("ACGtacgtacgtGCA"))["formula"] == ok(seq("ACGTACGTACGTGCA"))["formula"]
+    e = err(seq("AUGGAAuACUCUUGGUUdTdT", backbone="rna"))
+    assert "大小写混用" in e and "mU" in e and "dT" in e
+
+
+def test_vendor_end_codes_and_free_termini():
+    assert ok(seq("/52FU/*mA*fC*/32FG/"))["formula"] == ok(seq("fU*mA*fC*fG"))["formula"]
+    assert ok(seq("/5SpC3/dA dC"))["formula"] == ok(seq("SpC3 dA dC"))["formula"]
+    assert ok(seq("dA", five_prime="/5Phos/"))["formula"] == \
+        ok(seq("dA", five_prime="phosphate"))["formula"]
+    assert ok(seq("HO-dA-dC-OH"))["formula"] == ok(seq("dA dC"))["formula"]
+    assert ok(seq("2'-O-Me-A"))["formula"] == ok(seq("mA"))["formula"]
+    assert "写在序列末尾" in err(seq("dA dC 5'-p"))
+
+
+def test_run_together_prefixes_are_reported():
+    r = ok(seq("AmCmG", backbone="rna"))
+    assert any("也可读作 Am Cm G" in w for w in r["warnings_zh"])
+
+
+def test_star_po_reads_lowercase_letters():
+    po = ok(seq("acgt", linkage_convention="star_po"))
+    assert po["formula"] == ok(seq("ACGT", ps_count=3))["formula"]
+
+
+def test_letter_typos_keep_the_letter_message():
+    for text, letter, pos in (("TCANGTAT  T", "N", 4), ("ACGT AXGT", "X", 6),
+                              ("ACG TTT GGN", "N", 9), ("T*\nTX", "X", 3)):
+        e = err(seq(text))
+        assert f"'{letter}'（第 {pos} 位）" in e and "端基" not in e, text
+
+
+def test_token_messages_are_capped():
+    r = compute(seq("/a/ " * 50))
+    assert sum("/a/" in m for m in r["errors_zh"]) == 1
+    r = compute(seq(" ".join(f"/x{i}/" for i in range(60))))
+    assert len(r["errors_zh"]) == 21 and r["errors_zh"][-1] == "另有 1 条提示未列出。"
+    for text in ("/a/" * 33333, "Amino-C6 " * 10000, "dA*" * 33333, "p " * 60):
+        r = compute(seq(text))
+        assert not r["ok"] and len(r["errors_zh"]) <= 21
+        assert len(json.dumps(r["details"])) < 400_000
+    d = compute(seq("dA*" * 33333))["details"]
+    assert len(d["tokens"]) == 1000 and d["tokens_truncated"]
+
+
+def test_independent_errors_are_listed_together():
+    e = err(seq("I*C*TT*CTTCA*GII*GT*IIICGGCC*T*TCA", backbone="RNA", ps_count=-1))
+    assert "ps_count" in e and "dT" in e
+    e = err(seq("t*cc*ct", ps_count=1, three_prime="triphosphate"))
+    assert "只能用于 5' 端" in e and "不一致" in e
+
+
+def test_end_group_values_are_checked_by_type():
+    r = ok(seq("dG dA", end_groups={"Chol": {"r_formula": float("inf")}}))
+    assert any("须是文字" in w for w in r["warnings_zh"])
+    json.dumps(r, allow_nan=False)
+    r = compute(seq("GalNAc dG dA", end_groups={"GalNAc": {"smiles": float("nan")}}))
+    assert not r["ok"] and "SMILES 须是文字" in r["errors_zh"][0]
+    json.dumps(r, allow_nan=False)
+    assert "无法读成数字" in err(seq("Q dA", end_groups={"Q": {"mass": "12 kDa"}}))
+    assert "为空" in err(seq("Q dA", end_groups={"Q": {"smiles": " "}}))
+
+
+def test_failure_details_for_the_preview():
+    # a text the token reader read keeps its reading for the page; a letter text keeps {}
+    d = compute(seq("dGdG*dA", backbone="xna"))["details"]
+    assert d["notation"] == "tokens" and [t["text"] for t in d["tokens"]] == ["dG", "dG", "*", "dA"]
+    assert compute(seq("ACGX"))["details"] == {}
+    d = compute(seq("Mod dA dC", end_groups={"Mod": {"smiles": ""}}))["details"]
+    assert d["bad_ends"] == ["five_prime"] and d["tokens"][0]["text"] == "Mod"
+
+
+def test_related_of_a_mass_only_target_have_one_kind_of_delta():
+    r = ok(seq("GalNAc dG*dA dC", end_groups={"GalNAc": {"mass": 1631.73}}))
+    assert r["mono_mass"] is None and r["related"]
+    for x in r["related"]:
+        assert x["delta"] is None and x["delta_average"] is not None, x["kind"]
+    ps = next(x for x in r["related"] if x["kind"].startswith("ps_to_po"))
+    assert ps["delta_average"] == pytest.approx(-16.065, abs=1e-3)
