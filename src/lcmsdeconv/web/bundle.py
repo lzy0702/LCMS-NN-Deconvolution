@@ -432,7 +432,8 @@ def bundle_chromatograms(result, run, max_points: int | None = None) -> list[dic
     for ch in run_chromatograms(run, uv):
         t, y = decimate(ch["t"], ch["y"], max_points)
         out.append({**{k: ch[k] for k in ("key", "name", "kind", "unit", "polarity")},
-                    "t": plain(t), "y": plain(y), "n_points": int(np.size(ch["t"]))})
+                    "t": plain(t), "y": plain(y), "n_points": int(np.size(ch["t"])),
+                    **({"attached": True} if ch.get("attached") else {})})
     for ch in excluded_chromatograms(result):
         if not leaves_ions_out(ch.get("tic_exclude")):
             continue

@@ -70,6 +70,20 @@
     }
     return Object.assign({source: source}, r._arrays);
   }
+  // A UV file attached to the run (opts.uvCsv), as io/mzml.py attach_uv_csv adds it: here the
+  // run's first UV trace at half height, named "UV" ("UV (CSV)" where the run has a "UV"),
+  // marked attached and put before the run's own UV traces.
+  function attachedName(chrom) {
+    return chrom.some(function (c) { return c.name === 'UV'; }) ? 'UV (CSV)' : 'UV';
+  }
+  function withAttachedUv(store) {
+    var i = store.chrom.findIndex(function (c) { return c.kind === 'uv'; });
+    if (i < 0) return store;
+    var u = store.chrom[i], name = attachedName(store.chrom);
+    var att = {key: 'uv:' + name, name: name, kind: 'uv', unit: 'AU', polarity: null, attached: true,
+               t: Float64Array.from(u.t), y: Float64Array.from(u.y, function (v) { return 0.5 * v; })};
+    return Object.assign({}, store, {chrom: store.chrom.slice(0, i).concat([att], store.chrom.slice(i))});
+  }
   function pickRun(file) {
     var keys = Object.keys(D.runs);
     var n = (file && file.name || '').toLowerCase();
@@ -1197,8 +1211,19 @@
         ri.file = name;
         ri.fingerprint = {size: file.size, sha256: 'mock-' + key + '-' + file.size + '-' + name.length};
         if (opts.aliases) ri.notes_zh = (ri.notes_zh || []).concat(['已应用名称别名（不保存）']);
-        if (opts.uvCsv) ri.notes_zh = (ri.notes_zh || []).concat(['UV 来自另附的 CSV：' + opts.uvCsv.name]);
-        cur = {key: key, runInfo: ri, store: storeOf(key, 'opened'), name: name, engineOpen: true};
+        var store = storeOf(key, 'opened');
+        if (opts.uvCsv) {
+          ri.notes_zh = (ri.notes_zh || []).concat(['UV 来自另附的 CSV：' + opts.uvCsv.name]);
+          store = withAttachedUv(store);
+          var at = (ri.chromatograms || []).findIndex(function (c) { return c.kind === 'uv'; });
+          if (at >= 0) {
+            var nm = attachedName(ri.chromatograms);
+            ri.chromatograms.splice(at, 0, {key: 'uv:' + nm, name: nm, kind: 'uv', unit: 'AU', polarity: null,
+                                            source_kind: 'uv', attached: true});
+            ri.uv_traces = [nm].concat(ri.uv_traces || []);
+          }
+        }
+        cur = {key: key, runInfo: ri, store: store, name: name, engineOpen: true, uvCsv: !!opts.uvCsv};
         lastBundle = null;
         bus.emit('run:opened', {runInfo: ri});
         return ri;
@@ -1208,6 +1233,7 @@
       return processRun(opts, onProgress).then(function (b) {
         // the processed run is in the view before process:done, as with the View worker
         cur.store = storeOf(cur.key, 'processed');
+        if (cur.uvCsv) cur.store = withAttachedUv(cur.store);
         bus.emit('process:done', {bundle: b});
         return b;
       }, function (e) {

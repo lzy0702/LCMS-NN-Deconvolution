@@ -70,6 +70,20 @@ class Chromatogram:
         return float(np.interp(t, self.time, self.intensity))
 
 
+def pick_uv(traces: list[Chromatogram], channel: str | None = None) -> int | None:
+    """The index, in ``traces``, of the UV trace processing integrates: the first one attached
+    to the run as a file of its own (``meta["attached"]``: the user named it for this run, so
+    it holds over the method's channel), else the first named ``channel``, else the first UV
+    trace; None without a UV trace."""
+    uvs = [i for i, c in enumerate(traces) if c.kind == "uv"]
+    if not uvs:
+        return None
+    attached = next((i for i in uvs if traces[i].meta.get("attached")), None)
+    if attached is not None:
+        return attached
+    return next((i for i in uvs if traces[i].name == channel), uvs[0])
+
+
 @dataclass
 class Run:
     """An LC-MS run: MS1 frames plus detector chromatograms (UV etc.)."""
@@ -128,6 +142,14 @@ class Run:
 
     def uv_traces(self) -> list[Chromatogram]:
         return [c for c in self.chromatograms.values() if c.kind == "uv"]
+
+    def processing_uv(self, channel: str | None = None) -> Chromatogram | None:
+        """The UV trace processing integrates (:func:`pick_uv`): a UV file attached to the run
+        (``meta["attached"]``, :func:`lcmsdeconv.io.mzml.attach_uv_csv`), else the one named
+        ``channel`` (``acquisition.uv_channel``), else the first; None without a UV trace."""
+        traces = list(self.chromatograms.values())
+        i = pick_uv(traces, channel)
+        return None if i is None else traces[i]
 
     def eic(self, mz_lo: float, mz_hi: float, polarity: int | None = None) -> Chromatogram:
         fr = self.frames(polarity)

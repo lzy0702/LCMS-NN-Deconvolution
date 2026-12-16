@@ -161,9 +161,8 @@ def analyze_saturation(
     spectra = run.frames(polarity)
     frames, level = detect_detector_saturation(spectra, level=settings.detector_level)
     tic = run.tic(polarity)
-    if uv is None:
-        uvs = run.uv_traces()
-        uv = uvs[0] if uvs else None
+    if uv is None:  # an attached UV file, else the first UV trace (Run.processing_uv)
+        uv = run.processing_uv()
     flags, delay, messages = detect_esi_saturation(
         tic, uv, peaks, settings.esi_ratio_drop, settings.flat_top_fraction, settings.uv_delay_min
     )

@@ -502,3 +502,28 @@ def read_uv_csv(path: str | Path, name: str = "UV", time_col: int = 0, value_col
     if time_unit.startswith("s"):
         t = t / 60.0
     return Chromatogram(t, y, name, "uv", "AU")
+
+
+#: the name an attached UV file's trace takes where the run's file holds a trace named "UV"
+ATTACHED_UV_NAME = "UV (CSV)"
+
+
+def attach_uv_csv(run, path: str | Path) -> Chromatogram:
+    """Read the UV file ``path`` (:func:`read_uv_csv`) and attach it to ``run`` as the UV trace
+    processing integrates (:meth:`lcmsdeconv.core.model.Run.processing_uv`): marked
+    ``meta["attached"]`` and put first among the run's traces, so that it holds over the
+    file's own UV traces and the method's ``acquisition.uv_channel``. It is named "UV"; where
+    the file holds a trace of that name, which is kept, ":data:`ATTACHED_UV_NAME`". A trace
+    attached before is replaced. Returns the trace."""
+    ch = read_uv_csv(path)
+    ch.meta["attached"] = True
+    kept = {k: c for k, c in run.chromatograms.items() if not c.meta.get("attached")}
+    if ch.name in kept:
+        ch.name = ATTACHED_UV_NAME
+        n = 2
+        while ch.name in kept:
+            ch.name = f"{ATTACHED_UV_NAME} ({n})"
+            n += 1
+    run.chromatograms.clear()
+    run.chromatograms.update({ch.name: ch, **kept})
+    return ch

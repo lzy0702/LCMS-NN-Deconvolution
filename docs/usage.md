@@ -11,7 +11,11 @@ lcmsdeconv gui                           # desktop application
 
 `process` writes `results.json`, `species.csv`, one `peaks_<signal>.csv` per integrated signal,
 and `report.html`. Pass `--uv-csv trace.csv` when the UV trace is exported separately rather than
-stored in the mzML. A CSV file is named after its signal, in Unicode's composed form (NFC), with
+stored in the mzML. That trace is the UV processing integrates (UV peaks, area purity, potency,
+regions when `regions.source` is `uv`) even where the mzML holds UV traces of its own, whatever
+`acquisition.uv_channel` names; it is called `UV`, or `UV (CSV)` where the mzML holds a trace named
+`UV`, which is kept. Without it, processing takes the trace `acquisition.uv_channel` names, else
+the first UV trace. A CSV file is named after its signal, in Unicode's composed form (NFC), with
 any character but letters, digits, `-`, `_` and `.` made `_`, and a name of over 100 bytes cut
 short and ended with 8 hex digits of its hash; where two signals' names come out the same that way
 (also apart from case), the later ones get `_2`, `_3`, ... added, so no table overwrites another.
@@ -2158,15 +2162,14 @@ Windows 10 and 11), as noted; type or paste each one as a single line.
 ```python
 from lcmsdeconv.aliases import Aliases
 from lcmsdeconv.core.method import Method
-from lcmsdeconv.io.mzml import read_mzml, read_uv_csv
+from lcmsdeconv.io.mzml import attach_uv_csv, read_mzml
 from lcmsdeconv.io.results import write_outputs
 from lcmsdeconv.process import process_run
 
 aliases = Aliases.from_env() | Aliases.parse(["123456=保密项目1"])  # or .from_file(alias_path)
 with aliases.console():  # warnings, log records and tracebacks printed aliased
     run = read_mzml(path)
-    uv = read_uv_csv(uv_path)  # where the UV trace comes as a CSV file (--uv-csv)
-    run.chromatograms[uv.name] = uv
+    attach_uv_csv(run, uv_path)  # where the UV trace comes as a CSV file (--uv-csv)
     result = process_run(run, Method.load("rplc_pos_protein"), aliases=aliases)
     written = write_outputs(result, "results")  # results.json, species.csv, peaks_*.csv, report
 print(aliases.apply("results/results.json"))

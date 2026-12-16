@@ -800,11 +800,10 @@ def process_run(
                             per_scan=bool(method.deconvolution.quantify_frames))
 
     # the whole traces are kept for display; those within the window are integrated
-    uv = uv_in = None
-    uvs = run.uv_traces()
-    if uvs:
-        name = method.acquisition.uv_channel
-        uv = next((c for c in uvs if c.name == name), uvs[0])
+    uv_in = None
+    # an attached UV file, else the method's channel, else the first UV trace (Run.processing_uv)
+    uv = run.processing_uv(method.acquisition.uv_channel)
+    if uv is not None:
         if blank is not None:
             uv = _subtract_uv_blank(result, method, uv, blank, window, aliases)
         result.chromatograms[uv.name] = uv

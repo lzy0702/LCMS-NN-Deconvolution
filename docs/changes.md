@@ -6,6 +6,19 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **An attached UV file is the UV processing reads** (`--uv-csv`, the browser's 「UV 数据」).
+  In 0.1.3 the file's trace was added to the run as "UV", replacing a trace of that name, and
+  processing still took the trace `acquisition.uv_channel` named, else the first UV trace: on a
+  run whose mzML held a UV trace of its own, the attached file was shown but not integrated
+  unless the method named "UV". Now the attached trace is integrated (UV peaks, area purity,
+  potency, and the regions where `regions.source` is `uv`) whatever the run holds and the
+  method names; `acquisition.uv_channel` picks among the run's own traces when no file is
+  attached, as before. A run trace named "UV" is kept, the attached one then named "UV (CSV)".
+  The browser's TIC and UV card shows the trace processing reads by default and still lets the
+  run's own traces be chosen; `lcmsdeconv.io.mzml.attach_uv_csv` attaches a file in code. A run
+  without an attached file processes as before. With name aliases, a `quant.purity_signal`
+  naming a UV trace that is not integrated (no table) now names none, as one naming no trace
+  did, instead of keeping its text unaliased.
 - **Background ions can be left out of the TIC** (`regions.tic_exclude`, empty in every bundled
   method and left out of a method file while empty, so such a method processes exactly as
   before). The setting lists m/z windows (an ion's m/z with a tolerance in ppm or Da and up to

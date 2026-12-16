@@ -108,6 +108,7 @@ function chromatograms() {
   return S.chrom.map(function (c) {
     return {
       key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity,
+      attached: !!c.attached,
       t: new Float64Array(c.t), y: new Float64Array(c.y)
     };
   });

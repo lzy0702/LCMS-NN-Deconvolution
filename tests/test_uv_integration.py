@@ -1004,3 +1004,63 @@ def test_a_method_file_names_a_blank_in_its_own_folder(tmp_path, monkeypatch):
     # a method set in code (not read from a file) reads a relative path from the working
     # directory, as --uv-blank does
     assert Method.from_dict(method.to_dict()).acquisition.uv_blank == "blank.csv"
+
+
+# ------------------------------------------------------------------- an attached UV file
+def test_an_attached_uv_file_is_the_uv_processing_reads(tmp_path):
+    """A UV file attached to the run (--uv-csv, the web page's UV file) is the trace processing
+    integrates and regions are found on, over the file's own UV traces and whatever
+    acquisition.uv_channel names; it is put first, a file trace named UV is kept (the attached
+    one is then "UV (CSV)"), and one attached again replaces it. Without it, the channel's
+    trace, else the first."""
+    from lcmsdeconv.core.model import Run
+    from lcmsdeconv.features.regions import _source_chromatogram
+    from lcmsdeconv.io.mzml import ATTACHED_UV_NAME, attach_uv_csv
+    from lcmsdeconv.views import run_chromatograms
+
+    t = np.arange(0.0, 2.0, 0.01)
+    own = {"UV": Chromatogram(t, _g(t, 0.5, 0.1), "UV", "uv", "AU"),
+           "UV1": Chromatogram(t, _g(t, 0.7, 0.1), "UV1", "uv", "AU"),
+           "flow": Chromatogram(t, 0.0 * t + 300.0, "flow", "flow", "uL/min")}
+    run = Run([], dict(own))
+    assert run.processing_uv() is own["UV"] and run.processing_uv("UV1") is own["UV1"]
+    assert run.processing_uv("missing") is own["UV"] and Run([]).processing_uv() is None
+    path = tmp_path / "uv.csv"
+    np.savetxt(path, np.c_[t, _g(t, 1.2, 0.2)], delimiter=",", header="time,absorbance",
+               comments="")
+    ch = attach_uv_csv(run, path)
+    assert ch.name == ATTACHED_UV_NAME and ch.meta["attached"] and ch.unit == "AU"
+    assert list(run.chromatograms) == [ATTACHED_UV_NAME, "UV", "UV1", "flow"]
+    assert run.chromatograms["UV"] is own["UV"]  # the file's own trace is kept
+    for channel in (None, "UV", "UV1", "missing"):
+        assert run.processing_uv(channel) is ch
+    assert _source_chromatogram(run, "uv", None) is ch
+    shown = {c["name"]: c.get("attached", False) for c in run_chromatograms(run)}
+    assert shown == {ATTACHED_UV_NAME: True, "UV": False, "UV1": False, "flow": False}
+    again = attach_uv_csv(run, path)
+    assert [c.name for c in run.uv_traces()] == [ATTACHED_UV_NAME, "UV", "UV1"]
+    assert run.processing_uv("UV1") is again
+    bare = Run([], {"UV1": own["UV1"]})
+    assert attach_uv_csv(bare, path).name == "UV" and list(bare.chromatograms) == ["UV", "UV1"]
+
+
+def test_process_run_integrates_the_attached_uv_file_over_the_run_s_own(tmp_path, oligo_result):
+    """A run with a UV trace of its own, named by acquisition.uv_channel, and a UV file
+    attached: the attached trace is integrated and kept, the run's own is not."""
+    from lcmsdeconv.io.mzml import attach_uv_csv
+    from lcmsdeconv.process import process_run
+
+    run, _bands, _bump = _oligo_run()
+    own = run.chromatograms["UV 260"]
+    path = tmp_path / "uv.csv"
+    np.savetxt(path, np.c_[own.time, 2.0 * own.intensity], delimiter=",",
+               header="time,absorbance", comments="")
+    attach_uv_csv(run, path)
+    res = process_run(run, _oligo_method(uv_channel="UV 260"), model_path="comb")
+    assert res.chromatograms["UV"].meta.get("attached")
+    assert "UV" in res.peak_tables and "UV 260" not in res.peak_tables
+    assert "UV 260" not in res.chromatograms
+    first = oligo_result[0].peak_tables["UV 260"]
+    biggest = max(first.peaks, key=lambda p: p.area)
+    twice = max(res.peak_tables["UV"].peaks, key=lambda p: p.area)
+    assert twice.area == pytest.approx(2.0 * biggest.area, rel=0.02)

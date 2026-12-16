@@ -174,7 +174,8 @@ _s("acquisition.polarity", "处理的极性",
               ("both", "两种极性")), doc="acquisition")
 _s("acquisition.uv_channel", "UV 通道",
    "处理所用的 UV 色谱名称（如文件中所写）：UV 积分、面积纯度和效价用它。空：第一个"
-   " UV 通道。区域来源为 UV 时，区域总按运行中的第一个 UV 通道划分，不看此项。", doc="acquisition")
+   " UV 通道。另给了 UV 数据文件时总用那份文件，不看此项。区域来源为 UV 时，区域按另给的"
+   " UV 数据文件划分，没有时按运行中的第一个 UV 通道，不看此项。", doc="acquisition")
 _s("acquisition.lock_mass_mz", "锁定质量 m/z",
    "锁定喷雾参照离子的 m/z（Waters 数据，例如亮氨酸脑啡肽 [M-H]- 554.2615）。设定后，所有 MS 扫描的"
    " m/z 按同一个比值（观测值 / 参照值）校正；空：不校正。", unit="m/z", min=0.0,

@@ -168,7 +168,10 @@ def run_info(run, path=None, fingerprint: dict | None = None, aliases=None,
     for name, ch in run.chromatograms.items():
         kind = "uv" if ch.kind == "uv" else "other"
         chroms.append({"key": chromatogram_key(kind, name), "name": name, "kind": kind,
-                       "unit": ch.unit, "polarity": None, "source_kind": ch.kind})
+                       "unit": ch.unit, "polarity": None, "source_kind": ch.kind,
+                       # the UV file attached to the run: the UV processing integrates
+                       **({"attached": True} if kind == "uv" and ch.meta.get("attached")
+                          else {})})
     tags = run.polarity_tags()
     notes_in = list(notes or [])
     notes = []
@@ -526,15 +529,14 @@ class Session:
             raise WebError(code, shown, f"无法读取运行文件：{shown}",
                            aliases.apply(traceback.format_exc()) if aliases
                            else traceback.format_exc()) from exc
-        if uv_csv:
+        if uv_csv:  # the UV processing integrates, over the file's own (attach_uv_csv)
             try:
-                from ..io.mzml import read_uv_csv
+                from ..io.mzml import attach_uv_csv
 
-                ch = read_uv_csv(uv_csv)
+                attach_uv_csv(run, uv_csv)
             except Exception as exc:
                 raise WebError("E_READ", f"UV CSV: {exc}", f"无法读取 UV CSV 文件：{exc}",
                                traceback.format_exc()) from exc
-            run.chromatograms[ch.name] = ch
         fp = None
         try:
             fp = file_fingerprint(path)

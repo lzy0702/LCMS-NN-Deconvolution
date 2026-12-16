@@ -702,21 +702,25 @@ class Aliases:
         """``method``'s ``acquisition.uv_channel`` and ``quant.purity_signal`` as they must read
         for ``run`` aliased (:meth:`alias_method`): naming the same trace, or peak table, of the
         aliased run as of ``run``, or none where they named none."""
+        from .core.model import pick_uv
+
         channel, signal = method.acquisition.uv_channel, method.quant.purity_signal
         traces = list(run.chromatograms.values())
         _keys, names = self._trace_names(run.chromatograms)
         uvs = [i for i, c in enumerate(traces) if c.kind == "uv"]
         if not uvs:  # the channel names nothing; the signal names a TIC or a deconvolved trace's
             return None, signal  # table, which are named after aliasing, as before
-        # lcmsdeconv.process: the first UV trace so named, else the first UV trace
-        picked = next((i for i in uvs if traces[i].name == channel), None)
-        channel = None if picked is None else names[picked]  # None: the first, as before
-        picked = uvs[0] if picked is None else picked
+        named = next((i for i in uvs if traces[i].name == channel), None)
+        channel = None if named is None else names[named]  # None: the first, as before
+        # lcmsdeconv.process: an attached UV file, else the channel's trace, else the first
+        picked = pick_uv(traces, method.acquisition.uv_channel)
         if signal == "uv":
             return channel, signal
         if signal == traces[picked].name:  # the UV trace's peak table
             return channel, names[picked]
         if signal == names[picked]:  # another table, or none: aliased, it would name the UV's
+            return channel, None
+        if any(signal == traces[i].name for i in uvs):  # a UV trace not integrated: no table
             return channel, None
         return channel, signal
 

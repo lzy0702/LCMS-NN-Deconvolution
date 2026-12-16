@@ -31,20 +31,23 @@
       type_zh: '文件'
     },
 
-    // process.js filePick('UV 数据（可选）') -> openFile opts.uvCsv; web/api.py open_run adds
-    // read_uv_csv(...) (name "UV") to run.chromatograms; process.py takes
-    // acquisition.uv_channel, else the first UV trace (integration, purity, potency);
-    // features/regions.py: regions.source 'uv' takes run.uv_traces()[0] (default source 'tic')
+    // process.js filePick('UV 数据（可选）') -> openFile opts.uvCsv; web/api.py open_run calls
+    // io/mzml.py attach_uv_csv (name "UV", or "UV (CSV)" where the file holds a "UV" trace,
+    // which is kept; marked attached, put first); process.py takes Run.processing_uv: the
+    // attached trace, else acquisition.uv_channel, else the first UV trace (integration, purity,
+    // potency); features/regions.py: regions.source 'uv' takes Run.processing_uv() (the
+    // attached trace, else the first; default source 'tic'); runchrom.js defaults to the same
     'file-uv': {
       title_zh: 'UV 数据（可选）',
       what_zh: [
         '另给一份 UV 色谱：两列文本文件，第一列保留时间（min），第二列吸光度；.csv 以逗号分隔，.txt 以制表符分隔；' +
           '第一行作为列名读取，以 # 开头的行为注释。',
-        '读入后作为名为 UV 的 UV 色谱加入运行（文件中已有同名色谱时取代它），用于显示，也用于处理中的 UV 积分、面积纯度和效价。' +
-          '处理所用的 UV 通道由设置「UV 通道」（acquisition.uv_channel）决定，空时取第一个 UV 通道；' +
-          '文件中已有其他 UV 通道时，要用这份数据须把「UV 通道」设为 UV。',
+        '读入后作为名为 UV 的 UV 色谱加入运行（文件中已有名为 UV 的色谱时，这份改名为“UV (CSV)”，文件中的那条保留），' +
+          '用于显示，也用于处理中的 UV 积分、面积纯度和效价。',
+        '给了这份文件，处理就用它，即使数据文件里有自己的 UV 通道，也不看设置「UV 通道」（acquisition.uv_channel）；' +
+          '文件里的 UV 通道仍可在图中选看。未给时，处理用「UV 通道」所指的一条，空时取第一个 UV 通道。',
         '区域划分默认按 TIC，与 UV 无关；只有设置「区域来源」（regions.source）为 UV 时才按 UV 划分区域，' +
-          '此时总用运行中的第一个 UV 通道，不看「UV 通道」。',
+          '此时用这份 UV 数据，未给时用运行中的第一个 UV 通道，不看「UV 通道」。',
         '选择或移除后数据文件重新读入，原处理结果被清除。'
       ],
       default_zh: '未选择：使用数据文件内的 UV 色谱（如有）。',
@@ -100,7 +103,7 @@
           '并用对应的 UV 峰和 TIC 峰定出 UV 与 MS 的时间差。两者都写入下方的设置表，处理时使用。',
         '操作：「查看」= 拖动放大、双击复原；「选择处理范围」= 在图上拖动选出范围；' +
           '「配对 UV–TIC 峰」= 先点 UV 上的一个峰、再点 TIC 上同一物质的峰（顺序不限）。',
-        '运行有两种极性时可选 TIC 的极性；有多条 UV 曲线时可选 UV 通道（默认为方法设置「UV 通道」所指的一条，没有时为第一条）。' +
+        '运行有两种极性时可选 TIC 的极性；有多条 UV 曲线时可选 UV 通道（默认为处理所用的一条：另给的 UV 数据文件，否则方法设置「UV 通道」所指的一条，再否则第一条）。' +
           '这里的 TIC 是全部离子的总和，不扣除「从 TIC 中排除的离子」。'
       ],
       default_zh: '查看。',

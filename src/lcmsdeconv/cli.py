@@ -307,7 +307,7 @@ def process(input_file, method, out, model, uv_csv, waters_function, assume_pola
     """
     from .core.method import Method, PolaritySettingError, rt_window_setting, rt_window_text
     from .core.polarity import PolarityError
-    from .io.mzml import read_mzml, read_uv_blank, read_uv_csv
+    from .io.mzml import attach_uv_csv, read_mzml, read_uv_blank
     from .io.results import write_outputs
     from .process import process_run
 
@@ -351,9 +351,8 @@ def process(input_file, method, out, model, uv_csv, waters_function, assume_pola
         # no scans of that function, or an mzMLb file refused; or a saved vocabulary damaged
         except (ValueError, VocabularyError) as exc:
             raise click.ClickException(str(exc)) from exc
-    if uv_csv:
-        ch = read_uv_csv(uv_csv)
-        run.chromatograms[ch.name] = ch
+    if uv_csv:  # the UV processing integrates, over the file's own (attach_uv_csv)
+        attach_uv_csv(run, uv_csv)
     run, meth = aliases.alias_run(run), aliases.alias_method(meth, run)  # both with the run read
     if blank is not None:
         blank = aliases.alias_run(blank)

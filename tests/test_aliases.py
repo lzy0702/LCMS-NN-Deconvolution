@@ -1357,7 +1357,9 @@ def test_an_interrupt_as_a_console_opens_leaves_no_hook_behind(monkeypatch, caps
 def planted(tmp_path_factory):
     """A small synthetic run with 123456 in every name lcmsdeconv reads: the run's file name and
     mzML run id, its UV trace's name, the --uv-csv file's name, and a method's file name, name,
-    description, UV channel, amount unit and UV area unit."""
+    description, UV channel, amount unit and UV area unit. The run's own UV trace is the one
+    processed unless the UV file is attached (``_process(..., uv_csv=True)``), which then holds
+    over it."""
     from lcmsdeconv.io.mzml_writer import write_mzml
     from lcmsdeconv.synth.chromatography import generate_run
     from lcmsdeconv.synth.compounds import ClassConfig
@@ -1393,9 +1395,9 @@ def planted(tmp_path_factory):
     return {"dir": d, "mzml": mzml, "uv_csv": uv_csv, "method": meth}
 
 
-def _process(planted, out, *extra, env=None):
+def _process(planted, out, *extra, env=None, uv_csv=False):
     args = ["process", str(planted["mzml"]), "-m", str(planted["method"]), "-o", str(out),
-            "--uv-csv", str(planted["uv_csv"]), *extra]
+            *(["--uv-csv", str(planted["uv_csv"])] if uv_csv else []), *extra]
     return CliRunner().invoke(main, args, env={ENV_VAR: env})
 
 
@@ -1468,6 +1470,24 @@ def test_process_outputs_carry_the_aliased_names(aliased):
                  f"Method M-{NEW} &middot; for project {NEW}", f"Peak table: UV {NEW}",
                  f"Area (AU*s {NEW})", f"mg/mL {NEW}"):
         assert text in page, text
+
+
+def test_an_attached_uv_file_is_processed_and_its_name_shows_nowhere(planted):
+    """With the UV file attached (its file name holds the OLD), its trace is the one integrated,
+    over the run's own UV trace that the method's channel names; nothing written or printed
+    holds the OLD."""
+    out = planted["dir"] / f"attached-{SECRET}"
+    res = _process(planted, out, "--alias", f"{SECRET}={NEW}", "--no-report", uv_csv=True)
+    assert res.exit_code == 0, res.output
+    files = _outputs(out)
+    for name, text in files.items():
+        assert SECRET not in name and SECRET not in text, name
+    assert SECRET not in res.stdout and SECRET not in res.stderr
+    assert "WARNING" not in res.stderr
+    assert "peaks_UV.csv" in files and f"peaks_UV_{NEW}.csv" not in files
+    summary = json.loads(files["results.json"])
+    assert "UV" in summary["peak_tables"] and f"UV {NEW}" not in summary["peak_tables"]
+    assert summary["purity"]["signal"] == "UV"
 
 
 def _stable(files):
@@ -1682,3 +1702,20 @@ def test_report_synth_and_evaluate_show_aliased_paths(aliased, tmp_path):
     gone = CliRunner().invoke(main, ["evaluate", str(tmp_path / f"none-{SECRET}"), "--alias",
                                      f"{SECRET}={NEW}"])
     assert gone.exit_code == 2 and f"none-{NEW}" in gone.stderr and SECRET not in gone.output
+
+
+def test_trace_references_follow_an_attached_uv_file():
+    """With a UV file attached to the run (processed over the run's own UV traces), the method's
+    channel still names the run's trace it named, aliased; a purity signal naming the attached
+    trace's table names it, and one naming the run's own UV trace, which has no table then,
+    names none rather than keep its unaliased text."""
+    run = Run([], {"UV": dataclasses.replace(_uv("UV", 1.0), meta={"attached": True}),
+                   f"UV {SECRET}": _uv(f"UV {SECRET}", 2.0)}, "r", "r.mzML", {})
+    aliases = Aliases.parse([f"{SECRET}={NEW}"])
+    method = Method()
+    method.acquisition.uv_channel, method.quant.purity_signal = f"UV {SECRET}", "UV"
+    got = aliases.alias_method(method, run)
+    assert (got.acquisition.uv_channel, got.quant.purity_signal) == (f"UV {NEW}", "UV")
+    method.quant.purity_signal = f"UV {SECRET}"
+    got = aliases.alias_method(method, run)
+    assert (got.acquisition.uv_channel, got.quant.purity_signal) == (f"UV {NEW}", None)

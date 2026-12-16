@@ -690,7 +690,9 @@ def assume_polarity_setting(value: Any) -> str | None:
 @dataclass
 class AcquisitionSettings:
     polarity: str = "auto"  # auto | positive | negative | both
-    uv_channel: str | None = None  # name of UV chromatogram to use; None = first
+    # name of UV chromatogram to use; None = first; an attached UV file holds over it
+    # (lcmsdeconv.core.model.Run.processing_uv)
+    uv_channel: str | None = None
     #: the lockspray reference's m/z (Waters runs; e.g. 554.2615, Leu-enkephalin [M-H]-). Set,
     #: every MS scan's m/z is divided by one ratio, observed / reference, the reference read in
     #: the run's lockspray scans and interpolated to the TIC-weighted mean retention time of its

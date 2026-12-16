@@ -176,7 +176,8 @@ def run_chromatograms(run, uv_traces=None) -> list[dict]:
     :meth:`Run.bpc` compute them), each UV trace (``uv_traces`` by name in place of the run's
     own, as processing read them: a blank subtracted) and every other trace of the file (kind
     "other": the LC's sensors, the file's own TIC). Each ``{key, name, kind, unit, polarity, t,
-    y}`` with ``t`` (min) and ``y`` float64 arrays."""
+    y}`` with ``t`` (min) and ``y`` float64 arrays; a UV file attached to the run
+    (:func:`lcmsdeconv.io.mzml.attach_uv_csv`) has ``attached`` true besides."""
     out = []
     for pol in run.polarities:
         for kind, ch in (("tic", run.tic(pol)), ("bpc", run.bpc(pol))):
@@ -187,11 +188,13 @@ def run_chromatograms(run, uv_traces=None) -> list[dict]:
     uv_traces = uv_traces or {}
     for name, ch in run.chromatograms.items():
         kind = "uv" if ch.kind == "uv" else "other"
+        attached = kind == "uv" and bool(ch.meta.get("attached"))
         ch = uv_traces.get(name, ch) if kind == "uv" else ch
         out.append({"key": chromatogram_key(kind, name), "name": name, "kind": kind,
                     "unit": ch.unit, "polarity": None,
                     "t": np.asarray(ch.time, dtype=float),
-                    "y": np.asarray(ch.intensity, dtype=float)})
+                    "y": np.asarray(ch.intensity, dtype=float),
+                    **({"attached": True} if attached else {})})
     return out
 
 
@@ -519,8 +522,8 @@ def species_views(result, run, uv_delay: dict | None = None,
     times = {p: np.array([s.rt for s in fr], dtype=float) for p, fr in by_pol.items()}
     uv_delay = uv_delay if uv_delay is not None else display_uv_delay(result, run)
     uv = next((c for c in result.chromatograms.values() if c.kind == "uv"), None)
-    if uv is None:
-        uv = next(iter(run.uv_traces()), None)
+    if uv is None:  # an attached UV file, else the first UV trace (Run.processing_uv)
+        uv = run.processing_uv()
 
     plans = []
     windows = []

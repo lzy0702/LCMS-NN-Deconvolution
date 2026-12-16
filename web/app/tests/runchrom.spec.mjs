@@ -3,8 +3,8 @@
 // past the data left open, the method's window shown, 清除), the UV–TIC peak pairs (clicks taken
 // to the peak tops, the mean UV − TIC written to saturation.uv_delay_min, the spread warning,
 // deleting a pair), the UV drawn in MS time with the delay, the values reaching
-// LCMS.api.process, what a method chosen again and another run do, a run without UV, and the
-// peak-top helper on traces made here.
+// LCMS.api.process, what a method chosen again and another run do, a run without UV, the UV
+// trace shown with a UV file attached, and the peak-top helper on traces made here.
 //
 //   LANG=C.UTF-8 PLAYWRIGHT_MODULE=<path to playwright/index.mjs> node --test web/app/tests/runchrom.spec.mjs
 //
@@ -32,6 +32,7 @@ const SHOTS = process.env.RUNCHROM_SHOTS || '';
 const VIEW = { width: 1366, height: 900 };
 const NO_FIXTURE = fixtureSkip('mock_data');
 const WIN = 'cli.rt_window', MWIN = 'regions.rt_window', DELAY = 'saturation.uv_delay_min';
+const CHANNEL = 'acquisition.uv_channel';
 
 function pageTest(name, fn) {
   return test(name, NO_FIXTURE ? { skip: NO_FIXTURE } : {}, fn);
@@ -329,6 +330,36 @@ pageTest('a method chosen again keeps the pairs; another run clears them; a run 
     assert.deepEqual([nouv.pair, nouv.uvTime, nouv.uvPlot, nouv.tic], [true, false, 'none', true]);
     assert.match(nouv.hint, /没有 UV 曲线/);
     assert.equal(await page.evaluate(() => LCMS.ui.runchrom.setMode('pair')), false, 'no pairing without a UV trace');
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+pageTest('with a UV file attached the card shows the UV processing reads: the file, over the method\'s channel', async () => {
+  const { page, ctx, errors } = await openPage();
+  try {
+    await openRun(page);
+    const own = await page.evaluate(() => LCMS.ui.runchrom.state.chroms.filter((c) => c.kind === 'uv').map((c) => c.name));
+    assert.equal(own.length, 1);
+    // the method names the run's own trace; the attached file is read all the same
+    await page.evaluate(([k, n]) => LCMS.ui.settings.set(k, n), [CHANNEL, own[0]]);
+    await page.setInputFiles('#file-uv', { name: 'uv.csv', mimeType: 'text/csv', buffer: Buffer.from('time,abs\n0,0\n') });
+    await page.waitForFunction(() => {
+      const st = LCMS.ui.runchrom.state;
+      return st.chroms.filter((c) => c.kind === 'uv').length === 2 && st.uvKey && document.querySelector('#rc-uv .u-over');
+    });
+    const got = await page.evaluate(() => {
+      const st = LCMS.ui.runchrom.state, sel = document.getElementById('rc-uv-channel');
+      const att = st.chroms.find((c) => c.attached);
+      return { key: st.uvKey, att: att && att.key, sel: sel && sel.value, n: sel ? sel.options.length : 0,
+               info: LCMS.store.runInfo.chromatograms.filter((c) => c.kind === 'uv').map((c) => [c.name, !!c.attached]) };
+    });
+    assert.equal(await value(page, CHANNEL), own[0], 'the setting still names the run\'s own trace');
+    const name = own[0] === 'UV' ? 'UV (CSV)' : 'UV';
+    assert.deepEqual(got, { key: 'uv:' + name, att: 'uv:' + name, sel: 'uv:' + name, n: 2,
+                            info: [[name, true], [own[0], false]] });
+    // the run's own trace can still be chosen for the view
+    await page.selectOption('#rc-uv-channel', 'uv:' + own[0]);
+    assert.equal(await page.evaluate(() => LCMS.ui.runchrom.state.uvKey), 'uv:' + own[0]);
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); }
 });

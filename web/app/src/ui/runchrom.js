@@ -36,7 +36,7 @@
   ];
 
   var st = {root: null, card: null, chroms: [], runKey: null, gen: 0, loading: false, error: null,
-            polarity: null, uvKey: null, mode: 'view', aligned: false, pairs: [], pending: null,
+            polarity: null, uvKey: null, uvSet: null, mode: 'view', aligned: false, pairs: [], pending: null,
             pairSeq: 0, plots: {}, els: {}, msg: null, drawnKey: null};
 
   function P() { return LCMS.ui.plots; }
@@ -150,9 +150,12 @@
     if (st.polarity == null || pols.indexOf(st.polarity) < 0) st.polarity = pols.length ? pols[0] : null;
     var uvs = uvTraces();
     if (!uvs.some(function (c) { return c.key === st.uvKey; })) {
+      // as processing picks it (Run.processing_uv): an attached UV file, else the method's
+      // channel, else the first UV trace
       var s = setts(), want = s ? s.value(CHANNEL_KEY) : null;
+      var att = uvs.find(function (c) { return c.attached; });
       var hit = want ? uvs.find(function (c) { return c.name === want; }) : null;
-      st.uvKey = (hit || uvs[0] || {}).key || null;
+      st.uvKey = (att || hit || uvs[0] || {}).key || null;
     }
   }
   function runName() { var r = S.runInfo; return (r && r.name) || 'run'; }
@@ -175,7 +178,7 @@
     if (key !== st.runKey) {
       // another run: its pairs and choices do not carry over
       st.runKey = key; st.pairs = []; st.pending = null; st.mode = 'view'; st.aligned = false;
-      st.polarity = null; st.uvKey = null; st.msg = null;
+      st.polarity = null; st.uvKey = null; st.uvSet = null; st.msg = null;
     }
     var gen = ++st.gen;
     st.loading = true; st.error = null;
@@ -185,6 +188,9 @@
       if (gen !== st.gen) return false;
       st.loading = false;
       st.chroms = (list || []).filter(function (c) { return c && c.t && c.t.length && (c.kind === 'tic' || c.kind === 'uv'); });
+      // the same run read again with a UV file attached or removed: the UV choice starts over
+      var uvSet = uvTraces().map(function (c) { return c.key + (c.attached ? '*' : ''); }).join('|');
+      if (uvSet !== st.uvSet) { st.uvSet = uvSet; st.uvKey = null; }
       pickDefaults();
       draw(false);
       bus.emit('runchrom:loaded', {tic: !!ticTrace(), uv: uvTraces().length});

@@ -306,7 +306,7 @@ def test_uv_csv_is_added(processed, tmp_path):
     csv.write_text("time,abs\n" + "".join(f"{a},{np.exp(-(a - 1.2) ** 2 / 0.01)}\n" for a in t))
     s2 = Session()
     info = s2.open_run(s.path, uv_csv=str(csv))
-    assert any(c["key"] == "uv:UV" for c in info["chromatograms"])
+    assert any(c["key"] == "uv:UV" and c.get("attached") for c in info["chromatograms"])
 
 
 def test_plain_makes_json():

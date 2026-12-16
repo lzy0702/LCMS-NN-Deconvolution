@@ -327,9 +327,9 @@ def _source_chromatogram(run: Run, source: str, polarity: int | None,
         return run.tic(polarity) if excluded is None else excluded.chromatogram("tic")
     if source == "bpc":
         return run.bpc(polarity) if excluded is None else excluded.chromatogram("bpc")
-    if source == "uv":
-        uv = run.uv_traces()
-        if uv:
-            return uv[0]
+    if source == "uv":  # an attached UV file, else the first UV trace (Run.processing_uv)
+        uv = run.processing_uv()
+        if uv is not None:
+            return uv
         return run.tic(polarity) if excluded is None else excluded.chromatogram("tic")
     return None
