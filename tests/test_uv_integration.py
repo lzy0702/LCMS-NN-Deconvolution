@@ -272,7 +272,8 @@ def test_the_bundled_methods_read_their_uv_slope_threshold_from_the_noise():
 
 
 @pytest.mark.parametrize("key, value", [("peak_end", "sometimes"), ("slope_noise", "local"),
-                                        ("shoulders", "skim"), ("derivative", "spline")])
+                                        ("shoulders", "skim"), ("derivative", "spline"),
+                                        ("baseline_penetration", "sometimes")])
 def test_a_keyword_setting_outside_its_values_is_refused_in_a_0_1_3_file(key, value):
     d = Method.load("rplc_pos_protein").to_dict()
     d["integration"]["uv"][key] = value

@@ -204,6 +204,9 @@ integration:
     shoulders: off         # drop: a shoulder is cut off its peak by a vertical drop line (code S)
     height_snr_reject: 0.0 # peaks under this many times the trace's point noise are dropped
     derivative: bunched    # or savgol: a Savitzky-Golay slope over half a peak width
+    baseline_penetration: keep  # or redraw: where a drop-line cluster's straight baseline runs
+                           # above a whole peak (a slope threshold the noise dwarfs), redraw it
+                           # through the valleys it cuts through (integration_events.md)
 linking:
   set_aside_later_elutions: false  # name the main species' later elutions in its flags
   identify_read_off: false  # true: identify an adduct form whose mass reads one isotope off its
@@ -433,6 +436,10 @@ them):
   peaks form one cluster under one straight baseline from the first start to the last end, split by
   vertical drop lines at the valleys (Agilent's default, `integration_events.md`).
   `baseline_all_valleys: true` draws valley-to-valley baselines instead.
+  `baseline_penetration: redraw` keeps the drop lines but redraws the baseline through the valleys
+  where the straight line would run above a whole peak; on a UV trace whose threshold is read from
+  its noise this is rare (the slope settles between peaks). It is meant for counts traces (a TIC
+  integrated with a slope threshold set by hand) and is off (`keep`) in every bundled method.
 - `shoulders: drop`: a shoulder (the flank's slope eases by at least the threshold and steepens
   again by as much, without a valley) is cut off its peak by a vertical drop line, code `S` and flag
   `shoulder`; its apex is the point of strongest downward curvature. `tangent` is read as `drop`.

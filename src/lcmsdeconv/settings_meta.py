@@ -516,6 +516,14 @@ _s("integration.*.derivative", "求导方式",
    "用于等间隔采样的曲线。峰顶、谷和峰起点都在成束曲线上读。",
    choices=_c(("bunched", "成束（0.1.2）"), ("savgol", "Savitzky-Golay")), advanced=True,
    doc="integration")
+_s("integration.*.baseline_penetration", "基线穿透",
+   "保持（keep，默认）：谷连接的一组峰共用一条直线基线，从第一个峰的起点画到最后一个峰的终点，峰之间在谷处"
+   "垂线切分。重画（redraw）：只在这条直线整体高出某个峰段一倍点噪声以上时起作用（保持时该峰段得负峰高而被"
+   "丢弃）：基线改画到被直线穿过的谷点（代码 P），其余谷仍垂线切分；这一组里自身谷到谷高度不足三倍点噪声的"
+   "峰段不报告（肩峰段照常报告）。其余峰组与保持完全相同。斜率阈值手动设得远小于曲线噪声（例如 1e8 计数的"
+   " TIC 用 1.0）时斜率始终不回落，整个窗口连成一组，小峰消失、峰面积随窗口起止而变：这时可改为重画。",
+   choices=_c(("keep", "保持直线基线（默认）"), ("redraw", "在被穿过的谷处重画")), advanced=True,
+   doc="baseline-penetration")
 
 # --- quant
 _s("quant.purity_signal", "纯度所用信号",
@@ -770,9 +778,9 @@ def rows(method=None) -> list[dict[str, Any]]:
             try:
                 value = _get(d, key)
             except KeyError:
-                if not f.metadata.get("omit_empty"):
+                if not (f.metadata.get("omit_empty") or f.metadata.get("omit_default")):
                     continue
-                value = _default_of(cls, f)  # left out of the method file while empty
+                value = _default_of(cls, f)  # left out of the method file while empty/default
             row = _row(key, key, cls, f, value, _default_of(cls, f), group=section.split(".")[0])
             out.append(_tic_exclude_row(row) if key == TIC_EXCLUDE_KEY else row)
     integ = d.get("integration") or {}
@@ -780,13 +788,17 @@ def rows(method=None) -> list[dict[str, Any]]:
     for signal in order:
         for f in _fields(M.IntegrationSettings):
             key = f"integration.{signal}.{f.name}"
-            if f.name not in (integ.get(signal) or {}):
-                continue
             default = _default_of(M.IntegrationSettings, f)
             if signal == "uv" and f.name in M.UV_DEFAULTS:
                 default = M.UV_DEFAULTS[f.name]
+            if f.name in (integ.get(signal) or {}):
+                value = integ[signal][f.name]
+            elif f.metadata.get("omit_default"):
+                value = default  # left out of the method file while at its default
+            else:
+                continue
             out.append(_row(key, f"integration.*.{f.name}", M.IntegrationSettings, f,
-                            integ[signal][f.name], default, group=f"integration.{signal}"))
+                            value, default, group=f"integration.{signal}"))
     rank = {g: i for i, (g, _, _) in enumerate(GROUPS)}
     out.sort(key=lambda r: rank.get(r["group"], len(rank)))  # stable: field order within groups
     return out
@@ -797,6 +809,10 @@ TIC_EXCLUDE_KEY = "regions.tic_exclude"
 #: settings the method file leaves out while they are empty (:meth:`Method.to_dict`)
 OMIT_EMPTY_KEYS = {f"regions.{f.name}" for f in dataclasses.fields(M.RegionSettings)
                    if f.metadata.get("omit_empty")}
+#: integration settings the method file leaves out while they hold their default
+#: (:meth:`Method.to_dict`), by field name with that default
+OMIT_DEFAULT_INTEGRATION = {f.name: f.default for f in dataclasses.fields(M.IntegrationSettings)
+                            if f.metadata.get("omit_default")}
 
 
 def _tic_exclude_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -1219,6 +1235,10 @@ def apply_overrides(method_dict, overrides: dict | None, strict: bool = True) ->
             node = node.setdefault(part, {})
         if key in OMIT_EMPTY_KEYS and not v:
             node.pop(parts[-1], None)  # left out while empty, as Method.to_dict writes it
+        elif (len(parts) == 3 and parts[0] == "integration"
+              and parts[2] in OMIT_DEFAULT_INTEGRATION
+              and v == OMIT_DEFAULT_INTEGRATION[parts[2]]):
+            node.pop(parts[-1], None)  # left out while at its default, as Method.to_dict
         else:
             node[parts[-1]] = v
     _follow_kind(base, {str(k): v for k, v in overrides.items()})

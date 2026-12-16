@@ -7,11 +7,14 @@ downward zero crossings, and the baseline is built from the baseline points that
 leaves behind. Timed events then override that construction the way an analyst would.
 
 Baseline codes follow the usual two-letter convention: first letter for the peak start,
-second for the end, ``B`` baseline, ``V`` valley, ``P`` penetrated, ``T`` tangent-skimmed,
-``M`` manual, ``S`` shoulder, ``F`` forced/solvent.
+second for the end, ``B`` baseline, ``V`` valley, ``P`` penetrated (the signal dips below the
+baseline, or, with ``baseline_penetration: redraw``, the baseline was redrawn to this valley),
+``T`` tangent-skimmed, ``M`` manual, ``S`` shoulder, ``F`` forced/solvent.
 """
 
 from __future__ import annotations
+
+import heapq
 
 import numpy as np
 
@@ -493,6 +496,317 @@ def _baseline_level(t, y, idx, sched):
     return float(y[idx])
 
 
+#: ``baseline_penetration: redraw``, in multiples of the redraw noise (:func:`_redraw_noise`): a
+#: drop-line cluster's straight baseline is redrawn only where it lies more than this above every
+#: point of some piece (the chord drops that piece: it would get a negative height), and a valley
+#: becomes a baseline point where it lies more than this below the baseline drawn over it
+PENETRATION_NOISE_X = 1.0
+#: ``baseline_penetration: redraw``, in multiples of the redraw noise, read on the smoothed trace:
+#: in a redrawn cluster, a valley this far above the redrawn baseline and less than this below the
+#: lower of the tops on either side is merged away where one of the two peaks it parts does not
+#: stand on its own; a valley-bounded group of peaks (a peak and its shoulders) is not reported
+#: where it rises less than this above the redrawn baseline or above the straight line between its
+#: own start and end (a noise wiggle the lowered baseline would otherwise report as a peak), nor
+#: is a peak inside a reported group that stays this close to the redrawn baseline; and a valley
+#: this far below the baseline drawn without it, into which the trace falls and out of which it
+#: climbs back to that baseline without a peak on either side, is a dip and never a baseline point
+PIECE_PROMINENCE_SNR = 3.0
+
+
+def _redraw_noise(t, y, peak_width: float) -> float:
+    """The noise ``baseline_penetration: redraw`` scales by: the robust spread (1.4826 times the
+    median absolute deviation) of the trace minus its Savitzky-Golay fit (order 2 over one peak
+    width, at least 5 points), divided by the root of the share of a point's variance that the fit
+    leaves (white noise reads its standard deviation). A straight slope or a steady curvature
+    leaves no residual, so a steep flank does not raise it (the first differences of
+    :func:`_trace_noise` do), and noise correlated over a few scans is mostly kept (the first
+    differences under-read it). Read on the finite points only; where more than half of the
+    residuals are exactly zero (a trace that is zero between its bands) on the non-zero residuals.
+    0 where none can be read (fewer than 5 points, or no residual)."""
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    ok = np.isfinite(t) & np.isfinite(y)
+    t, y = t[ok], y[ok]
+    if y.size < 5:
+        return 0.0
+    dt = float(np.median(np.diff(t))) or 1e-6
+    w = max(5, int(round(peak_width / dt)) | 1)
+    if w > y.size:
+        w = y.size if y.size % 2 else y.size - 1
+    from scipy.signal import savgol_coeffs, savgol_filter
+
+    r = y - savgol_filter(y, w, 2, mode="interp")
+    spread = float(np.median(np.abs(r - np.median(r))))
+    if spread == 0.0:
+        r = r[r != 0.0]
+        if r.size < 5:
+            return 0.0
+        spread = float(np.median(np.abs(r - np.median(r))))
+    keep = 1.0 - float(savgol_coeffs(w, 2)[w // 2])
+    return 1.4826 * spread / np.sqrt(max(keep, 1e-12))
+
+
+def _piece_runs(s: np.ndarray, e: np.ndarray):
+    """The trace indices of the pieces ``s[k]..e[k]`` (both ends included) laid end to end, the
+    piece each belongs to and where each piece's run begins (for ``np.maximum.reduceat``)."""
+    n_pts = e - s + 1
+    first = np.zeros(s.size, dtype=np.intp)
+    np.cumsum(n_pts[:-1], out=first[1:])
+    piece = np.repeat(np.arange(s.size), n_pts)
+    idx = np.arange(int(first[-1] + n_pts[-1])) - first[piece] + s[piece]
+    return idx, piece, first
+
+
+def _penetration_anchors(tb: np.ndarray, lv: np.ndarray, eligible: np.ndarray,
+                         tol: float) -> np.ndarray:
+    """The baseline points of a redrawn drop-line cluster, as positions in its bounds (times
+    ``tb`` and baseline levels ``lv`` of the cluster's start, the bounds between its pieces and
+    its end). The baseline is first the straight line from the start to the end; the deepest
+    ``eligible`` bound lying more than ``tol`` below the line drawn over it becomes a baseline
+    point, and this repeats on both sides of it until no bound lies that far below (with ``tol``
+    0, the lower convex hull of the bounds). Ties go to the earlier bound; a bound whose level is
+    not finite is never chosen."""
+    last = tb.size - 1
+    anchors = [0, last]
+    todo = [(0, last)]
+    while todo:
+        i, j = todo.pop()
+        if j - i < 2:
+            continue
+        span = max(tb[j] - tb[i], 1e-12)
+        depth = lv[i] + (lv[j] - lv[i]) * (tb[i + 1:j] - tb[i]) / span - lv[i + 1:j]
+        depth = np.where(eligible[i + 1:j] & np.isfinite(depth), depth, -np.inf)
+        p = int(np.argmax(depth))
+        if depth[p] > tol:
+            p += i + 1
+            anchors.append(p)
+            todo += [(i, p), (p, j)]
+    return np.asarray(sorted(anchors), dtype=np.intp)
+
+
+def _dip_bottoms(tb, lv, eligible, anchors, falls, rises, tol, hull_tol) -> list[int]:
+    """The interior baseline points (positions in the bounds) that are the bottoms of dips. The
+    pieces next to such a point fall into it and climb out of it without a peak (``falls[q]``:
+    piece q never rises ``tol`` above its own start; ``rises[q]``: never ``tol`` above its own
+    end), by more than ``tol`` on each side; and against the baseline the other bounds draw there
+    (the baseline points, ``hull_tol`` as in :func:`_penetration_anchors`, between its two
+    neighbours with the point itself left out) the point lies more than ``tol`` below while the
+    tops of those walls lie within ``tol`` of it: the signal left that baseline, dipped and came
+    back (a negative peak, an ion-suppression dip), so the point is not where the baseline
+    runs."""
+    n = falls.size
+    # the bound at the top of the falling walls left of each bound, of the rising walls right
+    top_left = np.arange(n + 1)
+    for q in range(1, n + 1):
+        if falls[q - 1]:
+            top_left[q] = top_left[q - 1]
+    top_right = np.arange(n + 1)
+    for q in range(n - 1, -1, -1):
+        if rises[q]:
+            top_right[q] = top_right[q + 1]
+    out = []
+    for k in range(1, anchors.size - 1):
+        a, p, c = int(anchors[k - 1]), int(anchors[k]), int(anchors[k + 1])
+        lo, hi = int(top_left[p]), int(top_right[p])
+        if lo == p or hi == p or not (lv[lo] - lv[p] > tol and lv[hi] - lv[p] > tol):
+            continue
+        # the baseline points between a and c without p
+        el = eligible[a:c + 1].copy()
+        el[p - a] = False
+        local = _penetration_anchors(tb[a:c + 1], lv[a:c + 1], el, hull_tol) + a
+        j = int(np.searchsorted(local, p))
+        a2, c2 = int(local[j - 1]), int(local[j])
+        lo, hi = max(lo, a2), min(hi, c2)
+        span = max(tb[c2] - tb[a2], 1e-12)
+
+        def line(q, a2=a2, c2=c2, span=span):
+            return lv[a2] + (lv[c2] - lv[a2]) * (tb[q] - tb[a2]) / span
+
+        if (line(p) - lv[p] > tol and abs(lv[lo] - line(lo)) <= tol
+                and abs(lv[hi] - line(hi)) <= tol):
+            out.append(p)
+    return out
+
+
+def _merged_units(t, ys, s, e, ys_bound, high, peak_ys, base_ys, least) -> np.ndarray:
+    """Which bounds between the pieces of a redrawn cluster (piece q spans trace indices ``s[q]``
+    to ``e[q]``) are merged away: pieces a noise valley cut out of one peak, out of the top of a
+    band, or off the side of a peak. A bound in ``high`` (above the redrawn baseline by
+    :data:`PIECE_PROMINENCE_SNR` times the noise, not a baseline point, not a shoulder drop) is
+    merged where its smoothed level ``ys_bound`` lies less than ``least`` below the lower of the
+    highest points of the two units it parts (``peak_ys``: each piece's highest smoothed point)
+    and one of the two does not stand on its own: on the smoothed trace ``ys`` it rises less than
+    ``least`` above the redrawn baseline (``base_ys``, a function of time) or above the straight
+    line between its own start and end. The shallowest bound goes first, with the units merged so
+    far. Two peaks that each stand keep their drop line; a piece too low to stand goes to its
+    neighbour, so its area stays in the report. Returns a flag per bound (position q, between
+    piece q - 1 and piece q; the ends are never merged)."""
+    n = peak_ys.size
+    head = np.arange(n)  # union-find over the pieces: each unit's leftmost piece
+    last = np.arange(n)  # a unit's last piece (valid at its head)
+    top = peak_ys.astype(float).copy()
+    stands: dict[int, bool] = {}
+
+    def find(q):
+        while head[q] != q:
+            head[q] = head[head[q]]
+            q = head[q]
+        return q
+
+    def stands_alone(u):
+        if u not in stands:
+            a, b = int(s[u]), int(e[last[u]])
+            ok = b > a
+            if ok:
+                seg, tt = ys[a:b + 1], t[a:b + 1]
+                line = seg[0] + (seg[-1] - seg[0]) * (tt - tt[0]) / max(tt[-1] - tt[0], 1e-12)
+                ok = (np.max(seg - base_ys(tt)) >= least) and (np.max(seg - line) >= least)
+            stands[u] = bool(ok)
+        return stands[u]
+
+    merged = np.zeros(n + 1, dtype=bool)
+
+    def merge(q):
+        left, right = find(q - 1), find(q)
+        merged[q] = True
+        head[right] = left
+        last[left] = last[right]
+        top[left] = max(top[left], top[right])
+        stands.pop(left, None)
+
+    todo = [(min(top[q - 1], top[q]) - ys_bound[q], q) for q in range(1, n) if high[q]]
+    heapq.heapify(todo)
+    while todo:
+        depth, q = heapq.heappop(todo)
+        left, right = find(q - 1), find(q)
+        now = min(top[left], top[right]) - ys_bound[q]
+        if now > depth:
+            heapq.heappush(todo, (now, q))
+            continue
+        if not now < least:
+            break
+        if stands_alone(left) and stands_alone(right):
+            continue  # two peaks that stand on their own keep their drop line
+        merge(q)
+    return merged
+
+
+def _redrawn_cluster(t, y, ys, starts, ends, cluster, marks, sched, noise):
+    """``baseline_penetration: redraw`` for one drop-line cluster of two or more pieces (the
+    positions ``cluster`` in ``starts``/``ends``); ``ys`` is the smoothed trace detection read and
+    ``noise`` the trace's redraw noise (:func:`_redraw_noise`).
+
+    Returns None where the cluster's straight baseline (the chord from the first piece's start to
+    the last piece's end, levels as :func:`_baseline_level`) drops no piece, that is where no
+    piece lies wholly more than :data:`PENETRATION_NOISE_X` times ``noise`` below it, or where
+    ``noise`` is not above 0: the cluster is then integrated as with ``keep``. Otherwise the
+    baseline is redrawn through the bounds the chord cuts through (:func:`_penetration_anchors`;
+    a bound inside a ``baseline_hold`` is never a baseline point, nor is the bottom of a dip,
+    :func:`_dip_bottoms`), pieces split by a noise valley above that baseline are merged
+    (:func:`_merged_units`), and the result is: the units to report, as the positions of their
+    first and last pieces in the cluster (a valley-bounded group of units, joined at shoulder
+    drops, is left out where on the smoothed trace it rises less than :data:`PIECE_PROMINENCE_SNR`
+    times ``noise`` above the redrawn baseline or above the straight line between its own start
+    and end: a noise wiggle the lowered baseline would otherwise report; so is a unit of a kept
+    group that rises less than that above the redrawn baseline); and per piece, the
+    trace indices its baseline runs between (the nearest baseline points around it) and whether
+    it starts and whether it ends at a redrawn baseline point."""
+    if not noise > 0:
+        return None
+    n = len(cluster)
+    s = np.fromiter((starts[k] for k in cluster), dtype=np.intp, count=n)
+    e = np.fromiter((ends[k] for k in cluster), dtype=np.intp, count=n)
+    ok = e > s
+    if not ok.any():
+        return None
+    s0, e1 = int(s[0]), int(e[-1])
+    b0, b1 = _baseline_level(t, y, s0, sched), _baseline_level(t, y, e1, sched)
+    span = max(float(t[e1] - t[s0]), 1e-12)
+    sv, ev = s[ok], e[ok]
+    idx, piece, first = _piece_runs(sv, ev)
+    tt, yy = t[idx], y[idx]
+    # the gate: the highest point of each piece against the chord
+    top = np.maximum.reduceat(yy - (b0 + (b1 - b0) * (tt - t[s0]) / span), first)
+    if not np.any(top < -PENETRATION_NOISE_X * noise):
+        return None
+    least = PIECE_PROMINENCE_SNR * noise
+    # the bounds: the cluster's start, the bounds between pieces (where piece q starts), its end
+    bounds = np.concatenate(([s0], e))
+    tb = t[bounds]
+    if sched.baseline_hold:
+        lv = np.array([_baseline_level(t, y, int(b), sched) for b in bounds])
+        lvs = np.array([_baseline_level(t, ys, int(b), sched) for b in bounds])
+    else:
+        lv = y[bounds].astype(float)
+        lvs = ys[bounds].astype(float)
+    eligible = np.ones(n + 1, dtype=bool)
+    eligible[0] = eligible[n] = False
+    for q in range(1, n):
+        if any(a <= tb[q] <= b for a, b in sched.baseline_hold):
+            eligible[q] = False
+    # walls: pieces that never rise the guard's margin above their own start (falling into the
+    # bound after them) or their own end (climbing out of the bound before them), smoothed trace
+    peak_ys = np.full(n, -np.inf)
+    peak_ys[ok] = np.maximum.reduceat(ys[idx], first)
+    falls = peak_ys - ys[s] < least
+    rises = peak_ys - ys[e] < least
+    anchors = _penetration_anchors(tb, lv, eligible, PENETRATION_NOISE_X * noise)
+    while True:
+        dips = _dip_bottoms(tb, lv, eligible, anchors, falls, rises, least,
+                            PENETRATION_NOISE_X * noise)
+        if not dips:
+            break
+        eligible[dips] = False
+        anchors = _penetration_anchors(tb, lv, eligible, PENETRATION_NOISE_X * noise)
+    hi = np.searchsorted(anchors, np.arange(1, n + 1), side="left")
+    a_lo, a_hi = anchors[hi - 1], anchors[hi]
+    q = np.arange(n)
+    starts_at = (a_lo == q) & (q > 0)
+    ends_at = (a_hi == q + 1) & (q + 1 < n)
+    # the redrawn baseline drawn through the smoothed trace at the baseline points
+    def base_ys(times):
+        return np.interp(times, tb[anchors], lvs[anchors])
+
+    shoulder = np.zeros(n + 1, dtype=bool)
+    if marks is not None:
+        shoulder[1:n] = [marks[cluster[k]][0] == "S" for k in range(1, n)]
+    high = lvs - base_ys(tb) >= least
+    high[anchors] = False
+    high[shoulder] = False
+    merged = _merged_units(t, ys, s, e, lvs, high, peak_ys, base_ys, least)
+    # units (pieces joined at merged bounds) and their valley-bounded groups (units joined at
+    # shoulder drops), judged on the smoothed trace
+    u_first = np.flatnonzero(~merged[:n])
+    u_last = np.append(u_first[1:] - 1, n - 1)
+    g_head = ~shoulder[u_first]
+    g_first = u_first[g_head]
+    g_last = np.append(u_first[np.flatnonzero(g_head)[1:]] - 1, n - 1)
+    gs, ge = s[g_first], e[g_last]
+    g_ok = ge > gs
+    rise = np.full(g_first.size, np.inf)
+    prominence = np.full(g_first.size, np.inf)
+    if g_ok.any():
+        gi, gp, gf = _piece_runs(gs[g_ok], ge[g_ok])
+        rise[g_ok] = np.maximum.reduceat(ys[gi] - base_ys(t[gi]), gf)
+        y_lo, t_lo = ys[gs[g_ok]], t[gs[g_ok]]
+        run = np.maximum(t[ge[g_ok]] - t_lo, 1e-12)
+        line = y_lo[gp] + (ys[ge[g_ok]] - y_lo)[gp] * (t[gi] - t_lo[gp]) / run[gp]
+        prominence[g_ok] = np.maximum.reduceat(ys[gi] - line, gf)
+    kept = (rise >= least) & (prominence >= least)
+    # inside a group that stands, a unit that stays within the margin of the redrawn baseline
+    # (the noise at a peak's foot, cut off at a shoulder drop) is not reported either
+    us, ue = s[u_first], e[u_last]
+    u_ok = ue > us
+    u_rise = np.full(u_first.size, -np.inf)
+    if u_ok.any():
+        ui, _up, uf = _piece_runs(us[u_ok], ue[u_ok])
+        u_rise[u_ok] = np.maximum.reduceat(ys[ui] - base_ys(t[ui]), uf)
+    group_of_unit = np.searchsorted(g_first, u_first, side="right") - 1
+    units = [(int(a), int(b)) for a, b, g, r in zip(u_first, u_last, group_of_unit, u_rise)
+             if kept[g] and r >= least]
+    return units, bounds[a_lo], bounds[a_hi], starts_at, ends_at
+
+
 def _build_peaks(t, y, ys, starts, apexes, ends, valleys, sched, settings, marks=None,
                  hints=None) -> list[Peak]:
     """Integrate detected peaks, grouping valley-joined peaks under a common baseline.
@@ -506,6 +820,20 @@ def _build_peaks(t, y, ys, starts, apexes, ends, valleys, sched, settings, marks
     pieces), and a shoulder piece's apex is its ``hints`` index (flag "shoulder"). Without them
     the pieces are the detected peaks, as in 0.1.2. A peak a ``solvent_peak`` event marks (code
     F) carries the flag "solvent".
+
+    ``baseline_penetration: redraw`` (``keep``, the default, is the above) acts on a drop-line
+    cluster whose straight baseline drops a piece: on a trace whose slope never settles (a counts
+    TIC with a slope threshold set by hand) one cluster can span a whole window, and a peak
+    lying under its chord gets a negative height. There the baseline is redrawn through the
+    valleys (and shoulder drops) the chord cuts through, but not through a dip's bottom (code "P"
+    where a peak starts or ends at a redrawn point; :func:`_redrawn_cluster`), and the other
+    bounds keep their drop lines, except a noise valley high above the redrawn baseline next to
+    a piece too low to stand on its own: the pieces it parts are integrated as one peak. A
+    valley-bounded group that rises, on the smoothed trace, less than
+    :data:`PIECE_PROMINENCE_SNR` times the redraw noise above the redrawn baseline or above its
+    own valley-to-valley line is not reported (its span stays baseline). Every other cluster is
+    integrated as with ``keep``. A peak that starts at a redrawn baseline point starts on the
+    baseline (not on a valley) and is never tangent-skimmed.
     """
     to_seconds = 60.0 if str(settings.area_unit).endswith("s") else 1.0
     clusters: list[list[int]] = []
@@ -516,6 +844,11 @@ def _build_peaks(t, y, ys, starts, apexes, ends, valleys, sched, settings, marks
         else:
             clusters.append([k])
 
+    redraw = _choice(settings, "baseline_penetration") == "redraw"
+    noise = None
+    if redraw:
+        dtm = float(np.median(np.diff(t))) if t.size > 1 else 1e-6
+        peak_width = max(float(settings.peak_width), 3 * dtm)
     peaks: list[Peak] = []
     for cluster in clusters:
         first, last = cluster[0], cluster[-1]
@@ -524,6 +857,15 @@ def _build_peaks(t, y, ys, starts, apexes, ends, valleys, sched, settings, marks
             continue
         all_valleys = bool(getattr(sched, "switches", {}).get("baseline_all_valleys", [False])[
             min(s0, len(t) - 1)]) if hasattr(sched, "switches") else settings.baseline_all_valleys
+        plan = None
+        if redraw and not all_valleys and len(cluster) > 1:
+            if noise is None:
+                noise = _redraw_noise(t, y, peak_width)
+            plan = _redrawn_cluster(t, y, ys, starts, ends, cluster, marks, sched, noise)
+        if plan is not None:
+            units, base_from, base_to, starts_at, ends_at = plan
+        else:
+            units = [(pos, pos) for pos in range(len(cluster))]
         # the valley-bounded groups of the cluster: a shoulder drop does not end a group
         group_of: dict[int, tuple[int, int]] = {}
         group: list[int] = []
@@ -535,15 +877,23 @@ def _build_peaks(t, y, ys, starts, apexes, ends, valleys, sched, settings, marks
             group.append(k)
         for j in group:
             group_of[j] = (starts[group[0]], ends[group[-1]])
-        for k in cluster:
-            s, a, e = starts[k], apexes[k], ends[k]
+        # a unit is one piece, or (redraw) the pieces a noise valley above the redrawn baseline
+        # split; a unit left out of ``units`` is a wiggle whose span stays baseline
+        for p0, p1 in units:
+            k, k1 = cluster[p0], cluster[p1]
+            s, a, e = starts[k], apexes[k], ends[k1]
             if e <= s:
                 continue
-            sv, ev = valleys[k] if k < len(valleys) else (False, False)
+            sv = valleys[k][0] if k < len(valleys) else False
+            ev = valleys[k1][1] if k1 < len(valleys) else False
             if all_valleys:
                 gs, ge = group_of[k]
                 b_lo, b_hi = _baseline_level(t, y, gs, sched), _baseline_level(t, y, ge, sched)
                 t_lo, t_hi = t[gs], t[ge]
+            elif plan is not None:
+                bs, be = int(base_from[p0]), int(base_to[p1])
+                b_lo, b_hi = _baseline_level(t, y, bs, sched), _baseline_level(t, y, be, sched)
+                t_lo, t_hi = t[bs], t[be]
             else:
                 b_lo, b_hi = _baseline_level(t, y, s0, sched), _baseline_level(t, y, e1, sched)
                 t_lo, t_hi = t[s0], t[e1]
@@ -556,7 +906,7 @@ def _build_peaks(t, y, ys, starts, apexes, ends, valleys, sched, settings, marks
             base = b_lo + (b_hi - b_lo) * (seg_t - t_lo) / span
             above = seg_y - base
             area = float(trapezoid(np.clip(above, 0, None), seg_t)) * to_seconds
-            hint = hints[k] if hints is not None else None
+            hint = hints[k] if hints is not None and p0 == p1 else None
             if hint is not None and above.size:
                 ia = int(min(max(hint - s, 0), above.size - 1))
                 height = float(above[ia])
@@ -565,9 +915,14 @@ def _build_peaks(t, y, ys, starts, apexes, ends, valleys, sched, settings, marks
                 height = float(np.max(above)) if above.size else 0.0
                 apex_t = float(seg_t[int(np.argmax(above))]) if above.size else float(t[a])
             if marks is not None:
-                code = marks[k][0] + marks[k][1]
+                code = marks[k][0] + marks[k1][1]
             else:
                 code = ("V" if sv else "B") + ("V" if ev else "B")
+            if plan is not None:
+                if starts_at[p0]:
+                    code = "P" + code[1]
+                if ends_at[p1]:
+                    code = code[0] + "P"
             if np.any(above < -0.02 * max(float(np.max(above)) if above.size else 0.0, 1e-12)):
                 code = code[0] + "P"
             for st in sched.solvent_peak:
@@ -662,8 +1017,8 @@ def _apply_tangent_skim(t, y, peaks, sched, settings) -> list[Peak]:
     out = list(peaks)
     for i in range(1, len(out)):
         parent, child = out[i - 1], out[i]
-        if child.code[0] != "V" or child.height <= 0:
-            continue
+        if child.code[0] != "V" or child.height <= 0 or child.start != parent.end:
+            continue  # a rider starts at its parent's end (not after a piece left out)
         if ratio > 0 and parent.height / child.height >= ratio and parent.rt < child.rt:
             valley_y = float(np.interp(child.start, t, y))
             if valley_ratio > 0 and valley_y < valley_ratio * (child.height + child.baseline_start):

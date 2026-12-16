@@ -6,6 +6,23 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **A drop-line cluster's baseline can be redrawn where it runs above a whole peak**
+  (`integration.<signal>.baseline_penetration`: `keep`, the default in every bundled method and
+  for a method file without the key, integrates exactly as before and is left out of a method file
+  while it holds, so such a method is written as before; `redraw` is the alternative).
+  With a slope threshold set by hand far below a counts trace's noise (1.0 on a TIC of some 1e8
+  counts) the slope never settles: a whole analysis window becomes one cluster under one straight
+  baseline, the peaks lying under it get negative heights and are dropped, and the other areas
+  change with the window. `redraw` acts only on a cluster whose line lies more than the trace's
+  point noise above every point of some piece: the baseline is redrawn through the valleys the line
+  cuts through (code `P` there), the other valleys keep their drop lines, shoulder drops are never
+  baseline points, and a piece of such a cluster standing less than three times the point noise
+  above its own valley-to-valley line (a shoulder piece excepted) is not reported. Detection is
+  not changed. Over ten analysis windows of a 255-min oligonucleotide map TIC, 2 pieces were
+  dropped for a negative height instead of 784, 385 peaks instead of 276 passed the region floors,
+  and a peak read in four windows had areas of 1.47e8 to 1.51e8 (1.0e6 to 2.8e7 with `keep`); on
+  four public Orbitrap runs 5 pieces were dropped instead of 304. With the bundled UV settings the
+  UV traces measured were integrated the same either way. `integration_events.md` describes it.
 - **An attached UV file is the UV processing reads** (`--uv-csv`, the browser's 「UV 数据」).
   In 0.1.3 the file's trace was added to the run as "UV", replacing a trace of that name, and
   processing still took the trace `acquisition.uv_channel` named, else the first UV trace: on a

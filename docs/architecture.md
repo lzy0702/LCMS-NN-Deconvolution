@@ -814,6 +814,18 @@ share one baseline and are split by a drop line, which conserves the cluster's t
 See `integration_events.md`. The UV slope threshold of every bundled method is read from the
 trace's noise, per one-minute block (`chrom/integrate.py`).
 
+Where a slope threshold set by hand is far below a counts trace's noise, the slope never settles,
+a whole analysis window becomes one cluster, and its straight baseline runs above the smaller
+peaks: they get negative heights and are dropped, and the other areas depend on the window.
+`integration.<signal>.baseline_penetration: redraw` (`keep`, the straight line, is the default
+everywhere) changes only the clusters where that line lies more than the trace's point noise above
+every point of some piece: the baseline is redrawn through the valleys the line cuts through,
+deepest first, until none lies more than the point noise below it (a shoulder drop or a valley in a
+`baseline_hold` is never a baseline point; code `P` at the redrawn valleys); the other valleys keep
+their drop lines, and a piece of such a cluster that stands less than three times the point noise
+above its own valley-to-valley line, unless it is a shoulder, is not reported. Detection is not
+changed (`_build_peaks`, `_redrawn_cluster`; vectorised over the cluster's pieces).
+
 The UV area-% purity can be restricted to the sample's peaks (`quant.uv_purity_scope`,
 `quant/purity.py: uv_scope`). Each UV peak's span is moved onto the MS axis by the UV-to-MS delay
 (a plumbing volume over the flow rate, or the run's own estimate: `process.py:

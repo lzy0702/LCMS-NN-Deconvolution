@@ -624,7 +624,8 @@ NOT_ALIASED = {"instrument.shape", "instrument.saturation_kind", "acquisition.po
                "deconvolution.model", "deconvolution.providers", "regions.source",
                "integration.*.shoulders", "integration.*.tangent_skim_mode", "quant.main_species",
                "quant.calibration.mode", "integration.*.peak_end", "integration.*.slope_noise",
-               "integration.*.derivative", "quant.uv_purity_scope",
+               "integration.*.derivative", "integration.*.baseline_penetration",
+               "quant.uv_purity_scope",
                # a path, as the model's: the blank is read before the method is aliased, and its
                # file name is recorded aliased (results.json's uv_blank)
                "acquisition.uv_blank"}
@@ -666,6 +667,8 @@ def test_every_method_text_is_aliased_or_listed():
     d["report"]["title"] = f"Report {SECRET}"
     for settings in d["integration"].values():
         settings["timed_events"] = [{"time": 1.0, "event": f"note {SECRET}", "value": SECRET}]
+        # left out of the method file while "keep"
+        settings["baseline_penetration"] = f"keep {SECRET}"
     # read as a file written before 0.1.3, which loads any deconvolution.mass_type text (one
     # written by 0.1.3 must say average, mono or auto)
     d.pop("lcmsdeconv_version")

@@ -82,6 +82,20 @@ class IntegrationSettings:
     #: order 2 over half a peak width, for evenly sampled traces); apexes, valleys and peak
     #: starts are read on the bunched trace either way
     derivative: str = "bunched"
+    #: where a drop-line cluster's straight baseline runs through the signal: "keep" (the
+    #: default: one straight line from the cluster's first start to its last end, whatever it
+    #: cuts through) or "redraw". On a trace whose slope never settles (a counts TIC with
+    #: slope_sensitivity set by hand to a value its noise dwarfs) one cluster can span the whole
+    #: window, and a peak lying wholly under that line gets a negative height and is dropped,
+    #: while the others' areas depend on where the window starts and ends. "redraw" acts only on
+    #: a cluster whose line lies more than the trace's point noise above every point of some
+    #: piece: there the baseline is redrawn through the valleys the line cuts through (code P),
+    #: the other valleys keep their drop lines, and a piece that stands less than three times
+    #: the point noise above its own valley-to-valley line is not reported (a shoulder piece
+    #: always is). Every other cluster is integrated as with "keep" (chrom/integrate.py:
+    #: _redrawn_cluster). Left out of a method file while "keep" (omit_default), so a method
+    #: that leaves it there is written as before the setting existed
+    baseline_penetration: str = field(default="keep", metadata={"omit_default": True})
 
 
 @dataclass
@@ -593,6 +607,7 @@ INTEGRATION_CHOICES = {
     "slope_noise": ("trace", "blocks"),
     "shoulders": ("off", "drop", "tangent"),
     "derivative": ("bunched", "savgol"),
+    "baseline_penetration": ("keep", "redraw"),
 }
 
 
@@ -619,8 +634,8 @@ def choice_read(value: Any, choices: tuple[str, ...]) -> str:
 
 def keyword_settings_check(method: Method) -> None:
     """The keyword settings of a method file written by 0.1.3 or later checked: each integration
-    signal's ``peak_end``, ``slope_noise``, ``shoulders`` and ``derivative``
-    (:data:`INTEGRATION_CHOICES`) and
+    signal's ``peak_end``, ``slope_noise``, ``shoulders``, ``derivative`` and
+    ``baseline_penetration`` (:data:`INTEGRATION_CHOICES`) and
     ``quant.uv_purity_scope``. Raises ValueError otherwise."""
     for signal, settings in (method.integration or {}).items():
         for key, choices in INTEGRATION_CHOICES.items():
@@ -992,10 +1007,12 @@ def _to_plain(obj: Any) -> Any:
     if isinstance(obj, InstrumentModel):
         return obj.to_dict()
     if is_dataclass(obj) and not isinstance(obj, type):
-        # a setting marked omit_empty (regions.tic_exclude) is left out while it is empty
+        # a setting marked omit_empty (regions.tic_exclude) is left out while it is empty, one
+        # marked omit_default (integration.*.baseline_penetration) while it holds its default
         return {f.name: _to_plain(getattr(obj, f.name)) for f in fields(obj)
                 if f.metadata.get("setting", True)
-                and not (f.metadata.get("omit_empty") and not getattr(obj, f.name))}
+                and not (f.metadata.get("omit_empty") and not getattr(obj, f.name))
+                and not (f.metadata.get("omit_default") and getattr(obj, f.name) == f.default)}
     if isinstance(obj, dict):
         return {k: _to_plain(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):

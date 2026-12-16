@@ -206,6 +206,10 @@ UV 检测器与离子源串联时，同一物质到达两者的时间不同。�
 
 积分按曲线的斜率找峰的起点、峰顶和终点。斜率阈值为 0 时由曲线噪声读取（导数的五倍稳健偏差）：“斜率噪声”为“分块”时每分钟一块取中位数，死体积、柱冲洗或密集峰簇不会把阈值抬高（UV 默认）。大于 0 的数为手动阈值，单位是曲线单位每分钟：同一个数在 AU 曲线和计数曲线上含义完全不同。阈值偏高时小峰不被积分，软件会警告“斜率阈值是该曲线噪声所需的 N 倍”。
 
+### 基线穿透 {#baseline-penetration}
+
+谷连接的一组峰默认共用一条直线基线，从第一个峰的起点画到最后一个峰的终点，峰之间在谷处垂线切分（Agilent 默认）。斜率阈值手动设得远小于曲线噪声时（例如 1e8 计数的 TIC 用斜率阈值 1.0），斜率始终回不到阈值内，整个窗口连成一组：这条直线会从较低的峰上方穿过，这些峰得到负峰高而被丢弃，其余峰的面积随窗口的起止而变。“基线穿透”为重画（redraw）时，只有直线整体高出某个峰段一倍点噪声以上的组才改变：基线改画到被直线穿过的谷点（峰的起止代码为 P），其余谷仍垂线切分；这一组里自身谷到谷高度不足三倍点噪声的峰段不报告（肩峰段照常报告），以免噪声起伏成峰。其余峰组与保持（keep）完全相同。默认保持；各信号分别设置（TIC 一组也用于 TIC 区域和质量迹线色谱）。
+
 ### 定时积分事件 {#timed-events}
 
 与 Agilent 积分事件相同的定时事件，按 JSON 列表填写，每项为 {"time": 分钟, "event": 事件名, "value": 值}。例如 [{"time": 0.0, "event": "integration_off", "value": null}, {"time": 1.5, "event": "integration_on", "value": null}]。常用事件：integration_on / integration_off、solvent_peak（溶剂峰）、split_peak（分割）、baseline_now、baseline_hold、tangent_skim、front_tangent_skim、shoulders、peak_sum_slice，以及在某时刻改变 slope_sensitivity、peak_width、area_reject 等数值的事件。
@@ -225,6 +229,7 @@ UV 检测器与离子源串联时，同一物质到达两者的时间不同。�
 | 前切线撇峰的峰高比（高级） | `integration.<信号>.front_skim_height_ratio` | `0.0` / `0.0` / `0.0` | 母峰与子峰的峰高比高于此值时，母峰前沿上的子峰用切线撇峰（0 = 关）。 |
 | 撇峰的峰谷比（%）（高级） | `integration.<信号>.skim_valley_ratio` | `20.0` / `20.0` / `20.0` | 谷高须超过子峰高度的这个百分比才撇峰。 |
 | 每个谷都落基线（高级） | `integration.<信号>.baseline_all_valleys` | 关 / 关 / 关 | 开：谷到谷基线；关：峰簇内在谷处垂线切分，共用一条直线基线（Agilent 默认）。 |
+| 基线穿透（高级） | `integration.<信号>.baseline_penetration` | `keep` / `keep` / `keep` | 保持（keep，默认）：谷连接的一组峰共用一条直线基线，峰之间在谷处垂线切分；重画（redraw）：这条直线整体高出某个峰段一倍点噪声以上时（保持时该峰段得负峰高而被丢弃），基线改画到被直线穿过的谷点（代码 P），其余谷仍垂线切分，这一组里自身谷到谷高度不足三倍点噪声的峰段不报告（肩峰段照常报告）。见[基线穿透](#baseline-penetration)。 |
 | 检测负峰（高级） | `integration.<信号>.detect_negative_peaks` | 关 / 关 / 关 | 也积分向下的峰（用于积分事件）。 |
 | 固定峰宽（高级） | `integration.<信号>.fixed_peak_width` | 关 / 关 / 关 | 积分事件用：峰宽不随时间调整。 |
 | 面积上限（高级） | `integration.<信号>.max_area` | `0.0` / `0.0` / `0.0` | 面积高于此值的峰不报告（0 = 不限）。 |
