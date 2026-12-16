@@ -120,6 +120,16 @@ and shoulders exactly as `keep`; with `peak_end: settled` (`rda_iprp_neg_oligo`'
 of one trace was redrawn, which kept one more small peak. The integration took 0.7 to 0.8 times as
 long on those counts traces (fewer pieces to integrate) and as long on a UV trace.
 
+End to end, with `redraw` on the TIC alone (slope sensitivity 1.0) in the test methods of three
+public sets, the listed species found rose from 344 to 383: an oligonucleotide map run in two
+windows 120 to 151, three RNase digest runs (PXD033334) 202 to 202, five digest runs (PXD070755)
+22 to 30. The reports that neither a listed species nor a known form of one explains rose by 30
+to 89 in 7 of the 9 runs (they fell by 18 and 35 in the other two), and three runs lost more
+than two listed species (7, 6 and 26, while gaining 38, 6 and 19). On the four public Orbitrap
+runs all paper species were found either way; of the 29 SI-listed species `redraw` missed one
+at 0.02 % that `keep` found, with 206 reports instead of 236. The bundled methods therefore
+stay with `keep`.
+
 ## Manual integration
 
 `lcmsdeconv.chrom.integrate.manual_integrate(chrom, start, end, baseline_start, baseline_end)`

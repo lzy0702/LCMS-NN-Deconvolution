@@ -22,7 +22,10 @@ the method sets none.
   dropped for a negative height instead of 784, 385 peaks instead of 276 passed the region floors,
   and a peak read in four windows had areas of 1.47e8 to 1.51e8 (1.0e6 to 2.8e7 with `keep`); on
   four public Orbitrap runs 5 pieces were dropped instead of 304. With the bundled UV settings the
-  UV traces measured were integrated the same either way. `integration_events.md` describes it.
+  UV traces measured were integrated the same either way. End to end on public test runs,
+  `redraw` on the TIC found more listed species (383 instead of 344) but added up to 89 unexplained
+  reports in a run and lost more than two species in three runs, so the bundled methods stay
+  with `keep`. `integration_events.md` describes it.
 - **An attached UV file is the UV processing reads** (`--uv-csv`, the browser's 「UV 数据」).
   In 0.1.3 the file's trace was added to the run as "UV", replacing a trace of that name, and
   processing still took the trace `acquisition.uv_channel` named, else the first UV trace: on a
