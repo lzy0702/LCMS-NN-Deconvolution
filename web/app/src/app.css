@@ -411,9 +411,13 @@ table.sq-legend tr.sq-endrow td { background: var(--panel); }
 .eg-row .field-msg { margin: 2px 0 0; }
 .eg-row > .row { margin-top: 3px; }
 .eg-bound { margin: 0 0 6px 1.5em; }
-.eg-bound-lbl { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.eg-bound-lbl { display: flex; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 /* rows pasted from a paper's table */
 .paste-box { border: 1px solid var(--line); border-radius: 6px; margin: 6px 0; }
+/* the box and its "?" beside the summary line (outside the summary: no control inside it) */
+.paste-head { display: flex; align-items: flex-start; gap: 2px; }
+.paste-head > .paste-box { flex: 1 1 auto; min-width: 0; }
+.paste-head > .help-q { margin-top: 12px; }
 .paste-box > summary { cursor: pointer; padding: 4px 10px; background: var(--panel); border-radius: 6px; color: var(--fg); }
 .paste-box[open] > summary { border-radius: 6px 6px 0 0; border-bottom: 1px solid var(--line); }
 .paste-body { padding: 6px 10px 8px; }

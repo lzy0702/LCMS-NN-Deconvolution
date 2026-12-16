@@ -13,8 +13,13 @@
  *
  * Windows of DOCK_MIN px and wider: the panel is a column beside the tabs (body.help-docked) and
  * the page stays usable; the plots and the 2D map take the new width through their own
- * ResizeObservers. Narrower windows: it lies over the page (.is-overlay, aria-modal) with a scrim,
+ * ResizeObservers. Layouts that follow the page's width move the options when the panel docks or
+ * goes (the 处理 tab's two columns become one): the "?" that opened or closes it keeps its place
+ * in the window. Narrower windows: it lies over the page (.is-overlay, aria-modal) with a scrim,
  * the rest of the page inert; a click on the scrim or a tab switch closes it.
+ * Copies of one option's "?" (one per row, say) can carry an instance (opts.instance): when the
+ * page draws them again, the copy of the same instance takes the place of the one that opened the
+ * panel (its mark, a second click closing, the focus coming back), not the first copy.
  * Focus: over the page the panel takes it (its text, #help-body, which the arrow and page keys
  * scroll). Docked, a "?" pressed from the keyboard moves it into the panel and a mouse click
  * leaves it on the "?", so the page's keys keep working; from the panel Shift+Tab on its first
@@ -41,6 +46,7 @@
   var st = {
     id: null,          // the entry shown (null: closed)
     from: null,        // the element that opened it (its "?" button)
+    inst: null,        // that "?"'s instance (data-help-instance) among copies of its id, or null
     docked: true,      // mode of the open panel
     tab: null,         // the tab shown when the panel last saw a tab switch
     marked: [],        // elements with .help-current
@@ -422,10 +428,21 @@
     var list = t ? [].concat(t) : [b.closest('.help-target') || b.parentElement];
     return list.filter(function (x) { return x && x.nodeType === 1; });
   }
-  // the "?" whose option is highlighted: the one that opened the panel, else (after a redraw)
-  // the first visible one of the same id
+  function instOf(b) { return b && b.getAttribute ? b.getAttribute('data-help-instance') : null; }
+  // after a redraw: the copy of the same id and instance (the same row's "?") takes the place of
+  // the "?" that opened the panel, a visible one first
+  function follow() {
+    var f = st.from;
+    if (st.id === null || st.inst === null || (f && f.isConnected)) return;
+    var same = triggersOf(st.id).filter(function (b) { return instOf(b) === st.inst; });
+    var b = same.find(visible) || same[0];
+    if (b) st.from = b;
+  }
+  // the "?" whose option is highlighted: the one that opened the panel (or the copy that took its
+  // place), else (after a redraw) the first visible one of the same id
   function markSource() {
     if (st.id === null) return null;
+    follow();
     var f = st.from;
     if (f && f.isConnected && f.getAttribute && f.getAttribute('data-help') === st.id) return f;
     var all = triggersOf(st.id);
@@ -489,6 +506,32 @@
     if (scrim) scrim.hidden = !overlay;
     setInert(overlay);
   }
+  // Docking or closing the panel changes the page's width, and the layouts that follow it move
+  // the options (the 处理 tab's two columns become one below 1100 px of page, and back): the
+  // "?" keeps its place in the window, its scrolling box scrolling by as much as it moved (as far
+  // as the box can). `reveal`: one still outside the box (or the window) is brought just inside.
+  function scrollBoxOf(el) {
+    for (var p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      var oy = getComputedStyle(p).overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+    }
+    return null;
+  }
+  function topOf(el) { return visible(el) ? el.getBoundingClientRect().top : null; }
+  function holdPlace(el, top, reveal) {
+    if (!visible(el)) return;
+    var box = scrollBoxOf(el);
+    if (box && top !== null) {
+      var moved = el.getBoundingClientRect().top - top;
+      if (Math.abs(moved) >= 1) box.scrollTop += moved;
+    }
+    if (!reveal) return;
+    var r = el.getBoundingClientRect(), vh = window.innerHeight || document.documentElement.clientHeight;
+    var b = box ? box.getBoundingClientRect() : {top: 0, bottom: vh};
+    if (r.top < Math.max(b.top, 0) || r.bottom > Math.min(b.bottom, vh)) el.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }
+  function isDockedNow() { return document.body.classList.contains('help-docked'); }
+
   function onWidth() {
     var was = st.docked;
     applyMode();
@@ -511,12 +554,16 @@
     var panel = byId('help-panel');
     if (!panel || !id) return false;
     var o = opts || {};
+    var wasDocked = isDockedNow(), top = topOf(o.from);
     st.id = String(id);
     st.from = o.from || null;
+    st.inst = instOf(st.from);
     st.tab = LCMS.ui.shell ? LCMS.ui.shell.current : null;
     render(false);
     panel.hidden = false;
     applyMode();
+    // docked now: the page narrowed, its "?" stays where it was clicked
+    if (st.docked && !wasDocked && st.from && !panel.contains(st.from)) holdPlace(st.from, top, true);
     observe(true);
     applyMarks();
     if (o.focus !== false || !st.docked || !st.from) focusPanel();
@@ -535,24 +582,34 @@
    *  option, else the current tab) unless opts.restoreFocus is false. */
   function close(opts) {
     if (st.id === null) return false;
+    follow();
     var id = st.id, from = st.from;
     var panel = byId('help-panel');
+    var wasDocked = isDockedNow(), top = from && panel && !panel.contains(from) ? topOf(from) : null;
     st.id = null;
     st.from = null;
+    st.inst = null;
     if (st.factsRaf) { cancelAnimationFrame(st.factsRaf); st.factsRaf = 0; }
     if (panel) panel.hidden = true;
     observe(false);
     applyMode();
+    // the page widened again: the "?" stays where it was
+    if (wasDocked && top !== null) holdPlace(from, top, false);
     applyMarks();
     if (!opts || opts.restoreFocus !== false) restoreFocus(id, from);
     bus.emit('help:changed', {id: id, open: false, docked: st.docked});
     return true;
   }
-  /** What a "?" does: the same button again (or its option's, once the one that opened the
-   *  panel is gone) closes; any other shows its entry in place. `keyboard`: pressed with Enter
-   *  or Space (the focus then moves into the panel, docked too). */
+  /** What a "?" does: the same button again (or the copy that took its place after a redraw, or
+   *  its option's, once the one that opened the panel is gone and no copy took its place: of
+   *  copies with instances, only one of the same instance) closes; any other shows its entry in
+   *  place. `keyboard`: pressed with Enter or Space (the focus then moves into the panel, docked
+   *  too). */
   function toggle(id, from, keyboard) {
-    if (st.id !== null && st.id === String(id) && (st.from === from || !(st.from && st.from.isConnected))) {
+    follow();
+    var gone = !(st.from && st.from.isConnected);
+    if (st.id !== null && st.id === String(id) &&
+        (st.from === from || (gone && (st.inst === null || instOf(from) === null || instOf(from) === st.inst)))) {
       close();
       return false;
     }
@@ -561,7 +618,9 @@
 
   /** The "?" button of option `id`, named after the panel's title for it (the entry's title;
    *  opts.label where there is no entry): opts.target (Element or Element[] highlighted while
-   *  shown; default the button's .help-target ancestor, else its parent), opts.small (dense bars). */
+   *  shown; default the button's .help-target ancestor, else its parent), opts.small (dense bars),
+   *  opts.instance (which of several copies of the id this is, kept when the page draws it again:
+   *  data-help-instance). */
   function trigger(id, opts) {
     var o = opts || {};
     var e = entry(id);
@@ -570,6 +629,7 @@
     b.type = 'button';
     b.className = 'qbtn help-q' + (o.small ? ' help-q-sm' : '');
     b.setAttribute('data-help', id);
+    if (o.instance !== undefined && o.instance !== null && o.instance !== '') b.setAttribute('data-help-instance', String(o.instance));
     b.setAttribute('aria-controls', 'help-panel');
     // expanded only as the shown option's own "?" (applyMarks decides once it is in the page)
     b.setAttribute('aria-expanded', 'false');
@@ -609,6 +669,7 @@
    *  control after that "?", as if the panel stood right after it. True when handled. */
   function tabOut(e, panel) {
     if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey || !st.docked) return false;
+    follow();
     var from = st.from;
     if (!visible(from) || panel.contains(from)) return false;
     var own = tabbables(panel);

@@ -116,6 +116,13 @@ async function shot(page, name) {
 
 const panelOpen = (page) => page.waitForSelector('#help-panel:not([hidden])');
 const panelClosed = (page) => page.waitForSelector('#help-panel', { state: 'hidden' });
+// rows as a paper's supporting table prints them (the footnote says what * marks), as theme.spec.mjs
+const SI_TABLE = `Name Sequence (5'→3') Avg. MW (Da)
+FLP GalNAc dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 6793.98
+NC dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5162.25
+8-mer oC fA oA *oG *oU *fC *fG *dT 2,601.80
+* PO linkage; all other linkages are phosphorothioate (PS).`;
+
 const activeHelp = (page) => page.evaluate(() => {
   const a = document.activeElement;
   return { help: a && a.getAttribute('data-help'), inPanel: !!(a && a.closest('#help-panel')), id: a && a.id };
@@ -138,6 +145,28 @@ const OPTIONS = {
     ['#assume-polarity', 'assume-polarity'],
     ['#method-select', 'method-select'],
     ['#set-show-advanced', 'set-show-advanced'],
+    // the sample information editor (ui/sample.js); the first selector an element matches counts
+    ['#sample-kind, #sample-name, #sample-root > .row:first-child > button', 'sample:kind'],
+    ['#sample-formula', 'sample:formula'],
+    ['#sample-backbone', 'sample:backbone'],
+    ['#sample-5p, #sample-3p, #sample-5p-new, #sample-3p-new', 'sample:ends'],
+    ['#sample-linkage, #sample-to-starpo', 'sample:linkage'],
+    ['#sample-bases input', 'sample:composition'],
+    ['#sample-ps', 'sample:ps'],
+    ['#sample-comp-other', 'sample:comp-other'],
+    ['.eg-implied', 'sample:eg-implied', '.eg-row'],
+    ['.eg-row :is(input, select, button), #sample-eg-add', 'sample:endgroups', '.eg-bound, .eg-field'],
+    ['#sample-paste-convsel, #sample-paste-kind', 'sample:paste-reading', '#sample-paste'],
+    ['#sample-paste > summary, #sample-paste-text, #sample-paste-parse, .paste-use, .paste-notes > summary', 'sample:paste', '.paste-head'],
+    ['#sample-sequence[aria-label="序列 5′→3′"], #sample-seqpreview :is(button, summary), .eg-define', 'sample:sequence'],
+    ['#sample-sequence[aria-label="序列 N→C"]', 'sample:peptide-sequence'],
+    ['#sample-nterm, #sample-cterm', 'sample:peptide-ends'],
+    ['#sample-ss', 'sample:disulfides'],
+    ['#sample-aa input', 'sample:aa-composition'],
+    ['#sample-mass, #sample-masskind', 'sample:mass'],
+    ['#sample-extra', 'sample:extra'],
+    ['#sample-refmass, #sample-refkind', 'sample:refmass'],
+    ['#sample-tol, #sample-tolunit', 'sample:tol'],
   ],
   results: [
     ['#basis-switch button', 'basis-switch'],
@@ -207,8 +236,7 @@ OPTIONS.review.push(['#review-panel .help-target:has([data-help="review-charge-v
 OPTIONS.export.push(['.help-target:has([data-help="review-file"]) button:not(.help-q)', 'review-file']);
 
 /** Every help id of the page's options outside the settings rows: the keys LCMS.helpText must
- *  have, and the "?" buttons the sweeps below must find (the sample information editor has none
- *  yet). */
+ *  have, and the "?" buttons the sweeps below must find. */
 const HELP_IDS = [
   'assume-polarity', 'basis-switch', 'col-picker', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-title',
   'export-files', 'file-alias', 'file-run', 'file-uv', 'flt-hideForms', 'flt-hideRejected', 'flt-level', 'flt-mass',
@@ -217,7 +245,11 @@ const HELP_IDS = [
   'heatmap:kind', 'heatmap:legend', 'heatmap:marks', 'heatmap:polarity', 'heatmap:ramp', 'heatmap:range',
   'heatmap:yscale', 'method-select', 'plot:common', 'plot:deconv-scale', 'plot:tic-mode', 'plot:uv-align',
   'review-auto', 'review-charge-verdicts', 'review-comment', 'review-file', 'review-heatmap', 'review-include',
-  'review-notes', 'review-verdict', 'review:states-zoom', 'rl-unreviewed', 'set-show-advanced', 'theme-select',
+  'review-notes', 'review-verdict', 'review:states-zoom', 'rl-unreviewed', 'sample:aa-composition', 'sample:backbone',
+  'sample:comp-other', 'sample:composition', 'sample:disulfides', 'sample:eg-implied', 'sample:endgroups', 'sample:ends',
+  'sample:extra', 'sample:formula', 'sample:kind', 'sample:linkage', 'sample:mass', 'sample:paste', 'sample:paste-reading',
+  'sample:peptide-ends', 'sample:peptide-sequence', 'sample:ps', 'sample:refmass', 'sample:sequence', 'sample:tol',
+  'set-show-advanced', 'theme-select',
   'viewer:eic', 'viewer:polarity', 'viewer:species-overlay', 'viewer:tic-exclude-peak', 'viewer:traces',
 ];
 /** Controls with no "?" of their own, and why. */
@@ -230,7 +262,7 @@ const ALLOW = {
     ['.set-reset-all', 'plain action'],
     ['details.set-group > summary', 'group of settings rows'],
     ['#settings-root .set-row :is(input, select, textarea, button)', 'the row\'s own "?" (setting:<key>, checked apart)'],
-    ['#sample-root *', 'sample information: its explanations follow the rewritten sample editor'],
+    ['#sample-result summary', 'disclosures of the computed values (详细信息, 相关形式), explained by the sample "?" above them'],
   ],
   results: [
     ['#flt-reset', 'plain action'],
@@ -251,10 +283,11 @@ const ALLOW = {
 /** In the page: the visible controls of `root` without their "?" (a list of descriptions). */
 const SWEEP = ({ rootSel, options, allow }) => {
   const root = document.querySelector(rootSel);
+  // checkVisibility(): the content of a closed <details> keeps its boxes, but is not shown
   const shown = (el) => {
     if (el.closest('[hidden]')) return false;
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && el.checkVisibility();
   };
   const desc = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
     (el.getAttribute('data-ctl') ? '[data-ctl=' + el.getAttribute('data-ctl') + ']' : '') +
@@ -359,6 +392,42 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
   await page.evaluate(() => LCMS.ui.shell.show('viewer'));
   await page.waitForSelector('#viewer-root [data-tool="tic-all"]');
   await sweepAgain('viewer', 'an ion left out of the TIC');
+  // the sample information editor: each kind, and what only some input shows (an end's own
+  // definition row, a row for a word of the sequence, the switch to * = PO, the sequence's
+  // reading and its legend, an unknown word, rows read from a pasted table)
+  const sampleAgain = async (what, spec, waits) => {
+    await page.evaluate((s) => { LCMS.ui.shell.show('process'); LCMS.store.setSample(s); }, spec);
+    for (const w of waits) await page.waitForSelector(w);
+    await sweepAgain('process', 'sample: ' + what);
+  };
+  await sampleAgain('formula, computed', { kind: 'formula', formula: 'C10H13N5O4', reference_mass: 267.24 },
+    ['#sample-average', '#sample-refcmp']);
+  await sampleAgain('nucleic acid sequence', {
+    kind: 'oligo_sequence', sequence: 'dA*dC dG dT dA dC dG dT', backbone: 'dna', five_prime: 'Mod5',
+    end_groups: { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, X1: { mass: 100.5, mass_kind: 'mono' } },
+  }, ['#sample-seqchips .sq-chip', '#sample-to-starpo', '.eg-bound .eg-row', '#sample-endgroups .eg-row', 'details.sq-legend-box', '.eg-kind']);
+  await sampleAgain('an unknown word at the 5′ end', { kind: 'oligo_sequence', sequence: 'GalNAc dG dX dA', backbone: 'dna' },
+    ['#sample-seqpreview button.sq-unknown', '.eg-define']);
+  await sampleAgain('* = PO', { kind: 'oligo_sequence', sequence: 'A*CGTACGT', linkage_convention: 'star_po' }, ['#sample-ps-note']);
+  await page.evaluate(() => LCMS.store.setSample(null));
+  await page.click('#sample-paste > summary');
+  await page.fill('#sample-paste-text', SI_TABLE);
+  await page.click('#sample-paste-parse');
+  await page.waitForSelector('#sample-paste-rows .paste-use');
+  await page.click('#sample-paste-rows .paste-use[data-i="0"]');
+  await page.waitForSelector('#sample-paste-rows tr.used');
+  await page.waitForSelector('.eg-implied');
+  await sweepAgain('process', 'sample: rows read from a pasted table');
+  await sampleAgain('nucleic acid composition', { kind: 'oligo_composition', backbone: 'rna', composition: { A: 2, C: 2, G: 2, U: 2, mA: 1 }, ps_count: 3 },
+    ['#sample-bases', '#sample-comp-other']);
+  await sampleAgain('nucleic acid composition with end groups (an end\'s own row and the list)', {
+    kind: 'oligo_composition', backbone: 'dna', composition: { A: 2, C: 2, G: 2, T: 2 }, five_prime: 'Mod5',
+    end_groups: { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, X1: { mass: 100.5, mass_kind: 'mono' } },
+  }, ['#sample-bases', '.eg-bound .eg-row', '#sample-endgroups .eg-row', '#sample-eg-add']);
+  await sampleAgain('peptide sequence', { kind: 'peptide_sequence', sequence: 'GIVEQCCTSICSLYQLENYCN', disulfides: 1, n_term: 'acetyl' },
+    ['#sample-nterm', 'textarea[aria-label="序列 N→C"]']);
+  await sampleAgain('amino acid composition', { kind: 'peptide_composition', composition: { G: 2, A: 1, C: 2 } }, ['#sample-aa']);
+  await sampleAgain('expected mass', { kind: 'mass', mass: 7012.35, mass_kind: 'mono' }, ['#sample-mass']);
   // every option's "?" was found
   const unseen = HELP_IDS.filter((x) => !seen.has(x));
   for (const x of unseen) failures.push(x + ': no "?" found on any tab');
@@ -965,6 +1034,171 @@ uiTest('the settings editor keeps working with a row\'s explanation open (g)', a
   assert.equal(await page.getAttribute(`${rowSel} [data-help="setting:${key}"]`, 'aria-expanded'), 'true');
   await page.fill('#set-search', '');
   assert.equal(await page.locator('div.set-help').count(), 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// ------------------------------------------------------------------------------------------------
+// (h) the sample information editor: its "?" from the keyboard and across its redraws
+
+uiTest('the sample editor\'s "?" work from the keyboard and across its redraws, the focus stays (h)', async () => {
+  const { page, ctx, errors } = await openPage(WIDE);
+  await waitReady(page);
+  await page.evaluate(() => { LCMS.ui.shell.show('process'); document.getElementById('sample-root').scrollIntoView(); });
+  // a choice that redraws the form keeps the focus on it
+  await page.focus('#sample-kind');
+  await page.selectOption('#sample-kind', 'oligo_sequence');
+  await page.waitForSelector('#sample-linkage');
+  assert.equal((await activeHelp(page)).id, 'sample-kind', 'the redrawn form keeps the focus on its control');
+  // Tab from a control reaches its "?"; Enter opens the panel with the focus in the text
+  await page.focus('#sample-linkage');
+  await page.keyboard.press('Tab');
+  assert.equal((await activeHelp(page)).help, 'sample:linkage', 'Tab from the list reaches its "?"');
+  await page.keyboard.press('Enter');
+  await panelOpen(page);
+  assert.equal(await page.textContent('#help-title'), await page.evaluate(() => LCMS.helpText['sample:linkage'].title_zh));
+  assert.equal((await activeHelp(page)).inPanel, true, 'Enter on the "?" moves the focus into the panel');
+  assert.equal(await page.evaluate(() => !!document.querySelector('.help-current #sample-linkage')), true, 'the option is marked');
+  // a change that redraws the form: the new "?" keeps the mark, the list keeps the focus, the
+  // panel's 当前值 follows
+  await page.focus('#sample-linkage');
+  await page.selectOption('#sample-linkage', 'star_po');
+  await page.waitForSelector('#sample-ps-note');
+  await page.waitForFunction(() => {
+    const q = document.querySelector('#sample-root [data-help="sample:linkage"]');
+    return !!q && q.getAttribute('aria-expanded') === 'true' && !!document.querySelector('.help-current #sample-linkage');
+  });
+  assert.equal((await activeHelp(page)).id, 'sample-linkage', 'the list keeps the focus over the redraw');
+  await page.waitForFunction(() => /磷酸二酯（PO），未标出/.test((document.querySelector('#help-panel .help-facts') || {}).textContent || ''));
+  // typing a sequence: its reading comes in below, the focus stays in the box
+  await page.focus('#sample-sequence');
+  await page.keyboard.type('dA*dC dG dT dA');
+  await page.waitForSelector('#sample-seqchips .sq-chip');
+  assert.equal((await activeHelp(page)).id, 'sample-sequence', 'the sequence box keeps the focus');
+  // one "?" for two controls marks both (5′ 端 and 3′ 端)
+  await page.click('#sample-root [data-help="sample:ends"]');
+  await page.waitForFunction(() => document.getElementById('help-title').textContent === LCMS.helpText['sample:ends'].title_zh);
+  assert.equal(await page.evaluate(() => !!document.querySelector('.help-current #sample-5p') && !!document.querySelector('.help-current #sample-3p')), true);
+  // 新建… of an end: a definition row under that end with its own "?", the focus in its value
+  await page.click('#sample-5p-new');
+  await page.waitForSelector('.eg-bound .eg-row');
+  assert.match((await activeHelp(page)).id || '', /^sample-eg-.*-value$/, 'the new row\'s value has the focus');
+  assert.equal(await page.locator('.eg-bound [data-help="sample:endgroups"]').count(), 1);
+  // copies of one "?" (the 5′ end's own row and the list): after a redraw the mark stays with the
+  // copy that was clicked, and a click on the other copy shows its option instead of closing
+  const egMarks = () => page.evaluate(() => ({
+    title: document.getElementById('help-panel').hidden ? null : document.getElementById('help-title').textContent,
+    expanded: Array.from(document.querySelectorAll('#sample-root [data-help="sample:endgroups"]'))
+      .map((q) => (q.closest('.eg-bound') ? 'bound' : 'list') + '=' + q.getAttribute('aria-expanded')).join(','),
+    marked: Array.from(document.querySelectorAll('#sample-root .help-current')).map((x) => x.classList.contains('eg-bound') ? 'bound' : x.classList.contains('eg-field') ? 'list' : x.className).join(','),
+  }));
+  const egTitle = await page.evaluate(() => LCMS.helpText['sample:endgroups'].title_zh);
+  const redrawBound = async (type) => {
+    await page.selectOption('.eg-bound .eg-type', type);
+    await page.waitForFunction((t) => document.querySelector('.eg-bound .eg-type').value === t, type);
+    await page.waitForTimeout(150);
+  };
+  await page.click('#sample-root .eg-field [data-help="sample:endgroups"]');
+  await page.waitForFunction((t) => document.getElementById('help-title').textContent === t, egTitle);
+  assert.deepEqual(await egMarks(), { title: egTitle, expanded: 'bound=false,list=true', marked: 'list' }, 'the list\'s "?" marks the list');
+  await redrawBound('net_formula');
+  assert.deepEqual(await egMarks(), { title: egTitle, expanded: 'bound=false,list=true', marked: 'list' }, 'after a redraw the list keeps the mark');
+  await page.click('#sample-root .eg-bound [data-help="sample:endgroups"]');
+  await page.waitForTimeout(150);
+  assert.deepEqual(await egMarks(), { title: egTitle, expanded: 'bound=true,list=false', marked: 'bound' }, 'the 5′ row\'s "?" shows its row, the panel stays');
+  await redrawBound('smiles');
+  assert.deepEqual(await egMarks(), { title: egTitle, expanded: 'bound=true,list=false', marked: 'bound' }, 'after a redraw the 5′ row keeps the mark');
+  await page.click('#sample-root .eg-bound [data-help="sample:endgroups"]');
+  await panelClosed(page);
+  assert.equal((await activeHelp(page)).help, 'sample:endgroups', 'a second click on the redrawn "?" closes, the focus stays on it');
+  // the paste box's "?" sits beside its summary line and does not open the box
+  const pq = page.locator('#sample-root [data-help="sample:paste"]');
+  const geo = await pq.evaluate((q) => {
+    const s = document.querySelector('#sample-paste > summary').getBoundingClientRect(), r = q.getBoundingClientRect();
+    return { dy: Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2), right: r.left >= s.right - 1 };
+  });
+  assert.ok(geo.dy <= 4 && geo.right, 'the "?" beside the summary: ' + JSON.stringify(geo));
+  await pq.click();
+  await page.waitForFunction(() => document.getElementById('help-title').textContent === LCMS.helpText['sample:paste'].title_zh);
+  assert.equal(await page.evaluate(() => document.getElementById('sample-paste').open), false, 'the box stays closed');
+  await shot(page, 'sample_docked');
+  // every "?" of the editor shown is reached by Tab: walk the order from 类型 to the end of the
+  // editor (a closed <details> keeps boxes for its content but neither shows it nor lets Tab
+  // reach it: checkVisibility() tells what is shown)
+  const want = await page.evaluate(() => Array.from(document.querySelectorAll('#sample-root [data-help]'))
+    .filter((q) => q.checkVisibility()).map((q) => q.getAttribute('data-help')));
+  await page.focus('#sample-kind');
+  const reached = new Map();
+  for (let i = 0; i < 300; i++) {
+    await page.keyboard.press('Tab');
+    const a = await page.evaluate(() => {
+      const e = document.activeElement;
+      return { inRoot: !!(e && e.closest('#sample-root')), idx: Array.from(document.querySelectorAll('#sample-root [data-help]')).indexOf(e),
+               help: e && e.getAttribute('data-help') };
+    });
+    if (!a.inRoot) break;
+    if (a.idx >= 0) reached.set(a.idx, a.help);
+  }
+  assert.ok(want.length >= 8, '"?" shown in the editor: ' + want.join(','));
+  assert.deepEqual([...reached.values()], want, 'the "?" reached by Tab, in order');
+  // on a narrow window the editor and its page do not scroll sideways: every box of the editor
+  // ends inside it
+  await page.evaluate(() => LCMS.help.close());
+  await page.setViewportSize(NARROW);
+  await page.waitForTimeout(200);
+  const fit = await page.evaluate(() => {
+    const r = document.getElementById('sample-root'), R = r.getBoundingClientRect(), pane = document.getElementById('pane-process');
+    const out = Array.from(r.querySelectorAll('*')).filter((e) => e.getClientRects().length && e.getBoundingClientRect().right > R.right + 0.5)
+      .slice(0, 8).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + '.' + e.className);
+    return { out, pane: [pane.scrollWidth, pane.clientWidth], doc: [document.documentElement.scrollWidth, window.innerWidth] };
+  });
+  await page.evaluate(() => document.getElementById('sample-root').scrollIntoView());
+  await shot(page, 'sample_narrow');
+  assert.deepEqual(fit.out, [], 'boxes past the editor\'s right edge at 800 px');
+  assert.ok(fit.pane[0] <= fit.pane[1] && fit.doc[0] <= fit.doc[1], 'no sideways scroll at 800 px: ' + JSON.stringify(fit));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// ------------------------------------------------------------------------------------------------
+// (i) the docked panel narrows the page: at 1366 x 768 the 处理 tab's two columns become one, and
+// the sample editor (the second column) would move below the settings. The "?" that opened the
+// panel, and the option it marks, stay where they were in the window; closing it the same way.
+
+uiTest('docking the panel keeps the sample editor\'s "?" and its option in the window (i)', async () => {
+  const { page, ctx, errors } = await openPage(VIEW);
+  await waitReady(page);
+  await page.evaluate(() => { LCMS.ui.shell.show('process'); LCMS.store.setSample({ kind: 'oligo_sequence', sequence: 'dA*dC dG dT', backbone: 'dna' }); });
+  await page.waitForSelector('#sample-root [data-help="sample:linkage"]');
+  const where = (sel) => page.evaluate((s) => {
+    const q = document.querySelector(s), r = q.getBoundingClientRect();
+    const pane = document.getElementById('pane-process').getBoundingClientRect();
+    const cur = document.querySelector('.help-current'), c = cur ? cur.getBoundingClientRect() : null;
+    return { top: Math.round(r.top), inView: r.top >= pane.top && r.bottom <= pane.bottom,
+             cols: getComputedStyle(document.querySelector('.process-grid')).gridTemplateColumns.split(' ').length,
+             marked: c ? c.bottom > pane.top && c.top < pane.bottom : null };
+  }, sel);
+  for (const [what, sel, scrollTop] of [['the page at its top', '#sample-root [data-help="sample:linkage"]', 0],
+                                        ['the page scrolled', '#sample-root [data-help="sample:sequence"]', 150]]) {
+    await page.evaluate((y) => { document.getElementById('pane-process').scrollTop = y; }, scrollTop);
+    await page.waitForTimeout(150);
+    const before = await where(sel);
+    assert.equal(before.cols, 2, what + ': two columns before the panel opens');
+    await page.click(sel);
+    await panelOpen(page);
+    await page.waitForTimeout(150);
+    const open = await where(sel);
+    assert.equal(open.cols, 1, what + ': the docked panel leaves room for one column (the case this test is about)');
+    assert.ok(open.inView && Math.abs(open.top - before.top) <= 2 && open.marked,
+      what + ': the "?" and its option stay in the window: ' + JSON.stringify({ before, open }));
+    assert.equal((await activeHelp(page)).help, await page.getAttribute(sel, 'data-help'), what + ': the focus stays on the "?"');
+    await page.click(sel);
+    await panelClosed(page);
+    await page.waitForTimeout(150);
+    const closed = await where(sel);
+    assert.ok(closed.cols === 2 && closed.inView && Math.abs(closed.top - before.top) <= 2,
+      what + ': closed, the "?" is where it was: ' + JSON.stringify({ before, closed }));
+  }
   assert.deepEqual(errors, []);
   await ctx.close();
 });

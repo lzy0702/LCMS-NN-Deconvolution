@@ -120,6 +120,447 @@
       type_zh: '开关'
     },
 
+    // ------------------------------------------------------------------ 样品信息 (sample.js)
+
+    // sample.js KINDS, draw() (#sample-kind, #sample-name, the 清除 button), resetForm(),
+    // toSpec() (one kind's fields; name trimmed; composition counts of the kind's letters),
+    // compInput() (both grids read and write form.composition by letter; AA holds A C G T),
+    // S.setSample (store.js: review.sample, S.match = null); target.py compute() (name before the
+    // description); report/final.py SPEC_ZH (名称)
+    'sample:kind': {
+      title_zh: '样品信息：类型、名称与清除',
+      what_zh: [
+        '「类型」决定如何说明期望的分子：分子式；核酸：序列（5′→3′）；核酸：碱基组成（各残基个数和 PS 连接数）；' +
+          '肽段：序列（N→C）；肽段：氨基酸组成；期望质量（只有一个质量）。下方随之换成该类型的栏目；计算和保存只用当前类型的栏目，' +
+          '切换类型时已填的内容不清空（核酸和肽段的序列共用一栏文字，碱基组成与氨基酸组成中 A、C、G、T 的个数也共用：' +
+          '例如核酸的 A 5 切换后成为丙氨酸 A 5，按肽段计算）。',
+        '「名称」可选，例如「主成分」，只用于标识：显示在理论值的说明中，随样品信息保存在审阅文件中，并列在导出的报告和工作簿中，不参与计算和比对。',
+        '「清除」清空名称和所填的内容（分子式、序列、碱基或氨基酸个数、其他残基、PS 连接数、期望质量、附加组成、端基定义、文献质量；二硫键数回到 0），' +
+          '并移除样品信息和与结果的比对。类型、骨架、「* 的含义」、肽段的末端、质量类型、文献质量类型和比对容差不变；' +
+          '5′ 端或 3′ 端选的是自定义端基时回到羟基 OH，选的是磷酸或库中端基时保持。',
+        '样品信息只作参照，不改变处理结果：填写后即计算理论值（正在处理数据时等处理结束），处理完成后与结果中的物种比对。'
+      ],
+      default_zh: '类型为分子式；名称为空。',
+      when_zh: '按手头的信息选类型：有序列时选序列，只有组成时选组成，只有一个质量时选期望质量。换一个样品时先点「清除」。',
+      doc: 'sample#kinds',
+      see: ['sample#theory'],
+      type_zh: '选项、文字、按钮',
+      value_of: 'sample-kind'
+    },
+
+    // sample.js draw() #sample-formula, toSpec() (white space removed); target.py parse_formula
+    // (case-sensitive symbols, () [] {} groups, + - and '·', a leading multiplier, isotope labels
+    // refused, negative counts refused for this kind, unknown symbols listed)
+    'sample:formula': {
+      title_zh: '分子式',
+      what_zh: [
+        '期望分子的元素组成：中性分子，不含加合物和电荷，例如 C10H13N5O4。元素符号区分大小写（Co 是钴，CO 是碳和氧）；可用括号（C2H5(CH2)3OH）；' +
+          '几部分可用 +、- 或 · 连接，部分前的数字表示倍数（CuSO4·5H2O、C10H13N5O4-H2O）；空格忽略。',
+        '不认识的元素符号报错，并列出支持的元素；同位素标记（如 (13C)）和为负的原子数不接受。由分子式算出单同位素质量、平均质量和同位素分布；分子式没有相关形式。'
+      ],
+      default_zh: '空（不计算）。',
+      when_zh: '知道样品的确切组成，又不按序列描述核酸或肽段时（小分子、整体给出组成的缀合物）。',
+      doc: 'sample#formula',
+      type_zh: '文字'
+    },
+
+    // sample.js draw() #sample-backbone (sequence: '' 自动, dna, rna; composition: dna, rna, sent as
+    // backbone || 'dna'), #sample-backbone-auto, compLetters(); oligo_tokens.py _structure (no
+    // backbone: T and U an error, U rna, T dna, RNA nucleotides / RNA_ONLY / RNA_ENDS without DNA
+    // nucleotides rna; dna with RNA marks, plain letters and no T an error; T on RNA, U on DNA);
+    // target.py _token_chain (rna and every unit but spacers in the dna group: an error) and
+    // _backbone (forced d(...) on rna: the same error)
+    'sample:backbone': {
+      title_zh: '骨架',
+      what_zh: [
+        '核酸的糖：DNA（2′-脱氧核糖，普通字母 A、C、G、T）或 RNA（核糖，普通字母 A、C、G、U）。骨架决定不带糖信息的写法按哪种糖计算：' +
+          '单字母 A、C、G、T、U、I，以及 MeC、m5C、m5U、m6A 这类记号；dA、rA、mA、fA 等记号自身已说明糖，骨架不改变它们的计算。',
+        '「核酸：序列」可选「自动（按序列）」：普通字母中有 U 时按 RNA，有 T 时按 DNA，T 与 U 同时出现时报错；都没有时，序列中有 RNA 核苷酸（rA 等）、' +
+          'RNA 特有的修饰（Ψ、m1Ψ、mo5U）或 RNA 特有的端基（帽结构 Cap0、ARCA、5′-三磷酸）而没有 DNA 核苷酸（dA 等）时按 RNA 并提示，否则按 DNA。',
+        '选 DNA 而序列中有 RNA 特有的修饰或端基、普通字母中又没有 T 时报错：请改选 RNA，或把普通字母写成 dA、rA 等明确的记号。' +
+          'DNA 中的 U、RNA 中的 T 也报错（请写 dU、dT 或 m5U）；m6A 只有 RNA 形式。' +
+          '整条序列都是 DNA 核苷酸（dA、dMeC、d(…) 等；间隔臂不计）而骨架选 RNA 时报错：请改选 DNA 或「自动」。',
+        '「核酸：碱基组成」只有 DNA 和 RNA 两项，四个格的字母随之为 A、C、G、T 或 A、C、G、U。'
+      ],
+      default_zh: '核酸：序列为「自动（按序列）」；核酸：碱基组成为 DNA。',
+      when_zh: '序列只用普通字母而没有 T 或 U 可判断时（例如只有 A、C、G），或自动判断与实际不符时，明确选择。',
+      doc: 'sample#oligo',
+      see: ['sample#oligo-tokens'],
+      type_zh: '选项',
+      value_of: 'sample-backbone'
+    },
+
+    // sample.js endSelect()/fillEndSelect() (OH, phosphate, the library's end groups whose `ends`
+    // hold that end, the user's names), endNewBtn() (Mod5/Mod3 via uniqueName, chosen for the end,
+    // type smiles, focus on its value), draw() .eg-bound; target.py _end_field and _oligo_ext (an
+    // end at the wrong end, the field and the sequence must agree, RNA ends and the backbone);
+    // library(): the end groups and their ends
+    'sample:ends': {
+      title_zh: '末端（5′ 端、3′ 端）',
+      what_zh: [
+        '核酸两端的基团。羟基 OH：线性寡核苷酸的 5′-OH、3′-OH，不另加组成。磷酸 phosphate：加 HPO3。' +
+          '「库中端基」列出可用于这一端的库中端基（如硫代磷酸、5′-二磷酸、5′-三磷酸、帽结构 Cap0、ARCA、氨基修饰、巯基修饰、C3 间隔臂末端、生物素、3′-反向 dT；' +
+          '只能用于另一端的不列出）。「自定义端基」列出「端基定义」中已有的名称；选了某个自定义端基时，它的定义行显示在该端下方。',
+        '「新建…」新建一行自定义端基（名称 Mod5 或 Mod3，已有同名时加 _2 等，定义方式为 SMILES）并选为该端，光标移到该行的定义栏。',
+        '端基也可以写在序列的开头或末尾（如 Amino-C6 dA dC、/5Phos/dAdC、pACGT）。两处只能写一处，两处都写而不相同时报错。' +
+          '帽结构、ARCA 和 5′-三磷酸是 RNA 特有的：骨架为「自动」而普通字母中没有 T、序列中也没有 DNA 核苷酸时，普通字母随之按 RNA 计算；' +
+          '骨架为 DNA、序列中有普通字母而其中没有 T 时报错。'
+      ],
+      default_zh: '5′ 端与 3′ 端都是羟基 OH。',
+      when_zh: '分子带末端磷酸、帽结构、氨基或巯基连接臂、生物素等末端修饰，而序列中没有写出时；库中没有的端基用「新建…」定义。',
+      doc: 'sample#oligo',
+      see: ['sample#end-groups'],
+      type_zh: '选项、按钮'
+    },
+
+    // sample.js LINKAGE, draw() #sample-linkage (#sample-ps-note under star_po), starPo(), toSpec()
+    // (linkage_convention sent only as star_po; ps_count then not sent), seqHints()
+    // #sample-to-starpo (>= 4 residues, 1-2 '*', >= 2 linkages left PO, no PS count; focus back on
+    // the list), useRow(); oligo_tokens.py (convention maps '*'); target.py _compare_reference
+    // (its warning names 文献质量: sample.js msgPlace puts it under that field)
+    'sample:linkage': {
+      title_zh: '* 的含义（连接约定）',
+      what_zh: [
+        '「核酸：序列」中 * 代表哪种连接。「* = 硫代（PS），未标出的为磷酸二酯（PO）」：多数论文和合成单的写法，A*C*G 有 2 个 PS。' +
+          '「* = 磷酸二酯（PO），未标出的为硫代（PS）」：全硫代的寡核苷酸常这样只标出少数 PO 连接，并在表注中说明；此时 A*CGT 有 1 个 PO、2 个 PS，' +
+          '「PS 连接数」一栏不显示，PS 数由序列得出。',
+        'PS 连接比 PO 多一个 S、少一个 O（约 +16 Da），选错时每个连接都差这么多。软件不按序列猜测，请按来源选择；' +
+          '填写了文献质量而差值约为 16 Da 的整数倍时，「文献质量」一栏下方提示检查这一项。',
+        '按「* = 硫代」读取、序列中只有 1–2 个 *、其余至少 2 个连接按 PO 计算、又没有填写 PS 连接数时（至少 4 个残基），序列下方提示，' +
+          '并有按钮「改为 * = 磷酸二酯（PO）」一键改选。用「从论文表格粘贴」时，表注或表中质量能可靠说明 * 的含义的，使用某行即按表格改过来。',
+        '选第二项时，审阅文件和导出的样品信息中记为连接约定 star_po；默认的第一项（star_ps）不另记。'
+      ],
+      default_zh: '* = 硫代（PS），未标出的为磷酸二酯（PO）（star_ps）。',
+      when_zh: '来源（表注、合成单）说明 * 标出的是 PO 连接、其余为 PS 时，选第二项。',
+      doc: 'sample#linkage',
+      see: ['sample#oligo-paste'],
+      type_zh: '选项',
+      value_of: 'sample-linkage',
+      key: 'linkage_convention'
+    },
+
+    // sample.js draw() textarea#sample-sequence (序列 5′→3′), seqInfo(), seqHints() #sample-casehint,
+    // renderPreview()/legend()/tokenLine() (chips, PS/PO marks, 记号对照, button.sq-unknown ->
+    // defineEnd), renderMessages() (.eg-define); oligo_tokens.py (case-sensitive codes, separators
+    // " -_,;", run-together codes, '*' placement, MC_AMBIGUOUS, _LNA_LITERAL, _MOE_LITERAL;
+    // _read: two equally preferred readings that differ an error; _run_together_m: AmCmG read as
+    // A mC mG with a warning); target.py parse_oligo_sequence (letters, d(...), 5'-/-3' marks,
+    // '*' rules), _backbone (d(...) on rna an error)
+    'sample:sequence': {
+      title_zh: '序列 5′→3′（核酸）',
+      what_zh: [
+        '按 5′→3′ 填写，两种写法自动识别。单字母写法：A*C*G*T、5\'-ACGT-3\'、d(ACGT)；字母不区分大小写，空格、- 和 _ 忽略，' +
+          '字母代表的糖由「骨架」决定（d(…) 为 DNA；骨架选 RNA 时报错）。记号写法：每个核苷酸一个记号，区分大小写（只差大小写时提示正确写法），' +
+          '可用空格、-、_、逗号或分号分开，也可连写（dAdCdG）：连写能分成两种不同的记号、又无法确定用哪一种时报错，请用空格分开。' +
+          '\'m\' 可属于前后两个核苷酸时（AmCmG 可读作 A mC mG 或 Am Cm G）不因此报错，而是按前一种读取并提示：两种读法组成相同，' +
+          '但缺一个核苷酸的相关产物（n-1）不同，指后一种时请用空格分开（Am Cm G）或写成 oA、2\'-OMe-A 等明确的记号。',
+        '记号的前缀说明糖：d 为 DNA（dA），r 为 RNA（rA），m 或 o 为 2′-OMe（mA、oA），f 为 2′-F（fA），e 为 2′-MOE（eA、e5mC），+ 或 l 为 LNA（+A、+MeC），' +
+          'cEt- 为 cEt（cEt-A）；也可写 2\'-OMe-A、A(2\'-OMe) 等。dMeC、d5mC 为 5-甲基-dC；Ψ、m1Ψ、mo5U 为 RNA 碱基修饰；SpC3、Sp18 等为间隔臂（计入链长）；' +
+          '合成单的 /…/ 代码（/5Phos/、/iMe-dC/、/3InvdT/ 等）可直接用。用后缀表示修饰的写法（Ae、mCe、Af）还不支持，会报错。',
+        '* 写在两个核苷酸之间，表示一个连接（PS 还是 PO 见「* 的含义」）；不能写在第一个核苷酸之前或最后一个之后，不能连写两个，' +
+          '也不能写在端基与核苷酸之间。序列开头或末尾可写端基：库中端基的名称或代码，或在「端基定义」中定义的名称。',
+        'mC 在其余核苷酸都是 DNA 时有两种可能（2′-OMe-C 或 5-甲基-dC），报错：请写 oC 或 2\'-OMe-C，或 dMeC；与 2′-OMe、RNA 等其他核苷酸同在时按 2′-OMe-C 读取。' +
+          '+C 按未甲基化的 LNA C、eC 和 eU 按未甲基化的碱基计算，并提示（是否应为 +MeC、eMeC、eT）。单字母中大小写混用时（如 siRNA 中小写表示 2′-OMe），' +
+          '序列下方提示：修饰核苷酸请写成记号。',
+        '序列下方给出链长和 PS、PO 连接数，以及软件的读法：每个残基一格，其间标出 PS 或 PO，两端标出端基；「记号对照」列出每种记号的读法、残基组成和个数。' +
+          '不认识的记号标出；位于两端的可以点击，或点「定义端基 \'…\'…」，在「端基定义」中为它新建一行。'
+      ],
+      default_zh: '空（不计算）。',
+      when_zh: '知道核酸序列时填写；从论文或合成单复制的序列可直接粘贴，再核对下方的读法。',
+      doc: 'sample#oligo-tokens',
+      see: ['sample#oligo', 'sample#linkage', 'sample#end-groups'],
+      type_zh: '文字'
+    },
+
+    // sample.js draw() #sample-ps (oligo_sequence under star_ps), psGiven(), toSpec() (sent when
+    // filled); target.py _oligo_legacy / _token_chain (the '*' count wins; 0 beside '*' ignored with
+    // a warning; another count an error; more than n-1 an error; positions unknown without '*'
+    // unless 0 or n-1: no n-1 products)
+    'sample:ps': {
+      title_zh: 'PS 连接数',
+      what_zh: [
+        '「核酸：序列」中硫代磷酸酯（PS）连接的个数：每个 PS 连接把一个非桥连的 O 换成 S（约 +16 Da）。序列没有用 * 标出硫代位置时在这里填写：' +
+          '质量按个数计算，但 PS 的位置未知，5′ 端或 3′ 端少一个核苷酸的产物（n-1）无法确定含几个 PS，不列出（全部连接都是 PS 时除外）。',
+        '留空时按序列中 * 的个数计算。序列中有 * 时，所填个数须与 * 的个数相同，否则报错；填 0 时不采用，按 * 计数并提示。个数不能超过连接数（残基数 − 1）。',
+        '只在「* 的含义」为「* = 硫代（PS）」时有这一栏；改为「* = 磷酸二酯（PO）」时 PS 数由序列得出，这一栏换成一句说明。'
+      ],
+      default_zh: '空：按序列中的 * 计数。',
+      when_zh: '来源只给出序列和 PS 个数（或「全硫代」），没有逐个标出 * 时填写。',
+      doc: 'sample#oligo',
+      see: ['sample#linkage', 'sample#related-forms'],
+      type_zh: '整数',
+      range_zh: '0 – 连接数（残基数 − 1）'
+    },
+
+    // sample.js draw() oligo_composition: #sample-bases (compInput per compLetters()) with
+    // #sample-ps (0 when empty), toSpec() (counts > 0, backbone || 'dna', ps_count); target.py
+    // oligo_formula (residues - HPO3 + H2O, S for O per PS, ends), ps > n-1 an error; related
+    // forms of a composition (no n-1)
+    'sample:composition': {
+      title_zh: '碱基组成（碱基数与 PS 连接数）',
+      what_zh: [
+        '「核酸：碱基组成」：只知道组成、不知道序列时，填写四种普通核苷酸各自的个数和 PS 连接数。格中的字母随「骨架」而定：' +
+          'DNA 为 A、C、G、T（脱氧核苷酸），RNA 为 A、C、G、U（核糖核苷酸）。空格计为 0；其他残基填在「其他残基」中。',
+        '组成按线性寡核苷酸计算：各残基之和 − HPO3 + H2O，每个 PS 连接把一个 O 换成 S，两端按「5′ 端」「3′ 端」加上端基。' +
+          'PS 的位置未知，因此不列出 n-1 等要按序列才能确定的相关形式。',
+        'PS：PS 连接的个数，不能超过残基数（含其他残基）− 1。'
+      ],
+      default_zh: '各格为空（0）；PS 为 0。',
+      when_zh: '只有碱基组成时用这种类型；有序列时用「核酸：序列」。',
+      doc: 'sample#oligo',
+      see: ['sample#related-forms'],
+      type_zh: '整数',
+      range_zh: '各格 ≥ 0；PS 为 0 – 残基数 − 1'
+    },
+
+    // sample.js draw() #sample-comp-other, otherResidues() (code and count, ':' '=' or a space
+    // between, items split by space , ; 、), toSpec() (added to the four boxes; text that does not
+    // split goes to the engine as it is), fromSpec(); target.py _code_composition (MC_AMBIGUOUS,
+    // U on DNA, T on RNA)
+    'sample:comp-other': {
+      title_zh: '其他残基',
+      what_zh: [
+        '「核酸：碱基组成」中四个格以外的残基：修饰核苷酸、间隔臂等，写记号和个数，例如 dMeC 4, mA 2。记号与个数之间可用空格、: 或 =，' +
+          '各项之间用空格、逗号、分号或顿号分开；记号以数字结尾时（如 Sp18），个数前加 : 或空格（Sp18:2）。记号与「序列」中的相同，区分大小写；' +
+          '同一记号写两次时个数相加，写了格中的字母时也加到该格的个数上。',
+        '组成中有 mC 而其余都是 DNA 残基时报错（2′-OMe-C 与 5-甲基-dC 无法区分）：请写 oC 或 dMeC。骨架为 DNA 时不能有 U，为 RNA 时不能有 T。'
+      ],
+      default_zh: '空。',
+      when_zh: '组成中有修饰核苷酸或间隔臂时填写。',
+      doc: 'sample#oligo',
+      see: ['sample#oligo-tokens'],
+      type_zh: '文字'
+    },
+
+    // sample.js END_TYPES, egRow() (name, type, value, mass kind, 删除, hint, the engine's reading
+    // under the row: defText), rename()/builtinName()/badNameNote(), removeRow() (an end using the
+    // name goes back to OH), #sample-eg-add, endGroupsSpec() (rows without a name and repeated
+    // names not sent); target.py _end_group_defs (20 at most, name pattern, builtin and residue
+    // names, library override warning, one field, mass within 1e5 Da, unused errors as warnings),
+    // _evaluate_end_def; smiles.end_group (one '*', O-O warning, charges, '.' parts)
+    'sample:endgroups': {
+      title_zh: '端基定义（自定义端基）',
+      what_zh: [
+        '为库中没有的端基（如 GalNAc 偶联物）起一个名称并说明其组成；这个名称可写在序列的开头或末尾，或在「5′ 端」「3′ 端」中选择。' +
+          '每行：名称、定义方式、定义；「删除」删去这一行（某一端正在用它时，该端回到 OH）。行下给出软件算出的净增组成和质量（单同位素、平均），' +
+          '或错误所在；定义了却没有用到时注明。',
+        '定义方式（只填一项）：SMILES——端基的结构，恰好一个 *，* 代表寡核苷酸末端的氧，端基取代该羟基上的 H，例如 5′-氨基 C6 为 *P(=O)(O)OCCCCCCN；' +
+          '* 直接连在 O 上时提示可能多写了一个氧；带电荷的结构按中性计算（每个电荷加减一个 H）并提示，用 . 分开的反离子不计入。' +
+          'R 的分子式——取代末端 OH 上 H 的基团 R（R–O–寡核苷酸），例如 C6H15NO3P，净增为 R − H。' +
+          '净增组成——端基使分子增加的组成（相对于末端为 OH），可写以 - 开头的部分表示减去，例如磷酸为 HO3P。' +
+          '库中端基——库中的名称、别名或合成单代码（amino_c6、Amino-C6、5AmMC6）。' +
+          '只给质量——端基使分子增加的质量（Da，绝对值不超过 100000）及其类型（平均或单同位素）：结果只有这一种质量，没有分子式和同位素分布。',
+        '名称以字母开头，最多 40 个字符，可含字母、数字和 _ + . ( ) -；不能重名（不区分大小写），不能用内置端基的写法（OH、phosphate、p；页面不接受这样的改名并说明），' +
+          '也不能与库中的残基记号相同或能读成序列。与库中端基同名时按这里的定义计算并提示。最多 20 条；有误的定义只在用到时报错，未用到时只提示。'
+      ],
+      default_zh: '没有定义；新行的定义方式为 SMILES。',
+      when_zh: '序列或末端中有库中没有的端基、偶联物或连接臂时。有结构时宜用 SMILES（结果才有分子式和同位素分布），只知道质量时用「只给质量」。',
+      doc: 'sample#end-groups',
+      see: ['sample#oligo-paste'],
+      type_zh: '列表（名称、定义方式、定义）'
+    },
+
+    // sample.js useRow() (row.implied from pairRow() or the row's implied_net), egRow() (the
+    // button while the row is a mass or has no value: type mass, value toFixed(2), its kind,
+    // implied_used), refCell() (a mass from that row's own paper mass: no independent check)
+    'sample:eg-implied': {
+      title_zh: '采用表中推得的质量',
+      what_zh: [
+        '用「从论文表格粘贴」使用了一行、而该行序列中有一个未定义的端基名称时，该名称的定义行中出现这个按钮，写明推得的质量、质量类型和推得时 * 的读法。' +
+          '点它，这一行改为「只给质量」，填入推得的质量（保留两位小数）和类型，之后可照常修改。定义已填写、又不是「只给质量」时不出现。',
+        '来源写在按钮旁：表中另有一行与它只差这个名称时（如含与不含 GalNAc 的两行），用两行质量之差，不依赖序列其余部分的计算；' +
+          '否则用这一行的质量减去其余部分的计算值，这依赖当时 * 的读法，而且采用后这一行「文献质量」的比较不再是独立的检验（差值必然接近 0），' +
+          '理论值处会写明，不再显示「相符」。',
+        '只给质量的端基没有分子式：结果只有这一种质量，没有元素组成和同位素分布。'
+      ],
+      action: true,
+      when_zh: '文献没有给出端基结构，只给出含端基的分子质量时；有结构时宜用 SMILES 定义。',
+      doc: 'sample#oligo-paste',
+      see: ['sample#end-groups'],
+      type_zh: '按钮'
+    },
+
+    // sample.js pasteBox() (#sample-paste-text, #sample-paste-parse; open state and text kept while
+    // the page is open, not saved), parsePaste(), renderPaste() (row colour: average max(0.5 Da,
+    // 50 ppm), mono max(0.05 Da, 10 ppm); skipped lines; 读取说明), useRow(); oligo_table.py rows
+    // (MAX_TABLE_ROWS 200, MAX_TABLE_LINES 1000, MAX_TABLE_TEXT 200000)
+    'sample:paste': {
+      title_zh: '从论文表格粘贴',
+      what_zh: [
+        '「核酸：序列」下方的粘贴框：把论文或补充材料表格中的若干行（名称、序列、质量）连同表头和表注粘贴进来，点「读取表格行」。' +
+          '每行列出行号、名称、序列、表中质量、计算值和「计算 − 表中」之差，在容差内（平均质量 0.5 Da 与 50 ppm 中较大者，单同位素质量 0.05 Da 与 10 ppm 中较大者）' +
+          '与超出时标色不同。序列中有未定义端基名称的行写出「缺 \'…\'」和推得的质量，有误的行写出错误；没有作为序列行读取的行列在表下。' +
+          '一次最多读取 200 行序列（只看前 1000 个非空行，超过 200,000 个字符时不读取）。',
+        '读取按上方的骨架和已有的端基定义进行；改了它们后，再点一次「读取表格行」重新计算。粘贴框的内容只在页面打开期间保留，不随样品信息保存。',
+        '「使用此行」把这一行填到上方：类型改为「核酸：序列」，填入名称和序列，表中质量填入「文献质量」（类型同表中质量），PS 连接数清空，' +
+          '5′ 端和 3′ 端回到 OH（表中序列已写出端基）；表格可靠地说明了 * 的含义时「* 的含义」随之改过来，否则保留并提示核对；' +
+          '缺定义的名称在「端基定义」中新建一行。框中的提示说明改了什么；之后改动序列，这一行不再标为「已填入」。'
+      ],
+      default_zh: '收起，框中为空。',
+      when_zh: '序列来自论文的表格、尤其是表中给出了质量时：读取后核对「计算 − 表中」，再使用要的那一行。只有一条序列时也可直接粘贴到「序列 5′→3′」中。',
+      doc: 'sample#oligo-paste',
+      see: ['sample#linkage', 'sample#end-groups'],
+      type_zh: '文字、按钮'
+    },
+
+    // sample.js pasteBox() #sample-paste-convsel ('' auto, star_ps, star_po), #sample-paste-kind
+    // ('' auto, average, mono), both re-read a table already read; parsePaste() (auto: read with
+    // the form's convention, again with detectConvention()'s when the table shows the other),
+    // convNote(), renderPaste() kind note, useRow(); oligo_table.py (footnote convention_hint,
+    // convention_check by row masses, header _AVG / _MONO words)
+    'sample:paste-reading': {
+      title_zh: '表中 * 的含义与质量类型',
+      what_zh: [
+        '读取粘贴的表格时，* 按哪种连接、表中质量按哪种类型与计算值比较。改选后，已读取的表格立即重新读取。',
+        '「表中 * 的含义」为「自动」时：表注写明了 * 的含义（如「* PO linkage」），或表中有行的质量只在一种含义下与计算值相符、又没有相反的迹象时，按表格读取' +
+          '（与上方「* 的含义」不同时改用表格的含义重新读取）；否则按上方「* 的含义」读取并提示核对。读取结果上方写明用了哪一种及其依据。' +
+          '选定一种时总按所选读取，表注或表中质量说法不同时注明。',
+        '「表中质量」为「自动」时：表头中有 avg、average、MW、molecular weight、平均、分子量时按平均质量，有 mono、monoisotopic、exact、单同位素、精确质量时按单同位素质量，' +
+          '都没有时按平均质量并提示。',
+        '使用某行时，「* 的含义」改为所选或表格说明的含义（为「自动」而表格说明不了时保留上方的选择），文献质量的类型随这一行质量的类型。'
+      ],
+      default_zh: '两项都是「自动」。',
+      when_zh: '自动判断的依据不对，或表格没有表注和表头时，按来源指定。',
+      doc: 'sample#oligo-paste',
+      see: ['sample#linkage'],
+      type_zh: '选项'
+    },
+
+    // sample.js draw() #sample-nterm (H, acetyl), #sample-cterm (OH, amide), toSpec(); target.py
+    // _peptide (the notation's termini win over the defaults H and OH, another choice that differs
+    // is an error), peptide_composition_formula (_ACETYL, NH3 for H2O)
+    'sample:peptide-ends': {
+      title_zh: '末端（N 端、C 端）',
+      what_zh: [
+        '肽段两端的形式。N 端：游离 H（游离氨基）或乙酰化 acetyl（加 C2H2O）。C 端：游离酸 OH（游离羧基）或酰胺 amide（−OH 换为 −NH2，约 −0.984 Da）。',
+        '「肽段：序列」中写成 H-…-OH、Ac-…-NH2 时末端按写法读取：这里为默认值（H、OH）时以写法为准；选了别的值而与写法不同时报错。'
+      ],
+      default_zh: 'N 端为游离 H，C 端为游离酸 OH。',
+      when_zh: '肽段 N 端乙酰化或 C 端酰胺化，而序列中没有写出时。',
+      doc: 'sample#peptide',
+      type_zh: '选项'
+    },
+
+    // sample.js draw() #sample-ss, toSpec() (Number or 0); target.py _peptide (2 Cys per bond,
+    // else an error), peptide_composition_formula (H2 per bond)
+    'sample:disulfides': {
+      title_zh: '二硫键',
+      what_zh: '肽段中二硫键的个数。每个二硫键由两个半胱氨酸（C）形成，组成减去 H2（约 −2.016 Da）。所需的半胱氨酸多于序列或组成中的个数时报错。',
+      default_zh: '0。',
+      when_zh: '肽段中的半胱氨酸以二硫键（氧化）形式存在时填写。',
+      doc: 'sample#peptide',
+      type_zh: '整数',
+      range_zh: '0 – 半胱氨酸个数的一半'
+    },
+
+    // sample.js draw() textarea#sample-sequence (序列 N→C), seqInfo(); target.py
+    // _peptide_sequence_text (one-letter codes, U upper case, O only as Pyl, B Z X J refused;
+    // three-letter codes; D-/L- prefixes; H-/Ac-, -OH/-NH2; FASTA headers and position numbers
+    // standing alone ignored; all-caps text that reads as three-letter codes an error)
+    'sample:peptide-sequence': {
+      title_zh: '序列 N→C（肽段）',
+      what_zh: [
+        '按 N 端到 C 端填写。单字母代码不区分大小写（大小写混用时小写按同一种氨基酸计算并提示：D-构型与 L-构型组成相同）；U 为硒代半胱氨酸，须大写；' +
+          '吡咯赖氨酸只接受三字母 Pyl；B、Z、X、J 不是确定的氨基酸，报错。',
+        '三字母代码用 -、_ 或空格分开（Asp-Arg-Val），或首字母大写连写（AspArgVal）；D-、L- 构型前缀忽略。全为大写、整段又能读作三字母代码的序列（如 ASPARGVAL）有两种读法，报错。',
+        '开头的 H-、Ac- 和末尾的 -OH、-NH2 读作末端。空格、-、_、单独成段的位置编号（如 1 DRVYIHPF 8）和以 > 开头的 FASTA 标题行忽略，其他字符报错。序列下方给出氨基酸个数。'
+      ],
+      default_zh: '空（不计算）。',
+      when_zh: '知道肽段序列时填写；含库中没有的非标准残基时，可用「附加组成」补上组成差。',
+      doc: 'sample#peptide',
+      type_zh: '文字'
+    },
+
+    // sample.js draw() peptide_composition: #sample-aa (compInput per AA, label title = AA3),
+    // toSpec() (counts > 0); target.py _peptide, peptide_composition_formula
+    'sample:aa-composition': {
+      title_zh: '氨基酸组成（氨基酸个数）',
+      what_zh: '「肽段：氨基酸组成」：只知道组成时，填写 20 种常见氨基酸各自的个数（格旁为单字母代码，指针停在格上显示三字母代码）。空格计为 0。' +
+        '组成按线性肽段计算：各残基之和加 H2O（C 端为酰胺时加 NH3），再按 N 端、C 端和二硫键修正。',
+      default_zh: '各格为空（0）。',
+      when_zh: '没有序列、只有组成时用这种类型；有序列时用「肽段：序列」。',
+      doc: 'sample#peptide',
+      type_zh: '整数',
+      range_zh: '各格 ≥ 0'
+    },
+
+    // sample.js draw() #sample-mass (number), #sample-masskind (average, mono), toSpec() (not sent
+    // when empty); target.py _compute_mass (positive, at most MAX_MASS; one kind; no pattern and
+    // no related forms; extra_formula ignored); review.js expected m/z marks for a mass only
+    'sample:mass': {
+      title_zh: '期望质量与质量类型',
+      what_zh: [
+        '只知道期望分子的质量时，填写中性分子的质量（Da），并说明是平均质量还是单同位素质量；与结果比对时只用这一种质量。',
+        '这种类型没有分子式、同位素分布和相关形式；「审阅」页的质谱图上只在各电荷态处标出预期 m/z。没有附加组成和文献质量两栏。'
+      ],
+      default_zh: '质量为空（不计算）；类型为平均质量。',
+      when_zh: '组成未知、只有质量（例如合成单或文献给出的分子量）时。',
+      doc: 'sample#mass',
+      see: ['sample#envelope', 'sample#compare'],
+      type_zh: '数值、选项',
+      unit: 'Da',
+      range_zh: '大于 0，不超过 10,000,000'
+    },
+
+    // sample.js draw() #sample-extra (every kind but mass), toSpec() (trimmed, sent when filled);
+    // target.py _extra (parse_formula with negative parts), _apply_extra (a negative count or an
+    // empty formula is an error), related() from the formula with it
+    'sample:extra': {
+      title_zh: '附加组成',
+      what_zh: [
+        '加到计算出的组成上的另一部分：缀合物、保护基，或序列写法表示不了的修饰。写法与分子式相同（区分大小写，可用括号）；以 - 开头的部分减去，例如 C2H4O -H2O。',
+        '分子式、核酸和肽段都可填写；理论质量、同位素分布和相关形式都按加上后的组成计算，理论值的说明中注明「另加组成」。加上后某元素的原子数为负或组成为空时报错。'
+      ],
+      default_zh: '空（不加）。',
+      when_zh: '分子带有序列或端基写法表示不了的部分时（例如肽段上的非标准修饰，或整体加上的保护基）。',
+      doc: 'sample#extra',
+      type_zh: '文字'
+    },
+
+    // sample.js draw() #sample-refmass (numberGiven: '1,631.73', '1631,73', '1631.73 Da', '−'),
+    // #sample-refkind, toSpec() (every kind but mass), refCell() (tolerance; a mass implied from
+    // this row); target.py _reference_spec (positive, at most MAX_MASS), _compare_reference
+    // (REFERENCE_TOL; whole PS<->PO steps; the other mass kind; no mass of that kind; these
+    // warnings name 文献质量: sample.js msgPlace puts them under the field, refCell only says
+    // 相符 / 超出容差)
+    'sample:refmass': {
+      title_zh: '文献质量',
+      what_zh: [
+        '论文、补充材料或合成单给出的质量及其类型（平均或单同位素），用来核对所填的序列或组成：理论值中与计算值并列，给出「计算 − 文献」之差（Da 和 ppm），' +
+          '在容差内写「相符」，超出时写「超出容差」。这里的容差固定：平均质量 0.5 Da 与 50 ppm 中较大者，单同位素质量 0.05 Da 与 10 ppm 中较大者，与「比对容差」无关。',
+        '超出容差时，「文献质量」一栏下方提示可能的原因：核酸相差约 16 Da（一个 S 与 O 之差）的整数倍时，提示检查「* 的含义」；与另一种质量类型的计算值相符时，提示检查质量类型。' +
+          '目标没有所选类型的质量时（端基只给出另一种质量）无法比较。端基质量是由这一文献质量推得的（「采用表中推得的质量」，按单行推得）时，比较不是独立的检验，页面注明而不写「相符」。',
+        '可写 1631.73、1,631.73、1631,73 或 1631.73 Da；须为正数。用「从论文表格粘贴」使用某行时，自动填入表中质量。文献质量不改变理论值，也不参与与结果的比对。'
+      ],
+      default_zh: '空（不比较）；类型为平均质量。',
+      when_zh: '来源给出了分子质量时填写，以发现序列、* 的含义、端基或质量类型上的输入错误。',
+      doc: 'sample#reference-mass',
+      see: ['sample#linkage'],
+      type_zh: '数值、选项',
+      unit: 'Da',
+      range_zh: '大于 0，不超过 10,000,000'
+    },
+
+    // sample.js draw() #sample-tol ('' = default; > 0 used), #sample-tolunit (Da, ppm), matchSoon()
+    // -> match() (tolDa / tolPpm), S.sampleTolerance -> export.js currentOptions (final results and
+    // reports); not in toSpec (not saved); target.py match() (mono 20 ppm, average max(0.5 Da,
+    // 50 ppm); a given value replaces both: max(tol_da, tol_ppm x mass))
+    'sample:tol': {
+      title_zh: '比对容差',
+      what_zh: [
+        '样品信息的理论值（及其相关形式）与结果中各物种的质量相差多少以内算相符。留空用程序默认值：单同位素质量 20 ppm，平均质量 0.5 Da 与 50 ppm 中较大者。' +
+          '填一个正数并选单位（Da 或 ppm）时，单同位素质量和平均质量都用这一个值。',
+        '改动后即重新比对（处理完成后）；「报告与导出」页的最终结果和报告也用这个容差。容差不随审阅文件保存，重新打开页面时回到默认。',
+        '比对只标出质量相符的物种，不是鉴定，也不改变处理结果。'
+      ],
+      default_zh: '空：程序默认值（单同位素 20 ppm；平均 0.5 Da 与 50 ppm 中较大者）。',
+      when_zh: '仪器的质量准确度明显好于或差于默认值，或要放宽到能找到质量相近的物种时。',
+      doc: 'sample#compare',
+      type_zh: '数值、选项',
+      unit: 'Da 或 ppm',
+      range_zh: '大于 0；空或 0 时用默认值'
+    },
+
     // ------------------------------------------------------------------ 结果 (results.js, filters.js)
 
     // results.js basisControl -> S.setBasis; S.rows/S.columns by basis; export.js

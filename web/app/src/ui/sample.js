@@ -395,12 +395,25 @@
     el.addEventListener('change', function () { form[key] = el.value; draw(); onEdit(); });
     return el;
   }
-  function field(label, ctl, hint) {
-    return h('div', {class: 'field'}, h('span', {class: 'lbl'}, label), ctl, hint ? h('span', {class: 'hint'}, hint) : null);
+  /** A labelled control; `q`: its "?" (after the control, before the hint). */
+  function field(label, ctl, hint, q) {
+    return h('div', {class: 'field'}, h('span', {class: 'lbl'}, label), ctl, q || null, hint ? h('span', {class: 'hint'}, hint) : null);
   }
   /** Where the engine's messages about one field are shown (filled by renderMessages). */
   function msgBox(key) { return h('div', {class: 'field-msg', 'data-msg': key}); }
   function docLink(target, text) { return h('a', {href: '#', 'data-doc': target}, text); }
+  // the "?" of an option (ui/helppanel.js; texts in ui/helptext.js): nothing on pages without the
+  // help panel (test harness pages). opts.target: what is outlined while its text is shown
+  // (default: the button's parent). opts.instance: which of several copies of one id this is
+  // (an end's own row, the list, a definition row), so that after draw() the copy in the same
+  // place keeps the mark and the panel. The buttons have no id, so draw() keeps the focus where
+  // the form put it.
+  function helpBtn(id, label, opts) {
+    var H = window.LCMS && window.LCMS.help;
+    if (!H || typeof H.trigger !== 'function') return null;
+    var o = opts || {};
+    return H.trigger(id, {label: label, target: o.target || null, small: !!o.small, instance: o.instance});
+  }
 
   function draw() {
     if (!root) return;
@@ -414,12 +427,12 @@
     clearBtn.addEventListener('click', function () { resetForm(); draw(); S.setSample(null); showResult(null); });
     root.appendChild(h('div', {class: 'row'}, h('span', {class: 'lbl muted'}, '类型'), kinds,
       h('span', {class: 'lbl muted'}, '名称'), input('name', {id: 'sample-name', placeholder: '可选，例如 主成分', style: {width: '12em'}}),
-      clearBtn));
+      clearBtn, helpBtn('sample:kind', '类型、名称与清除')));
 
     var k = form.kind;
     if (k === 'formula') {
       root.appendChild(field('分子式', input('formula', {id: 'sample-formula', placeholder: '例如 C10H13N5O4', class: 'seq-input', style: {maxWidth: '24em'}}),
-        '中性分子的元素组成'));
+        '中性分子的元素组成', helpBtn('sample:formula', '分子式')));
       root.appendChild(msgBox('formula'));
     }
     if (isOligo(k)) {
@@ -427,28 +440,39 @@
       var bbOpts = k === 'oligo_sequence' ? [['', '自动（按序列）'], ['dna', 'DNA'], ['rna', 'RNA']] : [['dna', 'DNA'], ['rna', 'RNA']];
       var bbSel = select('backbone', bbOpts, {id: 'sample-backbone', 'aria-label': '骨架'});
       if (k !== 'oligo_sequence' && !form.backbone) bbSel.value = 'dna';
-      root.appendChild(h('div', {class: 'row'},
-        field('骨架', bbSel),
-        field('5′ 端', h('span', {class: 'row end-pick'}, endSelect('five_prime', "5'", 'sample-5p'), endNewBtn('five_prime', "5'", 'sample-5p'))),
-        field('3′ 端', h('span', {class: 'row end-pick'}, endSelect('three_prime', "3'", 'sample-3p'), endNewBtn('three_prime', "3'", 'sample-3p')))));
+      var f5 = field('5′ 端', h('span', {class: 'row end-pick'}, endSelect('five_prime', "5'", 'sample-5p'), endNewBtn('five_prime', "5'", 'sample-5p')));
+      var pick3 = h('span', {class: 'row end-pick'}, endSelect('three_prime', "3'", 'sample-3p'), endNewBtn('three_prime', "3'", 'sample-3p'));
+      var f3 = field('3′ 端', pick3);
+      // one "?" for both ends, right after 3′ 端's 新建… (the pick keeps room for its list's
+      // longest name, which would put the "?" apart from the button after it)
+      var endsQ = helpBtn('sample:ends', '5′ 端、3′ 端', {target: [f5, f3]});
+      if (endsQ) pick3.appendChild(endsQ);
+      root.appendChild(h('div', {class: 'row'}, field('骨架', bbSel, null, helpBtn('sample:backbone', '骨架')), f5, f3));
       if (k === 'oligo_sequence' && !form.backbone) {
         root.appendChild(h('p', {class: 'hint', id: 'sample-backbone-auto'}, '骨架“自动”：普通字母（A、C、G、T/U）的糖按序列判断，序列中有 U、Ψ、帽子、5′-三磷酸等 RNA 记号时按 RNA，否则按 DNA；需要时请明确选择。'));
       }
       END_POS.forEach(function (p) {
         var r = form.end_groups.filter(function (x) { return boundEnd(x) === p[0]; })[0];
-        if (r) root.appendChild(h('div', {class: 'eg-bound'}, h('div', {class: 'eg-bound-lbl'}, p[2] + ' 端自定义端基'), egRow(r)));
+        if (r) {
+          var bound = h('div', {class: 'eg-bound'});
+          bound.appendChild(h('div', {class: 'eg-bound-lbl'}, p[2] + ' 端自定义端基', helpBtn('sample:endgroups', '端基定义', {target: bound, instance: p[0]})));
+          bound.appendChild(egRow(r));
+          root.appendChild(bound);
+        }
         root.appendChild(msgBox(p[0] === 'five_prime' ? '5p' : '3p'));
       });
       root.appendChild(endDatalist());
     }
     if (k === 'oligo_sequence') {
-      root.appendChild(field('* 的含义', select('linkage_convention', LINKAGE, {id: 'sample-linkage', 'aria-label': '* 的含义'})));
+      root.appendChild(field('* 的含义', select('linkage_convention', LINKAGE, {id: 'sample-linkage', 'aria-label': '* 的含义'}), null,
+        helpBtn('sample:linkage', '* 的含义')));
       root.appendChild(h('p', {class: 'hint'}, '多数序列写法中 * 标出硫代（PS）连接；全硫代的寡核苷酸有时只用 * 标出少数磷酸二酯（PO）连接，' +
         '表注会说明（例如一项关于模型 PS 寡核苷酸的 IP-HILIC 研究的 Table S1）。请按来源选择。'));
       root.appendChild(msgBox('linkage'));
       var ta = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, spellcheck: 'false', 'aria-label': '序列 5′→3′',
         placeholder: form.backbone === 'rna' ? '例如 ACGU*U*A…，或 mA* fC* mG rU…' : '例如 A*C*G*T*TGCA…，或 dG dMeC dA dT…、mA* fC* dMeC…'});
-      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 5′→3′'), ta));
+      // the "?" of a full-width box sits in its label (the box takes the line below)
+      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 5′→3′', helpBtn('sample:sequence', '序列 5′→3′', {target: ta})), ta));
       root.appendChild(msgBox('sequence'));
       root.appendChild(h('p', {class: 'hint', id: 'sample-seqinfo'}));
       root.appendChild(h('div', {id: 'sample-seqhints'}));
@@ -459,7 +483,7 @@
         var psq = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow', placeholder: '按 *', 'aria-label': 'PS 连接数'});
         psq.value = form.ps_count;
         psq.addEventListener('input', function () { form.ps_count = psq.value; onEditSoon(); });
-        root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, 'PS 连接数'), psq,
+        root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, 'PS 连接数'), psq, helpBtn('sample:ps', 'PS 连接数'),
           h('span', {class: 'hint'}, '序列未用 * 标出硫代位置时填写；留空则按序列中的 * 计数')));
         root.appendChild(msgBox('ps'));
       }
@@ -468,16 +492,16 @@
     }
     if (k === 'oligo_composition') {
       var letters = compLetters();
-      var grid = h('div', {class: 'sample-grid'});
+      var grid = h('div', {class: 'sample-grid', id: 'sample-bases'});
       letters.forEach(function (L) { grid.appendChild(compInput(L, L)); });
       var ps = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ps', class: 'narrow', 'aria-label': 'PS 连接数'});
       ps.value = form.ps_count === '' ? 0 : form.ps_count;
       ps.addEventListener('input', function () { form.ps_count = ps.value; onEditSoon(); });
       grid.appendChild(h('label', {title: '硫代磷酸酯连接数'}, 'PS', ps));
-      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '碱基数'), grid));
+      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '碱基数', helpBtn('sample:composition', '碱基数', {target: grid})), grid));
       root.appendChild(field('其他残基', input('comp_other', {id: 'sample-comp-other', class: 'seq-input', spellcheck: 'false',
         placeholder: '可选，例如 dMeC 4, mA 2', 'aria-label': '其他残基及个数', style: {maxWidth: '24em'}}),
-        '修饰核苷酸等，写记号和个数（记号见“可用的记号”）'));
+        '修饰核苷酸等，写记号和个数（记号见“可用的记号”）', helpBtn('sample:comp-other', '其他残基')));
       root.appendChild(msgBox('composition'));
       root.appendChild(msgBox('ps'));
       root.appendChild(h('p', {class: 'hint'}, 'PS = 硫代磷酸酯连接的个数（其余为磷酸二酯 PO）。'));
@@ -491,55 +515,66 @@
           draw();
           focusEg(r, 'name');
         });
-        root.appendChild(h('div', {class: 'field eg-field'}, h('span', {class: 'lbl'}, '端基定义'),
-          h('div', {class: 'grow'},
-            h('div', {class: 'eg-list', id: 'sample-endgroups'}, unbound.map(function (r) { return egRow(r); })),
-            h('div', {class: 'row'}, addBtn,
-              h('span', {class: 'hint'}, '为序列中以名称写出的端基（如 GalNAc）给出结构、组成或质量；也可在“5′ 端”“3′ 端”中新建。')))));
+        var egField = h('div', {class: 'field eg-field'});
+        egField.appendChild(h('span', {class: 'lbl'}, '端基定义', helpBtn('sample:endgroups', '端基定义', {target: egField, instance: 'list'})));
+        egField.appendChild(h('div', {class: 'grow'},
+          h('div', {class: 'eg-list', id: 'sample-endgroups'}, unbound.map(function (r) { return egRow(r); })),
+          h('div', {class: 'row'}, addBtn,
+            h('span', {class: 'hint'}, '为序列中以名称写出的端基（如 GalNAc）给出结构、组成或质量；也可在“5′ 端”“3′ 端”中新建。'))));
+        root.appendChild(egField);
       }
     }
-    if (k === 'oligo_sequence') root.appendChild(pasteBox());
+    if (k === 'oligo_sequence') {
+      // the box's "?" beside it (not in its summary): shown whether the box is open or not
+      var pbox = pasteBox();
+      root.appendChild(h('div', {class: 'paste-head'}, pbox, helpBtn('sample:paste', '从论文表格粘贴', {target: pbox})));
+    }
     if (k === 'peptide_sequence' || k === 'peptide_composition') {
-      root.appendChild(h('div', {class: 'row'},
-        field('N 端', select('n_term', [['H', '游离 H'], ['acetyl', '乙酰化 acetyl']], {id: 'sample-nterm'})),
-        field('C 端', select('c_term', [['OH', '游离酸 OH'], ['amide', '酰胺 amide']], {id: 'sample-cterm'})),
+      var fN = field('N 端', select('n_term', [['H', '游离 H'], ['acetyl', '乙酰化 acetyl']], {id: 'sample-nterm'}));
+      var fC = field('C 端', select('c_term', [['OH', '游离酸 OH'], ['amide', '酰胺 amide']], {id: 'sample-cterm'}));
+      var termQ = helpBtn('sample:peptide-ends', 'N 端、C 端', {target: [fN, fC]});   // one "?" for both ends
+      if (termQ) fC.appendChild(termQ);
+      root.appendChild(h('div', {class: 'row'}, fN, fC,
         field('二硫键', (function () {
           var d = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ss', class: 'narrow'});
           d.value = form.disulfides || 0;
           d.addEventListener('input', function () { form.disulfides = d.value; onEditSoon(); });
           return d;
-        })())));
+        })(), null, helpBtn('sample:disulfides', '二硫键'))));
     }
     if (k === 'peptide_sequence') {
       var pt = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, 'aria-label': '序列 N→C', placeholder: '例如 GIVEQCCTSICSLYQLENYCN、H-Asp-Arg-Val-OH 或 Ac-DRVYIHPF-NH2'});
-      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 N→C'), pt));
+      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '序列 N→C', helpBtn('sample:peptide-sequence', '序列 N→C', {target: pt})), pt));
       root.appendChild(msgBox('sequence'));
       root.appendChild(h('p', {class: 'hint', id: 'sample-seqinfo'}));
       root.appendChild(h('p', {class: 'hint'}, '单字母或三字母代码（三字母用连字符或空格分隔，或首字母大写连写）；序列中写出的端基 H-/Ac- 和 -OH/-NH2 会被识别；位置编号忽略。'));
     }
     if (k === 'peptide_composition') {
-      var g2 = h('div', {class: 'sample-grid'});
+      var g2 = h('div', {class: 'sample-grid', id: 'sample-aa'});
       AA.forEach(function (L) { g2.appendChild(compInput(L, L, AA3[L])); });
-      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '氨基酸个数'), g2));
+      root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '氨基酸个数', helpBtn('sample:aa-composition', '氨基酸个数', {target: g2})), g2));
       root.appendChild(msgBox('composition'));
     }
     if (k === 'mass') {
       var m = input('mass', {id: 'sample-mass', type: 'number', step: 'any', placeholder: '例如 7012.35', style: {width: '10em'}});
-      root.appendChild(h('div', {class: 'row'}, field('期望质量', h('span', {class: 'row'}, m, 'Da')),
-        field('质量类型', select('mass_kind', [['average', '平均质量'], ['mono', '单同位素质量']], {id: 'sample-masskind'}))));
+      var fm = field('期望质量', h('span', {class: 'row'}, m, 'Da'));
+      var fk = field('质量类型', select('mass_kind', [['average', '平均质量'], ['mono', '单同位素质量']], {id: 'sample-masskind'}));
+      var massQ = helpBtn('sample:mass', '期望质量与质量类型', {target: [fm, fk]});
+      if (massQ) fk.appendChild(massQ);
+      root.appendChild(h('div', {class: 'row'}, fm, fk));
       root.appendChild(msgBox('mass'));
     }
 
     // extra composition (formula, nucleic acid, peptide)
     if (k !== 'mass') {
       root.appendChild(field('附加组成', input('extra_formula', {id: 'sample-extra', class: 'seq-input', placeholder: '可选，例如 C2H4O 或 -H2O', style: {maxWidth: '16em'}}),
-        '可选：缀合物、保护基或序列写法表示不了的修饰，加到组成上（以 - 开头的部分减去）'));
+        '可选：缀合物、保护基或序列写法表示不了的修饰，加到组成上（以 - 开头的部分减去）', helpBtn('sample:extra', '附加组成')));
       root.appendChild(msgBox('extra'));
       // the paper's mass, compared with the computed one
       var rm = input('reference_mass', {id: 'sample-refmass', inputmode: 'decimal', placeholder: '可选', 'aria-label': '文献质量（Da）', style: {width: '8em'}});
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '文献质量'), rm, 'Da',
         select('reference_mass_kind', [['average', '平均质量'], ['mono', '单同位素质量']], {id: 'sample-refkind', 'aria-label': '文献质量类型'}),
-        h('span', {class: 'hint'}, '可选：论文或合成单给出的质量，与计算值比较')));
+        helpBtn('sample:refmass', '文献质量'), h('span', {class: 'hint'}, '可选：论文或合成单给出的质量，与计算值比较')));
       root.appendChild(msgBox('ref'));
     }
 
@@ -550,7 +585,7 @@
     var unit = h('select', {id: 'sample-tolunit', 'aria-label': '容差单位'}, h('option', {value: 'Da'}, 'Da'), h('option', {value: 'ppm'}, 'ppm'));
     unit.value = form.tolUnit;
     unit.addEventListener('change', function () { form.tolUnit = unit.value; matchSoon(); });
-    root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '比对容差'), tol, unit,
+    root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '比对容差'), tol, unit, helpBtn('sample:tol', '比对容差'),
       h('span', {class: 'hint'}, '与结果中物种质量比对时使用；留空用程序默认值')));
 
     out = h('div', {id: 'sample-result', class: 'target-result', 'aria-live': 'polite'});
@@ -705,7 +740,7 @@
         draw();
         onEdit();
       });
-      row.appendChild(h('div', {class: 'row'}, use,
+      row.appendChild(h('div', {class: 'row'}, use, helpBtn('sample:eg-implied', '采用表中推得的质量', {instance: r.key}),
         h('span', {class: 'hint'}, im.source === 'pair'
           ? '表中第 ' + im.line + ' 行与第 ' + im.pair + ' 行的质量差（两行只差这一端基）；文献没有给出结构时可用。'
           : '由表中这一行的质量减去其余部分的计算值推得：采用后，这一行文献质量的比较不再是独立的检验。' +
@@ -1203,7 +1238,8 @@
     det.appendChild(h('div', {class: 'paste-body'},
       h('p', {class: 'hint'}, '每行读出名称、序列和质量；选“使用此行”填入上方（名称、序列、文献质量和 * 的含义）。按上方的骨架和端基定义读取；* 的含义和质量类型可在下面指定，选“自动”时按表注、表头和表中质量判断，读取结果上方写明用了哪一种。见',
         docLink('sample#oligo-paste', '粘贴论文中的序列'), '。'),
-      ta, h('div', {class: 'row'}, btn, h('span', {class: 'lbl muted'}, '* 的含义'), conv, h('span', {class: 'lbl muted'}, '表中质量'), kind),
+      ta, h('div', {class: 'row'}, btn, h('span', {class: 'lbl muted'}, '* 的含义'), conv, h('span', {class: 'lbl muted'}, '表中质量'), kind,
+        helpBtn('sample:paste-reading', '表中 * 的含义与质量类型', {target: [conv, kind]})),
       h('div', {id: 'sample-paste-out', 'aria-live': 'polite'})));
     return det;
   }
