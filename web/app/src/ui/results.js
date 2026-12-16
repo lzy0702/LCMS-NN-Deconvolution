@@ -694,7 +694,7 @@
   function verdictButtons(id, d) {
     var cur = d && d.verdict;
     var defs = [['confirmed', '1', '确认'], ['rejected', '2', '否决'], ['uncertain', '3', '存疑'], [null, '0', '清除']];
-    return h('div', {class: 'verdict-btns'}, defs.map(function (x) {
+    return h('div', {class: 'verdict-btns', dataset: {tour: 'review-verdict'}}, defs.map(function (x) {
       var b = h('button', {type: 'button', class: (x[0] ? 'v-' + x[0] : '') + (x[0] && cur === x[0] ? ' on' : ''),
                            id: 'verdict-' + (x[0] || 'clear'), 'aria-pressed': x[0] && cur === x[0] ? 'true' : 'false',
                            title: x[2] + '（按 ' + x[1] + '）'}, h('kbd', null, x[1]), x[2]);
@@ -803,7 +803,7 @@
     var next = h('button', {type: 'button', id: 'review-next', title: '下一个（J 或 ↓）'}, '下一个 →');
     prev.addEventListener('click', function () { step(-1); });
     next.addEventListener('click', function () { step(1); });
-    add(h('div', {class: 'prevnext', style: {marginTop: '6px'}}, prev, next));
+    add(h('div', {class: 'prevnext', style: {marginTop: '6px'}, dataset: {tour: 'review-nav'}}, prev, next));
 
     // 「在二维图中查看」: the 二维图 tab, zoomed to this species on the map type chosen beside it
     var hmKind = h('select', {id: 'review-heatmap-kind', 'aria-label': '二维图类型', title: '在二维图中查看时使用的图类型'},
@@ -813,7 +813,7 @@
     var hmBtn = h('button', {type: 'button', id: 'review-heatmap',
                              title: '在「二维图」页放大到该物种：m/z 图上是各电荷态，中性质量图上是物种的质量'}, '在二维图中查看');
     hmBtn.addEventListener('click', function () { bus.emit('heatmap:show', {species_id: id, kind: hmKind.value}); });
-    add(h('div', {class: 'hm-goto'}, hmBtn, hmKind, helpBtn('review-heatmap', '在二维图中查看')));
+    add(h('div', {class: 'hm-goto', dataset: {tour: 'review-nav'}}, hmBtn, hmKind, helpBtn('review-heatmap', '在二维图中查看')));
 
     // verdict
     var auto = h('input', {type: 'checkbox', id: 'review-auto'});
@@ -824,7 +824,7 @@
       headRow(h('h4', null, '人工结论', d && d.verdict ? h('span', {class: 'chip ' + (d.verdict === 'confirmed' ? 'chip-ok' : d.verdict === 'rejected' ? 'chip-bad' : 'chip-info'), id: 'review-verdict'}, U.VERDICT_ZH[d.verdict]) : h('span', {class: 'chip', id: 'review-verdict'}, '未审阅')),
         helpBtn('review-verdict', '人工结论')),
       verdictButtons(id, d),
-      h('div', {class: 'row'}, autoLab, helpBtn('review-auto', '给出结论后跳到下一个未审物种', {target: autoLab}))));
+      h('div', {class: 'row', dataset: {tour: 'review-verdict'}}, autoLab, helpBtn('review-auto', '给出结论后跳到下一个未审物种', {target: autoLab}))));
 
     // include in total
     var inc = d && d.include_in_total !== null && d.include_in_total !== undefined ? d.include_in_total : null;
@@ -836,7 +836,7 @@
       segInc.appendChild(b);
     });
     add(h('section', {class: 'help-target'}, headRow(h('h4', null, '计入总量 ', h('kbd', null, 'T')), helpBtn('review-include', '计入总量')),
-      h('div', {class: 'row'}, segInc, h('span', {class: 'small ' + (S.effectiveInclude(id) ? 'okline' : 'error-text'), id: 'include-effective'},
+      h('div', {class: 'row', dataset: {tour: 'review-include'}}, segInc, h('span', {class: 'small ' + (S.effectiveInclude(id) ? 'okline' : 'error-text'), id: 'include-effective'},
         S.effectiveInclude(id) ? '当前：计入' : '当前：不计入')),
       h('div', {class: 'hint'}, '默认：否决的物种不计入，其余计入。只用于「按审阅结果重算」的百分比，软件原始结果不变。')));
 

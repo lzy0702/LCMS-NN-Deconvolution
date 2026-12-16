@@ -265,7 +265,8 @@ const HELP_IDS = [
 ];
 /** Controls with no "?" of their own, and why. */
 const ALLOW = {
-  topbar: [['[role="tab"], [id^="tab-"]', 'navigation between the tabs']],
+  topbar: [['[role="tab"], [id^="tab-"]', 'navigation between the tabs'],
+           ['#tour-open', 'opens the operation guide overlay (ui/tour.js)']],
   process: [
     ['#btn-process, #btn-cancel', 'plain actions'],
     ['#method-info summary', 'shows the method file; explained by method-select'],

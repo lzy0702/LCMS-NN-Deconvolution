@@ -2007,6 +2007,8 @@
     }
     function onKey(ev) {
       if (ev.key === " " || ev.code === "Space") {
+        // a release always ends the Space pan, wherever the pointer or the focus is by then
+        if (ev.type === "keyup") S.space = false;
         if (ev.target && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(ev.target.tagName)) return;
         if (!E.plot.matches(":hover") && document.activeElement !== E.plot) return;
         S.space = ev.type === "keydown";

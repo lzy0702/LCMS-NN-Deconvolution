@@ -565,10 +565,34 @@
     shell.themeSelect = sel;
   }
 
+  // ------------------------------------------------------------------ operation guide
+  // 「操作说明」 in the top bar, before 外观: the overlay of ui/tour.js (also ? and F1, handled there)
+  function buildTourButton() {
+    var T = LCMS.tour;
+    var box = document.querySelector('.topbar-right');
+    if (!T || !box || document.getElementById('tour-open')) return;
+    // an open book stands for the label where the top bar is short of room (app.css)
+    var NS = 'http://www.w3.org/2000/svg';
+    var icon = document.createElementNS(NS, 'svg');
+    icon.setAttribute('viewBox', '0 0 16 16');
+    icon.setAttribute('class', 'tour-open-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', 'M1.5 3.5c2.2-.9 4.4-.9 6.5.6 2.1-1.5 4.3-1.5 6.5-.6v9c-2.2-.9-4.4-.9-6.5.6-2.1-1.5-4.3-1.5-6.5-.6z M8 4.1v9');
+    icon.appendChild(path);
+    var b = h('button', {type: 'button', id: 'tour-open', class: 'small tour-open', title: '操作说明（? 或 F1）',
+                         'aria-label': '操作说明', 'aria-haspopup': 'dialog', 'aria-controls': 'tour',
+                         'aria-expanded': 'false', 'aria-keyshortcuts': 'F1'},
+              icon, h('span', {class: 'tour-open-label'}, '操作说明'));
+    b.addEventListener('click', function () { LCMS.tour.toggle({from: b}); });
+    box.insertBefore(b, box.querySelector('label.theme-pick'));
+  }
+
   // ------------------------------------------------------------------ start
   function start() {
     buildTabs();
     buildThemePicker();
+    buildTourButton();
     updateStorageStatus();
     updateSaveState();
     setStatus('st-privacy', '离线运行 · 页面禁止外部连接', 'ok',

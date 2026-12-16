@@ -15,6 +15,8 @@ the machine.
 | `src/ui/shell.js` | tabs, deep links, shortcuts, toasts, the error dialog and the engine notices (a quiet engine, a run the restarted engine could not open again, results dropped) |
 | `src/ui/helppanel.js` | the option help (`LCMS.help`): the "?" button of every option (`LCMS.help.trigger(id)`, `data-help`) and the panel at the right edge it opens (`#help-panel`): name, key, what the option does, facts (for a settings row: current, method and default value, type, unit, range, choices), when to change it, and the start of the documentation section with a link to it; docked beside the tabs from a 1200 px wide window, over the page below that; Esc, × or the same "?" closes it. Pages without it (the test harnesses) show no "?" |
 | `src/ui/helptext.js` | the texts of the options outside the settings rows (`LCMS.helpText`, keyed by help id); the settings rows' texts come from the engine's settings registry (`settings_meta.py`) |
+| `src/ui/tour.js` | the operation guide overlay (`LCMS.tour`, 操作说明): the 「操作说明」 button of the top bar, ? or F1 dim the current tab and ring and number every control group or plot area that has a gesture, with a card "gesture = effect" beside it (small items: the number only, the card on pointing), a bar at the bottom and a list that also names the items scrolled out of view or waiting for a step; 「详细说明」 opens the option help or the documentation section; below 900 px numbers and the list only; Esc, ? or a click on the dimmed page closes it |
+| `src/ui/tourtext.js` | the overlay's texts and anchors (`LCMS.tourText`): one entry per control group or plot area of a tab (selector, prerequisite, 1-4 lines), data only; a new control needs a new entry here, not a change of `tour.js` |
 | `src/ui/*.js` | the other page modules: settings, sample information, processing, filters, results and review panel, exports, documentation, plots (`plots.js`, `plotexport.js`, `review.js`, `viewer.js`) and the 2D map (`heatmap.js`) |
 | `src/heatmap_core.js` | 2D map computation (m/z × time and neutral mass × time) and the species colours; pure, used by the page and packed into the View worker |
 | `src/tic_core.js` | TIC without background ions (`regions.tic_exclude` windows, traces, suggestions); pure, used by the page and packed into the View worker |
@@ -169,6 +171,7 @@ Chromium saves a download with a Chinese name as `download`), with Playwright's 
     node --test web/app/tests/heatmap.spec.mjs   # the 2D map (heatmap_harness.html) and its page tab
     node --test web/app/tests/tic_ui.spec.mjs    # background ions left out of the TIC: settings editor, viewer, TIC switch
     node --test web/app/tests/help.spec.mjs      # the option help: a "?" for every option, the panel docked and over the page, keys, contrast
+    node --test web/app/tests/tour.spec.mjs      # the operation guide overlay: every tab and state, layout at three widths, keys, contrast, every control covered
     node --test web/app/tests/boot.spec.mjs      # the built folder: Pyodide end to end (build first)
     node web/app/tests/heatmap_core.test.mjs     # 2D map computation, plain Node
     node web/app/tests/tic_core.test.mjs         # TIC exclusion, plain Node, compared with the Python side

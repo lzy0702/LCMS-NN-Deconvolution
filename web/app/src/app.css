@@ -661,3 +661,149 @@ html { background: var(--bg); }
   .switch .track { border: 1px solid CanvasText; }
   .rl-item.sel, table.grid tbody tr.sel td { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* ---- operation guide overlay (ui/tour.js) ---- */
+/* 操作说明: the page dimmed, a ring and a number around each control or plot area, cards with
+   "gesture = effect", a bar at the bottom and the list (right panel, a bottom sheet below 900 px).
+   Light values in :root, dark values below; the rules use the tokens only. */
+:root {
+  --tour-scrim: rgba(12,18,24,.55); --tour-card-bg: #ffffff; --tour-card-fg: #1d2329; --tour-card-muted: #5b6670;
+  --tour-card-border: #7d8791; --tour-link: #1a5fcc; --tour-ring: #1f6feb; --tour-halo: #ffffff;
+  --tour-badge-bg: #f2b705; --tour-badge-fg: #1d2329; --tour-line: #ffffff;
+  --tour-kbd-bg: #eef1f4; --tour-kbd-fg: #1d2329; --tour-kbd-border: #7d8791;
+}
+@media not print {
+  :root[data-theme="dark"] {
+    --tour-scrim: rgba(0,0,0,.62); --tour-card-bg: #23272c; --tour-card-fg: #e6e8eb; --tour-card-muted: #a9b2bb;
+    --tour-card-border: #6e7781; --tour-link: #6aa3e6; --tour-ring: #6aa3e6; --tour-halo: #0d1117;
+    --tour-badge-bg: #e3a500; --tour-badge-fg: #0d1117; --tour-line: #c9d1d9;
+    --tour-kbd-bg: #17191c; --tour-kbd-fg: #e6e8eb; --tour-kbd-border: #6e7781;
+  }
+}
+.tour { position: fixed; inset: 0; z-index: 48; font: 13px/1.45 var(--font); color: var(--tour-card-fg); }
+.tour:focus { outline: none; }
+/* read by screen readers only: the description of the dialog, the live region and the text of
+   the numbers without a full card */
+.tour-sr { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+           clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.tour-catch { position: fixed; inset: 0; background: transparent; cursor: default; }
+.tour-scrim, .tour-lines { position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.tour-scrim path { fill: var(--tour-scrim); fill-rule: evenodd; }
+.tour-ring { position: fixed; box-sizing: border-box; border: 2px solid var(--tour-ring); border-radius: 6px;
+             box-shadow: 0 0 0 2px var(--tour-halo); pointer-events: none; }
+.tour-ring.is-hot { box-shadow: 0 0 0 2px var(--tour-halo), 0 0 0 5px var(--tour-ring); }
+.tour-leader { fill: none; stroke: var(--tour-line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tour-leader-dot { fill: var(--tour-line); }
+line.tour-leader-case, polyline.tour-leader-case { fill: none; stroke: var(--tour-ring); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+circle.tour-leader-case { fill: var(--tour-ring); }
+.tour-card { position: fixed; left: 0; top: 0; box-sizing: border-box; width: 260px; min-width: 200px; max-width: 320px;
+             display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; align-items: center;
+             padding: 8px 10px; border: 1px solid var(--tour-card-border); border-radius: 6px;
+             background: var(--tour-card-bg); color: var(--tour-card-fg); box-shadow: 0 6px 20px var(--shadow-lg);
+             font-size: 13px; line-height: 1.45; }
+.tour-card-num, .tour-li-num { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+                               min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px;
+                               background: var(--tour-badge-bg); color: var(--tour-badge-fg); font-size: 11px; font-weight: 700; line-height: 1; }
+.tour-card-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 18px; }
+.tour-card-lines, .tour-li-lines { grid-column: 1 / -1; margin: 4px 0 0; padding: 0 0 0 1.1em; }
+.tour-card-lines > li + li, .tour-li-lines > li + li { margin-top: 2px; }
+.tour .tour-more { grid-column: 1 / -1; justify-self: start; margin-top: 4px; padding: 0; font-size: 12px; color: var(--tour-link); }
+.tour kbd { background: var(--tour-kbd-bg); color: var(--tour-kbd-fg); border-color: var(--tour-kbd-border); }
+/* the notch of a card beside its target: a square turned 45 degrees, half outside the card */
+.tour-card.is-adjacent:not([data-side="inside"])::before { content: ""; position: absolute; width: 10px; height: 10px; box-sizing: border-box;
+                                 background: var(--tour-card-bg); border: 1px solid var(--tour-card-border); transform: rotate(45deg); }
+.tour-card.is-adjacent[data-side="bottom"]::before { top: -6px; left: calc(var(--tour-notch-x, 20px) - 5px); border-right: 0; border-bottom: 0; }
+.tour-card.is-adjacent[data-side="top"]::before { bottom: -6px; left: calc(var(--tour-notch-x, 20px) - 5px); border-left: 0; border-top: 0; }
+.tour-card.is-adjacent[data-side="right"]::before { left: -6px; top: calc(var(--tour-notch-y, 20px) - 5px); border-top: 0; border-right: 0; }
+.tour-card.is-adjacent[data-side="left"]::before { right: -6px; top: calc(var(--tour-notch-y, 20px) - 5px); border-bottom: 0; border-left: 0; }
+.tour-card.is-peek { z-index: 1; }
+.tour-card:focus { outline: none; }
+.tour-card:focus-visible { outline: 2px solid var(--tour-ring); outline-offset: 2px; }
+/* the short card: title and first line, the rest on the number (pointed at or focused) */
+.tour-card.is-compact { width: 220px; min-width: 0; }
+.tour-card-rest { grid-column: 1 / -1; margin: 4px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--tour-card-muted); }
+.tour-badge { position: fixed; box-sizing: border-box; width: 20px; height: 20px; padding: 0; border-radius: 4px;
+              border: 2px solid var(--tour-halo); background: var(--tour-badge-bg); color: var(--tour-badge-fg);
+              font: 700 12px/16px var(--font); text-align: center; cursor: pointer; }
+.tour-badge:hover:not(:disabled) { background: var(--tour-badge-bg); box-shadow: 0 0 0 2px var(--tour-ring); }
+.tour-badge:focus { outline: none; }
+.tour-badge:focus-visible { outline: 2px solid var(--tour-ring); outline-offset: 2px; }
+.tour-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 40px; box-sizing: border-box; display: flex; align-items: center;
+            gap: 12px; padding: 0 12px; background: var(--tour-card-bg); color: var(--tour-card-fg);
+            border-top: 1px solid var(--tour-card-border); box-shadow: 0 -4px 14px var(--shadow-md); }
+.tour-bar #tour-title { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.tour-bar #tour-title:focus { outline: none; }
+.tour-bar #tour-title:focus-visible { outline: 2px solid var(--tour-ring); outline-offset: 2px; }
+.tour-bar-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tour-card-muted); }
+.tour-bar-keys { white-space: nowrap; font-size: 12px; color: var(--tour-card-muted); }
+@media (max-width: 1099px) { .tour-bar-keys { display: none; } }
+.tour-bar button { flex: 0 0 auto; }
+.tour-list { position: fixed; right: 8px; bottom: 48px; box-sizing: border-box; width: clamp(280px, 24vw, 340px); max-height: calc(100vh - 140px);
+             overflow: auto; overscroll-behavior: contain; padding: 4px 12px calc(10px + var(--tour-toast-h, 0px));
+             scroll-padding-bottom: var(--tour-toast-h, 0px); border: 1px solid var(--tour-card-border);
+             border-radius: 6px; background: var(--tour-card-bg); color: var(--tour-card-fg); box-shadow: 0 6px 20px var(--shadow-lg); }
+.tour-list.is-left { right: auto; left: 8px; }
+.tour.is-narrow .tour-list { left: 0; right: 0; bottom: 40px; width: auto; max-height: 40vh; border-radius: 8px 8px 0 0; border-bottom: 0; }
+/* narrow windows: the bar keeps the page name and a summary of up to two lines */
+.tour.is-narrow .tour-bar { gap: 8px; padding: 0 8px; }
+.tour.is-narrow .tour-title-pre { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+.tour.is-narrow .tour-bar-sum { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+                                font-size: 11px; line-height: 1.3; }
+.tour-list-h { margin: 8px 0 4px; font-size: 12px; font-weight: 600; color: var(--tour-card-muted); }
+.tour-list-ol { list-style: none; margin: 0; padding: 0; }
+.tour-li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; align-items: center; padding: 6px 4px;
+           border-top: 1px solid var(--line); border-radius: 4px; }
+.tour-li:first-child { border-top: 0; }
+.tour-li:hover, .tour-li:focus-within { background: var(--hover); }
+.tour-li:focus-visible { outline: 2px solid var(--tour-ring); outline-offset: -2px; }
+.tour-li-num { min-width: 18px; }
+.tour-li[data-state="offscreen"] .tour-li-num, .tour-li[data-state="pending"] .tour-li-num,
+.tour-li[data-state="covered"] .tour-li-num { background: transparent; color: var(--tour-card-muted);
+                                                box-shadow: inset 0 0 0 1px var(--tour-card-muted); }
+.tour-li-title { font-weight: 600; }
+.tour-li-pre, .tour-li-mark { grid-column: 1 / -1; margin: 4px 0 0; font-size: 12px; color: var(--tour-card-muted); }
+.tour-li-mark { font-weight: 600; color: var(--tour-card-fg); }
+.tour .tour-li-scroll { grid-column: 1 / -1; justify-self: start; margin-top: 4px; }
+.tour-list-empty { margin: 8px 0; color: var(--tour-card-muted); }
+/* tooltips of the plots and the 2D map stay hidden under the overlay */
+body.tour-active .lp-tip, body.tour-active .hm-tip { visibility: hidden !important; }
+/* the help panel's target outline would read as one more spotlight */
+body.tour-active .help-current { outline: none !important; }
+/* messages (toasts) in a free spot off the lit targets, the cards, the numbers, the bar and the list; with
+   none free, over the list's foot, as wide as its inside (--tour-toast-w), its rows padded clear (ui/tour.js) */
+body.tour-active .toasts { bottom: var(--tour-toast-b, 48px); right: var(--tour-toast-r, 14px); max-width: var(--tour-toast-w, none); }
+/* the one-time pointer under the 「操作说明」 button */
+.tour-hint { position: fixed; z-index: 47; box-sizing: border-box; max-width: 300px; display: flex; gap: 8px; align-items: flex-start;
+             padding: 8px 10px; border: 1px solid var(--tour-card-border); border-radius: 6px; background: var(--tour-card-bg);
+             color: var(--tour-card-fg); box-shadow: 0 6px 20px var(--shadow-lg); font-size: 13px; line-height: 1.45; }
+.tour-hint::before { content: ""; position: absolute; top: -6px; left: calc(var(--tour-hint-x, 28px) - 5px); width: 10px; height: 10px;
+                     box-sizing: border-box; background: var(--tour-card-bg); border: 1px solid var(--tour-card-border);
+                     border-right: 0; border-bottom: 0; transform: rotate(45deg); }
+.tour-hint-text { margin: 0; }
+.tour-hint kbd { background: var(--tour-kbd-bg); color: var(--tour-kbd-fg); border-color: var(--tour-kbd-border); }
+.tour-hint-ok { flex: 0 0 auto; }
+@keyframes tour-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .tour:not([hidden]), .tour-hint { animation: tour-fade 120ms ease-out; }
+}
+/* the button of the top bar (shell.js): between 1024 and 1099 px the tabs share the bar with the
+   run chip and 外观, so the label gives way to a book mark (the name stays in aria-label) */
+.tour-open-icon { display: none; width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor;
+                  stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+@media (min-width: 1024px) and (max-width: 1099px) {
+  #tour-open { padding-left: 5px; padding-right: 5px; }
+  #tour-open .tour-open-label { display: none; }
+  #tour-open .tour-open-icon { display: inline-block; }
+}
+/* forced colours (Windows high contrast): the scrim keeps dimming, the rings and lines use the
+   system highlight */
+@media (forced-colors: active) {
+  .tour-scrim { forced-color-adjust: none; }
+  .tour-scrim path { fill: Canvas; fill-opacity: .72; }
+  .tour-ring, .tour-ring.is-hot { border: 3px solid Highlight; box-shadow: none; }
+  .tour-leader, line.tour-leader-case { stroke: Highlight; }
+  .tour-leader-dot, circle.tour-leader-case { fill: Highlight; }
+  .tour-card, .tour-list, .tour-bar, .tour-badge, .tour-hint { border-color: CanvasText; }
+}
+@media print { .tour, .tour-hint, #tour-open { display: none !important; } }
+/* ---- end of the operation guide overlay ---- */
