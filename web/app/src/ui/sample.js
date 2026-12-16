@@ -1548,7 +1548,9 @@
           var dlt = r.delta === null || r.delta === undefined
             ? (r.delta_average === null || r.delta_average === undefined ? '—' : U.fmt(r.delta_average, '+.4f') + '（平均）')
             : U.fmt(r.delta, '+.4f');
-          return h('tr', null, h('td', null, r.label_zh), h('td', {class: 'num'}, dlt),
+          // an end group's typical impurity says why it is expected
+          var lab = r.basis_zh ? [r.label_zh, h('div', {class: 'small muted'}, r.basis_zh)] : r.label_zh;
+          return h('tr', {'data-kind': r.kind || null}, h('td', null, lab), h('td', {class: 'num'}, dlt),
                    h('td', {class: 'num'}, U.fmt(r.mono_mass, ',.4f')), h('td', {class: 'num'}, U.fmt(r.average_mass, ',.2f')));
         })));
       out.appendChild(h('details', null, h('summary', {class: 'small'}, '相关形式 ' + res.related.length + ' 个（计算值，仅供比对）'), t));

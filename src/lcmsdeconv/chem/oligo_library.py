@@ -574,4 +574,168 @@ END_GROUPS: tuple[dict, ...] = (
      "net_formula": "C10H13N2O7P",
      "aliases": {"symbol": ["inv-dT", "invdT", "3'-inverted dT"], "vendor_code": ["3InvdT"]},
      "certainty": "certain"},
+    {"id": "dmt",
+     "ends": ["5'"],
+     "name_zh": "5'-DMT（4,4'-二甲氧基三苯甲基，DMT-on）",
+     "name_en": "5'-O-DMT (4,4'-dimethoxytrityl, DMT-on)",
+     "smiles": "*C(c1ccccc1)(c1ccc(OC)cc1)c1ccc(OC)cc1",
+     "r_formula": "C21H19O2",
+     "net_formula": "C21H18O2",
+     "aliases": {"symbol": ["DMT", "DMTr", "DMT-on", "5'-DMT", "5'-O-DMT"]},
+     "certainty": "certain"},
+    {"id": "amino_c12",
+     "ends": ["5'"],
+     "name_zh": "5'-氨基修饰 C12（12-氨基十二烷基磷酸酯）",
+     "name_en": "5'-amino-modifier C12: 12-aminododecyl phosphate",
+     "smiles": "*P(=O)(O)OCCCCCCCCCCCCN",
+     "r_formula": "C12H27NO3P",
+     "net_formula": "C12H26NO3P",
+     "aliases": {"symbol": ["Amino-C12", "NH2-C12", "C12-NH2", "5'-Amino-Modifier C12"], "vendor_code": ["5AmMC12"]},
+     "certainty": "certain (structure); vendor code recalled"},
+    {"id": "hexynyl",
+     "ends": ["5'"],
+     "name_zh": "5'-己炔基（5-己炔-1-基磷酸酯，点击化学用末端炔）",
+     "name_en": "5'-hexynyl: hex-5-yn-1-yl phosphate (terminal alkyne for click chemistry)",
+     "smiles": "*P(=O)(O)OCCCCC#C",
+     "r_formula": "C6H10O3P",
+     "net_formula": "C6H9O3P",
+     "aliases": {"symbol": ["Hexynyl", "5'-Hexynyl", "Hexyne"], "vendor_code": ["5Hexynyl"]},
+     "certainty": "certain (structure); vendor code recalled"},
+    {"id": "fam6",
+     "ends": ["5'"],
+     "name_zh": "5'-6-FAM（6-羧基荧光素，经 C6 氨基己基连接臂的酰胺）",
+     "name_en": "5'-6-FAM: 6-carboxyfluorescein amide on a 6-aminohexyl phosphate",
+     "smiles": "*P(=O)(O)OCCCCCCNC(=O)c1ccc2c(c1)C1(OC2=O)c2ccc(O)cc2Oc2cc(O)ccc21",
+     "r_formula": "C27H25NO9P",
+     "net_formula": "C27H24NO9P",
+     "aliases": {"symbol": ["6-FAM", "FAM", "5'-6-FAM", "5'-FAM"], "vendor_code": ["56-FAM"]},
+     "certainty": "structure certain (6-isomer, C6 linker of the common phosphoramidite); the net "
+                  "average mass 537.46 agrees with the usual vendor value (recalled)"},
+)
+
+#: typical impurities of an end group, listed with the target's related products. Each is the end
+#: group replaced by another library end group ("to"), or a change of the whole product ("delta",
+#: gained-lost); "dimer" marks the disulfide-linked dimer (two molecules, then the delta); "ends"
+#: and "rna_end" (the 3'-terminal residue has a 2'-OH) limit where one applies; "basis_zh" is why
+#: it is expected. The loss of the whole end group (5'-OH / 3'-OH) is listed for every end group
+#: but phosphate and needs no entry here.
+END_GROUP_IMPURITIES: dict[str, tuple[dict, ...]] = {
+    "phosphate": (
+        {"id": "cyclic_phosphate", "delta": "-H2O", "ends": ["3'"], "rna_end": True,
+         "label_zh": "2',3'-环磷酸（−H2O）", "label_en": "2',3'-cyclic phosphate",
+         "basis_zh": "3' 端核苷酸带 2'-OH 时，3'-磷酸可与 2'-OH 环合；RNase 酶切产物常见"},),
+    "thiophosphate": (
+        {"id": "desulfurized", "to": "phosphate",
+         "label_zh": "端基脱硫（S→O，成为磷酸）", "label_en": "end thiophosphate desulfurized",
+         "basis_zh": "硫代磷酸的氧化脱硫，与 PS 连接的 PS→PO 相同"},),
+    "diphosphate": (
+        {"id": "to_monophosphate", "to": "phosphate",
+         "label_zh": "少一个磷酸（5'-p）", "label_en": "one phosphate lost (5'-p)",
+         "basis_zh": "多磷酸的水解"},),
+    "triphosphate": (
+        {"id": "to_diphosphate", "to": "diphosphate",
+         "label_zh": "少一个磷酸（5'-pp）", "label_en": "one phosphate lost (5'-pp)",
+         "basis_zh": "三磷酸的水解（体外转录产物、化学合成的 5'-ppp 均常见）"},
+        {"id": "to_monophosphate", "to": "phosphate",
+         "label_zh": "少两个磷酸（5'-p）", "label_en": "two phosphates lost (5'-p)",
+         "basis_zh": "三磷酸的水解"}),
+    "cap0": (
+        {"id": "uncapped_ppp", "to": "triphosphate",
+         "label_zh": "未加帽（5'-ppp）", "label_en": "uncapped (5'-ppp)",
+         "basis_zh": "加帽不完全：体外转录 mRNA 的主要帽杂质"},
+        {"id": "uncapped_pp", "to": "diphosphate",
+         "label_zh": "未加帽（5'-pp）", "label_en": "uncapped (5'-pp)",
+         "basis_zh": "加帽不完全且三磷酸失去一个磷酸"},
+        {"id": "cap_unmethylated", "delta": "-CH2",
+         "label_zh": "帽未甲基化（GpppN，−CH2）", "label_en": "unmethylated cap (GpppN)",
+         "basis_zh": "酶法加帽时 N7 甲基化不完全"}),
+    "arca": (
+        {"id": "uncapped_ppp", "to": "triphosphate",
+         "label_zh": "未加帽（5'-ppp）", "label_en": "uncapped (5'-ppp)",
+         "basis_zh": "共转录加帽时以 GTP 起始的转录本不带帽"},),
+    "amino_c6": (
+        {"id": "mmt_on", "delta": "C20H16O",
+         "label_zh": "MMT 未脱（+C20H16O）", "label_en": "MMT on",
+         "basis_zh": "氨基以单甲氧基三苯甲基（MMT）保护时，脱 MMT 不完全"},
+        {"id": "n_acetyl", "delta": "C2H2O",
+         "label_zh": "氨基乙酰化（+C2H2O）", "label_en": "amine acetylated",
+         "basis_zh": "游离氨基在加帽或脱保护中被乙酰化"}),
+    "amino_c12": (
+        {"id": "mmt_on", "delta": "C20H16O",
+         "label_zh": "MMT 未脱（+C20H16O）", "label_en": "MMT on",
+         "basis_zh": "氨基以单甲氧基三苯甲基（MMT）保护时，脱 MMT 不完全"},
+        {"id": "n_acetyl", "delta": "C2H2O",
+         "label_zh": "氨基乙酰化（+C2H2O）", "label_en": "amine acetylated",
+         "basis_zh": "游离氨基在加帽或脱保护中被乙酰化"}),
+    "amino_c7": (
+        {"id": "fmoc_on", "delta": "C15H10O2",
+         "label_zh": "Fmoc 未脱（+C15H10O2）", "label_en": "Fmoc on",
+         "basis_zh": "3'-氨基 CPG 的氨基以 Fmoc 保护，脱保护不完全时保留"},
+        {"id": "n_acetyl", "delta": "C2H2O",
+         "label_zh": "氨基乙酰化（+C2H2O）", "label_en": "amine acetylated",
+         "basis_zh": "游离氨基在脱保护中被乙酰化"}),
+    "thiol_c6": (
+        {"id": "not_reduced", "to": "thiol_c6_ss",
+         "label_zh": "S-S 未还原", "label_en": "disulfide not reduced",
+         "basis_zh": "合成所得为二硫键形式，还原不完全"},
+        {"id": "dtt_disulfide", "delta": "C4H8O2S2",
+         "label_zh": "与 DTT 的混合二硫（+C4H8O2S2）", "label_en": "mixed disulfide with DTT",
+         "basis_zh": "用 DTT 还原后，游离巯基与 DTT 形成混合二硫"},
+        {"id": "disulfide_dimer", "dimer": True, "delta": "-H2",
+         "label_zh": "二硫键二聚体（2M−2H）", "label_en": "disulfide dimer (2M-2H)",
+         "basis_zh": "游离巯基在空气中氧化成二聚体"}),
+    "thiol_c6_ss": (
+        {"id": "reduced", "to": "thiol_c6",
+         "label_zh": "S-S 已还原（游离巯基）", "label_en": "reduced to the free thiol",
+         "basis_zh": "二硫键被还原（或部分断开）"},),
+    "thiol_c3": (
+        {"id": "not_reduced", "to": "thiol_c3_ss",
+         "label_zh": "S-S 未还原", "label_en": "disulfide not reduced",
+         "basis_zh": "合成所得为二硫键形式，还原不完全"},
+        {"id": "dtt_disulfide", "delta": "C4H8O2S2",
+         "label_zh": "与 DTT 的混合二硫（+C4H8O2S2）", "label_en": "mixed disulfide with DTT",
+         "basis_zh": "用 DTT 还原后，游离巯基与 DTT 形成混合二硫"},
+        {"id": "disulfide_dimer", "dimer": True, "delta": "-H2",
+         "label_zh": "二硫键二聚体（2M−2H）", "label_en": "disulfide dimer (2M-2H)",
+         "basis_zh": "游离巯基在空气中氧化成二聚体"}),
+    "thiol_c3_ss": (
+        {"id": "reduced", "to": "thiol_c3",
+         "label_zh": "S-S 已还原（游离巯基）", "label_en": "reduced to the free thiol",
+         "basis_zh": "二硫键被还原（或部分断开）"},),
+    "biotin_c6": (
+        {"id": "sulfoxide", "delta": "O",
+         "label_zh": "生物素亚砜（+O）", "label_en": "biotin sulfoxide",
+         "basis_zh": "生物素的硫醚易被氧化"},
+        {"id": "unconjugated", "to": "amino_c6",
+         "label_zh": "未偶联生物素（5'-氨基 C6）", "label_en": "biotin not coupled (5'-amino C6)",
+         "basis_zh": "生物素经氨基连接臂偶联时，偶联不完全"}),
+}
+
+#: typical impurities of conjugates known by name only (a user end group, often given by its mass):
+#: "match" is searched in the end group's name, case ignored; "items" as END_GROUP_IMPURITIES
+#: ("delta" only); "if_trivalent" items are listed only when the name says the ligand has three
+#: arms (L96, GalNAc3, tri-)
+CONJUGATE_IMPURITIES: tuple[dict, ...] = (
+    {"id": "galnac",
+     "name_zh": "GalNAc 缀合物",
+     "match": r"gal\s*-?\s*nac|(?<![a-z])l96(?![0-9])|(?<![a-z])nag\d*(?![a-z])",
+     "trivalent": r"(?<![a-z])l96(?![0-9])|galnac\s*-?\s*3|\(galnac\)\s*3|(?<![a-z])tri|三价|三触角"
+                  r"|(?<![a-z])nag\d+",
+     "items": (
+         {"id": "galnac_lost_1", "delta": "-C8H13NO5",
+          "label_zh": "缺 1 个 GalNAc（−C8H13NO5）", "label_en": "one GalNAc lost",
+          "basis_zh": "糖苷键断裂或偶联不完全，少一个 N-乙酰半乳糖胺"},
+         {"id": "galnac_lost_2", "delta": "-C16H26N2O10", "if_trivalent": True,
+          "label_zh": "缺 2 个 GalNAc（−C16H26N2O10）", "label_en": "two GalNAc lost",
+          "basis_zh": "三价 GalNAc 少两个糖"},
+         {"id": "acetyl_on", "delta": "C2H2O",
+          "label_zh": "多 1 个乙酰基（+C2H2O）", "label_en": "one acetyl group left on",
+          "basis_zh": "GalNAc 羟基的 O-乙酰保护未脱尽"})},
+    {"id": "maleimide",
+     "name_zh": "马来酰亚胺（或硫醚琥珀酰亚胺）缀合物",
+     "match": r"maleimid|马来酰亚胺|(?<![a-z])s?mcc(?![a-z])|(?<![a-z])mal(?![a-z])",
+     "items": (
+         {"id": "ring_opened", "delta": "H2O",
+          "label_zh": "环水解开环（+H2O）", "label_en": "ring hydrolysed (+H2O)",
+          "basis_zh": "马来酰亚胺或硫醚琥珀酰亚胺环在水中开环"},)},
 )

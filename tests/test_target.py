@@ -653,7 +653,10 @@ def test_table_s1_related_products_and_matches():
     flp = _s1("FLP")
     rel = {x["kind"]: x for x in flp["related"]}
     assert set(rel) == {"ps_to_po_1", "ps_to_po_2", "n_minus_1_5p", "n_minus_1_3p",
-                        "end_group_lost_5p"}
+                        "end_group_lost_5p", "end_impurity_5p_galnac_lost_1",
+                        "end_impurity_5p_acetyl_on"}  # named GalNAc: one arm, so no "two lost"
+    assert rel["end_impurity_5p_galnac_lost_1"]["delta_average"] == pytest.approx(
+        -Formula("C8H13NO5").avg_mass, abs=1e-9)
     # the products keep the conjugate: average masses only, so average deltas only
     assert rel["ps_to_po_1"]["delta"] is None
     assert rel["ps_to_po_1"]["delta_average"] == pytest.approx(
@@ -896,7 +899,7 @@ def test_library_listing_matches_the_targets():
 
     lib = library()
     ids = [r["id"] for r in lib["residues"] + lib["spacers"]]
-    assert len(ids) == len(set(ids)) == 45 and len(lib["end_groups"]) == 15
+    assert len(ids) == len(set(ids)) == 45 and len(lib["end_groups"]) == 19
     by = {r["id"]: r for r in lib["residues"] + lib["spacers"]}
     assert by["d5mC"]["vendor_codes"] == ["iMe-dC"] and "dMeC" in by["d5mC"]["aliases"]
     assert "MeC" in by["d5mC"]["backbone_aliases"] and "MeC" not in by["d5mC"]["aliases"]
@@ -1039,3 +1042,122 @@ def test_related_of_a_mass_only_target_have_one_kind_of_delta():
         assert x["delta"] is None and x["delta_average"] is not None, x["kind"]
     ps = next(x for x in r["related"] if x["kind"].startswith("ps_to_po"))
     assert ps["delta_average"] == pytest.approx(-16.065, abs=1e-3)
+
+
+# ------------------------------------------------------------- typical impurities of end groups
+def _rel(r):
+    return {x["kind"]: x for x in r["related"]}
+
+
+def test_end_group_impurities_are_the_products_they_name():
+    cap = ok(seq("m7Gppp rA rC rG rU"))
+    rel = _rel(cap)
+    # replaced by another library group: the very composition of that product
+    assert rel["end_impurity_5p_uncapped_ppp"]["formula"] == ok(seq("ppp rA rC rG rU"))["formula"]
+    assert rel["end_impurity_5p_uncapped_pp"]["formula"] == ok(seq("pp rA rC rG rU"))["formula"]
+    assert rel["end_impurity_5p_cap_unmethylated"]["delta"] == pytest.approx(
+        -Formula("CH2").mono_mass, abs=1e-9)
+    assert rel["end_impurity_5p_uncapped_ppp"]["delta"] == pytest.approx(-279.0968, abs=1e-3)
+    assert rel["end_impurity_5p_uncapped_ppp"]["basis_zh"]
+    ppp = _rel(ok(seq("ppp rA rC rG rU")))
+    assert ppp["end_impurity_5p_to_monophosphate"]["formula"] == ok(seq("p rA rC rG rU"))["formula"]
+    amino = _rel(ok(seq("Amino-C6 dA dC dG dT")))
+    assert amino["end_impurity_5p_mmt_on"]["delta"] == pytest.approx(272.1201, abs=1e-3)
+    assert amino["end_impurity_5p_n_acetyl"]["delta"] == pytest.approx(42.0106, abs=1e-3)
+    ss = ok(seq("dA dC dG dT", three_prime="thiol_c3_ss"))
+    assert _rel(ss)["end_impurity_3p_reduced"]["formula"] == ok(
+        seq("dA dC dG dT", three_prime="thiol_c3"))["formula"]
+    bio = _rel(ok(seq("Biotin-C6 dA dC")))
+    assert bio["end_impurity_5p_unconjugated"]["formula"] == ok(seq("Amino-C6 dA dC"))["formula"]
+    # every impurity is listed after the products listed before (n-1, the lost group)
+    kinds = [x["kind"] for x in cap["related"]]
+    assert kinds[:3] == ["n_minus_1_5p", "n_minus_1_3p", "end_group_lost_5p"]
+
+
+def test_thiol_dimer_holds_the_molecule_twice():
+    r = ok(seq("Thiol-C6 dA dC dG dT"))
+    dim = _rel(r)["end_impurity_5p_disulfide_dimer"]
+    assert dim["mono_mass"] == pytest.approx(2 * r["mono_mass"] - Formula("H2").mono_mass, abs=1e-6)
+    assert dim["formula"] == (Formula(r["formula"]) * 2 - Formula("H2")).hill()
+    # the other end given by its mass alone: the dimer holds that mass twice too
+    m = ok(seq("dA dC dG dT", five_prime="Thiol-C6", three_prime="L96",
+               end_groups={"L96": {"mass": 1631.73, "mass_kind": "average"}}))
+    dim = _rel(m)["end_impurity_5p_disulfide_dimer"]
+    assert dim["formula"] is None and dim["delta"] is None
+    assert dim["average_mass"] == pytest.approx(2 * m["average_mass"] - 2.01588, abs=2e-3)
+    assert dim["delta_average"] == pytest.approx(dim["average_mass"] - m["average_mass"], abs=1e-6)
+
+
+def test_cyclic_phosphate_only_on_an_rna_3_end():
+    for spec in (seq("ACGU", backbone="rna", three_prime="phosphate"), seq("rA rC rG rU p"),
+                 seq("mA mC rU", three_prime="phosphate")):
+        cyc = _rel(ok(spec))["end_impurity_3p_cyclic_phosphate"]
+        assert cyc["delta"] == pytest.approx(-Formula("H2O").mono_mass, abs=1e-9)
+    for spec in (seq("ACGT", three_prime="phosphate"), seq("rA rC rG mU", three_prime="phosphate"),
+                 seq("pACGU", backbone="rna"), seq("ACGU", backbone="rna")):
+        assert not [k for k in _rel(ok(spec)) if k.startswith("end_impurity")], spec
+
+
+def test_conjugates_known_by_name():
+    one = _rel(ok(seq("dA dC dG dT", three_prime="GalNAc",
+                      end_groups={"GalNAc": {"mass": 1631.73, "mass_kind": "average"}})))
+    assert one["end_impurity_3p_galnac_lost_1"]["delta_average"] == pytest.approx(-203.19, abs=0.01)
+    assert one["end_impurity_3p_acetyl_on"]["delta_average"] == pytest.approx(42.037, abs=0.001)
+    assert "end_impurity_3p_galnac_lost_2" not in one
+    assert one["end_impurity_3p_galnac_lost_1"]["label_zh"].startswith("3' 端 GalNAc：")
+    for name in ("L96", "GalNAc3", "NAG37", "tri-GalNAc"):
+        r = _rel(ok(seq("dA dC dG dT", three_prime=name, end_groups={name: {"mass": 1600.0}})))
+        assert "end_impurity_3p_galnac_lost_2" in r, name
+    mal = _rel(ok(seq("dA dC dG dT", five_prime="Mal-C6",
+                      end_groups={"Mal-C6": {"smiles": "*P(=O)(O)OCCCCCCN1C(=O)C=CC1=O"}})))
+    assert mal["end_impurity_5p_ring_opened"]["delta"] == pytest.approx(
+        Formula("H2O").mono_mass, abs=1e-9)
+    for name in ("Malonyl", "Chol", "NAcetyl"):
+        r = _rel(ok(seq("dA dC dG dT", five_prime=name, end_groups={name: {"net_formula": "C2H2O"}})))
+        assert not [k for k in r if k.startswith("end_impurity")], name
+    # a user name for a library entry has that entry's impurities, under the user's name; a
+    # structure of the user's own has none (the same formula is not the same reagent)
+    am = _rel(ok(seq("dA dC dG dT", five_prime="NH2", end_groups={"NH2": {"name": "Amino-C6"}})))
+    assert am["end_impurity_5p_mmt_on"]["label_zh"].startswith("5' 端 NH2：")
+    own = _rel(ok(seq("dA dC dG dT", five_prime="NH2",
+                      end_groups={"NH2": {"smiles": "*P(=O)(O)OCCCCCCN"}})))
+    assert "end_group_lost_5p" in own and not [k for k in own if k.startswith("end_impurity")]
+
+
+def test_new_library_end_groups():
+    base = ok(seq("dA dC dG dT"))
+    for text, net in (("DMT dA dC dG dT", "C21H18O2"), ("/5AmMC12/dAdCdGdT", "C12H26NO3P"),
+                      ("5'-Hexynyl dA dC dG dT", "C6H9O3P"), ("/56-FAM/dAdCdGdT", "C27H24NO9P")):
+        r = ok(seq(text))
+        assert Formula(r["formula"]) - Formula(base["formula"]) == Formula(net), text
+        assert "end_group_lost_5p" in _rel(r), text
+    fam = ok(seq("6-FAM dA dC dG dT"))
+    assert fam["average_mass"] - base["average_mass"] == pytest.approx(537.46, abs=0.01)
+
+
+def test_library_lists_the_impurities():
+    from lcmsdeconv.chem import oligo_library as L
+    from lcmsdeconv.chem.target import library
+    lib = library()
+    json.dumps(lib)
+    by_id = {e["id"]: e for e in L.END_GROUPS}
+    for eid, items in L.END_GROUP_IMPURITIES.items():
+        assert eid in by_id, eid
+        assert len({i["id"] for i in items}) == len(items), eid
+        for i in items:
+            assert ("to" in i) != ("delta" in i), (eid, i["id"])
+            assert i["label_zh"] and i["label_en"] and i["basis_zh"], (eid, i["id"])
+            if "to" in i:  # the replacement fits the same ends
+                assert set(by_id[eid]["ends"]) <= set(by_id[i["to"]]["ends"]), (eid, i["id"])
+            else:
+                parse_formula(i["delta"], allow_negative=True)
+    for c in L.CONJUGATE_IMPURITIES:
+        for i in c["items"]:
+            assert "delta" in i and i["basis_zh"]
+            parse_formula(i["delta"], allow_negative=True)
+    ends = {e["id"]: e for e in lib["end_groups"]}
+    cap = {i["id"]: i for i in ends["cap0"]["impurities"]}
+    assert cap["uncapped_ppp"]["delta_formula"] == "-C11H13N5O4"
+    assert ends["thiol_c6"]["impurities"][-1]["dimer"]
+    assert [c["id"] for c in lib["conjugates"]] == ["galnac", "maleimide"]
+    assert all(e["impurities"] == [] for e in lib["end_groups"] if e["id"] in ("dmt", "fam6"))

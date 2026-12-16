@@ -157,7 +157,7 @@ def test_library_end_group_from_smiles(eg):
 def test_library_ids_unique():
     ids = [r["id"] for r in RESIDUES + SPACERS] + [e["id"] for e in END_GROUPS]
     assert len(ids) == len(set(ids))
-    assert len(RESIDUES) == 41 and len(SPACERS) == 4 and len(END_GROUPS) == 15
+    assert len(RESIDUES) == 41 and len(SPACERS) == 4 and len(END_GROUPS) == 19
 
 
 # Valence checks, as a cheminformatics toolkit makes them (checked when written): too many bonds

@@ -1833,8 +1833,11 @@ def library() -> dict:
     ``spacers`` (``{id, code, group, base_mod, name_zh, name_en, label_en, formula, mono,
     average, aliases, backbone_aliases, vendor_codes, style_aliases}``), ``end_groups`` (``{id, name_zh, name_en,
     ends, smiles, r_formula, net_formula, net_mono, net_average, aliases, vendor_codes,
-    certainty}``) and ``styles`` (the optional notation styles that can be switched on: none
-    yet). ``aliases`` are the forms the sequence reader accepts; ``backbone_aliases`` those
+    certainty, impurities}``), ``conjugates`` (the conjugates known by name and their typical
+    impurities: ``{id, name_zh, match, trivalent, impurities}``) and ``styles`` (the optional
+    notation styles that can be switched on: none yet). An impurity is ``{id, label_zh,
+    label_en, basis_zh, ends, rna_end, dimer, if_trivalent, delta_formula, delta_mono,
+    delta_average}`` (the change of the whole product; a dimer's is that of two molecules). ``aliases`` are the forms the sequence reader accepts; ``backbone_aliases`` those
     that mean this residue only on its backbone (``A``, ``MeC``); ``vendor_codes`` are written
     between slashes (``/iMe-dC/``); ``style_aliases`` are forms of styles not read yet. The
     masses come from :class:`Formula`, as the target masses do; the result is static."""
@@ -1860,10 +1863,29 @@ def library() -> dict:
                      "net_mono": float(net.mono_mass), "net_average": float(net.avg_mass),
                      "aliases": list(al.get("symbol") or ()),
                      "vendor_codes": list(al.get("vendor_code") or ()),
-                     "certainty": e.get("certainty")})
+                     "certainty": e.get("certainty"),
+                     "impurities": [_impurity_entry(i, net) for i in
+                                    oligo_library.END_GROUP_IMPURITIES.get(e["id"], ())]})
+    conj = [{"id": c["id"], "name_zh": c["name_zh"], "match": c["match"],
+             "trivalent": c.get("trivalent"),
+             "impurities": [_impurity_entry(i, Formula()) for i in c["items"]]}
+            for c in oligo_library.CONJUGATE_IMPURITIES]
     return {"residues": [unit(r) for r in oligo_library.RESIDUES],
             "spacers": [unit(r) for r in oligo_library.SPACERS],
-            "end_groups": ends, "styles": []}
+            "end_groups": ends, "conjugates": conj, "styles": []}
+
+
+def _impurity_entry(imp: Mapping, own: Formula) -> dict:
+    """A typical impurity as :func:`library` lists it (``own``: the end group's net change)."""
+    if "to" in imp:
+        d = _net_formula(_LIB_END[imp["to"]]) - own
+    else:
+        d = parse_formula(imp["delta"], allow_negative=True)
+    return {"id": imp["id"], "label_zh": imp["label_zh"], "label_en": imp["label_en"],
+            "basis_zh": imp.get("basis_zh"), "ends": list(imp.get("ends") or ()),
+            "rna_end": bool(imp.get("rna_end")), "dimer": bool(imp.get("dimer")),
+            "if_trivalent": bool(imp.get("if_trivalent")), "delta_formula": _signed_formula(d),
+            "delta_mono": float(d.mono_mass), "delta_average": float(d.avg_mass)}
 
 
 def _signed_formula(f: Formula) -> str:
@@ -1935,7 +1957,12 @@ def related(target: Mapping, _formula: Formula | None = None,
       nucleotide (same end groups; the lost linkage's PS is counted where the sequence marks it);
     * peptides with Met: +O (oxidation); with Asn or Gln: deamidation (+O -NH, +0.984 Da);
     * oligonucleotides with an end group other than phosphate (from the library or defined in
-      the spec): the product that lost it (5'-OH or 3'-OH).
+      the spec): the product that lost it (5'-OH or 3'-OH);
+    * the typical impurities of the end groups (``oligo_library.END_GROUP_IMPURITIES``: an
+      uncapped 5'-ppp for a cap, MMT left on an amino linker, the disulfide dimer of a free
+      thiol, a 2',3'-cyclic phosphate on an RNA 3'-phosphate, ...) and of conjugates known by
+      name (``CONJUGATE_IMPURITIES``: GalNAc lost or an acetyl group left on, a maleimide ring
+      opened), kind ``end_impurity_{5|3}p_{id}``.
 
     Read by the token reader, an oligonucleotide's n-1 products remove the terminal residue's own
     formula and name it (``2'-OMe A``). Where an end group is given by its mass alone the target
@@ -2003,7 +2030,8 @@ def _related_items(target: Mapping, _formula: Formula | None,
                     f"n_minus_1_{end}p", f"{end}' 端少一个核苷酸（缺 {rn}"
                     + ("，含一个 PS 连接" if lost_ps else "") + "）",
                     f"n-1 ({rn}), {end}' end", base, f))
-        if egs or isinstance(res, list):
+        if egs or isinstance(res, list) or "phosphate" in (det.get("five_prime"),
+                                                           det.get("three_prime")):
             return _related_ext(out, base, target, egs, _warnings)
     elif kind in ("peptide_sequence", "peptide_composition"):
         comp = det.get("composition") or {}
@@ -2025,11 +2053,12 @@ def _net_formula(group: Mapping) -> Formula:
 def _related_ext(items: list[dict], base: Formula, target: Mapping, egs: Mapping,
                  warnings: list[str] | None) -> list[dict]:
     """The related products of an oligonucleotide with end groups or read by the token reader:
-    ``items`` (computed on ``base``) plus the products that lost an end group; products with a
-    negative count are left out; for an end group given by its mass alone, each product's
-    masses are completed (one kind, no formula)."""
+    ``items`` (computed on ``base``) plus the products that lost an end group and the end
+    groups' typical impurities; products with a negative count are left out; for an end group
+    given by its mass alone, each product's masses are completed (one kind, no formula)."""
     mo = {k: g for k, g in egs.items() if isinstance(g, Mapping) and g.get("mass_only")}
     lost: dict[int, str] = {}
+    copies: dict[int, int] = {}  # a dimer holds the target twice
     for end, key in (("5", "five_prime"), ("3", "three_prime")):
         g = egs.get(key)
         if not isinstance(g, Mapping) or g.get("source") == "builtin" or g.get("id") == "phosphate":
@@ -2041,6 +2070,15 @@ def _related_ext(items: list[dict], base: Formula, target: Mapping, egs: Mapping
         lost[len(items)] = key
         items.append(_related_item(f"end_group_lost_{end}p", f"缺 {end}' 端基 {name}（{end}'-OH）",
                                    f"{end}' end group {name} lost", base, f))
+    det = target.get("details") or {}
+    for end, key in (("5", "five_prime"), ("3", "three_prime")):
+        for imp, name_zh, name_en, f in _end_impurities(base, det, egs, end, key):
+            if imp.get("dimer"):
+                copies[len(items)] = 2
+            items.append(_related_item(f"end_impurity_{end}p_{imp['id']}",
+                                       f"{end}' 端 {name_zh}：{imp['label_zh']}",
+                                       f"{end}' {name_en}: {imp['label_en']}", base, f))
+            items[-1]["basis_zh"] = imp.get("basis_zh")
     out = []
     for i, it in enumerate(items):
         if any(v < 0 for _el, v in it["_f"].items()):
@@ -2054,7 +2092,7 @@ def _related_ext(items: list[dict], base: Formula, target: Mapping, egs: Mapping
             kept = total - (float(mo[lost[i]][key]) if lost.get(i) in mo else 0.0)
             mass_key = "mono_mass" if mk == "mono" else "average_mass"
             t_mass = target.get(mass_key)
-            p_mass = it[mass_key] + kept
+            p_mass = it[mass_key] + kept * copies.get(i, 1)
             if lost.get(i) in mo:  # the end group given by mass is lost
                 if kept:  # the other end's group is given by mass too
                     it.update(formula=None, mono_mass=None, average_mass=None)
@@ -2066,7 +2104,63 @@ def _related_ext(items: list[dict], base: Formula, target: Mapping, egs: Mapping
                 it.update(formula=None, mono_mass=None, average_mass=None)
                 it[mass_key] = p_mass
                 it["delta_average" if mk == "mono" else "delta"] = None
+                if copies.get(i, 1) != 1:  # a dimer holds the end groups given by mass twice
+                    it["delta" if mk == "mono" else "delta_average"] += kept * (copies[i] - 1)
         out.append(it)
+    return out
+
+
+def _rna_3_end(det: Mapping) -> bool:
+    """Whether the 3'-terminal residue has a 2'-OH (an RNA residue)."""
+    res = det.get("residues")
+    if isinstance(res, list) and res:
+        return isinstance(res[-1], Mapping) and res[-1].get("group") == "rna"
+    return det.get("backbone") == "rna"
+
+
+def _end_impurities(base: Formula, det: Mapping, egs: Mapping, end: str,
+                    key: str) -> list[tuple[dict, str, str, Formula]]:
+    """The typical impurities of the end group at one end: ``(entry, name_zh, name_en,
+    formula)``, from the library entry the end group is (or whose structure a user definition
+    has) and from the conjugate names a user end group matches."""
+    g = egs.get(key)
+    g = g if isinstance(g, Mapping) else None
+    eid = g.get("id") if g else ("phosphate" if det.get(key) == "phosphate" else None)
+    user = g is not None and g.get("source") == "user"
+    if user:
+        name_zh = name_en = str(g.get("name"))
+    elif eid == "phosphate":
+        name_zh, name_en = "磷酸", "phosphate"
+    elif eid in _LIB_END:
+        name_zh = name_en = _end_label(("library", eid))
+    else:
+        return []
+    out = []
+    lib_items = oligo_library.END_GROUP_IMPURITIES.get(eid, ()) if eid else ()
+    if lib_items and not (g is not None and g.get("mass_only")):
+        own = _net_formula(g) if g is not None else _HPO3
+        for imp in lib_items:
+            if imp.get("ends") and f"{end}'" not in imp["ends"]:
+                continue
+            if imp.get("rna_end") and (end != "3" or not _rna_3_end(det)):
+                continue
+            if "to" in imp:
+                f = base - own + _net_formula(_LIB_END[imp["to"]])
+            else:
+                f = (base * 2 if imp.get("dimer") else base) + parse_formula(imp["delta"],
+                                                                             allow_negative=True)
+            out.append((imp, name_zh, name_en, f))
+    if user:
+        name = str(g.get("name") or "")
+        for conj in oligo_library.CONJUGATE_IMPURITIES:
+            if not re.search(conj["match"], name, re.I):
+                continue
+            tri = bool(conj.get("trivalent") and re.search(conj["trivalent"], name, re.I))
+            for imp in conj["items"]:
+                if imp.get("if_trivalent") and not tri:
+                    continue
+                out.append((imp, name_zh, name_en,
+                            base + parse_formula(imp["delta"], allow_negative=True)))
     return out
 
 
