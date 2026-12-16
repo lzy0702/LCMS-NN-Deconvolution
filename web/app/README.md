@@ -29,6 +29,7 @@ the machine.
 | `src/mock_api.js` | a stand-in for the engine, loaded only with `?mock=1` (development and the page tests; it reads `tests/fixtures/mock_data.js`) |
 | `vendor/` | uPlot |
 | `docs/*.md` | the Chinese documentation, turned into `docs.js` at build time |
+| `docs/figures/` | pictures the pages show (put into `docs.js` as data: URLs); the example spectra of `docs/judgements.md` (`judge_<anchor>.png`) are drawn by `scripts/plot_judgement_examples.py` |
 | `wheels.json` | pinned inputs: Pyodide 314.0.8 (core files' SHA-256), its wheels (checked against the pinned `pyodide-lock.json`) and the PyPI wheels (URL and SHA-256) |
 | `tests/` | the tests (below), their test pages and `tests/fixtures/` (test data and the scripts that make it) |
 | `dist/` | the built folder (not committed) |
