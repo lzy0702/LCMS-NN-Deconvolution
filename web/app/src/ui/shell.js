@@ -601,7 +601,7 @@
       var m = document.getElementById('mock-flag');
       if (m) { m.hidden = false; }
     }
-    ['settings', 'sample', 'process', 'filters', 'results', 'exporter', 'docs'].forEach(function (k) {
+    ['settings', 'sample', 'process', 'runchrom', 'filters', 'results', 'exporter', 'docs'].forEach(function (k) {
       var mod = LCMS.ui[k];
       if (mod && typeof mod.init === 'function') {
         try { mod.init(); } catch (err) { console.error('init ' + k, err); }

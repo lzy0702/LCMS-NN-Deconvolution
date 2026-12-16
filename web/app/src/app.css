@@ -201,6 +201,14 @@ label { cursor: pointer; }
         font-size: 12px; align-items: center; justify-content: center; flex: 0 0 auto; align-self: center; }
 .process-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 @container main (max-width: 1100px) { .process-grid { grid-template-columns: 1fr; } }
+/* 处理 page: the run's TIC and UV (runchrom.js) */
+#runchrom-root .rc-toolbar { display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: center; }
+#runchrom-root .rc-toolbar .field > .lbl { min-width: 0; }
+#runchrom-root .rc-plots { margin: 2px 0 4px; }
+#runchrom-root .rc-plot + .rc-plot { margin-top: 2px; }
+#runchrom-root .rc-sub { font-size: 13px; font-weight: 600; margin: 10px 0 4px; display: flex; align-items: center; gap: 4px; }
+#runchrom-root table.rc-pair-table { width: auto; }
+#runchrom-root[data-mode="pair"] .u-over { cursor: crosshair; }
 .empty { color: var(--muted); padding: 40px 20px; text-align: center; font-size: 14px; }
 .notice { border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); }

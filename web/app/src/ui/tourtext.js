@@ -96,6 +96,39 @@
      lines_zh: ['读入后显示扫描数、保留时间和 m/z 范围、色谱和估计内存',
                 '数据需重新读入时：单击「重新读入数据文件」'],
      help: 'file-run'},
+    // runchrom.js toolbar(): #rc-mode 查看 / 选择处理范围 / 配对 UV–TIC 峰 (pair mode needs a TIC
+    // and a UV trace); #rc-polarity, #rc-uv-channel where the run has more than one; #rc-uv-time
+    // 原始 / 对齐到 MS (enabled once a delay is known)
+    {page: 'process', id: 'process.runchrom-bar', order: 16, anchor: '#runchrom-root .rc-toolbar', mode: 'badge',
+     pre_zh: '打开数据文件后出现',
+     title_zh: '色谱操作',
+     lines_zh: ['查看 / 选择处理范围 / 配对 UV–TIC 峰 = 在图上拖动或单击的作用',
+                'UV 时间：原始 / 对齐到 MS（已知 UV 与 MS 的时间差时）',
+                '运行有两种极性或多条 UV 曲线时：选 TIC 极性、UV 通道'],
+     help: 'runchrom', doc: 'input#run-chrom'},
+    // runchrom.js makePlots(): TIC and UV share SYNC (zoom and cursor); onRangeSelect (range
+    // mode: plain drag, setRangeMode; else Shift+drag) -> setWindow; onClick in pair mode ->
+    // apex() near the click -> pending point / pair; plots.js toolbars (保存图片 ▾, 导出数据,
+    // 添加标注, 后退缩放, 重置缩放)
+    {page: 'process', id: 'process.runchrom', order: 17, anchor: '#runchrom-root .rc-plots',
+     pre_zh: '打开数据文件后出现',
+     title_zh: 'TIC 与 UV',
+     lines_zh: ['拖动 = 放大（上下拖动 = 纵轴），双击 = 复原；两图一起缩放',
+                '选择处理范围时：拖动（或任何时候 <kbd>Shift</kbd>+拖动）= 设定本次运行的处理范围',
+                '配对时：单击 UV 峰、再单击 TIC 上同一物质的峰 = 一对（取点击处附近的峰顶）',
+                '工具栏：保存图片、导出数据、添加标注、后退缩放、重置缩放'],
+     help: 'runchrom', doc: 'input#run-chrom'},
+    // runchrom.js paintRange(): #rc-win-start, #rc-win-end (change -> setWindow), #rc-win-clear
+    // -> settings.reset('cli.rt_window'); paintPairs(): 删除 per row, #rc-apply-delay ->
+    // saturation.uv_delay_min = mean, #rc-clear-pairs, #rc-pending-cancel
+    {page: 'process', id: 'process.runchrom-pairs', order: 18, anchor: '#runchrom-root .rc-range, #runchrom-root .rc-pairs', all: true,
+     mode: 'badge',
+     pre_zh: '打开数据文件后出现',
+     title_zh: '处理范围与峰配对',
+     lines_zh: ['填写起点、终点 = 处理范围；「清除」= 改用方法的分析时间窗',
+                '「应用为 UV 与 MS 的时间差」= 写入各对的平均值',
+                '「删除」= 去掉一对；「清除配对」= 全部去掉'],
+     help: 'runchrom-pairs', doc: 'input#run-chrom'},
     // process.js filePick() rows .file-pick: UV 数据（可选）, 名称别名（可选） (hint 「每行「原文字=
     // 显示文字」；只在本页使用，不保存」), 未标极性的扫描按 (#assume-polarity); 「选择…」/
     // 「更换…」, 「移除」; helptext 'file-uv': a two-column text file added as the UV trace

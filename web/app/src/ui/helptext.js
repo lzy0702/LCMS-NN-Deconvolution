@@ -90,6 +90,89 @@
       key: 'cli.assume_polarity'
     },
 
+    // runchrom.js: #runchrom-card after run:opened (LCMS.view.chromatograms(): the TIC of each
+    // polarity, the UV traces); #rc-mode 查看 / 选择处理范围 / 配对 UV–TIC 峰 (pair mode needs
+    // both traces); #rc-polarity and #rc-uv-channel only where the run has more than one
+    'runchrom': {
+      title_zh: 'TIC 与 UV（处理页）',
+      what_zh: [
+        '数据文件读入后显示所选极性的 TIC 和文件中的 UV 色谱，两图一起缩放。这里可以在处理前选出要处理的时间范围，' +
+          '并用对应的 UV 峰和 TIC 峰定出 UV 与 MS 的时间差。两者都写入下方的设置表，处理时使用。',
+        '操作：「查看」= 拖动放大、双击复原；「选择处理范围」= 在图上拖动选出范围；' +
+          '「配对 UV–TIC 峰」= 先点 UV 上的一个峰、再点 TIC 上同一物质的峰（顺序不限）。',
+        '运行有两种极性时可选 TIC 的极性；有多条 UV 曲线时可选 UV 通道（默认为方法设置「UV 通道」所指的一条，没有时为第一条）。' +
+          '这里的 TIC 是全部离子的总和，不扣除「从 TIC 中排除的离子」。'
+      ],
+      default_zh: '查看。',
+      when_zh: '要去掉进样前沿或柱冲洗，或 UV 与 MS 的时间差未知、估计不准时，在开始处理之前使用。',
+      doc: 'input#run-chrom',
+      see: ['settings#rt-window', 'settings#uv-delay'],
+      type_zh: '选项'
+    },
+
+    // runchrom.js paintRange / setWindow: cli.rt_window via LCMS.ui.settings.set; shown value
+    // cli.rt_window, else regions.rt_window; a drag past the first / last point leaves that end
+    // null; 3 decimals; shorter than 0.01 min refused; 清除 -> settings.reset('cli.rt_window')
+    'runchrom-range': {
+      title_zh: '处理范围',
+      what_zh: [
+        '只处理这段保留时间（分钟）：区域划分、反卷积、TIC 和 UV 积分、纯度与含量都只在范围内进行。' +
+          '在「选择处理范围」下于 TIC 或 UV 上拖动（「查看」下按住 Shift 拖动亦可），或直接填写起点和终点；任一端留空表示从运行开始或到运行结束。' +
+          '拖过曲线的起点或终点时，该端留空。',
+        '写入设置「分析时间窗（本次运行）」（cli.rt_window），只用于本次运行，优先于方法的「分析时间窗」（regions.rt_window）。' +
+          '本次运行未设定时这里显示方法的时间窗；「清除」去掉本次运行的范围。重新选择方法时设置表恢复方法的值。',
+        '范围按 MS 的保留时间计。在 UV 图上拖动且 UV 显示原始时间时，已知 UV 与 MS 的时间差就按它换算到 MS 时间。'
+      ],
+      default_zh: '未设定（用方法的分析时间窗；方法也没有时处理整个运行）。',
+      when_zh: '去掉进样前沿、柱冲洗或与样品无关的时间段；数据很大时只处理一部分以节省内存。',
+      doc: 'input#run-chrom',
+      see: ['settings#rt-window', 'settings#run-switches'],
+      type_zh: '时间范围（min）',
+      unit: 'min',
+      setting: 'cli.rt_window',
+      key: 'cli.rt_window'
+    },
+
+    // runchrom.js onPlotClick / apex(): ±max(0.02 min, 1.5 % of the view) around the click, then
+    // uphill, then the parabola vertex; pairs = {uv, ms}; pairStats mean / range / sd; spread >
+    // 0.05 min warned; applyDelay -> settings.set('saturation.uv_delay_min', mean to 4 decimals)
+    'runchrom-pairs': {
+      title_zh: 'UV–TIC 峰配对',
+      what_zh: [
+        '在「配对 UV–TIC 峰」下，先点 UV 上的一个峰，再点 TIC 上同一物质的峰（顺序不限），两点组成一对，表中列出两者的峰顶时间和 UV − TIC 的差。' +
+          '点击处附近（视图宽度的 1.5 %，至少 0.02 min）最高的一点沿上坡走到峰顶，再用相邻三点的抛物线定出峰顶时间，所以不必点得很准；峰挨得近时先放大再点。',
+        '可以配多对：下方给出平均值、范围和标准差，各对相差超过 0.05 min 时提示检查是否配错。' +
+          '「应用为 UV 与 MS 的时间差」把平均值写入设置「UV 与 MS 的时间差」（saturation.uv_delay_min，保留 4 位小数），处理时用它把 UV 峰对应到物种。',
+        '符号：UV 峰晚于 MS 峰时为正；UV 检测池在离子源上游时 UV 峰先出现，时间差为负。' +
+          '配对只在本页保留，读入另一个数据文件时清除；设置表中的值可在那里改回方法的值。',
+        '不配对、不应用时，时间差按方法设置：直接给出的值，否则由管路体积与流速计算，再否则由运行估计并给出警告。'
+      ],
+      when_zh: '方法没有给出时间差、仪器的管路或流速变了，或处理结果提示时间差由运行估计时。选单独洗脱、峰形清楚的峰配对，多配几对更可靠。',
+      doc: 'input#run-chrom',
+      see: ['settings#uv-delay'],
+      type_zh: '操作',
+      action: true,
+      setting: 'saturation.uv_delay_min',
+      key: 'saturation.uv_delay_min'
+    },
+
+    // runchrom.js toolbar #rc-uv-time 原始 / 对齐到 MS: enabled with a delay from
+    // saturation.uv_delay_min, else acquisition.uv_ms_delay_ul and acquisition.flow_rate_ml_min
+    // (-volume / (1000 x flow)); aligned draws the UV at t - delay; display only
+    'runchrom-align': {
+      title_zh: 'UV 时间：原始 / 对齐到 MS',
+      what_zh: [
+        '原始：UV 检测器记录的时间。对齐到 MS：按处理将使用的 UV 与 MS 的时间差把 UV 色谱移到 MS 的时间轴上（UV 时间 − 时间差），' +
+          '核对应用后 UV 峰与 TIC 峰是否对齐。副标题写明所用的时间差。',
+        '时间差取设置「UV 与 MS 的时间差」，没有时由「UV 到离子源的体积」与「流速」计算（文件中有流速曲线时处理以文件为准）；都没有时只能看原始时间。只改变显示。'
+      ],
+      default_zh: '原始。',
+      when_zh: '应用配对结果或改了时间差的设置后，核对对齐的效果。',
+      doc: 'input#run-chrom',
+      see: ['settings#uv-delay'],
+      type_zh: '选项'
+    },
+
     // process.js drawMethods / selectMethod: METHOD_KEY kept in storage; settings.render(rows)
     // starts every row at the method's value; no reprocessing
     'method-select': {
