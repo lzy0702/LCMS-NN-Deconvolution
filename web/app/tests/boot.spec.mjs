@@ -35,7 +35,7 @@
 //      every second while processing).
 // The last test needs no built folder: bridge.js from the sources with a stand-in Python worker
 // (the same messages, no Pyodide) and the View worker as the build packs it (heatmap_core.js,
-// tic_core.js, viewworker.js). It checks the order of the processed store and process:done, a
+// tic_core.js, spectrum_core.js, viewworker.js). It checks the order of the processed store and process:done, a
 // view query waiting for a store on its way, the newest-only channel of LCMS.view.heatmap, the
 // stall watch (engine:stalled / engine:resumed; a hidden page's time does not count), the restart
 // after E_MEM (results:dropped) and a run that cannot be opened again after a cancel (run:closed).
@@ -272,12 +272,13 @@ test('the built page boots Pyodide from file://, processes the run as the native
     log('open', opened.ms, 'ms', JSON.stringify({ n_scans: opened.info.n_scans, rt: opened.info.rt_range, mz: opened.info.mz_range }));
     assert.ok(opened.info.n_scans > 0);
     assert.deepEqual(opened.at_opened, { ready: true, source: 'opened' }, 'at run:opened the View worker holds the run (ready() and info() synchronous)');
-    // the View worker holds the run as opened, with the 2D map and TIC modules packed in
+    // the View worker holds the run as opened, with the 2D map, TIC and spectrum modules packed in
     const openedView = await page.evaluate(() => window.LCMS.view.whenLoaded().then((i) => ({ source: i.source, scans: i.scans, modules: i.modules })));
     summary.view_opened = openedView;
     assert.equal(openedView.source, 'opened');
     assert.equal(openedView.scans, opened.info.n_scans);
-    assert.deepEqual(openedView.modules, { heatmap: true, tic: true }, 'heatmap_core.js and tic_core.js in the View worker');
+    assert.deepEqual(openedView.modules, { heatmap: true, tic: true, spectrum: true },
+                     'heatmap_core.js, tic_core.js and spectrum_core.js in the View worker');
 
     let peakRss = 0;
     const rssTimer = setInterval(() => { peakRss = Math.max(peakRss, browserRssMb() || 0); }, 1000);
@@ -693,7 +694,7 @@ post({ t: 'hello' });
 function fakeHarness(dir) {
   const src = path.join(REPO, 'web', 'app', 'src');
   // the View worker as web/build_app.py packs it
-  const view = ['heatmap_core.js', 'tic_core.js', 'viewworker.js'].map((f) => fs.readFileSync(path.join(src, f), 'utf8')).join('\n;\n');
+  const view = ['heatmap_core.js', 'tic_core.js', 'spectrum_core.js', 'viewworker.js'].map((f) => fs.readFileSync(path.join(src, f), 'utf8')).join('\n;\n');
   const js = (text) => JSON.stringify(text).replace(/<\//g, '<\\/');
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>bridge 测试</title></head><body>
 <script>

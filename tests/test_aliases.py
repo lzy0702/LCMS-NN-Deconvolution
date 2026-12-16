@@ -1320,6 +1320,9 @@ def test_a_process_forked_while_the_hooks_were_busy_can_open_a_console():
     assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
 
+# pytest-qt (with a Qt binding installed) swaps sys.excepthook for its own during each test and
+# fails the test it is called in; this test calls the hook itself, as Python does
+@pytest.mark.qt_no_exception_capture
 def test_an_interrupt_as_a_console_opens_leaves_no_hook_behind(monkeypatch, capsys):
     """Ctrl-C arriving while console() registers its context (here, as it merges the pairs in
     effect) still unregisters it: once the KeyboardInterrupt, which left the context, has been
