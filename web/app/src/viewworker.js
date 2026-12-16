@@ -1,22 +1,30 @@
 /*
- * View worker of the offline lcmsdeconv page: answers chromatogram, EIC, spectrum, scan, 2D map
- * and TIC queries on the run's raw data while the Python worker is busy.
+ * View worker of the offline lcmsdeconv page: answers chromatogram, EIC, spectrum, scan, 2D map,
+ * TIC and species-spectrum queries on the run's raw data while the Python worker is busy.
  *
  * Plain JavaScript, started by bridge.js as a classic blob: worker. Its source is packed as one
- * asset: heatmap_core.js (self.LCMSHeatmap) and tic_core.js (self.LCMSTic) first, then this file;
- * without them the 'heatmap' and 'tic' queries answer with an error and the others still work.
+ * asset: heatmap_core.js (self.LCMSHeatmap), tic_core.js (self.LCMSTic) and spectrum_core.js
+ * (self.LCMSSpectrum) first, then this file; without them the 'heatmap', 'tic' and 'sumSpectrum'
+ * queries answer with an error and the others still work.
  * The run arrives as typed arrays (transferred, not copied):
  *   rt:Float64Array[n] (min), pol:Int8Array[n], off:Uint32Array[n+1], mz:Float64Array[N],
- *   inten:Float32Array[N], kind ("profile" | "centroid"), chrom:[{key, name, kind, unit, polarity,
+ *   inten:Float32Array[N], kind ("profile" | "centroid"), prof?:Uint8Array[n] (1: a profile
+ *   scan; a run of both kinds is "centroid" as a whole), chrom:[{key, name, kind, unit, polarity,
  *   t:Float64Array, y:Float64Array}]
  * Scan i holds the points off[i] .. off[i+1]-1, sorted by m/z. A new 'load' replaces the run
  * (after processing: the run as processing read it).
  *
  * Messages in:  {t:'load', seq, source, store}  {t:'clear'}  {t:'q', id, op, args}
  * Messages out: {t:'loaded', seq, info | error}  {t:'r', id, ok, value | error, ms}
- * Queries (op): info, chromatograms, eic, spectrum, scanAt,
- *   heatmap  args = the 2D map request of LCMSHeatmap.handle; the Map's grid is transferred
- *   tic      args = {op: 'windows' | 'trace' | 'suggest', ...} as LCMSTic.handle takes it
+ * Queries (op): info, chromatograms, eic, scanAt,
+ *   spectrum     the display average of a time range (binned; `points`: the bins before the cut;
+ *                `rt`: [first, last] RT of the scans averaged, when any; `nearest`: true where no scan
+ *                of any polarity lies in the range and the nearest scan of the polarity is shown)
+ *   heatmap      args = the 2D map request of LCMSHeatmap.handle; the Map's grid is transferred
+ *   tic          args = {op: 'windows' | 'trace' | 'suggest', ...} as LCMSTic.handle takes it
+ *   sumSpectrum  args = {polarity, rt, scans, mzRange, lo, hi, maxPoints} as LCMSSpectrum.handle
+ *                takes it: a species' averaged spectrum as the result's (Run.sum_frames) for the
+ *                m/z range in view; E_MISMATCH where the run is not the result's
  */
 'use strict';
 
@@ -37,6 +45,7 @@ function load(store, source) {
   S = {
     rt: store.rt, pol: store.pol, off: store.off, mz: store.mz, inten: store.inten,
     kind: store.kind === 'profile' || store.kind === 'centroid' ? store.kind : undefined,
+    prof: store.prof && store.prof.length === n ? store.prof : undefined,
     chrom: store.chrom || [], n: n, points: store.mz.length, polarities: keys, counts: pols,
     source: source || store.source || null
   };
@@ -59,7 +68,7 @@ function info() {
     rt_range: S.n ? [S.rt[0], S.rt[S.n - 1]] : null,
     mz_range: isFinite(mzMin) ? [mzMin, mzMax] : null,
     kind: S.kind || null, source: S.source,
-    modules: { heatmap: !!self.LCMSHeatmap, tic: !!self.LCMSTic },
+    modules: { heatmap: !!self.LCMSHeatmap, tic: !!self.LCMSTic, spectrum: !!self.LCMSSpectrum },
     chromatograms: S.chrom.map(function (c) {
       return { key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity, points: c.t ? c.t.length : 0 };
     })
@@ -181,12 +190,21 @@ function typicalStep(scans, lo, hi) {
 function spectrum(args) {
   var pol = polarityOf(args);
   var r = scanRange([Math.min(args.rtLo, args.rtHi), Math.max(args.rtLo, args.rtHi)]);
+  var nearest = false;
   if (r[1] <= r[0]) { // no scan inside: the nearest one
     var q0 = nearestScan((+args.rtLo + +args.rtHi) / 2, pol);
     r = q0 < 0 ? [0, 0] : [q0, q0 + 1];
+    nearest = true;
   }
   var scans = [];
   for (var i = r[0]; i < r[1]; i++) if (pol === null || S.pol[i] === pol) scans.push(i);
+  var res = spectrumOf(scans, pol, args);
+  if (scans.length) res.rt = [S.rt[scans[0]], S.rt[scans[scans.length - 1]]];
+  if (nearest) res.nearest = true;
+  return res;
+}
+// the binned mean of the scans given (as above), for args.mzRange where it is given
+function spectrumOf(scans, pol, args) {
   var maxPoints = Math.max(16, Math.min(+args.maxPoints || 8000, 1000000));
   if (!scans.length) return { mz: new Float64Array(0), y: new Float64Array(0), scans: 0, polarity: pol };
   var lo = Infinity, hi = -Infinity;
@@ -258,7 +276,7 @@ function spectrum(args) {
       for (var z = 0; z < p.length; z++) { outMz[n] = posOf(p[z]); outY[n] = acc[p[z]] / ns; n++; }
     }
   }
-  return { mz: outMz.slice(0, n), y: outY.slice(0, n), scans: ns, polarity: pol, bin_width: dx };
+  return { mz: outMz.slice(0, n), y: outY.slice(0, n), scans: ns, polarity: pol, bin_width: dx, points: nu };
 }
 
 // ------------------------------------------------------------------ 2D maps and TIC
@@ -288,6 +306,20 @@ function tic(args) {
   return v;
 }
 
+// A species' averaged spectrum for the m/z range in view (LCMSSpectrum.handle): its faults
+// (E_MISMATCH, E_INPUT) keep their codes; without the module, E_INPUT
+function sumSpectrum(args) {
+  if (!self.LCMSSpectrum) { var me = moduleError('spectrum_core.js'); me.code = 'E_INPUT'; throw { lcms: me }; }
+  try {
+    return self.LCMSSpectrum.handle(S, args);
+  } catch (ex) {
+    if (ex && ex.code && ex.message_zh) {
+      throw { lcms: { code: ex.code, message: String(ex.message || ex.code), message_zh: ex.message_zh, detail: ex.detail != null ? ex.detail : '' } };
+    }
+    throw ex;
+  }
+}
+
 function transferOf(v) {
   var out = [];
   if (!v || typeof v !== 'object') return out;
@@ -306,7 +338,8 @@ var OPS = {
   spectrum: spectrum,
   scanAt: scanAt,
   heatmap: heatmap,
-  tic: tic
+  tic: tic,
+  sumSpectrum: sumSpectrum
 };
 
 function failure(ex) {

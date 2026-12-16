@@ -194,7 +194,8 @@ const OPTIONS = {
     ['[data-tool="uv-aligned"], [data-tool="uv-raw"]', 'plot:uv-align', '.lp-plot'],
     ['[data-tool="deconv-scale"]', 'plot:deconv-scale', '.lp-plot'],
     ['[data-tool^="tic-"]', 'plot:tic-mode', '.lp-plot'],
-    ['[data-tool="save-image"], [data-tool="export-csv"], [data-tool="add-note"], [data-tool="reset-zoom"]', 'plot:common', '.lp-plot'],
+    ['[data-tool="pin-compare"]', 'review:pin-compare', '.lp-plot'],
+    ['[data-tool="save-image"], [data-tool="export-csv"], [data-tool="add-note"], [data-tool="zoom-back"], [data-tool="reset-zoom"]', 'plot:common', '.lp-plot'],
   ],
   viewer: [
     ['[data-ctl="polarity"]', 'viewer:polarity'],
@@ -202,9 +203,18 @@ const OPTIONS = {
     ['[data-ctl="species-overlay"]', 'viewer:species-overlay'],
     ['[data-ctl="tic-exclude-peak"]', 'viewer:tic-exclude-peak'],
     ['[data-ctl^="eic-"]', 'viewer:eic'],
+    ['[data-tool="pin"]', 'viewer:pin', '.lp-plot'],
+    ['[data-tool^="y-"]', 'viewer:spectrum-y', '.lp-plot'],
+    ['[data-tool="peak-labels"]', 'viewer:peak-labels', '.lp-plot'],
+    ['[data-tool="bg-pick"], [data-tool="bg-clear"]', 'viewer:background', '.lp-plot'],
+    ['[data-tool="pin-remove"], [data-tool="pin-switch-eic"]', 'viewer:pins', '.lp-plot'],
+    ['[data-ctl="pin-show"], [data-ctl="pin-remove"], [data-ctl="pins-clear"], [data-ctl="pin-compact"]', 'viewer:pins', '.vw-pins'],
+    ['[data-ctl="pin-link"]', 'viewer:pin-link'],
+    ['[data-ctl="pin-ymode"]', 'viewer:spectrum-y'],
+    ['[data-ctl="pins-export"]', 'viewer:pins-export'],
     ['[data-tool="uv-aligned"], [data-tool="uv-raw"]', 'plot:uv-align', '.lp-plot'],
     ['[data-tool^="tic-"]', 'plot:tic-mode', '.lp-plot'],
-    ['[data-tool="save-image"], [data-tool="export-csv"], [data-tool="add-note"], [data-tool="reset-zoom"]', 'plot:common', '.lp-plot'],
+    ['[data-tool="save-image"], [data-tool="export-csv"], [data-tool="add-note"], [data-tool="zoom-back"], [data-tool="reset-zoom"]', 'plot:common', '.lp-plot'],
   ],
   heatmap: [
     ['[data-ctl="kind"]', 'heatmap:kind'],
@@ -245,12 +255,13 @@ const HELP_IDS = [
   'heatmap:kind', 'heatmap:legend', 'heatmap:marks', 'heatmap:polarity', 'heatmap:ramp', 'heatmap:range',
   'heatmap:yscale', 'method-select', 'plot:common', 'plot:deconv-scale', 'plot:tic-mode', 'plot:uv-align',
   'review-auto', 'review-charge-verdicts', 'review-comment', 'review-file', 'review-heatmap', 'review-include',
-  'review-notes', 'review-verdict', 'review:states-zoom', 'rl-unreviewed', 'sample:aa-composition', 'sample:backbone',
-  'sample:comp-other', 'sample:composition', 'sample:disulfides', 'sample:eg-implied', 'sample:endgroups', 'sample:ends',
-  'sample:extra', 'sample:formula', 'sample:kind', 'sample:linkage', 'sample:mass', 'sample:paste', 'sample:paste-reading',
-  'sample:peptide-ends', 'sample:peptide-sequence', 'sample:ps', 'sample:refmass', 'sample:sequence', 'sample:tol',
-  'set-show-advanced', 'theme-select',
-  'viewer:eic', 'viewer:polarity', 'viewer:species-overlay', 'viewer:tic-exclude-peak', 'viewer:traces',
+  'review-notes', 'review-verdict', 'review:pin-compare', 'review:states-zoom', 'rl-unreviewed', 'sample:aa-composition',
+  'sample:backbone', 'sample:comp-other', 'sample:composition', 'sample:disulfides', 'sample:eg-implied', 'sample:endgroups',
+  'sample:ends', 'sample:extra', 'sample:formula', 'sample:kind', 'sample:linkage', 'sample:mass', 'sample:paste',
+  'sample:paste-reading', 'sample:peptide-ends', 'sample:peptide-sequence', 'sample:ps', 'sample:refmass', 'sample:sequence',
+  'sample:tol', 'set-show-advanced', 'theme-select', 'viewer:background', 'viewer:eic', 'viewer:pin', 'viewer:pin-link', 'viewer:pins',
+  'viewer:peak-labels', 'viewer:pins-export', 'viewer:polarity', 'viewer:species-overlay', 'viewer:spectrum-y', 'viewer:tic-exclude-peak',
+  'viewer:traces',
 ];
 /** Controls with no "?" of their own, and why. */
 const ALLOW = {
@@ -354,7 +365,8 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
   top.helps.forEach((x) => seen.add(x));
 
   // controls that only some runs or states show, brought out and swept again: the polarity
-  // filter, a peak chosen on the viewer's spectrum, the map's polarity choice, the neutral-mass
+  // filter, a peak chosen on the viewer's spectrum, a pinned spectrum (its bar, chip and panel),
+  // the map's polarity choice, the neutral-mass
   // map (adduct switch, charge range) and an ion left out of the TIC (the plots' TIC switch, the
   // map's 隐藏已排除的离子)
   const sweepAgain = async (tab, what) => {
@@ -371,6 +383,10 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
   await page.evaluate(() => LCMS.ui.viewer.setPick(600.5));
   await page.waitForSelector('#viewer-root [data-ctl="tic-exclude-peak"]', { state: 'visible' });
   await sweepAgain('viewer', 'a chosen peak');
+  await page.evaluate(() => LCMS.ui.viewer.pin());
+  await page.waitForSelector('#viewer-root [data-plot="spectrum-pin"] [data-tool="pin-remove"]');
+  await page.waitForSelector('#viewer-root [data-ctl="pins"] [data-ctl="pin-show"]', { state: 'visible' });
+  await sweepAgain('viewer', 'a pinned spectrum');
   // the stand-in run has one polarity, and its result no adduct mass shifts (adduct_shifts): both
   // given here, so that the map shows its polarity choice and 显示加合物形式
   await page.evaluate(() => {

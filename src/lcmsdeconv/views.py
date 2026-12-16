@@ -11,9 +11,24 @@ run and a processed result; nothing is processed again and no result is changed.
 * :func:`species_views`: for each species, the retention-time window it is looked at in, each
   charge state's m/z window (:func:`state_window`: the window the isotope-peak test of charge
   states reads, :mod:`lcmsdeconv.features.charge_check`) and its extracted-ion trace, its
-  deconvolved trace, its spectrum averaged over its apex at half height, the charge comb with
-  the class's isotope positions, and the UV trace on the MS time axis.
+  deconvolved trace, its spectrum averaged over its apex at half height (:func:`_spectrum`),
+  the charge comb with the class's isotope positions, and the UV trace on the MS time axis.
 * :func:`decimate`: min/max decimation of a trace or spectrum to a number of points.
+
+A species' spectrum is the average of the scans within its apex's half-height span, over the
+m/z range of its charge states (``mz_range``), on the union of the scans' points
+(:meth:`lcmsdeconv.core.model.Run.sum_frames`). The browser zooms it to each charge state
+(:func:`state_zoom`), so inside those zoom ranges every point of the average is kept while they
+hold :data:`MAX_WINDOW_POINTS` together, and each range keeps its share of that many above it;
+outside them the spectrum is decimated to :data:`MAX_SPECTRUM_POINTS` (:func:`keep_points`). Its
+keys: ``mz``, ``y`` (the points kept, sorted), ``rt`` (the first and last scan averaged),
+``scans`` (how many: the divisor), ``mz_range`` (the m/z range every scan was cut to),
+``points`` (the points of the whole average over ``mz_range``), ``full`` (the merged zoom ranges
+whose every point is kept, ``[[lo, hi], ...]``) and ``gaps`` (the steps ``k`` from point ``k``
+to ``k + 1`` kept that span m/z no scan measured: the average is zero there,
+:func:`lcmsdeconv.core.profile.union_cover`). The browser recomputes the same average for a
+zoomed range from the run it holds (``web/app/src/spectrum_core.js``), from ``rt``, ``scans``
+and ``mz_range``.
 """
 
 from __future__ import annotations
@@ -22,8 +37,21 @@ import numpy as np
 
 #: the most points of a species' extracted-ion trace, deconvolved trace and UV trace
 MAX_EIC_POINTS = 2000
-#: the most points of a species' spectrum
+#: the most points of a species' spectrum outside its charge states' zoom ranges (those points
+#: decimated together, :func:`keep_points`)
 MAX_SPECTRUM_POINTS = 4000
+#: the most points of a species' spectrum inside its charge states' zoom ranges together: up to
+#: this many, every point of the average there is kept (a state's zoom shows all of them); above
+#: it each range keeps its share and the browser recomputes the average on zoom from the run.
+#: On three public Orbitrap runs (thresholded profiles, 13 to 93 species) every range stayed
+#: whole and the spectra grew 1.25 to 1.4 times over 4000 points for the whole range; dense
+#: profiles calibrated scan by scan interleave into an average many times denser than a scan,
+#: and those go over it
+MAX_WINDOW_POINTS = 8000
+#: a charge state's zoom range reaches beyond its window by this share of the window's width,
+#: and by at least ``ZOOM_MIN_PAD / |z|`` (:func:`state_zoom`)
+ZOOM_PAD = 0.3
+ZOOM_MIN_PAD = 0.5
 #: the most points of a whole-run trace (TIC, BPC, UV)
 MAX_CHROM_POINTS = 20000
 #: an isotope of the comb is listed from this share of the class pattern's tallest peak
@@ -31,15 +59,16 @@ COMB_MIN_REL = 0.01
 
 
 # ------------------------------------------------------------------ decimation
-def decimate(x, y, max_points: int) -> tuple[np.ndarray, np.ndarray]:
-    """``x`` and ``y`` cut down to at most ``max_points`` points: the points split into
-    ``max_points // 2`` consecutive bins, of each bin its lowest and its highest point, in their
-    order (peaks and gaps stay visible). As they are where there are no more points."""
-    x = np.asarray(x, dtype=float)
+def decimate_index(y, max_points: int) -> np.ndarray:
+    """The indices :func:`decimate` keeps of ``y`` (sorted): the points split into
+    ``max_points // 2`` consecutive bins of ``ceil(n / bins)`` points, of each bin the first of
+    its lowest and the first of its highest values (a value that is not finite counts as 0);
+    every index where there are no more than ``max_points`` points or ``max_points`` is not
+    positive. The browser's View worker repeats it (``web/app/src/spectrum_core.js``)."""
     y = np.asarray(y, dtype=float)
     n = int(y.size)
     if max_points <= 0 or n <= max_points:
-        return x, y
+        return np.arange(n)
     bins = max(1, int(max_points) // 2)
     k = -(-n // bins)
     bins = -(-n // k)
@@ -48,8 +77,79 @@ def decimate(x, y, max_points: int) -> tuple[np.ndarray, np.ndarray]:
     hi = np.concatenate([finite, np.full(pad, -np.inf)]).reshape(bins, k)
     lo = np.concatenate([finite, np.full(pad, np.inf)]).reshape(bins, k)
     base = np.arange(bins) * k
-    idx = np.unique(np.concatenate([base + np.argmin(lo, axis=1), base + np.argmax(hi, axis=1)]))
+    return np.unique(np.concatenate([base + np.argmin(lo, axis=1), base + np.argmax(hi, axis=1)]))
+
+
+def decimate(x, y, max_points: int) -> tuple[np.ndarray, np.ndarray]:
+    """``x`` and ``y`` cut down to at most ``max_points`` points: the points split into
+    ``max_points // 2`` consecutive bins, of each bin its lowest and its highest point, in their
+    order (peaks and gaps stay visible). As they are where there are no more points."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if max_points <= 0 or y.size <= max_points:
+        return x, y
+    idx = decimate_index(y, max_points)
     return x[idx], y[idx]
+
+
+def merge_ranges(ranges) -> list[list[float]]:
+    """Ranges ``[(lo, hi), ...]`` sorted and joined where they overlap or touch."""
+    out: list[list[float]] = []
+    for a, b in sorted((float(a), float(b)) for a, b in ranges):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def keep_points(x, y, ranges, max_window: int = MAX_WINDOW_POINTS,
+                max_outside: int = MAX_SPECTRUM_POINTS) -> tuple[np.ndarray, list[list[float]]]:
+    """The points of a spectrum (``x`` sorted) to keep, and the ranges kept whole.
+
+    ``ranges`` (m/z, ``[(lo, hi), ...]``) are merged (:func:`merge_ranges`). While they hold at
+    most ``max_window`` points together every one of them is kept; above that each merged range
+    keeps its share, ``max(2, floor(max_window * n_i / n_inside))`` of its ``n_i`` points, by
+    :func:`decimate_index`. The points outside every range are decimated together to
+    ``max_outside``. So at most ``max_window + max_outside + 2`` per range are kept (a cap that
+    is not positive keeps everything). Returns the sorted indices and the merged ranges whose
+    every point is kept, ``[[lo, hi], ...]`` (a range holding no point counts as kept).
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    merged = merge_ranges(ranges)
+    inside = np.zeros(x.size, dtype=bool)
+    cuts = []
+    for a, b in merged:
+        i0 = int(np.searchsorted(x, a))
+        i1 = max(i0, int(np.searchsorted(x, b, side="right")))
+        inside[i0:i1] = True
+        cuts.append((i0, i1))
+    n_inside = int(np.count_nonzero(inside))
+    keep, full = [], []
+    for (a, b), (i0, i1) in zip(merged, cuts):
+        n_i = i1 - i0
+        if max_window <= 0 or n_inside <= max_window:
+            share = n_i
+        else:
+            share = max(2, (int(max_window) * n_i) // n_inside)
+        keep.append(i0 + decimate_index(y[i0:i1], share))
+        if share >= n_i:
+            full.append([a, b])
+    outside = np.flatnonzero(~inside)
+    keep.append(outside[decimate_index(y[outside], max_outside)])
+    return np.unique(np.concatenate(keep)).astype(np.int64), full
+
+
+def shipped_gaps(cover, idx) -> np.ndarray:
+    """The steps ``k`` (from kept point ``idx[k]`` to ``idx[k + 1]``) over which some step of
+    the whole axis is not covered (``cover``: one flag per step of the whole axis,
+    :func:`lcmsdeconv.core.profile.union_cover`): no scan measured m/z there."""
+    idx = np.asarray(idx, dtype=np.int64)
+    if idx.size < 2:
+        return np.zeros(0, dtype=np.int64)
+    uncovered = np.concatenate([[0], np.cumsum(~np.asarray(cover, dtype=bool))])
+    return np.flatnonzero(uncovered[idx[1:]] - uncovered[idx[:-1]] > 0)
 
 
 def _xy(x, y, max_points: int, xkey: str = "t") -> dict:
@@ -98,8 +198,10 @@ def run_chromatograms(run, uv_traces=None) -> list[dict]:
 def view_store(run) -> dict:
     """The run's MS scans as flat arrays: ``rt`` (min, float64, n scans), ``pol`` (int8, +1 or
     -1), ``off`` (uint32, n + 1: scan i's points are ``off[i]:off[i+1]``), ``mz`` (float64) and
-    ``inten`` (float32) of every scan one after the other, ``kind`` ("profile" or "centroid"),
-    and ``chrom`` (:func:`run_chromatograms`)."""
+    ``inten`` (float32) of every scan one after the other, ``prof`` (uint8, n: 1 where the scan
+    is read as a profile, as :meth:`Run.sum_frames` reads it, 0 where it is centroided),
+    ``kind`` ("profile" where every scan is, else "centroid") and ``chrom``
+    (:func:`run_chromatograms`)."""
     spectra = run.spectra
     n = len(spectra)
     rt = np.fromiter((s.rt for s in spectra), dtype=np.float64, count=n)
@@ -113,9 +215,12 @@ def view_store(run) -> dict:
           else np.zeros(0, dtype=np.float64))
     inten = (np.concatenate([np.asarray(s.intensity, dtype=np.float32) for s in spectra]) if n
              else np.zeros(0, dtype=np.float32))
-    profile = n > 0 and all(s.is_profile is not False for s in spectra)
+    prof = np.fromiter((0 if s.is_profile is False else 1 for s in spectra), dtype=np.uint8,
+                       count=n)
+    profile = n > 0 and bool(prof.all())
     return {"rt": rt, "pol": pol, "off": off.astype(np.uint32), "mz": mz, "inten": inten,
-            "kind": "profile" if profile else "centroid", "chrom": run_chromatograms(run)}
+            "prof": prof, "kind": "profile" if profile else "centroid",
+            "chrom": run_chromatograms(run)}
 
 
 # ------------------------------------------------------------------ windows
@@ -138,6 +243,16 @@ def state_window(mass: float, z: int, polarity: int) -> tuple[float, float, floa
     centre = float(mass) / z + carrier_mass(polarity)
     half = _half_window(float(mass)) / z
     return centre, centre - half, centre + half
+
+
+def state_zoom(st: dict) -> tuple[float, float]:
+    """The m/z range the browser's charge-state button zooms the species' spectrum to: the
+    state's window (``mz_lo``, ``mz_hi``) widened either side by ``ZOOM_PAD`` of its width, at
+    least ``ZOOM_MIN_PAD / |z|``. ``selectState`` in ``web/app/src/ui/review.js`` computes the
+    same numbers, in the same order (a zoom inside a range kept whole asks for nothing more)."""
+    lo, hi = float(st["mz_lo"]), float(st["mz_hi"])
+    pad = max(ZOOM_PAD * (hi - lo), ZOOM_MIN_PAD / abs(int(st["z"])))
+    return lo - pad, hi + pad
 
 
 def window_traces(spectra, windows) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -388,10 +503,13 @@ def window_of(bounds: dict, apex: float, times: np.ndarray) -> tuple[float, floa
 
 def species_views(result, run, uv_delay: dict | None = None,
                   max_eic_points: int = MAX_EIC_POINTS,
-                  max_spectrum_points: int = MAX_SPECTRUM_POINTS) -> dict[int, dict]:
+                  max_spectrum_points: int = MAX_SPECTRUM_POINTS,
+                  max_window_points: int = MAX_WINDOW_POINTS) -> dict[int, dict]:
     """Each species' view data, by id (see the module text): ``{rt_window, apex_rt, states,
     deconv_eic, spectrum, comb, uv}``. ``run`` is the run as processing read it (the scans of the
-    polarities stated, the lock-mass correction applied). Every array is a plain list."""
+    polarities stated, the lock-mass correction applied). Every array is a plain list. A
+    spectrum keeps every point inside its states' zoom ranges up to ``max_window_points`` and
+    ``max_spectrum_points`` outside them (:func:`keep_points`)."""
     species = list(getattr(result, "species", ()) or ())
     if not species:
         return {}
@@ -429,7 +547,7 @@ def species_views(result, run, uv_delay: dict | None = None,
             st["eic"] = _xy(et, ey, max_eic_points)
         deic = _xy(t, y, max_eic_points) if t.size else None
         spectrum = _spectrum(run, by_pol.get(pol, []), times.get(pol, np.zeros(0)), states,
-                             apex, h0, h1, max_spectrum_points)
+                             apex, h0, h1, max_spectrum_points, max_window_points)
         uv_view = None
         if uv is not None and uv.time.size:
             tu = np.asarray(uv.time, dtype=float) - uv_delay["delay_min"]
@@ -447,12 +565,43 @@ def species_views(result, run, uv_delay: dict | None = None,
     return out
 
 
+def average_spectrum(run, parts: list, n_scans: int) -> tuple[np.ndarray, np.ndarray,
+                                                                np.ndarray]:
+    """The scans ``parts`` (each cut to the m/z range) summed as :meth:`Run.sum_frames` sums
+    them, divided by ``n_scans`` (the scans averaged, those with nothing in the range
+    included): ``x`` (sorted), ``y`` (float64, the sum in single precision as ``sum_frames``
+    gives it, then divided) and ``cover`` (one flag per step of ``x``: some profile scan holds
+    a linear piece there, :func:`lcmsdeconv.core.profile.union_cover`; centroided scans hold
+    none; scans on one axis, which ``sum_frames`` adds point by point, cover the steps of the
+    axis inside a piece of it: where no m/z is written twice, those that are not its gaps).
+    ``web/app/src/spectrum_core.js`` computes the same for a zoomed range."""
+    from .core.profile import union_cover
+
+    s = run.sum_frames(parts)
+    x = np.asarray(s.mz, dtype=float)
+    y = np.asarray(s.intensity, dtype=float) / n_scans
+    if x.size > 1 and np.any(np.diff(x) < 0):
+        o = np.argsort(x, kind="stable")
+        x, y = x[o], y[o]
+    prof = [f for f in parts if f.is_profile is not False]
+    ref = prof[0] if prof else None
+    if ref is not None and all(f.mz.size == ref.mz.size and np.array_equal(f.mz, ref.mz)
+                               for f in prof[1:]):
+        prof = [ref]  # scans on one axis: one of them holds every piece any of them holds
+    cover = union_cover([(f.mz, f.intensity) for f in prof], x)
+    return x, y, cover
+
+
 def _spectrum(run, frames: list, times: np.ndarray, states: list[dict], apex: float, h0: float,
-              h1: float, max_points: int) -> dict:
+              h1: float, max_points: int, max_window: int = MAX_WINDOW_POINTS) -> dict:
     """The scans within the apex's half-height span averaged (summed as
     :meth:`Run.sum_frames` sums them, divided by their number), over the m/z range of the
-    states' windows (and a little beyond), decimated."""
-    empty = {"mz": [], "y": [], "rt": [h0, h1], "scans": 0, "mz_range": None}
+    states' windows (and a little beyond): every point inside the states' zoom ranges
+    (:func:`state_zoom`) up to ``max_window`` of them, the rest decimated to ``max_points``
+    (:func:`keep_points`); with the size of the whole average (``points``), the zoom ranges
+    kept whole (``full``) and the steps between kept points no scan measured (``gaps``)."""
+    empty = {"mz": [], "y": [], "rt": [h0, h1], "scans": 0, "mz_range": None, "points": 0,
+             "full": [], "gaps": []}
     if not frames or times.size == 0:
         return empty
     sel = [f for f, rt in zip(frames, times) if h0 <= rt <= h1]
@@ -473,10 +622,8 @@ def _spectrum(run, frames: list, times: np.ndarray, states: list[dict], apex: fl
     rt = [float(sel[0].rt), float(sel[-1].rt)]
     if not parts:
         return dict(empty, rt=rt, scans=len(sel), mz_range=[lo, hi])
-    s = run.sum_frames(parts)
-    x = np.asarray(s.mz, dtype=float)
-    y = np.asarray(s.intensity, dtype=float) / len(sel)
-    if x.size > 1 and np.any(np.diff(x) < 0):
-        o = np.argsort(x, kind="stable")
-        x, y = x[o], y[o]
-    return {**_xy(x, y, max_points, "mz"), "rt": rt, "scans": len(sel), "mz_range": [lo, hi]}
+    x, y, cover = average_spectrum(run, parts, len(sel))
+    idx, full = keep_points(x, y, [state_zoom(st) for st in states], max_window, max_points)
+    return {"mz": x[idx].tolist(), "y": y[idx].tolist(), "rt": rt, "scans": len(sel),
+            "mz_range": [lo, hi], "points": int(x.size), "full": full,
+            "gaps": shipped_gaps(cover, idx).tolist()}

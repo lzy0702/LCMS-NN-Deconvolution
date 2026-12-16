@@ -71,8 +71,8 @@ def test_links_that_lead_nowhere_are_listed(ba, docs):
     assert 'href="https://example.org/x.md"' in page["html"]
 
 
-def test_view_worker_carries_the_map_and_tic_modules(ba):
+def test_view_worker_carries_the_map_tic_and_spectrum_modules(ba):
     src = ba.worker_source("viewworker.js").decode("utf-8")
     heads = re.findall(r"^/\* ---- (\S+) ---- \*/$", src, flags=re.M)
-    assert heads == ["heatmap_core.js", "tic_core.js", "viewworker.js"]
+    assert heads == ["heatmap_core.js", "tic_core.js", "spectrum_core.js", "viewworker.js"]
     assert ba.worker_source("pyworker.js") == (ba.APP / "src" / "pyworker.js").read_bytes()

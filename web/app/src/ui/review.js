@@ -6,6 +6,15 @@
  *   EIC of each charge state with the deconvolved EIC, and the spectrum the software judged with the
  *   charge comb, the isotope positions and, when 样品信息 is set, the theoretical isotope envelope.
  * The RT plots share one cursor and one x zoom. Notes are read from and written to LCMS.store.
+ * The spectrum holds every point of the average inside the charge states' zoom ranges (view.spectrum
+ * `full`, up to the engine's cap) and fewer elsewhere; zoomed in elsewhere, its points are computed
+ * again from the processed run in the View worker (LCMS.view.sumSpectrum, plot detail layer; while
+ * that run is still on its way to the worker, the query waits for it). Without that run, or when it
+ * does not match the result, a note after the subtitle (on screen only, not in exported images)
+ * says so and the result's points stay.
+ * 「加入对比」 on the spectrum (where the free viewer is on the page) adds the species' RT range as a
+ * pinned spectrum of the free viewer (LCMS.ui.viewer.addPin: there the display average of all
+ * scans in the range, every m/z), with a notice; the tab stays.
  *
  * Listens to: species:select, sample:changed, run:opened, process:done, review:changed, note:changed,
  * note:new.
@@ -505,25 +514,101 @@
     }
     return { sticks: sticks, windows: windows, legend: legend };
   }
+  // the processed run is in the View worker, or on its way there (a query made meanwhile waits
+  // for it, bridge.js): a zoomed spectrum can be computed again from it
+  function runForSpectrum() {
+    var v = LCMS.view;
+    return !!(v && v.sumSpectrum && v.source && v.source() === "processed");
+  }
+  var NOTE_NO_RUN = "未载入原始数据：放大时只显示结果中保存的点";
+  // the run is open but not as processing read it (opened only)
+  var NOTE_NOT_PROCESSED = "原始数据不是处理时读取的版本：放大时只显示结果中保存的点";
+  var NOTE_MISMATCH = "原始数据与结果对不上：放大时只显示结果中保存的点";
+  function noRunNote() {
+    var v = LCMS.view;
+    return v && v.ready && v.ready() ? NOTE_NOT_PROCESSED : NOTE_NO_RUN;
+  }
+  // The spectrum's points outside its whole ranges, computed again for the zoomed range (the same
+  // scans, the same m/z range, the same sum as the result's), and the note after the subtitle when
+  // they cannot be (on screen only: plot subNote).
+  function spectrumDetail(sp, spec) {
+    var det = { full: spec.full || [], bounds: spec.mz_range, note: "" };
+    function plot() {
+      var p = st.plots.spectrum;
+      return p && !p.destroyed && p.spec.detail === det ? p : null;
+    }
+    function note(text) {
+      var p = plot();
+      det.note = text;
+      if (p) p.setSubNote(text);
+    }
+    det.fetch = function (lo, hi, maxPoints) {
+      if (!runForSpectrum()) return Promise.resolve(null);
+      return LCMS.view.sumSpectrum({
+        channel: "review-spectrum", polarity: pol(sp.polarity), rt: spec.rt, scans: spec.scans,
+        mzRange: spec.mz_range, lo: lo, hi: hi, maxPoints: maxPoints,
+      }).then(function (r) {
+        if (det.note) note("");
+        return r;
+      }, function (err) {
+        // the processed store did not reach the View worker (it failed to load): no run to
+        // compute from
+        var v = LCMS.view, code = err && err.code;
+        if (code !== "E_STALE" && code !== "E_MISMATCH" && !(v && v.ready && v.ready())) return null;
+        throw err;
+      });
+    };
+    det.onUnavailable = function (reason) { note(reason === "E_MISMATCH" ? NOTE_MISMATCH : noRunNote()); };
+    return det;
+  }
   function spectrumSpec(sp, view, hts) {
     var spec = view.spectrum || { mz: [], y: [] };
     var ov = combOverlays(view);
     var rt = spec.rt || view.half_height || [];
+    var n = spec.mz ? spec.mz.length : 0;
+    var subtitle = (rt.length === 2 ? "峰顶半高范围 RT " + fmt(rt[0], 2) + "–" + fmt(rt[1], 2) + " min" : "峰顶") +
+                   (spec.scans ? " 的 " + spec.scans + " 次扫描平均" : " 平均");
+    // not every point of the average is in the result: more can be computed when zoomed in
+    var partial = n > 0 && spec.points != null && spec.points > n && spec.mz_range && spec.scans && spec.rt;
+    var detail = partial ? spectrumDetail(sp, spec) : null;
+    if (detail && !runForSpectrum()) detail.note = noRunNote();
+    var V = LCMS.ui.viewer;
+    var tools = V && typeof V.addPin === "function" && rt.length === 2 && isFinite(rt[0]) && isFinite(rt[1]) ? [{
+      id: "pin-compare", label: "加入对比", help: "review:pin-compare",
+      title: "把该物种平均谱的保留时间范围加入「自由浏览」的对比谱图（那里按全部 m/z 的显示用平均谱计算）",
+      onClick: function () { pinToViewer(sp, spec, rt); },
+    }] : [];
     return {
       id: "spectrum", title: "质谱",
-      subtitle: (rt.length === 2 ? "峰顶半高范围 RT " + fmt(rt[0], 2) + "–" + fmt(rt[1], 2) + " min" : "峰顶") +
-                (spec.scans ? " 的 " + spec.scans + " 次扫描平均" : " 平均"),
+      subtitle: subtitle, subNote: detail ? detail.note : "",
+      detail: detail,
       x: { label: "m/z", unit: "", digits: 4 }, y: { label: "强度", unit: "" },
       height: hts.spectrum,
-      series: spec.mz && spec.mz.length ? [P().spectrumSeries("质谱", spec.mz, spec.y, scanKind())] : [],
+      series: n ? [P().spectrumSeries("质谱", spec.mz, spec.y, scanKind(), { gaps: spec.gaps, full: spec.full })] : [],
       sticks: ov.sticks, windows: ov.windows,
       envelope: st.ctx && st.ctx.envelope ? st.ctx.envelope : null,
       legendExtra: ov.legend,
       notes: specNotes(),
+      tools: tools,
       emptyText: "该物种没有谱图数据",
       onNote: onNoteFor("spectrum"),
       fileBase: fileBase(sp, "spectrum"),
     };
+  }
+  // 「加入对比」: the species' RT range as a pinned spectrum of the free viewer; a notice says which
+  // (or why not); the tab stays
+  function pinToViewer(sp, spec, rt) {
+    var V = LCMS.ui.viewer;
+    if (!V || typeof V.addPin !== "function") return null;
+    var r = V.addPin({ kind: "range", rt0: +rt[0], rt1: +rt[1], polarity: sp.polarity != null ? pol(sp.polarity) : null,
+                       scans: spec.scans != null ? spec.scans : null, from: "species",
+                       species: { mass: sp.mass != null ? +sp.mass : null, name: sp.name || "" } });
+    var toast = LCMS.ui.toast;
+    if (toast) {
+      if (r && r.ok) toast("已加入自由浏览的对比谱图（谱 " + r.pin.slot + "）", "ok");
+      else toast((r && r.reason_zh) || "未能加入对比谱图", "warn", 6000);
+    }
+    return r;
   }
 
   // ---------------------------------------------------------------- render

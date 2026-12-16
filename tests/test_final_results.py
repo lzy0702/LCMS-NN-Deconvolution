@@ -359,6 +359,42 @@ def test_review_json_export_keeps_the_decisions():
     assert len(doc["notes"]) == 3
 
 
+PINS = [{"id": "p1", "slot": 1, "kind": "scan", "polarity": 1, "rt": 5.0, "index": 120,
+         "from": "viewer", "hidden": False, "created_at": "2026-12-15T09:30:00+08:00"},
+        {"id": "p2", "slot": 3, "kind": "range", "polarity": 1, "rt0": 4.9, "rt1": 5.1, "scans": 25,
+         "from": "species", "species": {"mass": 2345.67, "name": ""}, "hidden": True,
+         "created_at": "2026-12-15T09:31:00+08:00"}]
+
+
+def test_review_json_export_keeps_the_pinned_spectra():
+    review = make_review()
+    review["viewer_pins"] = copy.deepcopy(PINS)
+    _, _, data = F.export("review_json", make_bundle(), review, {"now": "T"})
+    assert json.loads(data.decode("utf-8"))["viewer_pins"] == PINS
+
+
+def test_checked_review_keeps_the_pinned_spectra():
+    review = make_review()
+    review["viewer_pins"] = copy.deepcopy(PINS)
+    # a decision on a species that is not there: the review is rebuilt, the pins stay
+    review["decisions"]["99"] = {"verdict": "confirmed", "charges": {}, "comment": "",
+                                 "species": {"mass": 9999.0, "rt": 1.0}}
+    out = F.checked_review(make_bundle(), review)
+    assert out is not review and "99" not in out["decisions"]
+    assert out["viewer_pins"] == PINS
+    assert review["viewer_pins"] == PINS
+
+
+def test_spectrum_source_of_a_note():
+    scan = {"plot": "spectrum", "spectrum": {"kind": "scan", "rt": 5.4123, "polarity": -1}}
+    rng = {"plot": "spectrum", "spectrum": {"kind": "range", "rt0": 5.3, "rt1": 5.1, "polarity": 1}}
+    assert F.spectrum_source_zh(scan) == "（扫描 RT 5.412 min）"
+    assert F.spectrum_source_zh(rng) == "（RT 5.100–5.300 min 平均）"
+    assert F.spectrum_source_zh({"plot": "spectrum"}) == ""
+    assert F.spectrum_source_zh({"spectrum": {"kind": "scan", "rt": None}}) == ""
+    assert F.spectrum_source_zh(None) == ""
+
+
 def test_unknown_export_kind():
     with pytest.raises(ValueError, match="未知的导出类型"):
         F.export("pptx", make_bundle(), None, {})

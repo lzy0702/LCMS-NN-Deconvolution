@@ -18,10 +18,12 @@ the machine.
 | `src/ui/*.js` | the other page modules: settings, sample information, processing, filters, results and review panel, exports, documentation, plots (`plots.js`, `plotexport.js`, `review.js`, `viewer.js`) and the 2D map (`heatmap.js`) |
 | `src/heatmap_core.js` | 2D map computation (m/z × time and neutral mass × time) and the species colours; pure, used by the page and packed into the View worker |
 | `src/tic_core.js` | TIC without background ions (`regions.tic_exclude` windows, traces, suggestions); pure, used by the page and packed into the View worker |
+| `src/bgsub_core.js` | 扣背景 in the viewer: a background spectrum taken off a spectrum (profile by interpolation, centroid within a tolerance); pure, used by the page |
+| `src/spectrum_core.js` | a species' average spectrum computed again from the run for a zoomed m/z range (`LCMS.view.sumSpectrum`, the engine's `views.average_spectrum`); pure, packed into the View worker and loaded by `mock_api.js` |
 | `src/boot.js` | loads `assets/manifest.js` and the packed chunks, checks every part's SHA-256, keeps the assets as Blobs (`LCMS.assets`) |
 | `src/bridge.js` | `LCMS.api` (the Python worker, with its stall watch), `LCMS.view` (the View worker), `LCMS.saveFile` |
 | `src/pyworker.js` | the Python worker: starts Pyodide from the asset bytes, installs the wheels, mounts the user's files read-only (WORKERFS at `/in`), runs `lcmsdeconv.web.worker_entry` |
-| `src/viewworker.js` | the View worker: EIC, spectrum, scan, chromatogram, 2D map and TIC queries on the run's raw arrays |
+| `src/viewworker.js` | the View worker: EIC, spectrum, species spectrum, scan, chromatogram, 2D map and TIC queries on the run's raw arrays |
 | `src/mock_api.js` | a stand-in for the engine, loaded only with `?mock=1` (development and the page tests; it reads `tests/fixtures/mock_data.js`) |
 | `vendor/` | uPlot |
 | `docs/*.md` | the Chinese documentation, turned into `docs.js` at build time |
@@ -34,8 +36,8 @@ The worker sources are packed as assets: file:// cannot start a worker from a fi
 refused, from a `blob:` URL as a classic worker) and the View worker from a `blob:` URL. When
 the module worker starts but Pyodide fails to boot in it, the classic route is tried once more
 (not after damaged assets, error code `E_ASSETS`, nor after a cancel). The View worker's packed
-source is `heatmap_core.js` and `tic_core.js` followed by `viewworker.js`; the page loads the
-same two files itself (before `src/ui/heatmap.js`).
+source is `heatmap_core.js`, `tic_core.js` and `spectrum_core.js` followed by `viewworker.js`;
+the page loads the first two itself (before `src/ui/heatmap.js`).
 
 `LCMS.api.cancel()` terminates the Python worker and boots a fresh one, which opens the last
 run again before it takes requests: a call made right after a cancel waits for both. A cancel
@@ -162,13 +164,21 @@ Chromium saves a download with a Chinese name as `download`), with Playwright's 
     export LANG=C.UTF-8 PLAYWRIGHT_MODULE=<path to playwright/index.mjs>
     node --test web/app/tests/ui.spec.mjs        # the page with ?mock=1: every tab, review, exports, engine notices
     node --test web/app/tests/theme.spec.mjs     # light and dark: tokens, contrast, plots, printing
-    node --test web/app/tests/plots.spec.mjs     # review plots and free viewer (plots_harness.html)
+    node --test web/app/tests/plots.spec.mjs     # review plots and free viewer with pinned spectra (plots_harness.html)
+    node --test web/app/tests/spectrum_zoom.spec.mjs  # zoomed spectrum computed again (review, free viewer)
     node --test web/app/tests/heatmap.spec.mjs   # the 2D map (heatmap_harness.html) and its page tab
     node --test web/app/tests/tic_ui.spec.mjs    # background ions left out of the TIC: settings editor, viewer, TIC switch
     node --test web/app/tests/help.spec.mjs      # the option help: a "?" for every option, the panel docked and over the page, keys, contrast
     node --test web/app/tests/boot.spec.mjs      # the built folder: Pyodide end to end (build first)
     node web/app/tests/heatmap_core.test.mjs     # 2D map computation, plain Node
     node web/app/tests/tic_core.test.mjs         # TIC exclusion, plain Node, compared with the Python side
+    node web/app/tests/bgsub_core.test.mjs       # background subtraction, plain Node
+    node web/app/tests/spectrum_core.test.mjs    # species spectrum, plain Node, compared with the Python side
+    node --test web/app/tests/fixtures.test.mjs  # when the generated test data are made again
+
+The plots harness (`tests/plots_harness.html?mode=review|viewer|unit`) draws a synthetic run made
+in the page itself; `&pols=2` gives it scans of both polarities in turn and `&kind=centroid`
+centroid scans (the pinned spectra's polarity and stick cases in plots.spec).
 
 The page tests read generated data that is not kept in the repository:
 `tests/fixtures/mock_data.js` (the `?mock=1` data, about 11 MB, made by
@@ -182,8 +192,16 @@ running at the same time wait for each other):
     import { ensureFixture, fixtureSkip } from './fixtures/ensure_fixtures.mjs';
     const NO_FIXTURE = fixtureSkip('mock_data');   // or 'heatmap': '' once the file is there
 
+`make_mock_data.py` sets `FIXTURE_FORMAT` and writes it in the file's first line; a `mock_data.js`
+of another format (left from an older checkout) is made again. Raise the number when the data the
+tests read change shape. `mock_data.js` and `heatmap_fixture.js` are also made again when a file of
+the package (`src/lcmsdeconv`) or their script changed since they were made: the digest of those
+files is kept next to each (`<file>.inputs`), so that bundles and settings rows (with their help
+texts) never lag behind the package.
+
 `PYTHON` names the interpreter that has the package's dependencies (default: this working tree's
-`.venv`), `LCMS_FIXTURES=skip` skips the tests whose file is missing instead of making it, and
+`.venv`), `LCMS_FIXTURES=skip` skips the tests whose file is missing (or of another format)
+instead of making it and uses one made from other package files as it is, and
 `LCMS_FIXTURE_TIMEOUT_S` bounds the wait. `docs_fixture.js` needs only the standard library and
 takes well under a second; the first `ensureFixture('docs')` of each test process makes it again
 from the current `docs/*.md`, so the tests always see the pages as they are (with
@@ -223,7 +241,11 @@ await LCMS.saveFile(bytes, filename, mime);    // also Blob or string, e.g. an S
                                                // extension added to a name without one) or
                                                // {saved: false, cancelled: true}
 const eic = await LCMS.view.eic(mzLo, mzHi, {polarity, rtRange});
-const sp = await LCMS.view.spectrum(rtLo, rtHi, {polarity, mzRange, maxPoints});
+const sp = await LCMS.view.spectrum(rtLo, rtHi, {polarity, mzRange, maxPoints, channel});
+                                               // channel (optional): one query of it in the worker at a time
+const part = await LCMS.view.sumSpectrum({polarity, rt, scans, mzRange, lo, hi, maxPoints, channel});
+                                               // a species' spectrum (view.spectrum's rt, scans, mz_range)
+                                               // for [lo, hi]: {mz, y, gaps, complete, points, scans, range, ms}
 const map = await LCMS.view.heatmap({id, kind: 'mz', polarity, t0, t1, y0, y1, nx, ny,
                                      yscale: 'linear', agg: 'sum'});   // grid: Float32Array
 const tic = await LCMS.view.tic({op: 'trace', polarity, entries, kind: 'tic'});
@@ -233,8 +255,10 @@ LCMS.api.cancel();                             // stops Python at once; a fresh 
 ```
 
 Errors reject with `{code, message, message_zh, detail}`; besides the contract's codes,
-`E_ASSETS` means the folder's packed files are missing, damaged or from another build, and
-`E_STALE` that a view query was replaced by a newer one on the same channel. Events besides the
+`E_ASSETS` means the folder's packed files are missing, damaged or from another build,
+`E_STALE` that a view query was replaced by a newer one on the same channel, and `E_MISMATCH`
+that `sumSpectrum` found another number of scans in the time range than the result names
+(`detail: {expected, found}`; the page then keeps the result's points). Events besides the
 contract's: `boot:warning {message_zh, detail}` (the assets could not be checked because the
 page is not a secure context, the raw-data view was not updated, or a run could not be opened
 again), `run:closed {reason, after, message_zh, detail}`, `results:dropped {reason, code, op,
@@ -245,5 +269,7 @@ panel's 「在二维图中查看」) and emits `viewer:goto` and `species:select
 'heatmap'}`; it reads the ions left out of the TIC from `LCMS.store.ticExclude` (the valid
 `regions.tic_exclude` entries the settings panel holds; null before a method is shown, then the
 result's `tic_exclude.entries`), and asks again on `tic:exclude-changed {entries, windows(polarity),
-all, invalid}`, which the settings panel emits. The option help panel emits `help:changed {id, open,
+all, invalid}`, which the settings panel emits. The free viewer pins the spectrum it shows on `viewer:pin`
+(the key P on its tab) and keeps the pinned spectra in the review (`viewer_pins`, through
+`LCMS.store.pins()` and `setPins()`). The option help panel emits `help:changed {id, open,
 docked}` when it opens, shows another option, closes or moves between docked and over the page.

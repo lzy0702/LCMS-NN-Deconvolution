@@ -29,6 +29,7 @@ from .final import (
     csv_columns,
     spec_value_text,
     species_of,
+    spectrum_source_zh,
     xml_text,
 )
 
@@ -259,6 +260,8 @@ def write_xlsx(bundle: dict, review: dict | None, final: dict, options: dict | N
         x = n.get("x")
         pos = (f"{x[0]}–{x[1]}" if isinstance(x, (list, tuple)) and len(x) == 2
                else "" if x is None else str(x))
+        if n.get("plot") == "spectrum":
+            pos += spectrum_source_zh(n)   # the spectrum a free-viewer note was made on
         sp = species_of(bundle, n.get("species_id")) if n.get("species_id") is not None else {}
         rows.append(["标注" if n.get("scope") == "species" else "自由浏览标注", n.get("species_id"),
                      sp.get("name") or "", n.get("plot") or "", pos, "", "", "",

@@ -1,12 +1,35 @@
 /*
  * lcmsdeconv web: image and data export of plots (classic script; registers LCMS.ui.plotexport).
  *
- *   plotToSVG(plot)          -> string: a standalone SVG drawn from the plot's own data at the current zoom
- *                               (axes, ticks, grid, series, shaded windows, comb and isotope marks, the
- *                               theoretical envelope, notes, legend, title); fonts are named.
+ *   plotToSVG(plot, opts?)   -> string: a standalone SVG drawn from the plot's own data at the current zoom
+ *                               (axes, ticks, grid, series with the dots on data points the screen
+ *                               shows, plot.markerIndices, shaded windows, comb and isotope marks, the
+ *                               theoretical envelope, notes, legend, title and subtitle, not the
+ *                               on-screen note spec.subNote; a relative y axis with its per-cent ticks
+ *                               and 「100 % = <value>」 placed as on screen; 「视图内无信号」 where the
+ *                               view holds no point above zero; the m/z labels of 标峰 where the screen
+ *                               drew them; the title's colour square, spec.swatch;
+ *                               x tick labels also where the screen hides them); fonts are named. opts.idPrefix: prefix of the
+ *                               clip path id (default none: "plotarea"); opts.xAxis false: no x tick
+ *                               labels and no x title, the image ending 6 px below the plot area.
  *   plotToPNG(plot, scale=2) -> Promise<Blob>: that SVG drawn to a canvas at `scale` times the screen size.
+ *   svgToPNG(svg, scale=2)   -> Promise<Blob>: any of these SVGs drawn to a canvas (the light surface).
  *   plotToCSV(plot)          -> string: the visible series (x and each y) inside the current x range,
- *                               UTF-8 with BOM, header naming the units.
+ *                               UTF-8 with BOM, header naming the units (the data's: a relative axis
+ *                               still writes the intensities as given); a spectrum drawn with zeros put
+ *                               in its gaps gives its data points only (rawX/rawY: the points as given,
+ *                               with those fetched for the zoomed range while they are shown).
+ *   csvRows(plot)            -> [[x, y1, ...], ...]: the rows of plotToCSV, without the header.
+ *   stackToSVG(entries, {title, sharedX}) -> string: plots stacked top to bottom in one SVG
+ *                               (entries [{plot}]): a title line, then each plot as plotToSVG draws it
+ *                               (nested <svg>, clip ids "s<i>-plotarea"); with sharedX only the last
+ *                               one has its x tick labels and title. The plot areas share their left edge.
+ *   stackToCSV(entries)      -> string: entries [{plot, key, label, polarity}] in one table, one row per
+ *                               data point: 谱图编号,谱图,极性,m/z,强度,视图 m/z 起,视图 m/z 止 (csvRows of
+ *                               each plot: the points inside its view, which the last two columns
+ *                               state); numbers without float noise (12 significant digits at most).
+ *   saveStack(entries, "svg"|"png"|"csv", {fileBase, title, sharedX}) -> Promise: as save, the file
+ *                               named fileBase + extension, the bus events with plot "spectrum-stack".
  *   save(plot, "svg"|"png"|"csv") -> Promise: writes the file through LCMS.saveFile (or a download link).
  *                               Bus events: plot:exported {kind, filename, plot, saved_as} when written,
  *                               plot:export-cancelled {...} when the save dialog was closed without
@@ -94,6 +117,8 @@
   function ticksOf(plot, axisIdx, min, max) {
     var ax = plot.u.axes[axisIdx];
     var splits = ax && ax._splits, values = ax && ax._values;
+    // tick labels hidden on screen (an inner plot of a stack): an image still shows them
+    if (axisIdx === 0 && splits && plot.spec.x.hideTicks) values = P().tickLabels(splits);
     if (splits && values && splits.length === values.length) {
       return splits.map(function (v, i) { return { v: v, label: values[i] }; })
         .filter(function (t) { return t.v >= min - 1e-12 * Math.abs(min || 1) && t.v <= max + 1e-12 * Math.abs(max || 1) && t.label != null; });
@@ -186,8 +211,11 @@
       (it.dash ? ' stroke-dasharray="' + it.dash.map(function (d) { return Math.max(1, d * 0.6); }).join(" ") + '"' : "") + "/>";
   }
 
-  function plotToSVG(plot) {
+  function plotToSVG(plot, opts) {
+    opts = opts || {};
     var plots = P();
+    var clipId = (opts.idPrefix || "") + "plotarea";
+    var xAxis = opts.xAxis !== false;
     var C = {};   // the roles of plots.COLORS in the light theme
     Object.keys(plots.COLORS).forEach(function (k) { C[k] = L(plots.COLORS[k]); });
     var spec = plot.spec;
@@ -195,19 +223,28 @@
     var titleH = 24;
     var W = Math.round(g.width), H = Math.round(g.height);
     var legend = legendLayout(plot.legendItems ? plot.legendItems() : [], W - g.left);
-    // a standalone image always names its x axis, also where the screen leaves it to the plot below
-    var extraX = spec.x.hideTitle ? 18 : 0;
-    var totalH = titleH + H + extraX + legend.height + 6;
+    // a standalone image always names its x axis and labels its ticks, also where the screen leaves
+    // them to the plot below
+    var shortX = spec.x.hideTitle || spec.x.hideTicks;
+    var extraX = (shortX ? 18 : 0) + (spec.x.hideTicks ? 16 : 0);
     g.top += titleH;
+    // the end of the axes: below the x axis, or 6 px below the plot area without it
+    var bodyEnd = xAxis ? titleH + H + extraX : Math.round(g.top + g.ph + 6);
+    var totalH = xAxis ? bodyEnd + legend.height + 6 : bodyEnd + legend.height;
     var out = [];
     out.push('<?xml version="1.0" encoding="UTF-8"?>');
     out.push('<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="' + W + '" height="' + totalH + '" viewBox="0 0 ' + W + " " + totalH +
              '" font-family="' + FONT_FAMILY_ATTR + '" font-size="11">');
     out.push("<title>" + esc((spec.title || "") + (spec.subtitle ? " · " + spec.subtitle : "")) + "</title>");
-    out.push('<defs><clipPath id="plotarea"><rect x="' + n2(g.left) + '" y="' + n2(g.top) + '" width="' + n2(g.pw) + '" height="' + n2(g.ph) + '"/></clipPath></defs>');
+    out.push('<defs><clipPath id="' + clipId + '"><rect x="' + n2(g.left) + '" y="' + n2(g.top) + '" width="' + n2(g.pw) + '" height="' + n2(g.ph) + '"/></clipPath></defs>');
     out.push('<rect x="0" y="0" width="' + W + '" height="' + totalH + '"' + paint("fill", C.surface) + "/>");
     // title
-    out.push('<text x="' + n2(Math.max(4, g.left)) + '" y="16" font-size="13" font-weight="600" fill="' + C.ink + '">' + esc(spec.title || "") +
+    var tx = Math.max(4, g.left);
+    if (spec.swatch) {
+      out.push('<rect class="swatch" x="' + n2(tx) + '" y="6" width="11" height="11" rx="2"' + paint("fill", spec.swatch) + "/>");
+      tx += 16;
+    }
+    out.push('<text x="' + n2(tx) + '" y="16" font-size="13" font-weight="600" fill="' + C.ink + '">' + esc(spec.title || "") +
              (spec.subtitle ? '<tspan font-size="12" font-weight="400" fill="' + C.ink2 + '" dx="8">' + esc(spec.subtitle) + "</tspan>" : "") + "</text>");
 
     var xt = ticksOf(plot, 0, g.xmin, g.xmax), yt = ticksOf(plot, 1, g.ymin, g.ymax);
@@ -217,7 +254,7 @@
     yt.forEach(function (t) { var y = n2(g.y(t.v)); grid.push("M" + n2(g.left) + " " + y + "H" + n2(g.left + g.pw)); });
     out.push('<path d="' + grid.join("") + '" stroke="' + C.grid + '" stroke-width="1" fill="none"/>');
 
-    out.push('<g clip-path="url(#plotarea)">');
+    out.push('<g clip-path="url(#' + clipId + ')">');
     // shaded windows and note ranges (under the series)
     (spec.windows || []).forEach(function (w) {
       var a = g.x(Math.min(w.x0, w.x1)), c = g.x(Math.max(w.x0, w.x1));
@@ -241,6 +278,14 @@
         if (!d) return;
         out.push('<path class="series" data-label="' + esc(s.label || "") + '" d="' + d + '" fill="none"' + paint("stroke", s.color || C.ink) +
                  ' stroke-width="' + (s.width != null ? s.width : 1.25) + '" stroke-linejoin="round" stroke-linecap="butt"' + dashAttr(s.dash) + "/>");
+        // the dots the screen shows on sparse data points (plot.markerIndices)
+        var dots = plot.markerIndices ? plot.markerIndices(o.idx) : null;
+        if (dots) {
+          dots.forEach(function (k) {
+            out.push('<circle class="marker" cx="' + n2(g.x(xs[k])) + '" cy="' + n2(g.y(ys[k])) + '" r="1.5"' + paint("fill", s.color || C.ink) + "/>");
+          });
+          return;
+        }
         var cnt = 0;
         for (var i = rng[0]; i <= rng[1] && cnt < 2; i++) if (ys[i] != null) cnt++;
         if (cnt === 1) {
@@ -323,6 +368,25 @@
       noteRight = lx + w;
       out.push('<g class="note">' + parts.join("") + "</g>");
     });
+    // a relative y axis: the value 100 % stands for, at the top right, or the top left where the
+    // screen put it there (as on screen)
+    var rl = plot.yRefLabel ? plot.yRefLabel() : null;
+    if (rl) {
+      var rw = textWidth(rl.text, 12) * 1.05;
+      var rx = plot._refLeft ? g.left + 4 : g.left + g.pw - rw - 4, ry = g.top + 3;
+      out.push('<g class="yref"><rect x="' + n2(rx - 2) + '" y="' + n2(ry - 1) + '" width="' + n2(rw + 4) + '" height="16"' + paint("fill", C.labelBg) + "/>" +
+               '<text x="' + n2(rx) + '" y="' + n2(ry + 11) + '" font-size="12" font-weight="600" fill="' + (rl.low ? C.warn : C.ink) + '">' + esc(rl.text) + "</text></g>");
+    }
+    // 标峰: the labels the screen drew, at the same places
+    var pk = plot.peakLabels ? plot.peakLabels() : [];
+    if (pk.length) {
+      out.push('<g class="peak-labels">' + pk.map(function (l) {
+        var w = textWidth(l.text, 10), x = g.left + l.rect.x, y = g.top + l.rect.y;
+        x = Math.min(Math.max(x + (l.rect.w - w) / 2, g.left + 2), g.left + g.pw - 2 - w);
+        return '<rect x="' + n2(x - 2) + '" y="' + n2(y - 1) + '" width="' + n2(w + 4) + '" height="13"' + paint("fill", C.labelBg) + "/>" +
+               '<text x="' + n2(x) + '" y="' + n2(y + 9) + '" font-size="10" fill="' + C.ink2 + '">' + esc(l.text) + "</text>";
+      }).join("") + "</g>");
+    }
     out.push("</g>");
 
     // axes
@@ -332,7 +396,7 @@
     xt.forEach(function (t) {
       var x = n2(g.x(t.v));
       tk.push("M" + x + " " + n2(g.top + g.ph) + "v4");
-      ax.push('<text x="' + x + '" y="' + n2(g.top + g.ph + 18) + '" text-anchor="middle" fill="' + C.ink2 + '">' + esc(t.label) + "</text>");
+      if (xAxis) ax.push('<text x="' + x + '" y="' + n2(g.top + g.ph + 18) + '" text-anchor="middle" fill="' + C.ink2 + '">' + esc(t.label) + "</text>");
     });
     yt.forEach(function (t) {
       var y = n2(g.y(t.v));
@@ -340,18 +404,21 @@
       ax.push('<text x="' + n2(g.left - 7) + '" y="' + n2(+y + 4) + '" text-anchor="end" fill="' + C.ink2 + '">' + esc(t.label) + "</text>");
     });
     ax.push('<path d="' + tk.join("") + '" stroke="' + C.axis + '" stroke-width="1"/>');
-    var xTitle = plots.axisTitle(spec.x), yTitle = plots.fitTitle(spec.y, g.ph);
-    var xAxisH = spec.x.hideTitle ? 24 : 32;
+    var xTitle = xAxis ? plots.axisTitle(spec.x) : "";
+    var yTitle = plots.yAxisTitle ? plots.yAxisTitle(spec, g.ph) : plots.fitTitle(spec.y, g.ph);
+    var xAxisH = shortX ? 24 : 32;
     if (xTitle) ax.push('<text class="axis-title" x="' + n2(g.left + g.pw / 2) + '" y="' + n2(g.top + g.ph + xAxisH + 13) + '" text-anchor="middle" font-size="12" fill="' + C.ink2 + '">' + esc(xTitle) + "</text>");
     var yx = n2(Math.max(12, g.left - 50 - 6)), yy = n2(g.top + g.ph / 2);
     if (yTitle) ax.push('<text class="axis-title" x="' + yx + '" y="' + yy + '" text-anchor="middle" font-size="12" fill="' + C.ink2 + '" transform="rotate(-90 ' + yx + " " + yy + ')">' + esc(yTitle) + "</text>");
     out.push('<g class="axes">' + ax.join("") + "</g>");
     if (!xs.length) {
       out.push('<text x="' + n2(g.left + g.pw / 2) + '" y="' + n2(g.top + g.ph / 2) + '" text-anchor="middle" font-size="13" fill="' + C.ink2 + '">' + esc(spec.emptyText || "无数据") + "</text>");
+    } else if (plot.emptyInView && plot.emptyInView()) {
+      out.push('<text class="empty-view" x="' + n2(g.left + g.pw / 2) + '" y="' + n2(g.top + g.ph * 0.4 + 10) + '" text-anchor="middle" font-size="13" fill="' + C.ink2 + '">视图内无信号</text>');
     }
     // legend
     if (legend.items.length) {
-      var ly = titleH + H + extraX + 12;
+      var ly = bodyEnd + (xAxis ? 12 : 10);
       var lg = [];
       legend.items.forEach(function (o) {
         var x = g.left + o.x, y = ly + o.y;
@@ -364,8 +431,11 @@
   }
 
   function plotToPNG(plot, scale) {
+    return svgToPNG(plotToSVG(plot), scale);
+  }
+  // an SVG of this module drawn to a canvas at `scale` times its size, on the light surface
+  function svgToPNG(svg, scale) {
     scale = scale || 2;
-    var svg = plotToSVG(plot);
     var m = /width="(\d+)" height="(\d+)"/.exec(svg);
     var w = +m[1], h = +m[2];
     var url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
@@ -397,24 +467,18 @@
     var s = String(v);
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
-  function plotToCSV(plot) {
-    var plots = P();
-    var spec = plot.spec;
+  // The rows of the plot's CSV: x and each visible series inside the current x range; a spectrum
+  // drawn with zeros put in its gaps gives its data points as given (with the points fetched for
+  // the zoomed range while they are shown).
+  function csvRows(plot) {
     var xs = plot.table[0] || [];
     var vis = plot.visibleSeries ? plot.visibleSeries() : [];
-    // x column: "保留时间 (min)"; y columns: series label, the quantity where it says more, the unit
-    var header = [plots.axisTitle(spec.x) || "x"].concat(vis.map(function (o) {
-      var col = o.s.label || spec.y.label || "y";
-      if (spec.y.label && o.s.label && spec.y.label !== o.s.label) col += " " + spec.y.label;
-      return spec.y.unit ? col + " (" + spec.y.unit + ")" : col;
-    }));
-    var lines = [header.map(csvCell).join(",")];
+    var rows = [];
     var xr0 = (plot.getXRange && plot.getXRange()) || [-Infinity, Infinity];
     if (vis.length === 1 && vis[0].s.rawX && plot.u) {
-      // a profile spectrum drawn with its gaps closed at zero: the points as given, not the drawn ones
       var rx = vis[0].s.rawX, ry = vis[0].s.rawY;
       var rr = visibleIdx(rx, xr0[0], xr0[1], false);
-      for (var j = rr[0]; j <= rr[1] && rx.length; j++) lines.push([rx[j], ry[j]].map(csvCell).join(","));
+      for (var j = rr[0]; j <= rr[1] && rx.length; j++) rows.push([rx[j], ry[j]]);
     } else if (xs.length && plot.u) {
       var rng = visibleIdx(xs, xr0[0], xr0[1], false);
       for (var i = rng[0]; i <= rng[1]; i++) {
@@ -424,9 +488,75 @@
           if (v != null) any = true;
           row.push(v);
         });
-        if (any || !vis.length) lines.push(row.map(csvCell).join(","));
+        if (any || !vis.length) rows.push(row);
       }
     }
+    return rows;
+  }
+  function plotToCSV(plot) {
+    var plots = P();
+    var spec = plot.spec;
+    var vis = plot.visibleSeries ? plot.visibleSeries() : [];
+    // x column: "保留时间 (min)"; y columns: series label, the quantity where it says more, the unit
+    // (the data's, also where the axis is drawn as relative intensity)
+    var header = [plots.axisTitle(spec.x) || "x"].concat(vis.map(function (o) {
+      var col = o.s.label || spec.y.label || "y";
+      if (spec.y.label && o.s.label && spec.y.label !== o.s.label) col += " " + spec.y.label;
+      return spec.y.unit ? col + " (" + spec.y.unit + ")" : col;
+    }));
+    var lines = [header.map(csvCell).join(",")];
+    csvRows(plot).forEach(function (row) { lines.push(row.map(csvCell).join(",")); });
+    return "﻿" + lines.join("\r\n") + "\r\n";
+  }
+
+  // ---------------------------------------------------------------- stacked plots
+  // Plots one above the other in one SVG: a title line, then each plot as plotToSVG draws it,
+  // nested at its offset (its own clip id). With sharedX the x tick labels and title are drawn
+  // under the last plot only.
+  function stackToSVG(entries, opts) {
+    opts = opts || {};
+    var C = {};
+    Object.keys(P().COLORS).forEach(function (k) { C[k] = L(P().COLORS[k]); });
+    var headH = opts.title ? 22 : 4, y = headH, W = 0, parts = [];
+    var list = (entries || []).filter(function (e) { return e && e.plot && e.plot.u; });
+    list.forEach(function (e, i) {
+      var last = i === list.length - 1;
+      var svg = plotToSVG(e.plot, { idPrefix: "s" + i + "-", xAxis: !opts.sharedX || last });
+      var m = /width="(\d+)" height="(\d+)"/.exec(svg);
+      var w = m ? +m[1] : 0, h = m ? +m[2] : 0;
+      svg = svg.replace(/^<\?xml[^>]*\?>\s*/, "").replace(/^<svg /, '<svg x="0" y="' + y + '" ');
+      parts.push(svg);
+      y += h;
+      if (w > W) W = w;
+    });
+    W = Math.max(W, 200);
+    var H = y + 4;
+    var out = [];
+    out.push('<?xml version="1.0" encoding="UTF-8"?>');
+    out.push('<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H +
+             '" font-family="' + FONT_FAMILY_ATTR + '" font-size="11">');
+    out.push("<title>" + esc(opts.title || "") + "</title>");
+    out.push('<rect x="0" y="0" width="' + W + '" height="' + H + '"' + paint("fill", C.surface) + "/>");
+    if (opts.title) out.push('<text x="4" y="15" font-size="13" font-weight="600" fill="' + C.ink + '">' + esc(opts.title) + "</text>");
+    out.push(parts.join("\n"));
+    out.push("</svg>");
+    return out.join("\n");
+  }
+  // A number without float noise (1189.1462999999999 -> 1189.1463): 12 significant digits at most,
+  // more than the data hold (m/z to 1e-8 below m/z 10000, intensities as float32 at most)
+  function clean(v) { return typeof v === "number" && isFinite(v) ? +v.toPrecision(12) : v; }
+  // One table of several plots, one row per data point inside each plot's view, which the last two
+  // columns state: 谱图编号,谱图,极性,m/z,强度,视图 m/z 起,视图 m/z 止
+  function stackToCSV(entries) {
+    var lines = [["谱图编号", "谱图", "极性", "m/z", "强度", "视图 m/z 起", "视图 m/z 止"].map(csvCell).join(",")];
+    (entries || []).forEach(function (e) {
+      if (!e || !e.plot) return;
+      var r = e.plot.getXRange && e.plot.getXRange();
+      var lo = r && isFinite(r[0]) ? +r[0].toFixed(4) : "", hi = r && isFinite(r[1]) ? +r[1].toFixed(4) : "";
+      csvRows(e.plot).forEach(function (row) {
+        lines.push([e.key == null ? "" : String(e.key), e.label || "", e.polarity == null ? "" : String(e.polarity), clean(row[0]), clean(row[1]), lo, hi].map(csvCell).join(","));
+      });
+    });
     return "﻿" + lines.join("\r\n") + "\r\n";
   }
 
@@ -459,12 +589,29 @@
     else if (kind === "png") p = plotToPNG(plot, 2).then(function (blob) { return saveData(blob, name, "image/png"); });
     else if (kind === "csv") p = saveData(plotToCSV(plot), name, "text/csv");
     else return Promise.reject(new Error("unknown export kind " + kind));
+    return reported(p, kind, name, plot.spec.id);
+  }
+  /** Plots stacked in one file (stackToSVG / stackToCSV); opts {fileBase, title, sharedX}. */
+  function saveStack(entries, kind, opts) {
+    opts = opts || {};
+    var name = (sanitize(opts.fileBase || "spectra") || "spectra") + "." + kind;
+    var p;
+    try {
+      if (kind === "svg") p = saveData(stackToSVG(entries, opts), name, "image/svg+xml");
+      else if (kind === "png") p = svgToPNG(stackToSVG(entries, opts), 2).then(function (blob) { return saveData(blob, name, "image/png"); });
+      else if (kind === "csv") p = saveData(stackToCSV(entries), name, "text/csv");
+      else return Promise.reject(new Error("unknown export kind " + kind));
+    } catch (e) { p = Promise.reject(e); }
+    return reported(p, kind, name, "spectrum-stack");
+  }
+  // the bus events of a save: written, cancelled in the save dialog, or failed
+  function reported(p, kind, name, plotId) {
     return p.then(function (r) {
       // the save dialog was closed without saving: nothing was written, so no 「已保存」 message
       var cancelled = !!(r && (r.cancelled || r.saved === false));
       if (LCMS.bus && LCMS.bus.emit) {
         LCMS.bus.emit(cancelled ? "plot:export-cancelled" : "plot:exported",
-                      { kind: kind, filename: name, plot: plot.spec.id, saved_as: r && r.name || name });
+                      { kind: kind, filename: name, plot: plotId, saved_as: r && r.name || name });
       }
       return r;
     }, function (err) {
@@ -475,7 +622,8 @@
   }
 
   LCMS.ui.plotexport = {
-    plotToSVG: plotToSVG, plotToPNG: plotToPNG, plotToCSV: plotToCSV,
+    plotToSVG: plotToSVG, plotToPNG: plotToPNG, plotToCSV: plotToCSV, csvRows: csvRows, svgToPNG: svgToPNG,
+    stackToSVG: stackToSVG, stackToCSV: stackToCSV, saveStack: saveStack,
     save: save, fileName: fileName, sanitize: sanitize,
   };
 })();

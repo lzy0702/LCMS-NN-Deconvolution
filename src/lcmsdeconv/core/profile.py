@@ -226,6 +226,48 @@ def profiles_on_union(scans, axis: np.ndarray, factor: float = GAP_FACTOR,
     return total
 
 
+def union_cover(scans, axis: np.ndarray, factor: float = GAP_FACTOR) -> np.ndarray:
+    """For each step ``(axis[k], axis[k + 1])`` of the sorted axis: does some scan of
+    ``[(mz, intensity), ...]`` hold a linear piece there, as :func:`profiles_on_union` reads
+    the scans (``axis`` holding every scan's points, the union axis, a step lies inside one
+    piece or outside all of them)? Where none does the sum is zero between the two points: the
+    m/z between them was measured by no scan, and a line drawn through the sum drops to zero
+    there.
+
+    A step counts as covered by the piece ``[x[j], x[j + 1])`` that holds its first end, as the
+    sweep counts a piece active. Give only the profile scans: a centroided scan has no pieces.
+    The browser's View worker repeats this rule for the spectrum it recomputes on zoom
+    (``web/app/src/spectrum_core.js``)."""
+    axis = np.asarray(axis, dtype=float)
+    n = max(axis.size - 1, 0)
+    if n == 0:
+        return np.zeros(0, dtype=bool)
+    opened = np.zeros(axis.size + 1, dtype=np.int64)
+    starts, ends, held = [], [], 0
+
+    def count():
+        if starts:
+            opened[:] += np.bincount(np.concatenate(starts), minlength=axis.size + 1)
+            opened[:] -= np.bincount(np.concatenate(ends), minlength=axis.size + 1)
+            starts.clear()
+            ends.clear()
+
+    for mz, y in scans:
+        x, _v = scan_points(mz, y)
+        if x.size < 2:
+            continue
+        k = np.flatnonzero(~gap_mask(x, factor))
+        # piece [x[j], x[j + 1]) holds the steps whose first end lies in it
+        starts.append(np.searchsorted(axis, x[k]))
+        ends.append(np.searchsorted(axis, x[k + 1]))
+        held += k.size
+        if held > UNION_SLICE:  # counted a share at a time: the working memory stays small
+            count()
+            held = 0
+    count()
+    return np.cumsum(opened[:n]) > 0
+
+
 def profile_on_axis(axis: np.ndarray, mz: np.ndarray, intensity: np.ndarray,
                     factor: float = GAP_FACTOR) -> np.ndarray:
     """A thresholded profile scan read at the m/z positions ``axis`` (sorted).

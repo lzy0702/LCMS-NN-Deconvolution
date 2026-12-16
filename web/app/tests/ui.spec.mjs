@@ -1807,6 +1807,337 @@ uiTest('ions left out of the TIC: the list in the settings reaches the store and
   await ctx.close();
 });
 
+// ------------------------------------------------------------------ 自由浏览: pinned spectra
+
+/** Chooses a (stand-in) data file without processing it; resolves when the run is open. */
+async function openRun(page, name = 'demo_oligo.mzML') {
+  await waitReady(page);
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.setInputFiles('#file-run', { name, mimeType: 'application/xml', buffer: Buffer.from('<mzML/> stand-in ' + name) });
+  await page.waitForFunction((n) => LCMS.store.runInfo && LCMS.store.runInfo.name === n.replace(/\.mzML$/, ''), name);
+  await page.waitForSelector('#run-info-card');
+}
+/** Shows 自由浏览 and waits for its spectrum (the apex scan) with 固定此谱. */
+async function viewerSpectrum(page) {
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await page.waitForSelector('#viewer-root [data-plot="spectrum"] [data-tool="pin"]');
+}
+/** Two retention times of the shown polarity's TIC, at 30 % and 60 % of the run. */
+const twoTimes = (page) => page.evaluate(async () => {
+  const c = (await LCMS.view.chromatograms()).filter((x) => x.t && x.t.length)[0];
+  return [c.t[Math.floor(c.t.length * 0.3)], c.t[Math.floor(c.t.length * 0.6)]];
+});
+const pinPanels = (page) => page.evaluate(() => document.querySelectorAll('#viewer-root .lp-plot[data-plot="spectrum-pin"]').length);
+const pinChips = (page) => page.evaluate(() => document.querySelectorAll('#viewer-root [data-ctl="pins"] [data-pin]').length);
+/** Waits until `n` pins are listed, drawn and read (found). */
+async function pinsShown(page, n) {
+  await page.waitForFunction((k) => {
+    const ps = LCMS.ui.viewer.pins();
+    return ps.length === k && ps.every((p) => p.found === true && p.shown) &&
+      document.querySelectorAll('#viewer-root .lp-plot[data-plot="spectrum-pin"]').length === k;
+  }, n);
+}
+/** The titles of the pinned panels, top to bottom. */
+const pinTitles = (page) => page.evaluate(() =>
+  Array.from(document.querySelectorAll('#viewer-root .lp-plot[data-plot="spectrum-pin"] .lp-title .lp-t')).map((t) => t.textContent));
+
+uiTest('自由浏览: P pins the spectrum shown; P in a text field or on another tab does nothing', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_oligo.mzML');
+  await viewerSpectrum(page);
+  const count = () => page.evaluate(() => LCMS.ui.viewer.pins().length);
+  assert.equal(await pinChips(page), 0);
+  assert.equal(await page.isVisible('#viewer-root [data-ctl="pins"]'), false, 'no bar without pins');
+  // a P typed in the EIC m/z field pins nothing
+  await page.click('#viewer-root [data-ctl="eic-mz"]');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-ctl')), 'eic-mz');
+  await page.keyboard.press('p');
+  assert.equal(await count(), 0);
+  await page.evaluate(() => document.activeElement.blur());
+  // P on the page pins the apex scan shown
+  await page.keyboard.press('p');
+  await pinsShown(page, 1);
+  const p1 = (await page.evaluate(() => LCMS.ui.viewer.pins()))[0];
+  assert.equal(p1.slot, 1);
+  assert.equal(p1.kind, 'scan');
+  assert.equal(await pinChips(page), 1);
+  assert.match((await pinTitles(page))[0], /^谱 1 · 扫描 #\d+ · RT \d+\.\d{3} min$/);
+  assert.match(await page.textContent('#viewer-root [data-ctl="pins"] .vw-pt'), /对比谱图（1\/8）/);
+  // the same spectrum again: not pinned twice, the bar says which it is
+  await page.keyboard.press('p');
+  assert.equal(await count(), 1);
+  assert.match(await page.textContent('#viewer-root [data-ctl="pins"] [role="status"]'), /该谱图已固定（谱 1）/);
+  // another spectrum shown, but P pressed on another tab: nothing
+  const rts = await twoTimes(page);
+  await page.evaluate((t) => LCMS.ui.viewer.showScan(t), rts[1]);
+  await page.evaluate(() => LCMS.ui.shell.show('results'));
+  await page.keyboard.press('p');
+  assert.equal(await count(), 1);
+  // back on 自由浏览 it pins (the button does the same)
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await page.keyboard.press('P');
+  await pinsShown(page, 2);
+  assert.deepEqual((await page.evaluate(() => LCMS.ui.viewer.pins())).map((p) => p.slot), [1, 2]);
+  // the chromatograms mark both, in their colours
+  const marks = await page.evaluate(() => (LCMS.ui.viewer.plots().chrom.spec.sticks || []).filter((s) => s.label === '1' || s.label === '2').length);
+  assert.equal(marks, 2);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('自由浏览: pinned spectra stay with the review (draft, file), for their data file only', async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true, locale: 'zh-CN' });
+  let { page, errors } = await openPage('?mock=1&fast=1', ctx);
+  await processRun(page, 'demo_oligo.mzML');
+  const ids = await page.evaluate(() => LCMS.ui.results.reviewIds());
+  await page.evaluate((id) => LCMS.store.setDecision(id, 'confirmed'), ids[0]);
+  await viewerSpectrum(page);
+  const rts = await twoTimes(page);
+  assert.equal((await page.evaluate(() => LCMS.ui.viewer.pin())).ok, true);
+  await page.evaluate((t) => LCMS.ui.viewer.showRange(t[0], t[1]), rts);
+  assert.equal((await page.evaluate(() => LCMS.ui.viewer.pin())).ok, true);
+  await pinsShown(page, 2);
+  // 扣背景 on the range: its background's time range stays with the pin, never its data
+  const rangeId = await page.evaluate(() => LCMS.ui.viewer.pins().find((p) => p.kind === 'range').id);
+  const bgT = await page.evaluate(async () => {
+    const c = (await LCMS.view.chromatograms()).filter((x) => x.t && x.t.length)[0];
+    return [c.t[2], c.t[Math.floor(c.t.length * 0.1)]];
+  });
+  assert.equal((await page.evaluate((a) => LCMS.ui.viewer.setBackground(a[0], { rt0: a[1][1], rt1: a[1][0] }), [rangeId, bgT])).ok, true);
+  await page.waitForFunction((id) => LCMS.ui.viewer.pins().some((p) => p.id === id && p.bgApplied), rangeId);
+  const made = await page.evaluate(() => LCMS.store.pins());
+  assert.deepEqual(made.map((p) => p.kind).sort(), ['range', 'scan']);
+  assert.deepEqual(made.find((p) => p.kind === 'range').bg, { rt0: bgT[0], rt1: bgT[1] }, 'stored with rt0 <= rt1');
+  assert.equal(made.find((p) => p.kind === 'scan').bg, undefined);
+  // the browser's draft holds them
+  await page.evaluate(() => LCMS.store.flushAutosave());
+  const draft = await page.evaluate(() => JSON.parse(localStorage.getItem('lcmsdeconv.web.review.' + LCMS.store.fingerprint)));
+  assert.equal(draft.viewer_pins.length, 2);
+  // the review file too: times and polarity, no data
+  await page.evaluate(() => LCMS.ui.shell.show('export'));
+  const file = await saveDownload(page, () => page.click('#btn-save-review'));
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.viewer_pins.length, 2);
+  for (const p of saved.viewer_pins) {
+    assert.ok(!('mz' in p) && !('y' in p) && !('rawY' in p), 'no spectrum data in the file');
+    assert.ok(p.polarity === 1 || p.polarity === -1);
+  }
+  assert.deepEqual(saved.viewer_pins.find((p) => p.kind === 'range').bg, { rt0: bgT[0], rt1: bgT[1] });
+  // a new page, the same data file opened (not processed): the pins come back, drawn and listed
+  await page.close();
+  ({ page, errors } = await openPage('?mock=1&fast=1', ctx));
+  await openRun(page, 'demo_oligo.mzML');
+  // the restore notice counts them
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('.toast'))
+    .some((t) => /已恢复本机保存的审阅草稿：.*、2 张对比谱图/.test(t.textContent)));
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await pinsShown(page, 2);
+  assert.equal(await pinChips(page), 2);
+  assert.deepEqual((await page.evaluate(() => LCMS.store.pins())).map((p) => p.id).sort(), made.map((p) => p.id).sort());
+  await page.waitForFunction((id) => LCMS.ui.viewer.pins().some((p) => p.id === id && p.bgApplied), rangeId);
+  assert.match(await page.textContent(`#viewer-root .vw-pinbox[data-pin="${rangeId}"] .lp-sub`), /已扣除背景 RT/);
+  // another data file: none of them
+  await openRun(page, 'other_oligo.mzML');
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await page.waitForSelector('#viewer-root [data-plot="spectrum"] [data-tool="pin"]');
+  assert.equal(await page.evaluate(() => LCMS.ui.viewer.pins().length), 0);
+  assert.equal(await pinPanels(page), 0);
+  assert.equal(await page.isVisible('#viewer-root [data-ctl="pins"]'), false);
+  // the file loaded while the other data file is open: its decision, not its pins, with the warning
+  await page.evaluate(() => LCMS.ui.shell.show('export'));
+  await page.setInputFiles('#file-review', file);
+  await page.waitForFunction(() => /已载入/.test(document.getElementById('review-file-msg').textContent));
+  assert.equal(await page.evaluate(() => Object.keys(LCMS.store.review.decisions).length), 1);
+  assert.equal(await page.evaluate(() => LCMS.store.pins().length), 0);
+  assert.match(await page.textContent('#review-file-msg'), /2 张对比谱图未载入/);
+  assert.equal(await pinPanels(page), 0);
+  // back to the first data file (its draft), then 新建空白审阅: the pins go
+  await openRun(page, 'demo_oligo.mzML');
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await pinsShown(page, 2);
+  await page.evaluate(() => LCMS.ui.shell.show('export'));
+  await page.click('text=新建空白审阅');
+  await page.waitForSelector('#error-dialog[open]');
+  assert.match(await page.textContent('#error-dialog'), /全部结论、标注和对比谱图/);
+  await page.click('#error-dialog button.primary');
+  await page.waitForFunction(() => LCMS.store.pins().length === 0 && LCMS.ui.viewer.pins().length === 0);
+  assert.equal(await pinPanels(page), 0);
+  // loading the file brings them back; the message counts them
+  await page.setInputFiles('#file-review', file);
+  await page.waitForFunction(() => LCMS.store.pins().length === 2);
+  assert.match(await page.textContent('#review-file-msg'), /、2 张对比谱图/);
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await pinsShown(page, 2);
+  // an invalid entry is left out, with its warning (the file replaces a review with a decision: asked first)
+  const bad = Object.assign({}, saved, { viewer_pins: saved.viewer_pins.concat([{ kind: 'scan', polarity: saved.viewer_pins[0].polarity }]) });
+  const badPath = path.join(downloads, 'pins_bad.review.json');
+  fs.writeFileSync(badPath, JSON.stringify(bad));
+  await page.evaluate(() => LCMS.ui.shell.show('export'));
+  await page.setInputFiles('#file-review', badPath);
+  await page.waitForSelector('#error-dialog[open]');
+  assert.match(await page.textContent('#error-dialog'), /2 张对比谱图/, 'the question counts the pins');
+  await page.click('#error-dialog button.primary');
+  await page.waitForFunction(() => /定义无效/.test(document.getElementById('review-file-msg').textContent));
+  assert.match(await page.textContent('#review-file-msg'), /1 条对比谱图的定义无效，已忽略/);
+  assert.equal(await page.evaluate(() => LCMS.store.pins().length), 2);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('自由浏览: an invalid pin in the browser draft is counted when the draft comes back; a review file without a data fingerprint warns about its pins', async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true, locale: 'zh-CN' });
+  let { page, errors } = await openPage('?mock=1&fast=1', ctx);
+  await openRun(page, 'demo_oligo.mzML');
+  await viewerSpectrum(page);
+  assert.equal((await page.evaluate(() => LCMS.ui.viewer.pin())).ok, true);
+  await pinsShown(page, 1);
+  await page.evaluate(() => LCMS.store.flushAutosave());
+  // the draft changed outside the page: a scan pin without its time
+  const draft = await page.evaluate(() => {
+    const k = 'lcmsdeconv.web.review.' + LCMS.store.fingerprint, d = JSON.parse(localStorage.getItem(k));
+    d.viewer_pins.push({ kind: 'scan', polarity: d.viewer_pins[0].polarity });
+    localStorage.setItem(k, JSON.stringify(d));
+    return d;
+  });
+  assert.equal(draft.viewer_pins.length, 2);
+  await page.close();
+  ({ page, errors } = await openPage('?mock=1&fast=1', ctx));
+  await recordToasts(page);
+  await openRun(page, 'demo_oligo.mzML');
+  await page.waitForFunction(() => window.__toasts.some((t) => /已恢复本机保存的审阅草稿/.test(t.text)));
+  const restored = (await toasts(page)).find((t) => /已恢复本机保存的审阅草稿/.test(t.text));
+  assert.match(restored.text, /、1 张对比谱图；1 条对比谱图的定义无效，已忽略$/);
+  assert.equal(restored.kind, 'warn');
+  // a review file without the data file's fingerprint: its pins may belong to another run
+  const file = path.join(downloads, 'pins_no_fp.review.json');
+  fs.writeFileSync(file, JSON.stringify(Object.assign({}, draft, {
+    run: Object.assign({}, draft.run, { fingerprint: null }), viewer_pins: draft.viewer_pins.slice(0, 1) })));
+  await page.evaluate(() => LCMS.ui.shell.show('export'));
+  await page.setInputFiles('#file-review', file);
+  await page.waitForFunction(() => document.querySelector('#error-dialog[open]') || /已载入/.test(document.getElementById('review-file-msg').textContent));
+  if (await page.isVisible('#error-dialog[open]')) await page.click('#error-dialog button.primary');
+  await page.waitForFunction(() => /已载入/.test(document.getElementById('review-file-msg').textContent));
+  assert.match(await page.textContent('#review-file-msg'), /没有数据指纹.*其中的对比谱图可能不属于此运行（对比谱图按保留时间记录），请核对。/);
+  assert.equal(await page.evaluate(() => LCMS.store.pins().length), 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('审阅: 「加入对比」 pins the species\' spectrum in 自由浏览 without leaving the tab; the ninth is refused', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_oligo.mzML');
+  await recordToasts(page);
+  const ids = await page.evaluate(() => LCMS.ui.results.reviewIds());
+  await page.evaluate((id) => { LCMS.ui.shell.show('review'); LCMS.bus.emit('species:select', { species_id: id }); }, ids[0]);
+  const btn = '#review-plots .lp-plot[data-plot="spectrum"] [data-tool="pin-compare"]';
+  await page.waitForSelector(btn);
+  const sub = await page.textContent('#review-plots .lp-plot[data-plot="spectrum"] .lp-title .lp-sub');
+  const range = /RT (\d+\.\d+)–(\d+\.\d+) min/.exec(sub);
+  assert.ok(range, 'the review spectrum names its RT range: ' + sub);
+  await page.click(btn);
+  assert.equal(await page.evaluate(() => LCMS.ui.shell.current), 'review', 'the tab stays');
+  await page.waitForFunction(() => window.__toasts.some((t) => /已加入自由浏览的对比谱图（谱 1）/.test(t.text)));
+  const p = (await page.evaluate(() => LCMS.ui.viewer.pins()))[0];
+  assert.equal(p.kind, 'range');
+  assert.equal(p.from, 'species');
+  assert.ok(p.species && p.species.mass > 0);
+  assert.equal(p.rt0.toFixed(2), range[1]);
+  assert.equal(p.rt1.toFixed(2), range[2]);
+  // the same again: refused, the toast says which it is
+  await page.click(btn);
+  await page.waitForFunction(() => window.__toasts.some((t) => /该谱图已固定（谱 1）/.test(t.text)));
+  // in 自由浏览: 「谱 1 · 物种 … Da」 over the species' RT range
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await pinsShown(page, 1);
+  const title = (await pinTitles(page))[0];
+  assert.match(title, /^谱 1 · 物种 \d+\.\d{2} Da/);
+  // to three decimals, as the other pins' titles and the chips give RT
+  assert.ok(title.includes('RT ' + p.rt0.toFixed(3) + '–' + p.rt1.toFixed(3) + ' min 平均'), title);
+  // a scan before it, pinned here: the panel made while the tab was hidden has been sized again,
+  // and the lowest (with the m/z title) has the same plot area as the one above
+  const before = await page.evaluate(async (pol) => {
+    const c = (await LCMS.view.chromatograms()).filter((x) => x.t && x.t.length)[0];
+    return LCMS.ui.viewer.addPin({ kind: 'scan', rt: c.t[Math.floor(c.t.length / 9)], polarity: pol }).ok;
+  }, p.polarity);
+  assert.equal(before, true);
+  await pinsShown(page, 2);
+  const areas = await page.evaluate(() => Array.from(document.querySelectorAll('#viewer-root .lp-plot[data-plot="spectrum-pin"] .u-over')).map((o) => o.clientHeight));
+  assert.ok(areas.length === 2 && Math.abs(areas[0] - areas[1]) <= 1, 'same plot area height: ' + areas);
+  assert.match((await pinTitles(page))[1], /^谱 1 · 物种/, 'the species pin is the lowest');
+  // six more, then the ninth from the review is refused
+  const added = await page.evaluate(async (pol) => {
+    const c = (await LCMS.view.chromatograms()).filter((x) => x.t && x.t.length)[0];
+    const out = [];
+    for (let k = 2; k <= 7; k++) out.push(LCMS.ui.viewer.addPin({ kind: 'scan', rt: c.t[Math.floor(c.t.length * k / 9)], polarity: pol }).ok);
+    return out;
+  }, p.polarity);
+  assert.deepEqual(added, [true, true, true, true, true, true]);
+  assert.equal(await page.evaluate(() => LCMS.ui.viewer.pins().length), 8);
+  await page.evaluate((id) => { LCMS.ui.shell.show('review'); LCMS.bus.emit('species:select', { species_id: id }); }, ids[1]);
+  await page.waitForFunction((id) => String(LCMS.store.selected) === String(id), ids[1]);
+  await page.waitForSelector(btn);
+  await page.waitForTimeout(300);
+  await page.click(btn);
+  await page.waitForFunction(() => window.__toasts.some((t) => /最多固定 8 张谱图/.test(t.text) && t.kind === 'warn'));
+  assert.equal(await page.evaluate(() => LCMS.ui.viewer.pins().length), 8);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('自由浏览: after processing the spectrum shown and every pin are read again, zoom kept', async () => {
+  const { page, ctx, errors } = await openPage();
+  await openRun(page, 'demo_oligo.mzML');
+  await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  await viewerSpectrum(page);
+  const rts = await twoTimes(page);
+  assert.equal((await page.evaluate(() => LCMS.ui.viewer.pin())).ok, true);
+  await page.evaluate((t) => LCMS.ui.viewer.showRange(t[0], t[1]), rts);
+  assert.equal((await page.evaluate(() => LCMS.ui.viewer.pin())).ok, true);
+  await pinsShown(page, 2);
+  // zoom the linked spectra: all take the range
+  const zoom = await page.evaluate(() => {
+    const live = LCMS.ui.viewer.plots().spectrum, r = live.getXRange();
+    const lo = r[0] + (r[1] - r[0]) * 0.3, hi = r[0] + (r[1] - r[0]) * 0.5;
+    live.setXRange(lo, hi);
+    return [lo, hi];
+  });
+  await page.waitForTimeout(150);
+  const ranges = () => page.evaluate(() => [LCMS.ui.viewer.plots().spectrum.getXRange()]
+    .concat(Object.values(LCMS.ui.viewer.pinPlots()).map((p) => p.getXRange())));
+  const near = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+  for (const r of await ranges()) assert.ok(near(r, zoom), 'linked zoom ' + r + ' vs ' + zoom);
+  // count the readings of the run's data from now on (the first readings only: no channel)
+  await page.evaluate(() => {
+    window.__reads = [];
+    for (const k of ['spectrum', 'scanAt']) {
+      const f = LCMS.view[k];
+      LCMS.view[k] = function (a, b, c) {
+        const o = k === 'spectrum' ? c : b;
+        if (!(o && o.channel)) window.__reads.push(k);
+        return f.apply(this, arguments);
+      };
+    }
+  });
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.click('#btn-process');
+  await page.waitForFunction(() => LCMS.store.bundle && LCMS.ui.shell.current === 'results', null, { timeout: 20000 });
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  // the live range, the pinned range (spectrum) and the pinned scan (scanAt)
+  await page.waitForFunction(() => window.__reads.filter((k) => k === 'spectrum').length >= 2 &&
+    window.__reads.filter((k) => k === 'scanAt').length >= 1, null, { timeout: 15000 });
+  await pinsShown(page, 2);
+  await page.waitForTimeout(200);
+  const reads = await page.evaluate(() => window.__reads.slice());
+  log('reads after processing', reads.join(' '));
+  for (const r of await ranges()) assert.ok(near(r, zoom), 'zoom kept ' + r + ' vs ' + zoom);
+  const titles = await pinTitles(page);
+  assert.equal(titles.length, 2);
+  assert.ok(titles.some((t) => /^谱 1 · 扫描 #\d+ · RT/.test(t)), titles.join(' | '));
+  assert.ok(titles.some((t) => /^谱 2 · 显示用平均谱 · RT .+（\d+ 次扫描）$/.test(t)), titles.join(' | '));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_oligo.mzML');
@@ -1842,6 +2173,16 @@ uiTest('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   await page.click('#tab-results');
   await shot(page, '17_results_stale');
   if (errors.length) log('errors:', errors);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('toasts: three at most, the oldest going first; the same notice again renews the one shown', async () => {
+  const { page, ctx, errors } = await openPage();
+  await page.evaluate(() => { for (let i = 1; i <= 6; i++) LCMS.ui.toast('提示 ' + i, 'info', 8000); });
+  assert.deepEqual(await page.$$eval('#toasts .toast', (x) => x.map((e) => e.textContent)), ['提示 4', '提示 5', '提示 6']);
+  await page.evaluate(() => { LCMS.ui.toast('提示 4', 'ok', 8000); LCMS.ui.toast('提示 4', 'ok', 8000); });
+  assert.deepEqual(await page.$$eval('#toasts .toast', (x) => x.map((e) => e.textContent)), ['提示 5', '提示 6', '提示 4']);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

@@ -3,7 +3,9 @@
  * modules. The review is saved to the browser's storage after every change (per run
  * fingerprint) and restored when the same run is opened again. Review entries on a species
  * (decisions, notes on its plots) record the species they were made on and are matched to each
- * new result by mass and retention time, not by species id (S.reconcile). */
+ * new result by mass and retention time, not by species id (S.reconcile). The review also holds
+ * the spectra pinned in the free viewer for comparison (viewer_pins: their times and polarity,
+ * no data; S.pins, S.setPins, S.normalisePins), kept only for the data file they were made on. */
 (function () {
   'use strict';
 
@@ -297,7 +299,98 @@
     var now = U.nowIso();
     return {schema: REVIEW_SCHEMA, run: {name: '', file: '', fingerprint: null}, method: {name: ''},
             reviewer: '', created_at: now, updated_at: now, sample: null, decisions: {}, notes: [],
-            unmatched: [], result: null};
+            unmatched: [], result: null, viewer_pins: []};
+  }
+
+  // ------------------------------------------------------------------ pinned spectra
+  // A spectrum pinned in the free viewer: what it is, never its data (read again from the run):
+  //   {id: "p3", slot: 1..8, kind: "scan" | "range", polarity: 1 | -1,
+  //    rt, index?                  a scan (index: its place in the file's order, informative)
+  //    rt0, rt1, scans?            a time range (scans: the count when it was pinned, informative)
+  //    from: "viewer" | "species", species?: {mass, name}, hidden, created_at,
+  //    bg?: {rt0, rt1}             the background time range taken off it (扣背景)}
+  // The viewer keeps the rules of slots, the limit and duplicates; this keeps the list valid.
+  var MAX_PINS = 8;
+  function pinPolarity(v) {
+    if (typeof v === 'string') {
+      if (/^\s*(neg|-)/i.test(v)) return -1;
+      if (/^\s*(pos|\+)/i.test(v)) return 1;
+      v = Number(v);
+    }
+    return typeof v === 'number' && isFinite(v) && v !== 0 ? (v < 0 ? -1 : 1) : null;
+  }
+  function pinNum(v) {
+    if (typeof v === 'string' && v.trim() !== '') v = Number(v);
+    return typeof v === 'number' && isFinite(v) ? v : null;
+  }
+  function pinInt(v) {
+    v = pinNum(v);
+    return v !== null && v >= 0 && Math.floor(v) === v ? v : null;
+  }
+  /** The valid pins of a list, as stored: {pins, dropped} (dropped: entries left out, as invalid
+   *  or beyond the eighth). Entries need a kind, finite times and a polarity; rt0 > rt1 is
+   *  swapped; ids are made unique ("p<n>"); slots are integers 1..8, unique (an invalid or
+   *  repeated slot takes the lowest free one). */
+  function normalisePins(list) {
+    var src = Array.isArray(list) ? list : [], out = [], dropped = 0;
+    src.forEach(function (p) {
+      if (!p || typeof p !== 'object' || (p.kind !== 'scan' && p.kind !== 'range')) { dropped++; return; }
+      var polarity = pinPolarity(p.polarity);
+      if (polarity === null) { dropped++; return; }
+      var o = {id: typeof p.id === 'string' && p.id ? p.id : null, slot: p.slot, kind: p.kind, polarity: polarity};
+      if (p.kind === 'scan') {
+        o.rt = pinNum(p.rt);
+        if (o.rt === null) { dropped++; return; }
+        var idx = pinInt(p.index);
+        if (idx !== null) o.index = idx;
+      } else {
+        var a = pinNum(p.rt0), b = pinNum(p.rt1);
+        if (a === null || b === null) { dropped++; return; }
+        o.rt0 = Math.min(a, b);
+        o.rt1 = Math.max(a, b);
+        var sc = pinInt(p.scans);
+        if (sc !== null) o.scans = sc;
+      }
+      o.from = p.from === 'species' ? 'species' : 'viewer';
+      if (p.species && typeof p.species === 'object') {
+        o.species = {mass: pinNum(p.species.mass), name: String(p.species.name || '')};
+      }
+      if (p.bg && typeof p.bg === 'object') {
+        var b0 = pinNum(p.bg.rt0), b1 = pinNum(p.bg.rt1);
+        if (b0 !== null && b1 !== null) o.bg = {rt0: Math.min(b0, b1), rt1: Math.max(b0, b1)};
+      }
+      o.hidden = p.hidden === true;
+      o.created_at = typeof p.created_at === 'string' && p.created_at ? p.created_at : U.nowIso();
+      if (out.length >= MAX_PINS) { dropped++; return; }
+      out.push(o);
+    });
+    // ids: unique, "p<n>" where missing or repeated
+    var ids = {}, n = 0;
+    out.forEach(function (o) { if (o.id && !ids[o.id]) ids[o.id] = true; else o.id = null; });
+    out.forEach(function (o) {
+      if (o.id) return;
+      do { n += 1; } while (ids['p' + n]);
+      o.id = 'p' + n;
+      ids[o.id] = true;
+    });
+    // slots: kept where valid and first; the others take the lowest free one
+    var used = {};
+    out.forEach(function (o) {
+      var sl = pinInt(o.slot);
+      if (sl !== null && sl >= 1 && sl <= MAX_PINS && !used[sl]) used[sl] = true; else o.slot = null;
+      if (o.slot !== null) o.slot = sl;
+    });
+    out.forEach(function (o) {
+      if (o.slot !== null) return;
+      for (var k = 1; k <= MAX_PINS; k++) if (!used[k]) { o.slot = k; used[k] = true; return; }
+    });
+    return {pins: out, dropped: dropped};
+  }
+  function copyPin(p) {
+    var o = Object.assign({}, p);
+    if (p.species) o.species = Object.assign({}, p.species);
+    if (p.bg) o.bg = Object.assign({}, p.bg);
+    return o;
   }
 
   // ------------------------------------------------------------------ review entries and species
@@ -375,7 +468,7 @@
     selected: null,       // species id selected
     dirty: false,         // changes since the review was last saved to a file
     savedAt: null,        // Date of the last save to a file
-    restored: null,       // {count, at} when a draft was restored from the browser
+    restored: null,       // {count, notes, pins, pinsDropped, at} when a draft was restored from the browser
     rematch: null,        // what the last S.reconcile() did (see there); not saved
     autosave: true
   };
@@ -433,7 +526,8 @@
     S.dirty = false;
     S.savedAt = null;
     S.restored = restored ? {count: Object.keys(restored.decisions || {}).length,
-                             notes: (restored.notes || []).length, at: restored.updated_at} : null;
+                             notes: (restored.notes || []).length, pins: (restored.viewer_pins || []).length,
+                             pinsDropped: draftPinsDropped, at: restored.updated_at} : null;
     bus.emit('review:changed', {restored: !!restored});
     bus.emit('sample:changed', {target: S.sample});
     return true;
@@ -887,6 +981,20 @@
     return S.review.notes.filter(function (n) { return String(n.species_id) === String(id); });
   };
 
+  S.normalisePins = normalisePins;
+  /** The pinned spectra of the review (copies; write changes back with S.setPins). */
+  S.pins = function () {
+    var r = S.review;
+    return r && Array.isArray(r.viewer_pins) ? r.viewer_pins.map(copyPin) : [];
+  };
+  /** Replace the pinned spectra (the list is normalised first); saves the draft and emits
+   *  review:changed. Returns the list as stored (copies). */
+  S.setPins = function (list) {
+    S.review.viewer_pins = normalisePins(list).pins;
+    touch();
+    return S.pins();
+  };
+
   S.setSample = function (spec) {
     S.sample = spec || null;
     S.review.sample = S.sample;
@@ -922,6 +1030,8 @@
       out.decisions[k] = one(r.decisions[k]);
     });
     if (r.result) out.result = r.result;
+    // the free viewer's pinned spectra (left out where there are none: older files stay the same)
+    if (Array.isArray(r.viewer_pins) && r.viewer_pins.length) out.viewer_pins = r.viewer_pins.map(copyPin);
     // entries no species of the result matches: kept, never applied to a species
     out.unmatched = (r.unmatched || []).map(function (u) {
       return {former_id: u.former_id, species: u.species || null, decision: u.decision ? one(u.decision) : null,
@@ -988,21 +1098,24 @@
     }).filter(function (u) { return hasContent(u.decision) || u.notes.length; });
   }
 
-  /** Load a review file (text or object). Returns {ok, warnings_zh:[..], decisions, notes,
+  /** Load a review file (text or object). Returns {ok, warnings_zh:[..], decisions, notes, pins,
    *  rematch}. With a result shown, the file's entries are matched to its species by mass and
    *  retention time (S.reconcile); a file of another run (other fingerprint) is still loaded,
-   *  with a warning. */
+   *  with a warning, but not its pinned spectra (times in another file mean other scans). */
   S.loadReview = function (json) {
     var obj = typeof json === 'string' ? JSON.parse(json) : json;
     validate(obj);
     var warnings = [];
     var fileFp = obj.run && obj.run.fingerprint;
     var fileFpText = fileFp && typeof fileFp === 'object' ? (fileFp.sha256 ? 'sha256:' + fileFp.sha256 : JSON.stringify(fileFp)) : fileFp;
-    if (S.fingerprint && fileFpText && fileFpText !== S.fingerprint) {
+    var otherRun = !!(S.fingerprint && fileFpText && fileFpText !== S.fingerprint);
+    if (otherRun) {
       warnings.push('审阅文件的数据指纹与当前打开的运行不同（文件：' + ((obj.run && obj.run.name) || '未命名') +
                     '）。已按物种的质量和保留时间对应载入，请核对每条结论。');
     } else if (S.fingerprint && !fileFpText) {
-      warnings.push('审阅文件没有数据指纹，无法确认它属于当前运行。已按物种的质量和保留时间对应载入。');
+      warnings.push('审阅文件没有数据指纹，无法确认它属于当前运行。已按物种的质量和保留时间对应载入。' +
+                    (Array.isArray(obj.viewer_pins) && obj.viewer_pins.length
+                      ? '其中的对比谱图可能不属于此运行（对比谱图按保留时间记录），请核对。' : ''));
     }
     var decisions = normaliseDecisions(obj.decisions);
     var r = newReview();
@@ -1020,6 +1133,17 @@
     });
     r.unmatched = normaliseUnmatched(obj.unmatched);
     r.result = obj.result && typeof obj.result === 'object' ? obj.result : null;
+    var filePins = Array.isArray(obj.viewer_pins) ? obj.viewer_pins : [];
+    if (otherRun) {
+      r.viewer_pins = [];
+      if (filePins.length) {
+        warnings.push('审阅文件来自另一数据文件，其中 ' + filePins.length + ' 张对比谱图未载入（对比谱图按保留时间记录，只适用于原数据文件）');
+      }
+    } else {
+      var np = normalisePins(filePins);
+      r.viewer_pins = np.pins;
+      if (np.dropped) warnings.push(np.dropped + ' 条对比谱图的定义无效，已忽略');
+    }
     S.review = r;
     S.sample = r.sample;
     S.match = null;
@@ -1044,10 +1168,11 @@
     bus.emit('review:changed', {loaded: true});
     bus.emit('sample:changed', {target: S.sample});
     return {ok: true, warnings_zh: warnings, decisions: Object.keys(S.review.decisions).length, notes: S.review.notes.length,
-            unmatched: S.review.unmatched.length, rematch: rm};
+            pins: S.review.viewer_pins.length, unmatched: S.review.unmatched.length, rematch: rm};
   };
 
-  /** Start a new, empty review for the open run (the browser's draft is replaced too). */
+  /** Start a new, empty review for the open run (the browser's draft is replaced too; the
+   *  pinned spectra go with the rest). */
   S.clearReview = function () {
     var r = newReview();
     r.run = Object.assign({}, S.review.run);
@@ -1061,7 +1186,10 @@
   };
 
   function draftKey(fp) { return DRAFT_PREFIX + fp; }
+  // pins of the last restored draft left out as invalid (S.restored.pinsDropped; said in the toast)
+  var draftPinsDropped = 0;
   function restoreDraft(fp) {
+    draftPinsDropped = 0;
     if (!fp) return null;
     var raw = storage.get(draftKey(fp));
     if (!raw) return null;
@@ -1074,6 +1202,9 @@
       r.notes = Array.isArray(obj.notes) ? obj.notes : [];
       r.unmatched = normaliseUnmatched(obj.unmatched);
       r.result = obj.result && typeof obj.result === 'object' ? obj.result : null;
+      var np = normalisePins(obj.viewer_pins);
+      r.viewer_pins = np.pins;
+      draftPinsDropped = np.dropped;
       return r;
     } catch (err) {
       return null;

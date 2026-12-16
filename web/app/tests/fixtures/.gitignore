@@ -1,7 +1,9 @@
 # made by the page tests (ensure_fixtures.mjs), not kept in the repository: mock_data.js and
-# heatmap_fixture.js when missing, docs_fixture.js from docs/*.md once per test process
+# heatmap_fixture.js when missing or made from other package files (the digest of those files in
+# <file>.inputs), docs_fixture.js from docs/*.md once per test process
 mock_data.js
 heatmap_fixture.js
+*.inputs
 docs_fixture.js
 .making.lock/
 .*.tmp

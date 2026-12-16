@@ -124,11 +124,19 @@
   }
 
   // ------------------------------------------------------------------ notices and errors
+  // at most TOAST_MAX at a time, the oldest going first, so that a run of notices (a pin made
+  // eight times by the key P) does not pile up over the plots; the same text again renews the one
+  // shown instead of standing twice
+  var TOAST_MAX = 3;
   shell.toast = function (text, kind, ms) {
     var box = document.getElementById('toasts');
     if (!box) return;
+    Array.from(box.children).forEach(function (o) {
+      if (o.textContent === String(text) && o.parentNode) o.parentNode.removeChild(o);
+    });
     var el = h('div', {class: 'toast ' + (kind || 'info'), role: 'status'}, text);
     box.appendChild(el);
+    while (box.children.length > TOAST_MAX) box.removeChild(box.firstChild);
     setTimeout(function () { el.classList.add('leaving'); }, (ms || 4000) - 300);
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, ms || 4000);
   };
@@ -433,7 +441,10 @@
   bus.on('review:saved', updateSaveState);
   bus.on('review:changed', function (p) {
     if (p && p.restored && S.restored) {
-      shell.toast('已恢复本机保存的审阅草稿：' + S.restored.count + ' 条结论、' + S.restored.notes + ' 条标注', 'ok', 6000);
+      shell.toast('已恢复本机保存的审阅草稿：' + S.restored.count + ' 条结论、' + S.restored.notes + ' 条标注' +
+                  (S.restored.pins ? '、' + S.restored.pins + ' 张对比谱图' : '') +
+                  (S.restored.pinsDropped ? '；' + S.restored.pinsDropped + ' 条对比谱图的定义无效，已忽略' : ''),
+                  S.restored.pinsDropped ? 'warn' : 'ok', 6000);
     }
   });
   // after a new processing: review entries follow their species by mass and retention time

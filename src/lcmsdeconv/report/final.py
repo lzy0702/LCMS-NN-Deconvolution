@@ -738,9 +738,29 @@ def final_csv(final: dict) -> bytes:
     return utf8("\ufeff" + buf.getvalue())
 
 
+def spectrum_source_zh(note: dict | None) -> str:
+    """Where a spectrum note of the free viewer was made (its ``spectrum``: one scan or the
+    average of a time range), as 「（扫描 RT 5.412 min）」 or 「（RT 5.100–5.300 min 平均）」;
+    "" for a note without one."""
+    s = note.get("spectrum") if isinstance(note, dict) else None
+    if not isinstance(s, dict):
+        return ""
+    if s.get("kind") == "scan":
+        rt = _num(s.get("rt"))
+        return f"（扫描 RT {rt:.3f} min）" if rt is not None else ""
+    if s.get("kind") == "range":
+        a, b = _num(s.get("rt0")), _num(s.get("rt1"))
+        if a is None or b is None:
+            return ""
+        return f"（RT {min(a, b):.3f}–{max(a, b):.3f} min 平均）"
+    return ""
+
+
 def review_document(review: dict | None, bundle: dict, now: str | None = None) -> dict:
     """The review as its file holds it (``lcmsdeconv.web.review/1``): the run named from the
-    bundle where the review does not name it, ``updated_at`` set."""
+    bundle where the review does not name it, ``updated_at`` set. Keys this does not name (for
+    example ``viewer_pins``, the spectra pinned in the free viewer, and ``unmatched``) are kept
+    as given."""
     review = dict(review or {})
     run = bundle.get("run") or {}
     now = now or now_iso()

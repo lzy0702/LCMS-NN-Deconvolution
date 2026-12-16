@@ -848,6 +848,25 @@
       see: ['judgements#charge-states']
     },
 
+    // review.js spectrumSpec tool pin-compare (shown when LCMS.ui.viewer.addPin exists and the
+    // view's spectrum has a two-value rt) -> pinToViewer -> viewer.addPin({kind: 'range', rt0,
+    // rt1, polarity, scans, from: 'species', species: {mass, name}}); viewer.js fetchPin reads it
+    // with LCMS.view.spectrum (all m/z, all scans of the polarity in the range)
+    'review:pin-compare': {
+      title_zh: '加入对比',
+      what_zh: [
+        '把该物种平均谱所用的保留时间范围作为一张对比谱图加到「自由浏览」页（不切换页面），提示中说明是第几张；' +
+          '已有同一时间范围和极性的对比谱图，或已有 8 张时不加入，并说明原因。',
+        '「自由浏览」按显示用平均谱计算这张谱图：该时间范围内该极性的全部扫描、全部 m/z。这里的质谱只是该物种各电荷态窗口内的平均，' +
+          '因此两处的强度可能略有差别。'
+      ],
+      action: true,
+      when_zh: '要把几个物种（例如主峰和相邻的杂质峰）的质谱放在一起对比时。',
+      doc: 'review#review-page',
+      see: ['viewer#pins'],
+      type_zh: '按钮'
+    },
+
     // ------------------------------------------------------------------ 图 (plots.js, review.js, viewer.js)
 
     // review.js uvSpec / viewer.js renderChroms: tools only with a known delay (bundle uv_delay
@@ -894,13 +913,17 @@
       type_zh: '选项'
     },
 
-    // plots.js renderTools (save-image menu, export-csv, add-note, reset-zoom), onSelect (x
-    // zoom, shared by syncKey), dblclick -> resetZoom (home, then full), renderLegend (click
+    // plots.js renderTools (save-image menu, export-csv, add-note, zoom-back, reset-zoom),
+    // onSelect (a sideways drag zooms x, shared by syncKey; an up-or-down drag zooms y, shared by
+    // y.zoomGroup; a box zooms both), zoomBack (history), dblclick -> resetZoom (home, then
+    // full; drops the y zoom), renderLegend (click
     // hides a series); plotexport.js (current zoom, light theme, visible series)
     'plot:common': {
       title_zh: '图的操作',
       what_zh: [
-        '拖动：放大所框的横轴范围；同一页的各保留时间图一起缩放，并共用指针。双击图或点「重置缩放」：先回到初始范围（例如物种的保留时间窗口），再按一次显示全部。' +
+        '横向拖动：放大所框的横轴范围；同一页的各保留时间图一起缩放，并共用指针。竖向拖动：放大纵轴，纵轴顶端取拖到的高度（底部仍为 0），用来看清小峰；斜向拖出一个框：两个轴一起放大。' +
+          '「后退缩放」：回到上一步的缩放（横轴与纵轴），可连续后退。双击图或点「重置缩放」：先回到初始范围（例如物种的保留时间窗口），再按一次显示全部；纵轴的放大同时取消。' +
+          '自由浏览中，联动 m/z 时当前谱和固定的谱图一起缩放，纵轴也一起放大：相对强度时各图放大到同一百分比，绝对强度和统一纵轴时放大到同一原始强度；切换纵轴时信号最高的那张图画面不变，其余跟随；双击复原到它们共同的全部范围。' +
           '单击图例中的一项：隐藏或显示该曲线。',
         '保存图片 ▾：SVG 矢量图或 PNG 图片（2 倍分辨率），按当前缩放保存，始终为白底浅色样式；图中的标注、图例和坐标轴一并保存。' +
           '导出数据：图中显示的各曲线在当前横轴范围内的数据（CSV，UTF-8）。',
@@ -918,7 +941,8 @@
     // EICs, clears the spectrum and the picked peak
     'viewer:polarity': {
       title_zh: '极性（自由浏览）',
-      what_zh: '选择色谱、质谱和 EIC 显示哪种极性的数据，列出运行中出现的极性。切换后 EIC 按新的极性重新提取，质谱和所选峰清除。只改变显示。',
+      what_zh: '选择色谱、质谱和 EIC 显示哪种极性的数据，列出运行中出现的极性。切换后 EIC 按新的极性重新提取，质谱和所选峰清除；' +
+        '固定的对比谱图保留，色谱上只标出该极性的固定谱图。只改变显示。',
       default_zh: '运行中的第一种极性。',
       when_zh: '正、负离子交替采集的运行中查看另一种极性时。',
       doc: 'viewer#chromatograms',
@@ -979,6 +1003,132 @@
       doc: 'viewer#eic',
       type_zh: '数值（m/z、容差）',
       unit: 'ppm 或 Da'
+    },
+
+    // viewer.js liveTools pin -> pinLive (the live arrays, no new reading) -> addPin (dedupe by
+    // kind, polarity and times within tol(): half the run's shortest median scan interval, at
+    // most 1e-4 min; at most MAX_PINS = 8; lowest free slot; a toast for each outcome); onKey: P
+    // on the viewer, no modifier, not while typing
+    'viewer:pin': {
+      title_zh: '固定此谱（对比谱图）',
+      what_zh: [
+        '把当前质谱（单次扫描或区间平均谱）固定到下方作对比，之后单击色谱换谱时它保持不变；也可按 P 键（光标不在输入框中时）。' +
+          '最多 8 张，每张有固定的编号和颜色；同一张谱图（同一时间、同一极性）不重复固定，相邻的两次扫描总是两张谱图。按钮上显示已固定的张数（如「固定此谱（3/8）」），' +
+          '固定成功、已固定过或已满 8 张时页面右下角另有提示。只改变显示。',
+        '区间内没有扫描、显示的是最近一次扫描时，固定的是那一次扫描。'
+      ],
+      action: true,
+      when_zh: '比较不同保留时间（如峰前、峰顶、峰后，或相邻的两个峰）的质谱时。',
+      doc: 'viewer#pins',
+      see: ['viewer#spectrum'],
+      type_zh: '按钮'
+    },
+
+    // viewer.js liveTools y-rel / y-abs / y-common and the bar's pin-ymode -> setYMode -> yAxis():
+    // spec.y.relative (relGroup: 低信号 below 5 % of the group's largest reference; plots.fmtRef,
+    // 3 significant digits) or spec.y.shared (plots.js: ticks and labels only, data unchanged;
+    // 1.16 x the largest in-view maximum for the common axis, empty panels too); kept in
+    // localStorage lcmsdeconv.web.viewer
+    'viewer:spectrum-y': {
+      title_zh: '质谱纵轴',
+      what_zh: [
+        '相对强度：每张谱图以当前显示范围内的最高点为 100 %，右上角（谱峰在右上角时移到左上角）以粗体标出它的原始强度（100 % = …，3 位有效数字，如 7.52e3），缩放后重新归一（与 MassLynx、Xcalibur 相同）。' +
+          '某张谱图的 100 % 不到显示中最强谱图的 5 % 时，标注改为醒目颜色并注明「低信号（为最高者的 x %）」：它被放大到满高，峰的高低不能与其他谱图直接比较。',
+        '绝对强度：每张谱图用自己的原始强度纵轴。统一纵轴：当前谱和所有固定的谱图共用一个原始强度纵轴（显示范围内最高点的 1.16 倍），可直接比较高低。',
+        '对当前谱和全部固定的谱图一起生效，只改变纵轴的刻度；可在当前谱的工具栏或「对比谱图」栏的「纵轴」中选择。导出的数据（CSV）始终是原始强度，指针提示中给出原始强度，相对强度时另给百分数。' +
+          '显示范围内没有数据点的谱图注明「视图内无信号」（导出的图中也注明）。'
+      ],
+      default_zh: '相对强度（在本浏览器中记住上次的选择）。',
+      when_zh: '比较峰形和同位素分布用相对强度；比较不同时间的信号高低用统一纵轴。',
+      doc: 'viewer#pins',
+      type_zh: '选项'
+    },
+
+    // viewer.js liveTools peak-labels -> setPeakLabels (spec.peakLabels on the live panel and the
+    // pins; localStorage lcmsdeconv.web.viewer); plots.js layoutPeakLabels (5 % of the axis top,
+    // 3 x the median in view for lines, one per 70 px, no overlap, none crossed by another peak,
+    // parabola apex, decimals from the spacing), plotexport.js (the labels drawn)
+    'viewer:peak-labels': {
+      title_zh: '标峰',
+      what_zh: [
+        '在当前谱和所有固定的谱图上，标出显示范围内最高的几个峰的 m/z：从最高的峰开始，标签互不重叠，也不放在被别的峰穿过的位置，' +
+          '所以缩小时一组同位素峰只标最高的一个，放大到峰分开后逐个标出。每 70 像素宽度最多一个标签（3 至 12 个）；只标不低于纵轴顶端 5 % 的峰，' +
+          '有连续噪声基底的轮廓谱还要求高于显示范围内强度中位数的 3 倍，噪声不标。',
+        '轮廓谱的峰位取最高点与两侧相邻点的抛物线顶点；小数位数按数据点间距定（间距 0.01 时 3 位，0.001 时 4 位，最多 4 位），缩小时显示的点经过压缩，位数随之减少。' +
+          '棒状（centroid）谱标出每根棒的 m/z，4 位小数。导出的图片中保留屏幕上的标签。',
+      ],
+      default_zh: '开（在本浏览器中记住上次的选择）。',
+      when_zh: '对比不同时间的谱图时快速读出主峰位置；需要准确的质量时放大到单个峰，或用指针提示读取数据点。',
+      doc: 'viewer#pins',
+      type_zh: '选项'
+    },
+    'viewer:background': {
+      title_zh: '扣背景',
+      what_zh: [
+        '与 MassLynx 的 Subtract 相同：按“扣背景”后在 TIC、BPC、EIC 或 UV 图上拖动，选出一段只有背景（流动相、离子对试剂、柱流失）的时间；' +
+          '这段时间内该极性各次扫描的平均谱从这张谱中逐点扣除，扣到 0 为止，不出现负值。拖动之前再按一次“扣背景”或按 Esc 取消。',
+        '轮廓谱在每个 m/z 处取背景两侧相邻数据点连线上的值，超出背景的 m/z 范围或背景数据的空缺处不扣；棒状谱每根棒扣去 EIC 容差（m/z 输入框旁的 ppm 或 Da）内最高的背景棒。',
+        '当前谱的背景在换扫描、换时间范围后继续扣除，直到按“取消扣背景”；固定谱图时一起固定，每张对比谱图可以有自己的背景，也可以把同一张谱图扣与不扣各固定一张对比。' +
+          '扣除后图例为“单次扫描 − 背景”或“平均谱 − 背景”，副标题写明背景的时间和扫描数，色谱上以括号和“背景”（对比谱图为“背景 n”）标出背景的时间。',
+      ],
+      default_zh: '不扣除。',
+      when_zh: '低丰度组分被背景离子盖住或混在其中时，选一段紧挨目标峰、没有其他组分流出的时间作背景；背景离子随梯度变化时，背景离目标峰越近越好。' +
+        '扣除只改变显示和导出的谱图，不改变软件的判别与定量。',
+      doc: 'viewer#pins',
+      type_zh: '按钮'
+    },
+
+    // viewer.js buildPinBar pin-link -> setLinked: panels made again with or without the sync
+    // key viewer-mz (spec.groupReset: 复原 to the union of the members' full ranges); relinking
+    // takes the live panel's range (the top pin's when it is empty)
+    'viewer:pin-link': {
+      title_zh: '联动 m/z',
+      what_zh: '勾选时，当前谱和所有固定的谱图共用 m/z 范围：在任意一张上拖动缩放或双击复原（复原到它们共同的全部范围），其余同步，指针所在的 m/z 也在各图上同时标出。' +
+        '取消勾选后各图单独缩放，各自保持当前范围；重新勾选时都取当前谱的范围（当前谱为空时取最上面一张固定谱图的）。只改变显示。',
+      default_zh: '勾选（在本浏览器中记住）。',
+      when_zh: '需要分别查看不同 m/z 区域时取消勾选。',
+      doc: 'viewer#pins',
+      type_zh: '复选框'
+    },
+
+    // viewer.js buildPinBar / renderPinBar (chips pin-show, pin-remove, Delete; focus kept;
+    // pins-clear asks through shell.ask; pin-compact -> setCompact / pinH), pinSpec tools
+    // pin-remove and pin-switch-eic (pinClick on the other polarity), pinMarks (RT plots: dashed
+    // lines, bracketed bands, numbers never dropped), fetchPin (read again after processing;
+    // found tests), store.js viewer_pins (draft, review file, same fingerprint only)
+    'viewer:pins': {
+      title_zh: '对比谱图',
+      what_zh: [
+        '固定的谱图按保留时间从上到下排列在当前谱下方，各有固定的编号和颜色（最多 8 张，存在期间颜色不重复使用），图标题前有同色的色块；栏中每张写明编号、极性（+ 或 −）和保留时间。' +
+          '色谱上以同色虚线（单次扫描）或两端带竖线的色带（区间）并标上编号，表示它来自哪里；编号总会标出。',
+        '取消勾选即隐藏一张（色谱上的标记也隐藏，编号保留）；× 、图上的「移除」或在栏中按 Delete 去掉一张，「全部清除」去掉全部（先询问）。在这些谱图上添加的标注保留。',
+        '紧凑：固定的谱图一起放进窗口的高度（每张较矮；联动 m/z 时只在最下面一张标出 m/z 刻度），8 张也能同时看到。在宽屏上，「对比谱图」栏在向下滚动时停在顶部。',
+        '在固定的谱图上单击峰与在当前谱上一样选中该峰并提取 EIC，页面不滚动，提示 EIC 在下方。另一极性的谱图只选中该峰并给出提示，该图的工具栏上出现「切换到…并提取 EIC」，点它即切换极性并提取。',
+        '对比谱图随审阅保存（浏览器草稿和审阅文件，只记时间范围和极性，不含数据），再次打开同一数据文件时恢复；另一数据文件的审阅文件中的对比谱图不载入。' +
+          '处理完成后，所有谱图从处理所用的数据重新读取；在其中找不到的（例如处理时截取了保留时间范围或指定了极性），图上注明原因。'
+      ],
+      default_zh: '无。',
+      when_zh: '在同一运行中对比几个时间点或时间段的质谱时。',
+      doc: 'viewer#pins',
+      see: ['viewer#notes', 'review#drafts'],
+      type_zh: '列表'
+    },
+
+    // viewer.js buildPinBar pins-export (plots.menuButton) -> exportStack -> plotexport.saveStack:
+    // stackEntries (live unless a shown pin is the same spectrum, then shown pins with data);
+    // SVG/PNG light theme, linked: one m/z axis; CSV long format with raw intensity
+    'viewer:pins-export': {
+      title_zh: '导出对比',
+      what_zh: [
+        '把当前谱和显示中的固定谱图按屏幕上的顺序合成一张图保存：SVG 矢量图或 PNG 图片（2 倍分辨率），按当前缩放和纵轴，白底浅色样式；联动 m/z 时只在最下面一张标出 m/z 轴标题。' +
+          '当前谱与某张固定谱图相同时只出现一次。',
+        '对比数据 CSV：每行一个数据点（谱图编号、谱图、极性、m/z、强度、视图 m/z 起、视图 m/z 止），只含各谱图当前 m/z 范围内的点（后两列写明这个范围），强度始终是原始强度，数值保留 12 位有效数字。'
+      ],
+      action: true,
+      when_zh: '要把对比结果放进报告或用其他软件处理时。',
+      doc: 'viewer#pins',
+      see: ['viewer#save-plots'],
+      type_zh: '菜单'
     },
 
     // ------------------------------------------------------------------ 二维图 (heatmap.js)
@@ -1228,8 +1378,8 @@
     'review-file': {
       title_zh: '审阅文件',
       what_zh: [
-        '保存审阅文件（Ctrl+S，任何页面）：把人工结论、电荷态结论、备注、计入总量、标注、样品信息和审阅人存为 <运行名>.review.json，不含原始数据和处理结果。',
-        '载入审阅文件…：载入以前保存的审阅，替换当前的审阅内容（先询问）。新建空白审阅：清除当前运行的全部结论和标注，样品信息保留（先询问）。',
+        '保存审阅文件（Ctrl+S，任何页面）：把人工结论、电荷态结论、备注、计入总量、标注、自由浏览的对比谱图（只记时间和极性）、样品信息和审阅人存为 <运行名>.review.json，不含原始数据和处理结果。',
+        '载入审阅文件…：载入以前保存的审阅，替换当前的审阅内容（先询问）。另一数据文件的审阅文件中的对比谱图不载入。新建空白审阅：清除当前运行的全部结论、标注和对比谱图，样品信息保留（先询问）。',
         '审阅内容随时自动存为本机浏览器中的草稿；换电脑、清除浏览器数据或使用隐私窗口时草稿不可用，因此请保存审阅文件。'
       ],
       action: true,

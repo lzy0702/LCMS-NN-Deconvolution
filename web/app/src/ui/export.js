@@ -102,7 +102,9 @@
   function loadReviewFile(file) {
     return file.text().then(function (text) {
       var n = Object.keys(S.review.decisions).length + S.review.notes.length;
-      var go = n ? LCMS.ui.shell.ask('载入审阅文件', '当前已有 ' + n + ' 条结论或标注。载入「' + file.name + '」会替换它们（本机草稿也会被替换）。继续吗？', '载入', '取消')
+      var pins = typeof S.pins === 'function' ? S.pins().length : 0;   // the free viewer's pinned spectra
+      var go = n || pins ? LCMS.ui.shell.ask('载入审阅文件', '当前已有 ' + n + ' 条结论或标注' + (pins ? '、' + pins + ' 张对比谱图' : '') +
+                                             '。载入「' + file.name + '」会替换它们（本机草稿也会被替换）。继续吗？', '载入', '取消')
         : Promise.resolve(true);
       return go.then(function (yes) {
         if (!yes) return null;
@@ -127,6 +129,7 @@
         if (box) {
           U.clear(box);
           box.appendChild(h('div', {class: 'notice ok'}, '已载入「' + file.name + '」：' + res.decisions + ' 条结论、' + res.notes + ' 条标注' +
+            (res.pins ? '、' + res.pins + ' 张对比谱图' : '') +
             (res.unmatched ? '，另有 ' + res.unmatched + ' 项未对应到物种' : '') + '。'));
           res.warnings_zh.forEach(function (w) { box.appendChild(h('div', {class: 'notice warn'}, w)); });
         }
@@ -401,11 +404,11 @@
     });
     var newBtn = h('button', {type: 'button', class: 'small'}, '新建空白审阅');
     newBtn.addEventListener('click', function () {
-      LCMS.ui.shell.ask('新建空白审阅', '清除当前运行的全部结论和标注（样品信息保留）？', '清除', '取消').then(function (yes) { if (yes) S.clearReview(); });
+      LCMS.ui.shell.ask('新建空白审阅', '清除当前运行的全部结论、标注和对比谱图（样品信息保留）？', '清除', '取消').then(function (yes) { if (yes) S.clearReview(); });
     });
     return h('section', {class: 'card help-target'}, headRow(h('h2', null, '审阅文件'), helpBtn('review-file', '审阅文件')),
       h('div', {class: 'row'}, saveBtn, loadBtn, inp, newBtn),
-      h('p', {class: 'hint'}, '文件名：' + S.reviewFilename() + '。审阅文件记录结论、电荷态结论、备注、计入总量、标注和样品信息，可在之后载入继续审阅。'),
+      h('p', {class: 'hint'}, '文件名：' + S.reviewFilename() + '。审阅文件记录结论、电荷态结论、备注、计入总量、标注、自由浏览中固定的对比谱图和样品信息，可在之后载入继续审阅。'),
       h('div', {id: 'review-file-msg'}),
       h('div', {id: 'export-review-match'}, matchNote()),
       h('p', {class: 'hint'}, U.storage.ok === false ? '浏览器存储不可用：审阅不会自动保存，请记得手动保存审阅文件。'

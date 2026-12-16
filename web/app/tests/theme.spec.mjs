@@ -485,6 +485,98 @@ pageTest('an image saved in the dark theme is white with the light palette', asy
   await ctx.close();
 });
 
+pageTest('自由浏览: pinned spectra, their marks and chips take the dark palette; the comparison image is light', async () => {
+  const ctx = await newContext({ colorScheme: 'dark' });
+  const { page, errors } = await openPage(ctx);
+  await processRun(page, 'demo_oligo.mzML');
+  await page.evaluate(() => LCMS.ui.shell.show('viewer'));
+  await page.waitForSelector('#viewer-root [data-plot="spectrum"] [data-tool="pin"]');
+  assert.equal(await themeOf(page), 'dark');
+  // a scan (slot 1) and an averaged range (slot 2)
+  const rts = await page.evaluate(async () => {
+    const c = (await LCMS.view.chromatograms()).filter((x) => x.t && x.t.length)[0];
+    return [c.t[Math.floor(c.t.length * 0.3)], c.t[Math.floor(c.t.length * 0.6)]];
+  });
+  await page.evaluate(() => LCMS.ui.viewer.pin());
+  await page.evaluate((t) => LCMS.ui.viewer.showRange(t[0], t[1]), rts);
+  await page.evaluate(() => LCMS.ui.viewer.pin());
+  await page.waitForFunction(() => {
+    const ps = LCMS.ui.viewer.pins();
+    return ps.length === 2 && ps.every((p) => p.found === true && p.shown);
+  });
+  await page.waitForTimeout(150);
+  // the colours as drawn: each pin's trace, its chip's swatch and its mark on the chromatogram
+  const look = () => page.evaluate(() => {
+    const t = document.createElement('canvas').getContext('2d');
+    const rgb = (css) => { t.clearRect(0, 0, 1, 1); t.fillStyle = '#000'; t.fillStyle = css; t.fillRect(0, 0, 1, 1); return Array.from(t.getImageData(0, 0, 1, 1).data.slice(0, 3)); };
+    const plots = LCMS.ui.viewer.pinPlots();
+    return LCMS.ui.viewer.pins().map((p) => {
+      const u = plots[p.id].u;
+      const sw = document.querySelector('#viewer-root [data-ctl="pins"] [data-pin="' + p.id + '"] .vw-sw');
+      const stick = (LCMS.ui.viewer.plots().chrom.spec.sticks || []).find((s) => s.label === String(p.slot));
+      return { slot: p.slot, trace: rgb(u.series[1].stroke(u, 1)), chip: rgb(getComputedStyle(sw).backgroundColor),
+               mark: stick ? rgb(LCMS.ui.plots.color(stick.color)) : null };
+    });
+  });
+  const dark = await look();
+  log('pins in the dark theme', JSON.stringify(dark));
+  for (const p of dark) {
+    const want = hexRgb(DARK_CAT[p.slot - 1]);
+    assert.deepEqual(p.trace, want, 'slot ' + p.slot + ': trace');
+    assert.deepEqual(p.chip, want, 'slot ' + p.slot + ': chip');
+    assert.deepEqual(p.mark, want, 'slot ' + p.slot + ': mark on the chromatogram');
+  }
+  await shot(page, 'dark_viewer_pins');
+  // the comparison saved from the menu: white, light palette, no dark colour
+  const [dl] = await Promise.all([
+    page.waitForEvent('download', { timeout: 15000 }),
+    (async () => {
+      await page.click('#viewer-root [data-ctl="pins-export"]');
+      await page.click('#viewer-root [data-ctl="pins"] [data-export="svg"]');
+    })(),
+  ]);
+  const file = path.join(downloads, 'pins_' + dl.suggestedFilename());
+  await dl.saveAs(file);
+  const lower = fs.readFileSync(file, 'utf8').toLowerCase();
+  assert.match(lower, /fill="#ffffff"/, 'white background');
+  for (const c of DARK_CAT.concat(['#17191c', '#e6e8eb', '#a9b2bb', '#d9dde1'])) assert.ok(!lower.includes(c), 'no dark colour ' + c);
+  assert.ok(!/var\(--/.test(lower) && !/color-mix/.test(lower), 'colours resolved');
+  for (const s of [1, 2]) assert.ok(lower.includes(LIGHT_CAT[s - 1]), 'slot ' + s + ' in the light palette');
+  // the PNG of the same stack: white corner, mostly white, no dark surface
+  const png = await page.evaluate(async () => {
+    const V = LCMS.ui.viewer, plots = V.pinPlots();
+    const entries = [{ plot: V.plots().spectrum, key: '', label: '当前谱', polarity: '' }]
+      .concat(V.pins().map((p) => ({ plot: plots[p.id], key: p.slot, label: '谱 ' + p.slot, polarity: '' })));
+    const blob = await LCMS.ui.plotexport.svgToPNG(LCMS.ui.plotexport.stackToSVG(entries, { title: '对比谱图', sharedX: true }), 2);
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(bmp, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let white = 0, dark = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4 * 11) {
+      n++;
+      if (d[i] === 255 && d[i + 1] === 255 && d[i + 2] === 255) white++;
+      if (Math.abs(d[i] - 23) < 3 && Math.abs(d[i + 1] - 25) < 3 && Math.abs(d[i + 2] - 28) < 3) dark++;
+    }
+    return { corner: Array.from(ctx.getImageData(1, 1, 1, 1).data), white: white / n, darkSurface: dark / n };
+  });
+  log('stack PNG', JSON.stringify(png));
+  assert.deepEqual(png.corner, [255, 255, 255, 255]);
+  assert.ok(png.white > 0.6, 'mostly white');
+  assert.equal(png.darkSurface, 0, 'no dark surface pixels');
+  // back to light: the same slots take the light palette
+  await page.selectOption('#theme-select', 'light');
+  await page.waitForTimeout(150);
+  for (const p of await look()) {
+    const want = hexRgb(LIGHT_CAT[p.slot - 1]);
+    assert.deepEqual([p.trace, p.chip, p.mark], [want, want, want], 'slot ' + p.slot + ' in the light theme');
+  }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 pageTest('every main view in both themes (screenshots)', async () => {
   const ctx = await newContext();
   const { page, errors } = await openPage(ctx);
@@ -760,6 +852,78 @@ pageTest('contrast of every text shown on the main views in both themes (WCAG AA
 });
 
 // ---------------------------------------------------------------------------------- the plots' test page
+test('plots test page: the dots on sparse spectrum points are drawn on the canvas in the trace colour of the theme shown', async () => {
+  const ctx = await browser.newContext({ viewport: VIEW });
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  page.on('pageerror', (e) => problems.push(e.message));
+  await page.goto(HARNESS + '?mode=unit');
+  await page.waitForFunction(() => window.HARNESS && window.HARNESS.ready, null, { timeout: 15000 });
+  await page.addStyleTag({ content: fs.readFileSync(path.join(APP, 'src', 'app.css'), 'utf8') });
+  // what the canvas shows around a dot and halfway to the next one, a few pixels each way
+  const look = () => page.evaluate(() => {
+    const p = window.__dots, u = p.u, c = u.ctx, xs = u.data[0], ys = u.data[1];
+    const idx = p.markerIndices(1) || [];
+    const rgb = (css) => {   // a CSS colour as the canvas paints it
+      const t = document.createElement('canvas').getContext('2d');
+      t.fillStyle = css; t.fillRect(0, 0, 1, 1);
+      return Array.from(t.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    };
+    const stroke = rgb(u.series[1].stroke(u, 1)), fill = rgb(u.series[1].points.fill(u, 1));
+    const k = idx[Math.floor(idx.length / 2)];
+    const cx = u.valToPos(xs[k], 'x', true), cy = Math.round(u.valToPos(ys[k], 'y', true));
+    const mid = (cx + u.valToPos(xs[k + 1], 'x', true)) / 2;
+    // the background: the colour most pixels have halfway between two dots
+    const counts = {}, around = c.getImageData(Math.round(mid) - 3, cy - 3, 7, 7).data;
+    for (let q = 0; q < 49; q++) { const key = around[4 * q] + ',' + around[4 * q + 1] + ',' + around[4 * q + 2]; counts[key] = (counts[key] || 0) + 1; }
+    const bg = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0].split(',').map(Number);
+    const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+    // the pixels of a 7 x 7 window off the line's own row and off its middle column (a grid line
+    // may run there): their distance from the background, and the one that differs most
+    const win = (x0) => {
+      const d = c.getImageData(Math.round(x0) - 3, cy - 3, 7, 7).data;
+      let sum = 0, best = null, bestD = -1;
+      for (let q = 0; q < 49; q++) {
+        if (Math.floor(q / 7) === 3 || q % 7 === 3) continue;   // the line's row, the middle column
+        const px = [d[4 * q], d[4 * q + 1], d[4 * q + 2]], dd = dist(px, bg);
+        sum += dd;
+        if (dd > bestD) { bestD = dd; best = px; }
+      }
+      return { sum, best };
+    };
+    return { dots: idx.length, stroke, fill, bg, atDot: win(cx), between: win(mid), dist: dist };
+  });
+  await page.evaluate(() => {
+    const d = document.createElement('div');
+    document.getElementById('unit-root').appendChild(d);
+    // a flat line: off its own row only the dots paint
+    const mz = Array.from({ length: 40 }, (_, i) => 1000 + i * 0.05), y = mz.map(() => 50);
+    window.__dots = LCMS.ui.plots.create(d, { id: 'spectrum', title: '谱', x: { label: 'm/z' }, y: { label: '强度', min0: true },
+                                              series: [LCMS.ui.plots.spectrumSeries('质谱', mz, y, 'profile')] });
+  });
+  const shown = {};
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((th) => document.documentElement.setAttribute('data-theme', th), theme);
+    await page.waitForTimeout(150);
+    shown[theme] = await look();
+  }
+  const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  for (const theme of ['light', 'dark']) {
+    const r = shown[theme];
+    log(`dots ${theme}: trace`, r.stroke, 'background', r.bg, 'darkest at a dot', r.atDot.best, 'sum', r.atDot.sum, 'between', r.between.sum);
+    assert.equal(r.dots, 40, `${theme}: a dot on each of the 40 points`);
+    assert.deepEqual(r.fill, r.stroke, `${theme}: the dots take the trace colour`);
+    assert.ok(r.atDot.sum > 3 * Math.max(1, r.between.sum), `${theme}: the canvas shows a dot at the point and none halfway to the next (${r.atDot.sum} vs ${r.between.sum})`);
+    assert.ok(dist(r.atDot.best, r.stroke) < dist(r.atDot.best, r.bg), `${theme}: the dot is painted in the trace colour (${r.atDot.best} vs ${r.stroke}, background ${r.bg})`);
+  }
+  if (dist(shown.light.stroke, shown.dark.stroke) > 30) {
+    assert.ok(dist(shown.light.atDot.best, shown.dark.atDot.best) > 30, 'the dots on the canvas change with the theme');
+  }
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 test('plots test page: plots follow data-theme with the page stylesheet, and fall back to light without it', async () => {
   const ctx = await browser.newContext({ viewport: VIEW });
   const page = await ctx.newPage();

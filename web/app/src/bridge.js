@@ -6,9 +6,10 @@
  *              keepWaiting (the stall watch, below). Every call returns a Promise; errors reject
  *              with {code, message, message_zh, detail}.
  *   LCMS.view  the View worker (plain JavaScript on the run's raw arrays): chromatograms, eic,
- *              spectrum, scanAt, heatmap (2D maps, heatmap_core.js) and tic (TIC without
- *              background ions and their suggestions, tic_core.js); it answers while Python is
- *              busy. After processing it holds the run as processing read it (the polarity
+ *              spectrum, scanAt, heatmap (2D maps, heatmap_core.js), tic (TIC without
+ *              background ions and their suggestions, tic_core.js) and sumSpectrum (a species'
+ *              averaged spectrum at full resolution for a zoomed m/z range, spectrum_core.js);
+ *              it answers while Python is busy. After processing it holds the run as processing read it (the polarity
  *              stated then, the lock-mass correction): the Python worker posts that store before
  *              its reply, so a query made once process:done has fired reads it; queries made
  *              while a store is on its way wait for it. openRun and process resolve (and
@@ -604,7 +605,7 @@
     },
     load: function (store, source) {
       var transfer = [];
-      ['rt', 'pol', 'off', 'mz', 'inten'].forEach(function (k) {
+      ['rt', 'pol', 'off', 'mz', 'inten', 'prof'].forEach(function (k) {
         if (store[k] && store[k].buffer && transfer.indexOf(store[k].buffer) < 0) transfer.push(store[k].buffer);
       });
       (store.chrom || []).forEach(function (c) {
@@ -672,21 +673,46 @@
     },
     // At most one query of a channel in the worker at a time; a newer one waiting replaces an
     // older one waiting (that one rejects with E_STALE). For views that only want the newest.
-    channelQ: function (channel, op, args) {
+    // A channel with nothing in the worker and nothing waiting is forgotten (channels are named
+    // after plots, e.g. a pinned spectrum's, and come and go with them).
+    // Across channels at most viewChannelSlots (2) such queries are in the worker; the next one
+    // sent is the waiting one of lowest priority (0 first: a plot in sight; default 1), then the
+    // oldest. Eight pinned spectra zoomed together thus fill the panels in sight first.
+    channelQ: function (channel, op, args, priority) {
       var c = VIEW.channels[channel] || (VIEW.channels[channel] = { busy: false, next: null });
       return new Promise(function (resolve, reject) {
         if (c.next) c.next.reject(apiError('E_STALE', 'replaced by a newer request', '已被更新的请求取代'));
-        c.next = { op: op, args: args, resolve: resolve, reject: reject };
-        pump(c);
+        var pr = priority == null ? 1 : Number(priority);
+        c.next = { op: op, args: args, resolve: resolve, reject: reject, priority: isFinite(pr) ? pr : 1, seq: ++VIEW.chanSeq };
+        pumpChannels();
       });
-    }
+    },
+    chanSeq: 0, chanBusy: 0
   };
-  function pump(c) {
-    if (c.busy || !c.next) return;
+  function pumpChannels() {
+    var slots = Math.max(1, cfg('viewChannelSlots', 2));
+    while (VIEW.chanBusy < slots) {
+      var best = null, name = null;
+      Object.keys(VIEW.channels).forEach(function (k) {
+        var c = VIEW.channels[k], j = c.next;
+        if (c.busy || !j) return;
+        if (!best || j.priority < best.priority || (j.priority === best.priority && j.seq < best.seq)) { best = j; name = k; }
+      });
+      if (!best) return;
+      runChannel(name, VIEW.channels[name]);
+    }
+  }
+  function runChannel(name, c) {
     var job = c.next;
     c.next = null;
     c.busy = true;
-    VIEW.q(job.op, job.args).then(job.resolve, job.reject).then(function () { c.busy = false; pump(c); });
+    VIEW.chanBusy++;
+    VIEW.q(job.op, job.args).then(job.resolve, job.reject).then(function () {
+      c.busy = false;
+      VIEW.chanBusy--;
+      if (!c.next && VIEW.channels[name] === c) delete VIEW.channels[name];
+      pumpChannels();
+    });
   }
 
   // a bundle cut down to what the background-ion suggestions read (species polarity and the
@@ -717,19 +743,39 @@
       o = o || {};
       return VIEW.q('eic', { mzLo: mzLo, mzHi: mzHi, polarity: o.polarity, rtRange: o.rtRange || null });
     },
+    // o: {polarity, mzRange, maxPoints, channel?, priority?}; with a channel (for the fetches of a
+    // zoomed view only), at most one such query in the worker at a time (VIEW.channelQ: a newer one
+    // waiting replaces an older one, E_STALE). Resolves {mz, y, scans, polarity, bin_width, points,
+    // rt?: [first, last] RT of the scans averaged, nearest?: true where no scan lies in the range
+    // and the nearest scan of the polarity is shown}.
     spectrum: function (rtLo, rtHi, o) {
       o = o || {};
-      return VIEW.q('spectrum', { rtLo: rtLo, rtHi: rtHi, polarity: o.polarity, mzRange: o.mzRange || null, maxPoints: o.maxPoints || 8000 });
+      var args = { rtLo: rtLo, rtHi: rtHi, polarity: o.polarity, mzRange: o.mzRange || null, maxPoints: o.maxPoints || 8000 };
+      return o.channel ? VIEW.channelQ(o.channel, 'spectrum', args, o.priority) : VIEW.q('spectrum', args);
     },
     scanAt: function (rt, o) { o = o || {}; return VIEW.q('scanAt', { rt: rt, polarity: o.polarity }); },
+    // A species' averaged spectrum (spectrum_core.js) for the m/z range [lo, hi] in view: req =
+    // {polarity, rt: [rt0, rt1], scans, mzRange: [lo, hi], lo, hi, maxPoints, channel?} with rt,
+    // scans and mzRange as the bundle's view.spectrum gives them. Resolves {mz, y (Float64Array),
+    // gaps (Int32Array), complete, points, scans, range, ms}. Rejects with E_MISMATCH (detail
+    // {expected, found}: the run open is not the one the result was made from), E_INPUT, or
+    // E_STALE when a newer request of the same channel (default 'sumSpectrum') replaces it.
+    sumSpectrum: function (req) {
+      req = Object.assign({}, req || {});
+      var channel = req.channel || 'sumSpectrum', priority = req.priority;
+      delete req.channel;
+      delete req.priority;
+      return VIEW.channelQ(channel, 'sumSpectrum', req, priority);
+    },
     // 2D map: req as LCMSHeatmap.handle takes it ({id, kind, polarity, t0, t1, y0, y1, nx, ny,
     // yscale, agg, exclude?, neutral: zmin, zmax, carrier, step?, evidenceFloor, singleCharge});
     // resolves the Map with req.id echoed. req.channel (optional): see VIEW.channelQ.
     heatmap: function (req) {
       req = Object.assign({}, req || {});
-      var id = req.id, channel = req.channel;
+      var id = req.id, channel = req.channel, priority = req.priority;
       delete req.channel;
-      var p = channel ? VIEW.channelQ(channel, 'heatmap', req) : VIEW.q('heatmap', req);
+      delete req.priority;
+      var p = channel ? VIEW.channelQ(channel, 'heatmap', req, priority) : VIEW.q('heatmap', req);
       return p.then(function (map) { if (map && id != null) map.id = id; return map; });
     },
     // TIC without background ions (tic_core.js): {op:'trace', polarity, windows | entries,

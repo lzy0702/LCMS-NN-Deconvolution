@@ -3,7 +3,14 @@
 import numpy as np
 
 from lcmsdeconv.core.model import Run, Spectrum
-from lcmsdeconv.core.profile import gap_mask, profile_on_axis, profiles_on_union, sample_widths
+from lcmsdeconv.core.profile import (
+    gap_mask,
+    profile_on_axis,
+    profiles_on_union,
+    sample_widths,
+    scan_points,
+    union_cover,
+)
 from lcmsdeconv.nn.grid import LogMzGrid, spectrum_to_grid
 
 
@@ -232,6 +239,74 @@ def test_union_sum_equals_the_scans_read_one_by_one():
     covered = sum(profile_on_axis(axis, x, np.ones(x.size)) for x, _ in scans) > 0
     assert covered.any() and not covered.all()
     assert np.all(got[~covered] == 0.0) and got.min() >= 0.0
+
+
+def _cover_scan_by_scan(scans, axis):
+    """Per step of ``axis``: does some scan, read alone, hold a piece at the step's first end."""
+    out = np.zeros(max(axis.size - 1, 0), dtype=bool)
+    for mz, y in scans:
+        x, _v = scan_points(mz, y)
+        if x.size < 2:
+            continue
+        piece = ~gap_mask(x)
+        k = np.searchsorted(x, axis[:-1], side="right") - 1
+        ok = (k >= 0) & (k < x.size - 1)
+        out[ok] |= piece[k[ok]]
+    return out
+
+
+def test_union_cover_marks_the_steps_some_scan_measured():
+    """The steps of the union axis inside some scan's piece: per-scan offsets, an unsorted scan,
+    a repeated m/z, isolated points, an empty scan and one of a single point."""
+    rng = np.random.default_rng(17)
+    scans = _random_scans(rng)
+    x, v = scans[0]
+    order = np.argsort(x)
+    x, v = x[order], v[order]
+    i = x.size // 2
+    scans[0] = (np.insert(x, i + 1, x[i]), np.insert(v, i + 1, v[i] + 10.0))
+    axis = np.unique(np.concatenate([a for a, _ in scans]))
+    cover = union_cover(scans, axis)
+    assert cover.dtype == bool and cover.shape == (axis.size - 1,)
+    np.testing.assert_array_equal(cover, _cover_scan_by_scan(scans, axis))
+    assert cover.any() and not cover.all()
+    # between two points of the union the scans hold something exactly where a step is covered
+    mid = 0.5 * (axis[:-1] + axis[1:])
+    ones = [(a, np.ones(a.size)) for a, _ in scans]
+    held = sum(profile_on_axis(mid, a, b) for a, b in ones)
+    np.testing.assert_array_equal(held > 0, cover)
+    both = np.unique(np.concatenate([axis, mid]))
+    total = profiles_on_union(ones, both)
+    np.testing.assert_array_equal(total[np.searchsorted(both, mid)] > 0, cover)
+    # counted a share of the pieces at a time: the same flags
+    from lcmsdeconv.core import profile
+
+    small = profile.UNION_SLICE
+    try:
+        profile.UNION_SLICE = 50
+        np.testing.assert_array_equal(union_cover(scans, axis), cover)
+    finally:
+        profile.UNION_SLICE = small
+    # no scans, no steps
+    assert not union_cover([], axis).any()
+    assert union_cover(scans, axis[:1]).size == 0 and union_cover(scans, axis[:0]).size == 0
+
+
+def test_union_cover_leaves_centroided_peaks_alone():
+    """A centroided scan in a sum: its peaks are points of the union, with nothing measured
+    either side of them unless a profile scan's piece spans the step."""
+    prof = Spectrum(1000.0 + 0.002 * np.arange(50), np.full(50, 5.0, dtype=np.float32), 1.0, 1,
+                    is_profile=True)
+    cent = Spectrum(np.array([999.5, 1000.0301, 1001.0]), np.array([7.0, 9.0, 3.0], np.float32),
+                    1.01, 1, is_profile=False)
+    frames = [prof, cent]
+    s = Run(frames).sum_frames(frames)
+    axis = np.asarray(s.mz, dtype=float)
+    cover = union_cover([(f.mz, f.intensity) for f in frames if f.is_profile is not False], axis)
+    k = int(np.searchsorted(axis, 1000.0301))
+    assert cover[k - 1] and cover[k]  # inside the profile scan's segment
+    assert not cover[0] and not cover[-1]  # the centroided peaks outside it stand alone
+    assert int(np.count_nonzero(cover)) == 50  # the 49 pieces, one of them split in two
 
 
 def test_a_large_region_is_summed_slice_by_slice_to_the_same_values():

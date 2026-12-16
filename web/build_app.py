@@ -18,8 +18,9 @@ Inputs (nothing is downloaded except a missing pinned PyPI wheel, and only with 
 * the working tree's src/lcmsdeconv, packed as a pure-Python wheel without the network models;
 * web/app/src, web/app/vendor, web/app/docs and docs/isotope_offset_guards.zh.md.
 
-The View worker's packed source is heatmap_core.js and tic_core.js followed by viewworker.js
-(the worker answers 2D-map and TIC queries with them); both stay in src/ for the page as well.
+The View worker's packed source is heatmap_core.js, tic_core.js and spectrum_core.js followed by
+viewworker.js (the worker answers 2D-map, TIC and zoomed-spectrum queries with them); they stay
+in src/ for the page as well.
 Every link between documentation pages must name a page and heading that exist; a relative link
 that is not a page (a file of the source tree, shown as plain text) must name a file that exists,
 and an image (embedded as a data: URL) must be there; the build lists those that are not.
@@ -67,7 +68,7 @@ FONT_CANDIDATES = ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",)
 FONT_EPOCH = "315532800"  # 1980-01-01, the font subset's fixed time stamp
 WORKER_SOURCES = ("pyworker.js", "viewworker.js")
 # scripts packed in front of a worker's own source (classic scripts that set a global)
-WORKER_MODULES = {"viewworker.js": ("heatmap_core.js", "tic_core.js")}
+WORKER_MODULES = {"viewworker.js": ("heatmap_core.js", "tic_core.js", "spectrum_core.js")}
 PYPI_HOSTS = ("files.pythonhosted.org",)
 # files and folders the build writes into the output folder (anything else there stops it)
 KNOWN_OUTPUT = {"index.html", "app.css", "src", "vendor", "assets", "docs.js", "serve.ps1",

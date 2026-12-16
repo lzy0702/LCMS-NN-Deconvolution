@@ -549,8 +549,9 @@ class Session:
 
     def viewstore(self) -> dict:
         """The run's scans and traces as arrays (:func:`lcmsdeconv.views.view_store`): ``rt``
-        float64, ``pol`` int8, ``off`` uint32, ``mz`` float64, ``inten`` float32, ``kind`` and
-        ``chrom`` (each trace's ``t`` and ``y`` float64). Before processing, the run opened
+        float64, ``pol`` int8, ``off`` uint32, ``mz`` float64, ``inten`` float32, ``prof``
+        uint8 (1 for a scan read as a profile), ``kind`` and ``chrom`` (each trace's ``t`` and
+        ``y`` float64). Before processing, the run opened
         (the polarity stated at :meth:`open_run` given to its untagged scans); once processed,
         the run as processing read it (the polarity it was processed with given to them, the
         lock-mass correction applied), as the bundle's views and traces are read from it.

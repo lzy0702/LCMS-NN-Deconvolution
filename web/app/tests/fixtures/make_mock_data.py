@@ -4,7 +4,9 @@ viewstore_<name>.json in SAMPLE_DIR).
 
     python -I web/app/tests/fixtures/make_mock_data.py [SAMPLE_DIR] [--out web/app/tests/fixtures/mock_data.js]
 
-The page tests make the file themselves when it is missing (fixtures/ensure_fixtures.mjs).
+The page tests make the file themselves when it is missing, or when it was written with another
+FIXTURE_FORMAT than this script's (fixtures/ensure_fixtures.mjs reads the number below and the
+file's first line).
 Without SAMPLE_DIR the sample files are made in a temporary folder, removed afterwards.
 Where SAMPLE_DIR holds no bundle_*.json (or with --remake), the sample files are made first:
 
@@ -46,6 +48,11 @@ if (REPO / "src" / "lcmsdeconv").is_dir() and str(REPO / "src") not in sys.path:
 # the synthetic runs are made by the package's command line, in a child process of this Python
 SYNTH_CODE = ("import sys; sys.path.insert(0, {src!r}); from lcmsdeconv.cli import main; main()"
               .format(src=str(REPO / "src")))
+
+# what the page tests can rely on in mock_data.js: raise it when the data they read change shape
+# (an existing file of another format is made again). 2: species spectra with points, full and
+# gaps; scan times not rounded
+FIXTURE_FORMAT = 2
 
 # the synthetic runs of the development data: (name, synth preset, bundled method)
 SAMPLES = (("protein", "protein", "rplc_pos_protein"), ("oligo", "oligo", "iprp_neg_oligo"))
@@ -153,7 +160,8 @@ def thin(vs: dict, frac: float) -> dict:
         noff.append(len(nmz))
     chrom = [dict(c, t=[round(x, 5) for x in c["t"]], y=[round(x, 2) for x in c["y"]])
              for c in vs["chrom"]]
-    return {"rt": [round(x, 6) for x in rt], "pol": vs["pol"], "off": noff, "mz": nmz,
+    # the scan times as they are: the browser selects a species' scans by the times in its spectrum
+    return {"rt": list(rt), "pol": vs["pol"], "off": noff, "mz": nmz,
             "inten": nin, "kind": vs.get("kind"), "source": vs.get("source"), "chrom": chrom,
             "thinned": frac}
 
@@ -300,8 +308,8 @@ def write(args) -> int:
     data = {"runs": runs, "methods": methods, "settings": settings,
             "versions": {"lcmsdeconv": next(iter(runs.values()))["bundle"]["software"].get("lcmsdeconv", ""),
                          "engine": "开发示例（不运行 Python）"}}
-    text = ("/* Development data of the page's ?mock=1 mode: synthetic runs only. Written by\n"
-            " * make_mock_data.py; do not edit by hand. */\n"
+    text = (f"/* fixture format {FIXTURE_FORMAT}: development data of the page's ?mock=1 mode, synthetic\n"
+            " * runs only. Written by make_mock_data.py; do not edit by hand. */\n"
             "window.LCMS_MOCK_DATA = " + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             + ";\n")
     args.out.write_text(text, encoding="utf-8")

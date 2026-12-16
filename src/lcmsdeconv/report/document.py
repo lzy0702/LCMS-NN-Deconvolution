@@ -29,6 +29,7 @@ from .final import (
     final_results,
     spec_value_text,
     species_of,
+    spectrum_source_zh,
 )
 
 DEFAULT_TITLE = "LC-MS 去卷积结果与审阅报告"
@@ -661,7 +662,10 @@ def _species_page(doc: Document, bundle: dict, review: dict, final: dict, r: dic
 
 
 def _note_pos(n: dict) -> str:
-    return _x_text(n.get("x")) + (" m/z" if n.get("plot") == "spectrum" else " min")
+    # a spectrum note of the free viewer also names the spectrum it was made on
+    if n.get("plot") == "spectrum":
+        return _x_text(n.get("x")) + " m/z" + spectrum_source_zh(n)
+    return _x_text(n.get("x")) + " min"
 
 
 def _zlist(v) -> str:

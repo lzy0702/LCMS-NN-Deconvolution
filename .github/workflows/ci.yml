@@ -25,4 +25,5 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-        run: pytest -q
+        # quiet already through addopts in pyproject.toml; a second -q drops the summary line
+        run: pytest

@@ -39,6 +39,8 @@
 "use strict";
 // ------------------------------------------------------------------ set-up
 // ?mode=review|viewer|unit  ?mock=1 (page's store.js + mock_api.js)  ?store=1 (page's store.js only)
+// synthetic run: ?pols=2 (scans alternate negative / positive)  ?kind=centroid (centroid scans);
+// its spectrum() answers as the View worker (nearest scan, rt, points, mzRange, maxPoints)
 var Q = new URLSearchParams(location.search);
 var MODE = Q.get("mode") || "review";
 window.HARNESS = { saved: [], errors: [], ready: false };
@@ -73,8 +75,9 @@ function iso(mass) {   // Poisson isotope abundances (about one extra neutron pe
 }
 function gauss(x, mu, s) { var d = (x - mu) / s; return Math.exp(-0.5 * d * d); }
 function synthRun() {
-  var n = 1200, rt = new Float64Array(n);
-  for (var i = 0; i < n; i++) rt[i] = i / 60;
+  var n = 1200, rt = new Float64Array(n), pol = new Int8Array(n);
+  var TWO = Q.get("pols") === "2", CENTROID = Q.get("kind") === "centroid";
+  for (var i = 0; i < n; i++) { rt[i] = i / 60; pol[i] = TWO && i % 2 ? 1 : -1; }
   var species = [
     { id: 1, name: "主峰 6503.2 Da", mono: 6500.1, rt: 9.2, w: 0.10, amp: 1.0, zs: [5, 6, 7, 8, 9, 10],
       status: { 5: "listed", 6: "listed", 7: "listed", 8: "listed", 9: "unconfirmed", 10: "fitted" } },
@@ -83,7 +86,7 @@ function synthRun() {
     { id: 3, name: "单电荷态 3024.6 Da", mono: 3022.6, rt: 6.4, w: 0.08, amp: 0.06, zs: [4], status: { 4: "listed" } },
   ];
   species.forEach(function (s) { s.ab = iso(s.mono); var t = 0; s.ab.forEach(function (a, k) { t += a * (s.mono + k * C13); }); s.avg = t / s.ab.reduce(function (a, b) { return a + b; }, 0); });
-  function mzOf(s, z, k) { return (s.mono + k * C13 - z * PROTON) / z; }
+  function mzOf(s, z, k, p) { return (s.mono + k * C13 + (p > 0 ? 1 : -1) * z * PROTON) / z; }
   function elu(s, t) { return gauss(t, s.rt, s.w) * (1 + 0.25 * Math.max(0, t - s.rt) / s.w * gauss(t, s.rt + s.w, s.w)); }
   function zShare(s, z) { var c = s.zs[Math.floor(s.zs.length / 2)]; return Math.exp(-0.5 * Math.pow((z - c) / 1.6, 2)); }
   function noise(i) { var x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x); }
@@ -108,6 +111,49 @@ function synthRun() {
     }
     return { mz: mz, y: y, scans: nScan };
   }
+  // the view's spectra: the mean of the scans given (indices; all of one polarity) over 600-1700,
+  // a profile (step 0.01) or, with ?kind=centroid, one stick per isotope peak and a few noise sticks
+  function viewSpectrum(scans, p) {
+    var w = species.map(function (s) {
+      var a = 0;
+      scans.forEach(function (i) { a += elu(s, rt[i]); });
+      return scans.length ? a / scans.length : 0;
+    });
+    var scale = p > 0 ? 0.6 : 1, mz = [], y = [];
+    if (CENTROID) {
+      var pts = [];
+      for (var x0 = 600; x0 <= 1700; x0 += 5) pts.push([x0 + 0.37, 40 + 40 * noise(Math.round(x0))]);
+      species.forEach(function (s, si) {
+        if (w[si] < 1e-4) return;
+        s.zs.forEach(function (z) { s.ab.forEach(function (a, k) {
+          var m = mzOf(s, z, k, p);
+          if (m >= 600 && m <= 1700) pts.push([m, scale * 4e5 * s.amp * w[si] * zShare(s, z) * a]);
+        }); });
+      });
+      pts.sort(function (a, b) { return a[0] - b[0]; });
+      pts.forEach(function (q) { mz.push(q[0]); y.push(q[1]); });
+      return { mz: mz, y: y };
+    }
+    for (var x = 600; x <= 1700; x += 0.01) {
+      var v = 30 * noise(Math.round(x * 1000));
+      species.forEach(function (s, si) {
+        if (w[si] < 1e-4) return;
+        s.zs.forEach(function (z) {
+          var c = mzOf(s, z, 0, p);
+          if (x < c - 1 || x > c + s.ab.length / z + 1) return;
+          var sig = c / 60000;
+          s.ab.forEach(function (a, k) { var m = mzOf(s, z, k, p); if (Math.abs(x - m) < 6 * sig) v += scale * 4e5 * s.amp * w[si] * zShare(s, z) * a * gauss(x, m, sig); });
+        });
+      });
+      mz.push(x); y.push(v);
+    }
+    return { mz: mz, y: y };
+  }
+  function nearestOf(t, p) {
+    var best = -1;
+    for (var i = 0; i < n; i++) if (pol[i] === p && (best < 0 || Math.abs(rt[i] - t) < Math.abs(rt[best] - t))) best = i;
+    return best;
+  }
   var tic = new Float64Array(n), bpc = new Float64Array(n), uv = new Float64Array(n);
   for (var i = 0; i < n; i++) {
     var v = 2e4 + 3e3 * noise(i), b = 900 + 300 * noise(i + 7), u = 0.4 * noise(i + 3) - 0.2;
@@ -116,9 +162,17 @@ function synthRun() {
       v += 2.2e7 * s.amp * e; b += 4e5 * s.amp * e;
       u += 320 * s.amp * gauss(rt[i] + 0.05, s.rt, s.w * 1.15);
     });
-    tic[i] = v; bpc[i] = b; uv[i] = u;
+    var f = pol[i] > 0 ? 0.6 : 1;
+    tic[i] = v * f; bpc[i] = b * f; uv[i] = u;
   }
-  var chroms = [
+  function ofPol(arr, p) { var out = []; for (var i = 0; i < n; i++) if (pol[i] === p) out.push(arr[i]); return Float64Array.from(out); }
+  var chroms = TWO ? [
+    { key: "tic:-1", name: "TIC", kind: "tic", unit: "counts", polarity: -1, t: ofPol(rt, -1), y: ofPol(tic, -1) },
+    { key: "bpc:-1", name: "BPC", kind: "bpc", unit: "counts", polarity: -1, t: ofPol(rt, -1), y: ofPol(bpc, -1) },
+    { key: "tic:1", name: "TIC", kind: "tic", unit: "counts", polarity: 1, t: ofPol(rt, 1), y: ofPol(tic, 1) },
+    { key: "bpc:1", name: "BPC", kind: "bpc", unit: "counts", polarity: 1, t: ofPol(rt, 1), y: ofPol(bpc, 1) },
+    { key: "uv:UV 260 nm", name: "UV 260 nm", kind: "uv", unit: "mAU", polarity: null, t: rt, y: uv },
+  ] : [
     { key: "tic:-1", name: "TIC", kind: "tic", unit: "counts", polarity: -1, t: rt, y: tic },
     { key: "bpc:-1", name: "BPC", kind: "bpc", unit: "counts", polarity: -1, t: rt, y: bpc },
     { key: "uv:UV 260 nm", name: "UV 260 nm", kind: "uv", unit: "mAU", polarity: null, t: rt, y: uv },
@@ -158,23 +212,52 @@ function synthRun() {
               uv: { t: Array.from(rt), y: Array.from(uv), name: "UV 260 nm", delay_min: -0.05 } },
     };
   });
-  var bundle = { schema: "lcmsdeconv.web.bundle/1", run: { name: "合成示例", file: "synthetic.mzML", polarities: [-1] },
+  var run = { name: "合成示例", file: "synthetic.mzML", polarities: TWO ? [-1, 1] : [-1] };
+  if (CENTROID) run.scan_kind = "centroid";
+  var bundle = { schema: "lcmsdeconv.web.bundle/1", run: run,
                  method: { name: "synthetic" }, species: bundleSpecies,
                  chromatograms: chroms.map(function (c) { return Object.assign({}, c, { t: Array.from(c.t), y: Array.from(c.y) }); }) };
+  // as the View worker: a time range with no scan in it shows the nearest scan of the polarity
+  // (nearest: true); one holding scans of the other polarity only has none (scans: 0)
+  function polOf(o) { return o && (o.polarity === 1 || o.polarity === -1) ? o.polarity : -1; }
   var viewApi = {
     chromatograms: function () { return Promise.resolve(chroms); },
     eic: function (lo, hi, o) {
-      var y = new Float64Array(n);
+      var p = polOf(o), idx = [];
+      for (var i = 0; i < n; i++) if (pol[i] === p) idx.push(i);
+      var y = new Float64Array(idx.length), t = Float64Array.from(idx.map(function (i) { return rt[i]; }));
+      var f = p > 0 ? 0.6 : 1;
       species.forEach(function (s) { s.zs.forEach(function (z) { s.ab.forEach(function (ab, k) {
-        var m = mzOf(s, z, k); if (m >= lo && m <= hi) for (var i = 0; i < n; i++) y[i] += 4e5 * s.amp * zShare(s, z) * ab * elu(s, rt[i]);
+        var m = mzOf(s, z, k, p); if (m >= lo && m <= hi) idx.forEach(function (i, j) { y[j] += f * 4e5 * s.amp * zShare(s, z) * ab * elu(s, rt[i]); });
       }); }); });
-      return Promise.resolve({ t: rt, y: y });
+      return Promise.resolve({ t: t, y: y });
     },
-    spectrum: function (a, b, o) { var p = profile(Math.min(a, b), Math.max(a, b), 600, 1700, 0.01); return Promise.resolve({ mz: Float64Array.from(p.mz), y: Float64Array.from(p.y), scans: p.scans }); },
+    spectrum: function (a, b, o) {
+      var p = polOf(o), lo = Math.min(a, b), hi = Math.max(a, b), any = false, scans = [], nearest = false;
+      for (var i = 0; i < n; i++) if (rt[i] >= lo && rt[i] <= hi) { any = true; if (pol[i] === p) scans.push(i); }
+      if (!any) { var q = nearestOf((lo + hi) / 2, p); if (q >= 0) scans = [q]; nearest = true; }
+      var sp = scans.length ? viewSpectrum(scans, p) : { mz: [], y: [] };
+      var mzr = o && o.mzRange;
+      if (mzr) {
+        var keep = sp.mz.map(function (m, k) { return m >= mzr[0] && m <= mzr[1] ? k : -1; }).filter(function (k) { return k >= 0; });
+        sp = { mz: keep.map(function (k) { return sp.mz[k]; }), y: keep.map(function (k) { return sp.y[k]; }) };
+      }
+      // more points than maxPoints: every k-th is sent (cut down); points counts them all
+      var total = sp.mz.length, maxP = o && o.maxPoints > 0 ? o.maxPoints : 0;
+      if (maxP && total > maxP) {
+        var step = Math.ceil(total / maxP);
+        sp = { mz: sp.mz.filter(function (_, k) { return k % step === 0; }), y: sp.y.filter(function (_, k) { return k % step === 0; }) };
+      }
+      var r = { mz: Float64Array.from(sp.mz), y: Float64Array.from(sp.y), scans: scans.length, polarity: p, points: total };
+      if (scans.length) r.rt = [rt[scans[0]], rt[scans[scans.length - 1]]];
+      if (nearest) r.nearest = true;
+      return Promise.resolve(r);
+    },
     scanAt: function (t, o) {
-      var i = Math.max(0, Math.min(n - 1, Math.round(t * 60)));
-      var p = profile(rt[i], rt[i], 600, 1700, 0.01);
-      return Promise.resolve({ index: i, rt: rt[i], mz: Float64Array.from(p.mz), y: Float64Array.from(p.y) });
+      var p = polOf(o), i = nearestOf(t, p);
+      if (i < 0) return Promise.resolve({ index: -1, rt: null, polarity: p, mz: new Float64Array(0), y: new Float64Array(0) });
+      var sp = viewSpectrum([i], p);
+      return Promise.resolve({ index: i, rt: rt[i], polarity: p, mz: Float64Array.from(sp.mz), y: Float64Array.from(sp.y) });
     },
   };
   var api = {
@@ -302,7 +385,7 @@ loadScripts(pre, function () {
   var after = function () {
     if (!MOCK) useSynthetic();
     captureSaves();
-    loadScripts(["../src/ui/plots.js", "../src/ui/plotexport.js", "../src/ui/review.js", "../src/ui/viewer.js"], function () {
+    loadScripts(["../src/ui/plots.js", "../src/ui/plotexport.js", "../src/ui/review.js", "../src/bgsub_core.js", "../src/ui/viewer.js"], function () {
       captureSaves();
       LCMS.bus.on("process:done", function () { setTimeout(listSpecies, 0); });
       var start = MOCK && HARNESS.mockStart ? HARNESS.mockStart() : Promise.resolve();

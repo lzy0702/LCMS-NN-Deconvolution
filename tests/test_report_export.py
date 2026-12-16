@@ -369,6 +369,40 @@ def test_pdf_keeps_a_note_with_its_english_original():
     assert story[0].getKeepWithNext() and not story[1].getKeepWithNext()
 
 
+def _review_with_spectrum_notes() -> dict:
+    rv = make_review()
+    rv["notes"] += [
+        {"id": "s1", "scope": "viewer", "plot": "spectrum", "x": 745.123, "text": "单次扫描上的峰",
+         "polarity": 1, "spectrum": {"kind": "scan", "rt": 5.4123, "polarity": 1}},
+        {"id": "s2", "scope": "viewer", "plot": "spectrum", "x": [745.0, 746.5], "text": "平均谱上的峰",
+         "polarity": 1, "spectrum": {"kind": "range", "rt0": 5.1, "rt1": 5.3, "polarity": 1}},
+        {"id": "s3", "scope": "viewer", "plot": "spectrum", "x": 812.5, "text": "旧标注"},
+    ]
+    return rv
+
+
+def test_spectrum_notes_name_their_spectrum_in_the_report():
+    from lcmsdeconv.report.document import build_document
+
+    b, rv = make_bundle(), _review_with_spectrum_notes()
+    doc = build_document(b, rv, {"figures": False}, final=final_results(b, rv))
+    text = doc.text()
+    assert "745.123 m/z（扫描 RT 5.412 min）" in text
+    assert "745.000–746.500 m/z（RT 5.100–5.300 min 平均）" in text
+    assert "812.500 m/z" in text and "812.500 m/z（" not in text  # an older note: as before
+    assert "4.900–5.100 min" in text  # notes on RT plots: unchanged
+
+
+def test_spectrum_notes_name_their_spectrum_in_the_xlsx():
+    openpyxl = pytest.importorskip("openpyxl")
+    _, _, data = export("xlsx", make_bundle(), _review_with_spectrum_notes(), {})
+    rows = {r[8]: r for r in openpyxl.load_workbook(io.BytesIO(data))["标注"].iter_rows(min_row=2, values_only=True)}
+    assert rows["单次扫描上的峰"][4] == "745.123（扫描 RT 5.412 min）"
+    assert rows["平均谱上的峰"][4] == "745.0–746.5（RT 5.100–5.300 min 平均）"
+    assert rows["旧标注"][4] == "812.5"
+    assert rows["主峰"][4] == "5.0"
+
+
 def test_notes_with_a_position_that_is_not_a_number_are_skipped():
     rv = {"notes": [{"id": "a", "scope": "viewer", "plot": "tic", "x": "abc", "text": "x"},
                     {"id": "b", "scope": "viewer", "plot": "uv", "x": [1.0, None], "text": "y"},

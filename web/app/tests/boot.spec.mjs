@@ -791,6 +791,11 @@ test('bridge.js with a stand-in engine: processed store before process:done, 2D 
       const b = V.heatmap(window.mapReq(11, { channel: 'tab' })).then((m) => m.id, (e) => e.code);
       const c = V.heatmap(window.mapReq(12, { channel: 'tab' }));
       r.channel = [(await a).id, await b, (await c).id];
+      // across channels: two in the worker, then the waiting one of lowest priority, then the oldest
+      const done = [];
+      const q = (id, channel, priority) => V.heatmap(window.mapReq(id, { channel, priority })).then((m) => done.push(m.id));
+      await Promise.all([q(20, 'p1'), q(21, 'p2'), q(22, 'p3', 2), q(23, 'p4', 2), q(24, 'p5', 0), q(25, 'p6')]);
+      r.priority = done;
       const sug = await V.tic({ op: 'suggest', polarity: 1, opts: { minPresence: 0.5, bundle: { species: { 1: { polarity: 1, view: { states: [{ mz_lo: 420, mz_hi: 430, eic: { t: [1], y: [1] } }] } } } } } });
       r.suggest = { is_array: Array.isArray(sug), ms: typeof sug.ms, n: sug.length };
       const tr = await V.tic({ op: 'trace', polarity: 1, windows: [{ lo: 399, hi: 401 }] });
@@ -809,6 +814,7 @@ test('bridge.js with a stand-in engine: processed store before process:done, 2D 
     assert.deepEqual(out.order.at_done, ['processed', [3, 40]], 'at process:done the processed store answers');
     assert.equal(out.order.info, 'processed');
     assert.deepEqual(out.order.channel, [10, 'E_STALE', 12]);
+    assert.deepEqual(out.order.priority, [20, 21, 24, 25, 22, 23], 'in sight (0) first, then the default (1), then out of sight (2), each oldest first');
     assert.deepEqual(out.order.suggest, { is_array: true, ms: 'number', n: out.order.suggest.n });
     assert.ok(out.order.suggest.n > 0, 'the stand-in run has background channels');
     assert.equal(out.order.trace.n, 40);

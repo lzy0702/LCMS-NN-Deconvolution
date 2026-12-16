@@ -7,7 +7,15 @@
  *
  * As with the real engine (bridge.js): LCMS.view.heatmap(req) and LCMS.view.tic(req) answer from
  * heatmap_core.js / tic_core.js (loaded from this file's folder when the page has not loaded them)
- * on LCMS.heatmapStore where a test page sets one, else on the open run; after processing the
+ * on LCMS.heatmapStore where a test page sets one, else on the open run; LCMS.view.sumSpectrum(req)
+ * answers from spectrum_core.js on the open run (the newest request of a channel wins: an older one
+ * still waiting rejects with E_STALE; LCMS.mockSumDelayMs, default 30, is its wait);
+ * LCMS.view.spectrum(rtLo, rtHi, o) bins the scans of the time range, within o.mzRange where it is
+ * given, and cuts them down to o.maxPoints as the View worker does (each group's lowest and highest
+ * point; `points` is the number of bins before the cut; `rt`: [first, last] RT of the scans
+ * averaged; `nearest`: true where no scan of the polarity lies in the range and the nearest one is
+ * shown; with o.channel the newest request of the channel wins, as for sumSpectrum); scanAt
+ * rejects with E_INPUT where the run has no scan of the polarity; after processing the
  * view holds the processed run (LCMS.view.info().source 'processed') before process:done is
  * emitted; process:done / process:error are emitted by LCMS.api.process. LCMS.view.ready() and
  * info() are synchronous, true / the info from run:opened on (the run's arrays are in at once
@@ -53,6 +61,7 @@
         rt: Float64Array.from(v.rt), pol: Int8Array.from(v.pol), off: Uint32Array.from(v.off),
         mz: Float64Array.from(v.mz), inten: Float32Array.from(v.inten),
         kind: v.kind === 'profile' || v.kind === 'centroid' ? v.kind : undefined,
+        prof: v.prof && v.prof.length === v.rt.length ? Uint8Array.from(v.prof) : undefined,
         chrom: v.chrom.map(function (c) {
           return {key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity,
                   t: Float64Array.from(c.t), y: Float64Array.from(c.y)};
@@ -1274,7 +1283,7 @@
     }
     return out;
   }
-  // heatmap_core.js / tic_core.js: the page's, else loaded from this file's folder
+  // heatmap_core.js / tic_core.js / spectrum_core.js: the page's, else loaded from this file's folder
   var HERE = ((document.currentScript && document.currentScript.src) || '').replace(/[^\/]*$/, '');
   var loading = {};
   function needScript(globalName, file) {
@@ -1312,10 +1321,51 @@
             polarities: Object.keys(pols).map(Number).sort(function (a, b) { return pols[b] - pols[a]; }),
             scans_by_polarity: pols, rt_range: st.rt.length ? [st.rt[0], st.rt[st.rt.length - 1]] : null,
             mz_range: isFinite(mzMin) ? [mzMin, mzMax] : null,
-            kind: st.kind || null, source: st.source || null, modules: {heatmap: !!window.LCMSHeatmap, tic: !!window.LCMSTic},
+            kind: st.kind || null, source: st.source || null, modules: {heatmap: !!window.LCMSHeatmap, tic: !!window.LCMSTic, spectrum: !!window.LCMSSpectrum},
             chromatograms: st.chrom.map(function (c) { return {key: c.key, name: c.name, kind: c.kind, unit: c.unit, polarity: c.polarity, points: c.t.length}; })};
   }
   function mapStore() { return LCMS.heatmapStore || (cur && cur.store) || null; }
+  var sumChannels = {};
+  // LCMS.view.spectrum's answer: the scans of the time range binned (see the header)
+  function binnedSpectrum(rtLo, rtHi, o) {
+    var st = cur.store;
+    var idx = scansIn(st, rtLo, rtHi, o.polarity), nearest = false;
+    if (!idx.length) {
+      var near = LCMS.view._nearest(rtLo + (rtHi - rtLo) / 2, o.polarity);
+      if (near >= 0) idx = [near];
+      nearest = true;
+    }
+    var bins = new Map(), step = 0.002;
+    idx.forEach(function (i) {
+      for (var j = st.off[i]; j < st.off[i + 1]; j++) {
+        var m = st.mz[j];
+        if (o.mzRange && (m < o.mzRange[0] || m > o.mzRange[1])) continue;
+        var k = Math.round(m / step);
+        var e = bins.get(k);
+        if (e) { e[0] += m * st.inten[j]; e[1] += st.inten[j]; } else bins.set(k, [m * st.inten[j], st.inten[j]]);
+      }
+    });
+    var keys = Array.from(bins.keys()).sort(function (a, b) { return a - b; });
+    var mz = [], y = [];
+    keys.forEach(function (k) { var e = bins.get(k); mz.push(e[1] ? e[0] / e[1] : k * step); y.push(e[1] / idx.length); });
+    var max = Math.max(16, o.maxPoints || 8000), points = mz.length;
+    if (mz.length > max) {  // as the View worker: of each group its lowest and highest point
+      var groups = Math.max(1, Math.floor(max / 2)), per = mz.length / groups, m2 = [], y2 = [];
+      for (var g = 0; g < groups; g++) {
+        var g0 = Math.floor(g * per), g1 = Math.min(mz.length, Math.floor((g + 1) * per));
+        if (g1 <= g0) continue;
+        var iMin = g0, iMax = g0;
+        for (var q = g0 + 1; q < g1; q++) { if (y[q] < y[iMin]) iMin = q; if (y[q] > y[iMax]) iMax = q; }
+        (iMin < iMax ? [iMin, iMax] : iMin > iMax ? [iMax, iMin] : [iMax]).forEach(function (k) { m2.push(mz[k]); y2.push(y[k]); });
+      }
+      mz = m2; y = y2;
+    }
+    var out = {mz: Float64Array.from(mz), y: Float64Array.from(y), scans: idx.length,
+               polarity: o.polarity || null, bin_width: step, points: points};
+    if (idx.length) out.rt = [st.rt[idx[0]], st.rt[idx[idx.length - 1]]];
+    if (nearest) out.nearest = true;
+    return out;
+  }
 
   LCMS.view = {
     _mock: true,
@@ -1346,6 +1396,23 @@
         try { return T.handle(st, Object.assign({}, req || {})); } catch (e) { throw coreError(e); }
       });
     },
+    // a species' averaged spectrum for the m/z range in view (bridge.js: LCMS.view.sumSpectrum)
+    sumSpectrum: function (req) {
+      req = Object.assign({}, req || {});
+      var channel = req.channel || 'sumSpectrum';
+      delete req.channel;
+      if (!cur) return Promise.reject(noRun());
+      var st = cur.store;
+      var c = sumChannels[channel] || (sumChannels[channel] = {seq: 0});
+      var my = ++c.seq;
+      var wait = LCMS.mockSumDelayMs != null ? LCMS.mockSumDelayMs : 30;
+      return needScript('LCMSSpectrum', 'spectrum_core.js').then(function (Sp) {
+        return delay(wait).then(function () {
+          if (c.seq !== my) throw fail('E_STALE', '已被更新的请求取代', 'replaced by a newer request');
+          try { return Sp.handle(st, req); } catch (e) { throw coreError(e); }
+        });
+      });
+    },
     chromatograms: function () {
       if (!cur) return Promise.resolve([]);
       return Promise.resolve(cur.store.chrom.map(function (c) { return Object.assign({}, c, {t: c.t.slice(), y: c.y.slice()}); }));
@@ -1369,36 +1436,15 @@
     spectrum: function (rtLo, rtHi, o) {
       o = o || {};
       if (!cur) return Promise.reject(fail('E_INPUT', '尚未读入数据', 'no run'));
-      var st = cur.store;
-      var idx = scansIn(st, rtLo, rtHi, o.polarity);
-      if (!idx.length) {
-        var near = LCMS.view._nearest(rtLo + (rtHi - rtLo) / 2, o.polarity);
-        if (near >= 0) idx = [near];
-      }
-      var bins = new Map(), step = 0.002;
-      idx.forEach(function (i) {
-        for (var j = st.off[i]; j < st.off[i + 1]; j++) {
-          var m = st.mz[j];
-          if (o.mzRange && (m < o.mzRange[0] || m > o.mzRange[1])) continue;
-          var k = Math.round(m / step);
-          var e = bins.get(k);
-          if (e) { e[0] += m * st.inten[j]; e[1] += st.inten[j]; } else bins.set(k, [m * st.inten[j], st.inten[j]]);
-        }
+      if (!o.channel) return Promise.resolve(binnedSpectrum(rtLo, rtHi, o));
+      // the newest request of the channel wins, as VIEW.channelQ
+      var c = sumChannels['spectrum:' + o.channel] || (sumChannels['spectrum:' + o.channel] = {seq: 0});
+      var my = ++c.seq;
+      return delay(LCMS.mockSumDelayMs != null ? LCMS.mockSumDelayMs : 30).then(function () {
+        if (c.seq !== my) throw fail('E_STALE', '已被更新的请求取代', 'replaced by a newer request');
+        if (!cur) throw fail('E_INPUT', '尚未读入数据', 'no run');
+        return binnedSpectrum(rtLo, rtHi, o);
       });
-      var keys = Array.from(bins.keys()).sort(function (a, b) { return a - b; });
-      var mz = [], y = [];
-      keys.forEach(function (k) { var e = bins.get(k); mz.push(e[1] ? e[0] / e[1] : k * step); y.push(e[1] / idx.length); });
-      var max = o.maxPoints || 20000;
-      if (mz.length > max) {  // keep the highest point of each chunk
-        var w = Math.ceil(mz.length / max), m2 = [], y2 = [];
-        for (var c = 0; c < mz.length; c += w) {
-          var bi = c;
-          for (var q = c; q < Math.min(mz.length, c + w); q++) if (y[q] > y[bi]) bi = q;
-          m2.push(mz[bi]); y2.push(y[bi]);
-        }
-        mz = m2; y = y2;
-      }
-      return Promise.resolve({mz: Float64Array.from(mz), y: Float64Array.from(y), scans: idx.length});
     },
     scanAt: function (rt, o) {
       o = o || {};
@@ -1406,7 +1452,8 @@
       var st = cur.store, i = LCMS.view._nearest(rt, o.polarity);
       if (i < 0) return Promise.reject(fail('E_INPUT', '没有扫描', 'no scan'));
       var a = st.off[i], b = st.off[i + 1];
-      return Promise.resolve({index: i, rt: st.rt[i], mz: st.mz.slice(a, b), y: Float64Array.from(st.inten.slice(a, b))});
+      return Promise.resolve({index: i, rt: st.rt[i], polarity: st.pol[i] || o.polarity || null, mz: st.mz.slice(a, b),
+                              y: Float64Array.from(st.inten.slice(a, b))});
     },
     _nearest: function (rt, pol) {
       var st = cur.store, best = -1, bd = Infinity;

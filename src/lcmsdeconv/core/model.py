@@ -155,6 +155,11 @@ class Run:
         because the union of many scans' axes is too irregular to tell its gaps apart, and the
         decoder reads from them whether a species' charge states co-elute
         (:mod:`lcmsdeconv.deconv.coelution`).
+
+        The browser's View worker repeats this sum (``web/app/src/spectrum_core.js``) when a
+        species' spectrum (:func:`lcmsdeconv.views.average_spectrum`) is zoomed: the two change
+        together, held by its parity test against this one
+        (``web/app/tests/spectrum_core.test.mjs``).
         """
         from .profile import profiles_on_union
 

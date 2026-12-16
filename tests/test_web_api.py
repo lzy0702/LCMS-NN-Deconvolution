@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from lcmsdeconv.views import MAX_SPECTRUM_POINTS, MAX_WINDOW_POINTS
 from lcmsdeconv.web.api import Session, WebError, apply_overrides, error_info, parse_aliases
 from lcmsdeconv.web.bundle import SCHEMA, plain
 
@@ -28,6 +29,7 @@ SPECIES_KEYS = {"id", "name", "mass", "mass_type", "mass_mono", "mass_average", 
                 "flags", "annotations", "adducts", "judgements", "view"}
 VIEW_KEYS = {"rt_window", "apex_rt", "states", "deconv_eic", "spectrum", "comb", "uv",
              "rt_bounds", "rt_bounds_source", "band", "half_height"}
+SPECTRUM_KEYS = {"mz", "y", "rt", "scans", "mz_range", "points", "full", "gaps"}
 
 
 def _synth(out: Path, preset: str = "protein", seed: int = 3, peaks: int = 2,
@@ -122,6 +124,7 @@ def test_run_info_and_viewstore(processed, run_file):
     assert vs["pol"].dtype == np.int8 and vs["pol"].shape == (n,)
     assert vs["off"].dtype == np.uint32 and vs["off"].shape == (n + 1,)
     assert vs["mz"].dtype == np.float64 and vs["inten"].dtype == np.float32
+    assert vs["prof"].dtype == np.uint8 and vs["prof"].shape == (n,) and vs["prof"].all()
     assert int(vs["off"][-1]) == vs["mz"].size == vs["inten"].size
     i = n // 2
     a, b = int(vs["off"][i]), int(vs["off"][i + 1])
@@ -150,7 +153,14 @@ def test_bundle_shape_and_json(processed):
             assert st["status"] in ("listed", "unconfirmed", "fitted")
             assert st["mz_lo"] < st["mz"] < st["mz_hi"]
             assert len(st["eic"]["t"]) == len(st["eic"]["y"]) <= 2000
-        assert len(sp["view"]["spectrum"]["mz"]) <= 4000
+        spec = sp["view"]["spectrum"]
+        assert SPECTRUM_KEYS <= set(spec)
+        n_states = len(sp["view"]["states"])
+        assert len(spec["mz"]) == len(spec["y"]) <= (MAX_SPECTRUM_POINTS + MAX_WINDOW_POINTS
+                                                     + 2 * n_states)
+        assert spec["points"] >= len(spec["mz"]) and spec["scans"] >= 1
+        assert all(0 <= k < len(spec["mz"]) - 1 for k in spec["gaps"])
+        assert all(len(r) == 2 and r[0] < r[1] for r in spec["full"])
     row_ids = {r["species_id"] for r in bundle["rows"] if r["species_id"] is not None}
     assert row_ids <= {int(k) for k in bundle["species"]}
     for ch in bundle["chromatograms"]:

@@ -15,7 +15,11 @@ basis, ``base`` and ``merged``: the page switches between them without Python; e
 ``judgement_codes`` and ``judgement_levels`` ({code: level}, the highest level the code has on
 that species) read on its own basis), ``species`` (by id: values, judgements on the basis processed
 (``judgements_basis``), where it elutes (:func:`lcmsdeconv.views.species_bounds`) and the view
-data of :func:`lcmsdeconv.views.species_views`), ``chromatograms``
+data of :func:`lcmsdeconv.views.species_views`: its spectrum ``view.spectrum`` holds ``mz``,
+``y``, ``rt``, ``scans``, ``mz_range``, ``points``, ``full`` and ``gaps``, every point inside
+its charge states' zoom ranges up to :data:`lcmsdeconv.views.MAX_WINDOW_POINTS` and
+:data:`lcmsdeconv.views.MAX_SPECTRUM_POINTS` outside them, as the module :mod:`lcmsdeconv.views`
+says), ``chromatograms``
 (decimated; :func:`bundle_chromatograms`), ``peak_tables`` (UV and TIC), ``run_judgements``,
 ``warnings`` and ``warnings_zh``, ``uv_delay`` (the UV-to-MS delay the UV traces are drawn with:
 ``{delay_min, delay_from, label_zh}``, UV time - ``delay_min`` = MS time;
