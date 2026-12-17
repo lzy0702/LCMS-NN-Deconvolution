@@ -39,6 +39,38 @@ _CHROMATOGRAM_TYPES = {
     "precursor ion current chromatogram": "eic",
     "ion current chromatogram": "tic",
 }
+#: the activation terms of the PSI-MS CV and the short name each is read as
+#: (:func:`precursor_record`); a scan whose activation holds several of them is named after all
+#: of them ("ETD+HCD" is read as EThcD, "ETD+CID" as ETciD)
+_ACTIVATION_TERMS = {
+    "collision-induced dissociation": "CID",
+    "low-energy collision-induced dissociation": "CID",
+    "trap-type collision-induced dissociation": "CID",
+    "in-source collision-induced dissociation": "ISCID",
+    "beam-type collision-induced dissociation": "HCD",
+    "higher energy beam-type collision-induced dissociation": "HCD",
+    "electron transfer dissociation": "ETD",
+    "negative electron transfer dissociation": "NETD",
+    "electron capture dissociation": "ECD",
+    "electron-transfer/higher-energy collision dissociation": "EThcD",
+    "photodissociation": "PD",
+    "ultraviolet photodissociation": "UVPD",
+    "infrared multiphoton dissociation": "IRMPD",
+    "blackbody infrared radiative dissociation": "BIRD",
+    "pulsed q dissociation": "PQD",
+    "surface-induced dissociation": "SID",
+}
+#: activations that together have a name of their own
+_ACTIVATION_PAIRS = {("ETD", "HCD"): "EThcD", ("CID", "ETD"): "ETciD"}
+#: the activation energy terms read, in the order they are read (the first the scan states)
+_ENERGY_TERMS = ("collision energy", "percent collision energy", "activation energy",
+                 "supplemental collision energy",
+                 "supplemental collision energy in percent of the collision energy")
+#: the energy terms whose value is a percentage (normalized collision energy), not eV
+_ENERGY_PERCENT = frozenset({
+    "percent collision energy", "supplemental collision energy in percent of the collision energy",
+})
+
 _SENSOR_KINDS = ("pressure", "flow", "temperature")
 _SENSOR_NAMES = (
     ("pressure", re.compile(r"\bpressure\b")),
@@ -277,6 +309,82 @@ def _function_polarities(spectra: list[Spectrum], chosen: int,
     return dict(sorted({chosen: mine, **ms}.items()))
 
 
+def _activation(act: dict) -> tuple[str, float | None, bool]:
+    """The activation of one precursor: its short name (:data:`_ACTIVATION_TERMS`; "unknown"
+    where the scan names none), the energy the scan states and whether that energy is a
+    percentage of the instrument's (a normalized collision energy) rather than eV."""
+    names = sorted({short for term, short in _ACTIVATION_TERMS.items() if term in act})
+    name = _ACTIVATION_PAIRS.get(tuple(names), "+".join(names)) if names else "unknown"
+    for term in _ENERGY_TERMS:
+        if term in act:
+            try:
+                return name, float(act[term]), term in _ENERGY_PERCENT
+            except (TypeError, ValueError):
+                break
+    return name, None, False
+
+
+def activation_terms(name: str | None) -> tuple[str, ...]:
+    """The PSI-MS terms a short activation name stands for (:data:`_ACTIVATION_TERMS` read the
+    other way round, the names of :data:`_ACTIVATION_PAIRS` split again); () for "unknown" and
+    for a name no term matches, which is written without an activation term."""
+    if not name or name == "unknown":
+        return ()
+    shorts = next((pair for pair, joint in _ACTIVATION_PAIRS.items() if joint == name), None)
+    shorts = shorts or tuple(name.split("+"))
+    out = []
+    for short in shorts:
+        term = next((t for t, s in _ACTIVATION_TERMS.items() if s == short), None)
+        if term is not None:
+            out.append(term)
+    return tuple(out)
+
+
+def precursor_record(sc: dict) -> dict | None:
+    """What a scan states about the precursor it was taken from, or None where it states none
+    (an MS1 scan, or a Waters MSE high-energy scan, which names no precursor).
+
+    ``mz`` is the selected ion's m/z (the isolation window's target where no ion is named),
+    ``charge`` its charge state and ``intensity`` its peak intensity in the precursor scan, each
+    None where the scan states it not. ``isolation`` is the window the instrument isolated,
+    [low m/z, high m/z] from its target and offsets, None where the scan states no window.
+    ``activation`` is the dissociation method's short name, ``energy`` the energy stated for it
+    and ``energy_percent`` whether that is a normalized collision energy (:func:`_activation`).
+    ``scan_id`` is the native ID of the precursor scan (``spectrumRef``), None where it is not
+    stated. Only the first precursor of a scan is read.
+    """
+    lst = sc.get("precursorList") or {}
+    precursors = lst.get("precursor") if isinstance(lst, dict) else None
+    if not precursors:
+        return None
+    pre = precursors[0]
+    ions = (pre.get("selectedIonList") or {}).get("selectedIon") or [{}]
+    ion = ions[0] if isinstance(ions, list) and ions else {}
+    window = pre.get("isolationWindow") or {}
+    target = window.get("isolation window target m/z")
+    lower = window.get("isolation window lower offset")
+    upper = window.get("isolation window upper offset")
+    isolation = None
+    if target is not None:
+        lo = float(target) - float(lower if lower is not None else 0.0)
+        hi = float(target) + float(upper if upper is not None else 0.0)
+        isolation = [lo, hi]
+    mz = ion.get("selected ion m/z", target)
+    charge = ion.get("charge state")
+    name, energy, percent = _activation(pre.get("activation") or {})
+    return {
+        "mz": None if mz is None else float(mz),
+        "charge": None if charge is None else int(charge),
+        "intensity": (None if ion.get("peak intensity") is None
+                      else float(ion["peak intensity"])),
+        "isolation": isolation,
+        "activation": name,
+        "energy": energy,
+        "energy_percent": percent,
+        "scan_id": pre.get("spectrumRef"),
+    }
+
+
 def _spectrum(sc: dict, position: int) -> Spectrum:
     mz = np.asarray(_decoded(sc["m/z array"]), dtype=np.float64)
     # single precision, as the Thermo reader gives it and as mzML's 32-bit arrays hold it
@@ -287,6 +395,7 @@ def _spectrum(sc: dict, position: int) -> Spectrum:
     profile = "profile spectrum" in sc
     is_prof = True if profile else (False if centroided else None)
     tag = _polarity_tag(sc)
+    pre = precursor_record(sc)
     return Spectrum(
         mz=mz,
         intensity=it,
@@ -296,6 +405,7 @@ def _spectrum(sc: dict, position: int) -> Spectrum:
         scan_id=str(sc.get("id", position)),
         index=position,
         is_profile=is_prof,
+        meta={} if pre is None else {"precursor": pre},
         polarity_tagged=tag is not None,
     )
 
@@ -317,7 +427,7 @@ def _choose_function(counts: dict[int, int], function: int | None, name: str,
 
 
 def read_mzml(path: str | Path, ms_level: int = 1, load_chromatograms: bool = True,
-              function: int | None = None) -> Run:
+              function: int | None = None, with_ms2: bool = False) -> Run:
     """Read an mzML or mzMLb file into a :class:`Run` (MS frames of one level + chromatograms).
 
     A ``.mzMLb`` file (any case of the suffix; mzML in HDF5, as ProteoWizard writes it) is read
@@ -341,15 +451,34 @@ def read_mzml(path: str | Path, ms_level: int = 1, load_chromatograms: bool = Tr
     lacks, as a polarity-switching acquisition does (:func:`_function_polarities`); it is
     absent otherwise.
 
+    With ``with_ms2``, the run's scans of a higher MS level are read in the same pass and kept
+    apart in ``run.meta["ms2"]``, in file order, each with what it states about its precursor in
+    ``Spectrum.meta["precursor"]`` (:func:`precursor_record`) and its Waters function number, if
+    any, in ``meta["function"]``; the key is absent where the file holds none. They are not part
+    of ``run.spectra``, so nothing that reads the run sees them unless it asks for them
+    (:mod:`lcmsdeconv.features.ms2` links them to the species deconvolved from the MS1 scans).
+    Every function's MS2 scans are kept, the lockspray's included where it has any, since the
+    functions' roles differ from acquisition to acquisition.
+
     UV/PDA traces stored as chromatograms are picked up; UV stored as spectra with a
     non-MS spectrum type is ignored here (rare in practice).
     """
     path = Path(path)
     lazy = _is_mzmlb(path)
     found: list[tuple[int | None, int, float | None, Spectrum | dict]] = []
+    ms2: list[Spectrum] = []
     with _open_reader(path) as reader:
         for i, sc in enumerate(reader):
-            if "m/z array" not in sc or sc.get("ms level", 1) != ms_level:
+            if "m/z array" not in sc:
+                continue
+            level = int(sc.get("ms level", 1) or 1)
+            if level != ms_level:
+                if with_ms2 and level > 1:
+                    higher = _spectrum(sc, i)
+                    fn = _waters_function(sc.get("id"))
+                    if fn is not None:
+                        higher.meta["function"] = fn
+                    ms2.append(higher)
                 continue
             # an mzMLb scan is decoded once it is known to be kept
             found.append((_waters_function(sc.get("id")), i, _declared_span(sc),
@@ -371,6 +500,8 @@ def read_mzml(path: str | Path, ms_level: int = 1, load_chromatograms: bool = Tr
         meta["lockspray"] = lockspray
     if polarities:
         meta["waters_polarities"] = polarities
+    if ms2:
+        meta["ms2"] = ms2
     chroms: dict[str, Chromatogram] = {}
     if load_chromatograms:
         chroms = _read_chromatograms(path)

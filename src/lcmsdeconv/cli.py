@@ -347,7 +347,8 @@ def process(input_file, method, out, model, uv_csv, waters_function, assume_pola
         from .io.vocabularies import VocabularyError
 
         try:
-            run = read_mzml(input_file, function=waters_function)
+            run = read_mzml(input_file, function=waters_function,
+                            with_ms2=bool(getattr(meth.ms2, "read", True)))
         # no scans of that function, or an mzMLb file refused; or a saved vocabulary damaged
         except (ValueError, VocabularyError) as exc:
             raise click.ClickException(str(exc)) from exc
@@ -382,6 +383,13 @@ def process(input_file, method, out, model, uv_csv, waters_function, assume_pola
             click.echo(f"{len(run.meta['lockspray'])} lockspray scans kept"
                        + ("" if meth.acquisition.lock_mass_mz is not None
                           else " (not used: the method sets no acquisition.lock_mass_mz)"))
+        if run.meta.get("ms2"):
+            from collections import Counter
+
+            levels = Counter(int(s.ms_level) for s in run.meta["ms2"])
+            click.echo(f"{len(run.meta['ms2'])} MSn scans read "
+                       f"({', '.join(f'MS{k}: {levels[k]}' for k in sorted(levels))}); "
+                       "they are linked to the species, not deconvolved")
 
     def progress(msg):
         if not quiet:
@@ -411,6 +419,11 @@ def process(input_file, method, out, model, uv_csv, waters_function, assume_pola
                    f"{lock_mass_text(result.lock_mass)}")
     if not quiet and result.rt_window:
         click.echo(f"analysis window: {rt_window_text(result.rt_window)}")
+    if not quiet and result.ms2:
+        m2 = result.ms2
+        click.echo(f"MS2: {m2['n_linked']} of {m2['n_scans']} scans linked to "
+                   f"{m2['n_species_with_scans']} species "
+                   f"({', '.join(f'{k} {v}' for k, v in m2['activations'].items())})")
     if not quiet and result.uv_blank and result.uv_blank.get("subtracted"):
         from .chrom.blank import uncovered_text
 

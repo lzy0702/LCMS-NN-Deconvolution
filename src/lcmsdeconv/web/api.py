@@ -520,7 +520,9 @@ class Session:
             else:
                 from ..io.mzml import read_mzml
 
-                run = read_mzml(path)
+                # the MS2 and higher scans are read with the MS1 ones (the method decides at
+                # processing time whether they are linked to the species: ms2.read)
+                run = read_mzml(path, with_ms2=True)
         except MemoryError:
             raise
         except Exception as exc:

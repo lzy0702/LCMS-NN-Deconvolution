@@ -6,6 +6,23 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **MS2 and higher scans are read and each is linked to the species its isolation window held**
+  (`io.mzml`, `features.ms2`; the data layer of the MS2 work, nothing is done to the fragments
+  yet). `read_mzml(..., with_ms2=True)` reads them in the same pass as the MS1 scans into
+  `run.meta["ms2"]`, each with what the file states about its precursor
+  (`io.mzml.precursor_record`: selected ion m/z, charge and intensity, isolation window,
+  activation by its PSI-MS term as CID, HCD, ETD, EThcD, ETciD, ECD, UVPD, IRMPD and the like,
+  collision energy in eV or percent, precursor scan). The command line, the desktop application
+  and the browser all read them. Processing links each scan to a species where their polarities
+  agree, the window overlaps one of the species' charge states (its isotope envelope, three
+  sigma round the average mass and down to the monoisotopic mass; adduct forms by their own
+  ions) and the species elutes at the scan's time; the strongest such species is the scan's and
+  the others are listed as alternatives. results.json's `ms2` holds the counts by level and
+  activation, the linked scans by species, the strongest unlinked ones and Chinese notes; a run
+  judgement (`RUN_MS2`) says the same in reports and in the page. The method's new `ms2` block
+  sets it (on by default; a run without MS2 scans costs nothing). Scans that state no precursor
+  (Waters MSE's high-energy function) are counted, not linked. `write_mzml` writes a scan's
+  precursor where it carries one, so a run round-trips. The Thermo reader still reads one level.
 - **A peptide target names the synthesis scheme its protecting groups come from, and an unknown
   one is guessed from the impurities found** (`chem.peptide_library`, `chem.target`). The spec's
   `synthesis` takes "fmoc" (Fmoc/tBu, the default, as before), "boc" (Boc/Bzl) or "unknown", and

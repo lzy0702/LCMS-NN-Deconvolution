@@ -400,7 +400,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"reading {shown(str(path))}…")
         QApplication.processEvents()
         try:
-            run = read_mzml(path, function=function)
+            run = read_mzml(path, function=function, with_ms2=True)
         except Exception as exc:
             _message(self, QMessageBox.Icon.Critical, "Could not read run", shown(str(exc)))
             return

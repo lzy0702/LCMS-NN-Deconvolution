@@ -225,6 +225,10 @@ CODES: dict[str, dict[str, Any]] = {
     "RUN_DECOY_FDR": {"scope": "run", "level": "info", "source": "decoy_fdr",
                       "example": {"fdr_estimate": 0.12, "n_species": 25, "n_decoys": 3,
                                   "n_q_below_0_05": 18}},
+    # --- the file's MS2 scans linked to the species their isolation window held (features/ms2.py)
+    "RUN_MS2": {"scope": "run", "level": "info", "source": "ms2",
+                "example": {"n_scans": 118, "n_linked": 96, "n_species": 12, "n_unlinked": 20,
+                            "n_without_precursor": 2, "activations": "HCD 116、ETD 2"}},
     "RUN_UNREPORTED_SIGNALS": {"scope": "run", "level": "info", "levels": ["warn"],
                                "source": "spectrum_coverage",
                                "example": {"n": 2, "threshold": UNREPORTED_WARN_PCT,
@@ -1107,6 +1111,14 @@ def run_judgements(result) -> list[dict[str, Any]]:
                 "n": cov.get("n_unreported"), "threshold": UNREPORTED_WARN_PCT,
                 "items": items},
                 level="warn" if strongest >= UNREPORTED_WARN_PCT else "info"))
+    m2 = res.get("ms2")
+    if m2 and m2.get("n_scans"):
+        out.append(make("RUN_MS2", {
+            "n_scans": m2.get("n_scans"), "n_linked": m2.get("n_linked"),
+            "n_species": m2.get("n_species_with_scans"), "n_unlinked": m2.get("n_unlinked"),
+            "n_without_precursor": m2.get("n_without_precursor"),
+            "activations": "、".join(f"{k} {v}" for k, v in
+                                    (m2.get("activations") or {}).items())}))
     fdr = res.get("decoy_fdr")
     if fdr and fdr.get("fdr_estimate") is not None:
         out.append(make("RUN_DECOY_FDR", {k: fdr.get(k) for k in (
@@ -1324,6 +1336,11 @@ def render_en(code: str, p: dict) -> str:
             f"{_num(i.get('mass'))} Da (m/z {_num(i.get('mz'), 3)}, z {i.get('z')}) at "
             f"{_num(i.get('rt'))} min, {_num(i.get('pct'), 1)} % of its region"
             for i in p.get("items") or []),
+        "RUN_MS2": lambda: f"{p.get('n_linked')} of {p.get('n_scans')} MSn scans linked to "
+                           f"{p.get('n_species')} species by their isolation windows "
+                           f"({p.get('activations')}); {p.get('n_unlinked')} unlinked, "
+                           f"{p.get('n_without_precursor')} without a precursor; fragments "
+                           "not annotated",
         "RUN_DECOY_FDR": lambda: f"signal decoys: an estimated "
                                  f"{_num(100 * (p.get('fdr_estimate') or 0), 0)} % of the "
                                  f"{p.get('n_species')} species may be readings of other species' "

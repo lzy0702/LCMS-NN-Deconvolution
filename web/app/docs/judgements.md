@@ -1051,6 +1051,18 @@
 
 英文原文示例：`2 unexplained signals at masses no reported species of their region has: 6789.40 Da (m/z 1132.470, z 6) at 12.84 min, 1.8 % of its region`
 
+### 二级谱与组分的关联 {#run-ms2}
+
+代码 `RUN_MS2` · 级别：说明
+
+运行文件含二级及以上谱图、且方法开启了[读取二级谱并关联组分](settings.md#ms2)（默认开）时给出：谱图总数、按隔离窗关联到组分的张数和组分数、各碎裂方式的张数，以及没有关联上的张数。关联只说明该组分的离子当时落在隔离窗内、且组分正在洗脱，不是碎片层面的确证；一个隔离窗可能同时含多个组分，其余的列在结果文件 `ms2` 中每张谱图的 `alternatives` 里。碎片的去卷积和按序列注释尚未实现。
+
+**在图中查看：**未关联的谱图较多时，查看结果文件 `ms2.unlinked_strongest` 列出的前体 m/z 和保留时间：前体若是未被报告的弱组分，可降低报告下限后重新处理；若只是保留时间略有偏差，可放宽「关联的保留时间容差」。
+
+示例：文件中有 118 张二级及以上谱图，其中 96 张按隔离窗关联到 12 个组分（碎裂方式：HCD 116、ETD 2）。20 张的隔离窗内没有正在洗脱的已报告组分。2 张没有给出前体信息，未关联。关联只说明组分离子当时落在隔离窗内；碎片尚未注释。
+
+英文原文示例：`96 of 118 MSn scans linked to 12 species by their isolation windows (HCD 116、ETD 2); 20 unlinked, 2 without a precursor; fragments not annotated`
+
 ### 诱饵估计的假发现率（实验性） {#run-decoy-fdr}
 
 代码 `RUN_DECOY_FDR` · 级别：说明

@@ -185,6 +185,7 @@ CODE_LABEL_ZH = {
     "RUN_INSOURCE": "源内碎片候选汇总",
     "RUN_COVERAGE": "谱图解释率",
     "RUN_UNREPORTED_SIGNALS": "未解释信号：无对应物种的质量",
+    "RUN_MS2": "二级谱与组分的关联",
     "RUN_DECOY_FDR": "诱饵估计的假发现率（实验性）",
     "RUN_LOCK_MASS": "锁定质量校正",
     "RUN_UV_DELAY": "UV 与 MS 的时间差",
@@ -635,6 +636,19 @@ def _unreported_signals(p) -> str:
             + ("：" + "；".join(rows) if rows else "") + "。只做提示，不改变任何含量。")
 
 
+def _ms2(p) -> str:
+    text = (f"文件中有 {p.get('n_scans', '-')} 张二级及以上谱图，其中 {p.get('n_linked', '-')} 张"
+            f"按隔离窗关联到 {p.get('n_species', '-')} 个组分")
+    if p.get("activations"):
+        text += f"（碎裂方式：{p['activations']}）"
+    text += "。"
+    if p.get("n_unlinked"):
+        text += f"{p['n_unlinked']} 张的隔离窗内没有正在洗脱的已报告组分。"
+    if p.get("n_without_precursor"):
+        text += f"{p['n_without_precursor']} 张没有给出前体信息，未关联。"
+    return text + "关联只说明组分离子当时落在隔离窗内；碎片尚未注释。"
+
+
 def _decoy_fdr(p) -> str:
     est = p.get("fdr_estimate")
     pct = _f(100 * est, 0) if isinstance(est, (int, float)) else "-"
@@ -793,6 +807,7 @@ _RENDER: dict[str, Any] = {
         "标为源内碎片候选（只做标记，不改变含量）。"),
     "RUN_COVERAGE": _coverage,
     "RUN_UNREPORTED_SIGNALS": _unreported_signals,
+    "RUN_MS2": _ms2,
     "RUN_DECOY_FDR": _decoy_fdr,
     "RUN_LOCK_MASS": lambda p: (
         f"锁定质量 {_g(p.get('reference_mz'))}：m/z 校正 {_f(p.get('applied_ppm'), 1)} ppm"

@@ -52,6 +52,7 @@ GROUPS: list[tuple[str, str, str]] = [
     ("regions", "区域", "regions"),
     ("linking", "关联", "linking"),
     ("isobaric", "同量物种", "isobaric"),
+    ("ms2", "二级谱", "ms2"),
     ("integration.uv", "积分 · UV", "integration"),
     ("integration.tic", "积分 · TIC", "integration"),
     ("integration.deic", "积分 · 反卷积 EIC", "integration"),
@@ -71,6 +72,7 @@ SECTIONS: list[tuple[str, type]] = [
     ("deconvolution.adducts", M.AdductSettings),
     ("regions", M.RegionSettings),
     ("linking", M.LinkSettings),
+    ("ms2", M.Ms2Settings),
     ("quant", M.QuantSettings),
     ("quant.calibration", M.CalibrationSettings),
     ("saturation", M.SaturationSettings),
@@ -561,6 +563,24 @@ _s("integration.*.baseline_penetration", "基线穿透",
    " TIC 用 1.0）时斜率始终不回落，整个窗口连成一组，小峰消失、峰面积随窗口起止而变：这时可改为重画。",
    choices=_c(("keep", "保持直线基线（默认）"), ("redraw", "在被穿过的谷处重画")), advanced=True,
    doc="baseline-penetration")
+
+# --- ms2
+_s("ms2.read", "读取二级谱并关联组分",
+   "读取文件中的二级及更高级谱图，并把每张谱图关联到当时在洗脱、且离子落在其隔离窗内的组分"
+   "（结果中的 ms2）。谱图与一级谱同一遍读取，不做碎片反卷积，所以没有二级谱的运行不增加任何开销；"
+   "关闭则完全不读。碎片的去卷积与按序列注释尚未实现。", doc="ms2")
+_s("ms2.isolation_half_width_mz", "隔离窗半宽（未给出时）",
+   "谱图给出了前体 m/z 但没有给出隔离窗时，按前体 m/z 两侧各这么宽当作隔离窗；文件给出隔离窗时按文件的用。",
+   unit="m/z", min=0.0, advanced=True, doc="ms2")
+_s("ms2.rt_tolerance_min", "关联的保留时间容差",
+   "二级谱的采集时间可以落在组分洗脱范围之外多少分钟仍算关联。", unit="min", min=0.0, advanced=True,
+   doc="ms2")
+_s("ms2.min_elution_fraction", "关联所需的洗脱份额",
+   "在该二级谱的保留时间上，组分的反卷积曲线至少要达到其峰顶的这一比例，才认为它当时在洗脱。",
+   min=0.0, max=1.0, advanced=True, doc="ms2")
+_s("ms2.max_scans_listed", "每个组分列出的谱图数",
+   "结果中每个组分最多列出多少张二级谱（按总离子强度从高到低），未关联谱图的清单也用同一上限；"
+   "计数不受此项影响。", min=0, advanced=True, doc="ms2")
 
 # --- quant
 _s("quant.purity_signal", "纯度所用信号",

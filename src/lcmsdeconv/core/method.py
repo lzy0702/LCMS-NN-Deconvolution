@@ -504,6 +504,30 @@ class LinkSettings:
 
 
 @dataclass
+class Ms2Settings:
+    """Reading the MS2 (and higher) scans a run holds and linking each to a species.
+
+    The data layer only: fragments are neither deconvolved nor annotated
+    (:mod:`lcmsdeconv.features.ms2`).
+    """
+
+    #: read the file's MS2 and higher scans and link them to the species (results.json's ``ms2``).
+    #: They are read in the same pass as the MS1 scans and are not deconvolved, so a run with none
+    #: costs nothing; off leaves the file's MS2 scans unread
+    read: bool = True
+    #: half the width (m/z) of the precursor window assumed where a scan states its selected ion
+    #: but no isolation window; a stated window is used as stated
+    isolation_half_width_mz: float = 1.0
+    #: how far outside a species' elution (min) a scan may lie and still be linked to it
+    rt_tolerance_min: float = 0.1
+    #: the share of its apex a species' deconvolved trace must reach at the scan's retention time
+    min_elution_fraction: float = 0.05
+    #: how many scans each species lists in the record, and how many of the unlinked scans are
+    #: listed; the counts cover every scan whatever this is
+    max_scans_listed: int = 20
+
+
+@dataclass
 class CalibrationSettings:
     mode: str = "none"  # none | external | response_factor
     levels: list[list[float]] = field(default_factory=list)  # [[amount, area], ...]
@@ -822,6 +846,7 @@ class Method:
     deconvolution: DeconvSettings = field(default_factory=DeconvSettings)
     regions: RegionSettings = field(default_factory=RegionSettings)
     linking: LinkSettings = field(default_factory=LinkSettings)
+    ms2: Ms2Settings = field(default_factory=Ms2Settings)
     integration: dict[str, IntegrationSettings] = field(
         default_factory=lambda: {
             "tic": IntegrationSettings(slope_sensitivity=0.0, peak_width=0.1),
@@ -1091,6 +1116,7 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             "deconvolution": DeconvSettings,
             "regions": RegionSettings,
             "linking": LinkSettings,
+            "ms2": Ms2Settings,
             "quant": QuantSettings,
             "saturation": SaturationSettings,
             "report": ReportSettings,

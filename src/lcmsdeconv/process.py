@@ -180,6 +180,12 @@ class ProcessResult:
     #: for it (``deconvolution.decoy_fdr``; :func:`lcmsdeconv.features.fdr.decoy_record`): the
     #: run's estimate, each species' q-value and the strongest decoys. Experimental
     decoy_fdr: dict | None = None
+    #: the run's MS2 and higher scans with the species each was taken from (``ms2.read``,
+    #: :func:`lcmsdeconv.features.ms2.record`): how many scans of each level and activation the
+    #: file holds, how many were linked, the linked scans by species and the strongest unlinked
+    #: ones; None where the file holds none or the setting is off, and then left out of the
+    #: summary. The fragments themselves are not deconvolved or annotated
+    ms2: dict | None = None
     #: the ions left out of the total ion current (``regions.tic_exclude``,
     #: :func:`lcmsdeconv.chrom.tic.record`): the entries used and, per polarity, the windows
     #: applied and the share of the run's ion current they left out; None where the method lists
@@ -223,7 +229,8 @@ class ProcessResult:
             if self.insource_candidates is not None else {}) | (
             {"spectrum_coverage": self.spectrum_coverage}
             if self.spectrum_coverage is not None else {}) | (
-            {"decoy_fdr": self.decoy_fdr} if self.decoy_fdr is not None else {}) | {
+            {"decoy_fdr": self.decoy_fdr} if self.decoy_fdr is not None else {}) | (
+            {"ms2": self.ms2} if self.ms2 is not None else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
             "purity": self.purity,
@@ -1220,6 +1227,21 @@ def process_run(
                                            polarities[0] if len(polarities) == 1 else None, uv_in)
     if result.saturation and result.saturation.messages:
         result.warnings.extend(result.saturation.messages)
+
+    # the file's MS2 and higher scans, each linked to the species its isolation window held
+    ms2_scans = run_given.meta.get("ms2") or []
+    if ms2_scans and getattr(method, "ms2", None) is not None and method.ms2.read:
+        from .features.ms2 import record as ms2_record
+
+        m2 = method.ms2
+        in_window = ([s for s in ms2_scans if window[0] <= s.rt <= window[1]]
+                     if window is not None else ms2_scans)
+        result.ms2 = ms2_record(
+            in_window, all_species,
+            isolation_half_width_mz=float(m2.isolation_half_width_mz),
+            rt_tolerance_min=float(m2.rt_tolerance_min),
+            min_elution_fraction=float(m2.min_elution_fraction),
+            max_scans_listed=int(m2.max_scans_listed))
 
     # the false discovery estimate: the run read again with every species' mass excluded
     if all_species and not exclude_masses and getattr(method.deconvolution, "decoy_fdr", False):
