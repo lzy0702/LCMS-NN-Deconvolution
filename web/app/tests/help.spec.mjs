@@ -186,6 +186,8 @@ const OPTIONS = {
     ['#flt-hideForms', 'flt-hideForms'],
     ['#flt-onlyTarget', 'flt-onlyTarget'],
     ['#flt-hideRejected', 'flt-hideRejected'],
+    ['#flt-insource', 'flt-insource'],
+    ['#flt-batch', 'flt-batch'],
   ],
   review: [
     ['#rl-unreviewed', 'rl-unreviewed'],
@@ -254,7 +256,7 @@ OPTIONS.export.push(['.help-target:has([data-help="review-file"]) button:not(.he
  *  have, and the "?" buttons the sweeps below must find. */
 const HELP_IDS = [
   'assume-polarity', 'basis-switch', 'col-picker', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-title',
-  'export-files', 'file-alias', 'file-run', 'file-uv', 'flt-hideForms', 'flt-hideRejected', 'flt-level', 'flt-mass',
+  'export-files', 'file-alias', 'file-run', 'file-uv', 'flt-batch', 'flt-hideForms', 'flt-hideRejected', 'flt-insource', 'flt-level', 'flt-mass',
   'flt-minPct', 'flt-onlyTarget', 'flt-polarity', 'flt-rt', 'flt-text', 'flt-verdict', 'heatmap:adducts',
   'heatmap:ceiling', 'heatmap:charge', 'heatmap:export', 'heatmap:floor', 'heatmap:hide-excluded', 'heatmap:iscale',
   'heatmap:kind', 'heatmap:legend', 'heatmap:marks', 'heatmap:polarity', 'heatmap:ramp', 'heatmap:range',

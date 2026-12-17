@@ -775,6 +775,34 @@
       value_of: 'flt-verdict'
     },
 
+    // filters.js apply(): insource 'only' keeps species with the judgement INSOURCE_CANDIDATE,
+    // 'hide' drops them; the select is drawn only when the result has such a species
+    'flt-insource': {
+      title_zh: '源内碎片（筛选）',
+      what_zh: '按“可能是源内碎片”的判别意见筛选：「只看候选」只保留与强得多的物种共洗脱的较低质量，「隐藏候选」不显示它们；括号中是物种数。' +
+        '候选只是标记，仅凭洗脱无法与共洗脱的杂质区分。作用于物种表和「审阅」页的物种列表；只改变显示，不重新处理，也不影响导出。' +
+        '结果中有候选时才显示此项。',
+      default_zh: '全部。所选记在本机浏览器中，下次打开页面时沿用。',
+      when_zh: '集中核对源内碎片候选（可接着用「批量判定」一次设定结论），或审阅其他物种时把它们隐藏。',
+      doc: 'review#filters',
+      see: ['judgements#insource-candidate', 'settings#insource'],
+      type_zh: '选项',
+      value_of: 'flt-insource'
+    },
+
+    // filters.js batchDialog(): store.js S.batchDecide over the species rows apply() shows;
+    // skips species with a verdict unless unticked; the toast's 「撤销」 restores them
+    'flt-batch': {
+      title_zh: '批量判定',
+      what_zh: '对当前筛选出的全部物种（不含加合物形式行）一次设定人工结论（确认、否决、存疑或清除）和/或「计入总量」（计入、不计入，或清除设定、按结论）。' +
+        '默认跳过已有结论的物种。应用后提示中有「撤销」，可把这些物种恢复原样；之后也可以逐个物种再改。结论写入审阅，随审阅文件保存。',
+      default_zh: '人工结论和计入总量都为「不改」，勾选「跳过已有结论的物种」。',
+      when_zh: '先用筛选选出一批同类物种（例如「源内碎片」设为「只看候选」并逐个看过曲线后），再一次给出结论。',
+      doc: 'review#batch',
+      see: ['review#verdicts', 'review#include-in-total'],
+      type_zh: '按钮'
+    },
+
     // filters.js apply(): form rows dropped when hideForms
     'flt-hideForms': {
       title_zh: '隐藏加合物形式行',

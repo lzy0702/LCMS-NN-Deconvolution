@@ -292,7 +292,7 @@
   function defaultFilters() {
     return {text: '', minPct: null, rtMin: null, rtMax: null, massMin: null, massMax: null,
             polarity: 'all', level: 'any', verdict: 'all', hideForms: false, onlyTarget: false,
-            hideRejected: false};
+            hideRejected: false, insource: 'all'};
   }
 
   function newReview() {
@@ -934,6 +934,38 @@
     d.decided_at = U.nowIso();
     pruneDecision(id);
     touch(cleanId(id));
+  };
+  /** One verdict and/or 计入总量 for many species at once (the 「批量判定」 of the results
+   *  page): ``patch`` {verdict?: verdict|null, include_in_total?: true|false|null}; a key left
+   *  out is not changed. One draft save and one review:changed for the lot. Returns a function
+   *  that puts every species back as it was (its decision, or none). */
+  S.batchDecide = function (ids, patch) {
+    patch = patch || {};
+    if ('verdict' in patch && patch.verdict && U.VERDICTS.indexOf(patch.verdict) < 0) {
+      throw new Error('unknown verdict ' + patch.verdict);
+    }
+    var before = {};
+    var now = U.nowIso();
+    (ids || []).forEach(function (id) {
+      if (id === null || id === undefined) return;
+      var key = String(id), old = S.review.decisions[key];
+      before[key] = old ? JSON.parse(JSON.stringify(old)) : null;
+      var d = decisionFor(id);
+      if ('verdict' in patch) d.verdict = patch.verdict || null;
+      if ('include_in_total' in patch) {
+        d.include_in_total = patch.include_in_total === null || patch.include_in_total === undefined ? null : !!patch.include_in_total;
+      }
+      d.decided_at = now;
+      pruneDecision(id);
+    });
+    if (Object.keys(before).length) touch();
+    return function undo() {
+      Object.keys(before).forEach(function (key) {
+        if (before[key]) S.review.decisions[key] = before[key];
+        else delete S.review.decisions[key];
+      });
+      if (Object.keys(before).length) touch();
+    };
   };
   S.setAnalyst = function (name) {
     S.review.reviewer = String(name || '');

@@ -152,6 +152,8 @@ CODE_LABEL_ZH = {
     "ADDUCT_BOUND_RECEIVED": "来自超限加合物列",
     "ADDUCT_NEAR_MODIFICATION": "加合物与修饰质量相近",
     "UNATTRIBUTED_ADDUCT": "未归属的加合物信号",
+    "INSOURCE_CANDIDATE": "可能是源内碎片",
+    "INSOURCE_FRAGMENTS": "有源内碎片候选",
     "ISOBARIC_SPLIT": "从同量加合物形式中分出",
     "FORM_SPLIT": "加合物形式已分出物种",
     "FORM_EXPLAINED": "形式含其他物种离子",
@@ -180,6 +182,7 @@ CODE_LABEL_ZH = {
     "RUN_MASS_TRACE_ONLY": "仅由质量迹线发现的物种",
     "RUN_SATURATION": "饱和汇总",
     "RUN_UNATTRIBUTED": "未归属加合物信号汇总",
+    "RUN_INSOURCE": "源内碎片候选汇总",
     "RUN_LOCK_MASS": "锁定质量校正",
     "RUN_UV_DELAY": "UV 与 MS 的时间差",
     "RUN_UV_SCOPE": "UV 纯度计入范围",
@@ -235,6 +238,19 @@ def _zs(zs) -> str:
 
 def _mass(x) -> str:
     return f"{_f(x)} Da"
+
+
+#: the neutral losses :mod:`lcmsdeconv.features.insource` names, in Chinese
+_BASE_ZH = {"A": "腺嘌呤", "G": "鸟嘌呤", "C": "胞嘧啶", "U": "尿嘧啶", "T": "胸腺嘧啶"}
+LOSS_ZH = {"H2O": "水", "NH3": "氨", "H2O+NH3": "水和氨", "CO2": "CO2", "HPO3": "HPO3（偏磷酸）",
+           "H3PO4": "磷酸", "Hex": "己糖", "HexNAc": "HexNAc", "dHex": "脱氧己糖",
+           "NeuAc": "唾液酸（NeuAc）"}
+LOSS_ZH.update({b: f"碱基 {b}（{n}）" for b, n in _BASE_ZH.items()})
+LOSS_ZH.update({f"{b}+H2O": f"碱基 {b}（{n}）和水" for b, n in _BASE_ZH.items()})
+
+
+def loss_zh(name) -> str:
+    return LOSS_ZH.get(str(name), str(name))
 
 
 def _join(items, sep: str = "；") -> str:
@@ -663,6 +679,15 @@ _RENDER: dict[str, Any] = {
         f"在其电荷态（z = {_zs(p.get('charges'))}）上有与之共洗脱的 {p.get('adduct', '')} 信号，"
         f"未归属于任何物种或加合物形式（为基础信号的 {_f(p.get('share'), 3)}）。仅供参考，"
         "不改变含量。"),
+    "INSOURCE_CANDIDATE": lambda p: (
+        f"与 {_mass(p.get('parent_mass'))} 的物种（#{p.get('parent', '-')}，强 "
+        f"{_f(p.get('ratio'), 1)} 倍）共洗脱的较低质量，质量差 {_f(p.get('delta'))} Da"
+        + (f"，相当于丢失{loss_zh(p.get('loss'))}" if p.get("loss") else "")
+        + (f"，曲线相关 r = {_f(p.get('profile_r'))}" if p.get("profile_r") is not None else "")
+        + "：可能是源内碎片。仅凭洗脱无法与共洗脱的杂质区分；只做标记，不改变含量。"),
+    "INSOURCE_FRAGMENTS": lambda p: (
+        f"有 {p.get('n', '-')} 个较低质量与之共洗脱、信号远弱于它（"
+        + "、".join(f"#{i}" for i in p.get("ids") or []) + "）：可能是它的源内碎片。"),
     "ISOBARIC_SPLIT": _isobaric_split,
     "FORM_SPLIT": lambda p: ("该加合物形式中有一部分按洗脱曲线分出为独立物种："
                              + (f"{p['adduct']} -> " if p.get("adduct") else "")
@@ -722,6 +747,9 @@ _RENDER: dict[str, Any] = {
         f"检测到饱和：{p.get('n_peaks', 0)} 个 TIC 峰被标记，{p.get('n_frames', 0)} 张 MS 谱图"
         "检测器信号削顶。被标记峰的 MS 面积偏低，宜以 UV 定量，或稀释后重新进样。"),
     "RUN_UNATTRIBUTED": lambda p: f"列出了 {p.get('n', '-')} 条未归属的加合物信号（仅供参考）。",
+    "RUN_INSOURCE": lambda p: (
+        f"{p.get('n', '-')} 个物种是与强 {_f(p.get('min_ratio'), 1)} 倍以上的物种共洗脱的较低质量，"
+        "标为源内碎片候选（只做标记，不改变含量）。"),
     "RUN_LOCK_MASS": lambda p: (
         f"锁定质量 {_g(p.get('reference_mz'))}：m/z 校正 {_f(p.get('applied_ppm'), 1)} ppm"
         + (f"，漂移 {_f(p.get('drift_ppm'), 1)} ppm" if p.get("drift_ppm") is not None else "")

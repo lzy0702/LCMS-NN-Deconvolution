@@ -377,15 +377,15 @@
                 '判别意见的「说明」= 打开解释；「软件提示」单击展开'],
      help: 'col-picker'},
     // filters.js draw(): #flt-text, 含量 ≥, RT, 质量, 极性 (both polarities only), 判别, 审阅,
-    // switches 隐藏加合物形式行 / 只看与样品相符 / 隐藏已否决, #flt-reset 「重置筛选」; the review
-    // list follows the same filters
+    // 源内碎片 (only with candidates), switches 隐藏加合物形式行 / 只看与样品相符 / 隐藏已否决,
+    // #flt-reset 「重置筛选」, #flt-batch 「批量判定…」; the review list follows the same filters
     {page: 'results', id: 'results.filters', order: 20, anchor: '#results-filters', place: 'bottom',
      pre_zh: B0,
      title_zh: '筛选',
-     lines_zh: ['搜索 = 名称、质量、编号或备注',
-                '按含量、RT、质量、判别和审阅状态筛选',
+     lines_zh: ['搜索 = 名称、质量、编号或备注；也作用于「审阅」列表',
+                '按含量、RT、质量、判别、审阅状态和源内碎片候选筛选',
                 '开关：隐藏加合物形式行、只看与样品相符、隐藏已否决',
-                '「重置筛选」= 全部恢复；也作用于「审阅」列表'],
+                '「重置筛选」= 全部恢复；「批量判定…」= 一次设定结论（可撤销）'],
      help: 'flt-text'},
     // results.js drawTable(): th click sorts ascending -> descending -> off (not the columns
     // _include 计入总量 and _comment 审阅备注); row click / Enter ->

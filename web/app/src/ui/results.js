@@ -645,6 +645,23 @@
     if (it && it.scrollIntoView) it.scrollIntoView({block: 'nearest'});
   }
 
+  /** Buttons that open the species a judgement names: the parent of a candidate in-source
+   *  fragment (「转到母体 #n」), the candidates of a parent (「#n」 each). */
+  function relatedLinks(j) {
+    var p = j && j.params || {};
+    var ids = j.code === 'INSOURCE_CANDIDATE' && p.parent !== null && p.parent !== undefined ? [p.parent] :
+      j.code === 'INSOURCE_FRAGMENTS' ? (p.ids || []) : [];
+    ids = ids.filter(function (x) { return S.species(x); });
+    if (!ids.length) return null;
+    return h('span', {class: 'jrel'}, ids.map(function (x) {
+      var b = h('button', {type: 'button', class: 'small link', dataset: {goto: String(x)},
+                           title: '在审阅中打开 #' + x},
+                (j.code === 'INSOURCE_CANDIDATE' ? '转到母体 #' : '#') + x);
+      b.addEventListener('click', function () { select(x); });
+      return b;
+    }));
+  }
+
   function select(sid) {
     if (sid === null || sid === undefined || sid === '') return;
     var n = Number(sid);
@@ -871,6 +888,7 @@
         return h('li', {class: 'l-' + (j.level || 'info')},
           h('span', {class: 'jb l-' + (j.level || 'info'), title: '代码 ' + j.code}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en, ' ',
           h('a', {href: '#doc:' + docLinkFor(j.code), dataset: {doc: docLinkFor(j.code)}, class: 'small'}, '说明'),
+          relatedLinks(j),
           j.text_en && j.text_en !== j.text_zh ? h('div', {class: 'en'}, j.text_en) : null);
       })) : h('p', {class: 'hint'}, '没有判别意见。')));
 

@@ -969,6 +969,30 @@ def _later_elution():
     return fig
 
 
+@fig_("insource-candidate")
+def _insource_candidate():
+    """A lower mass that follows its parent scan by scan (left) beside one at the same mass
+    difference that elutes on its own (right); the weak trace drawn 12 times taller as well."""
+    fig, gs = figure(1, [2.4])
+    t = np.linspace(3.7, 4.3, 1200)
+    parent = peak(t, 4.0, 0.035, 1.0, tail=1.3)
+    for col, (rt, sigma, tail) in ((0, (4.0, 0.035, 1.3)), (1, (3.96, 0.05, 1.0))):
+        ax = fig.add_subplot(gs[0, col])
+        frag = peak(t, rt, sigma, 1 / 12, tail=tail)
+        trace(ax, t, parent + noise(t, 0.003, 61), BLUE, lw=1.3, label=f"母体 {M:.0f} Da")
+        trace(ax, t, frag + noise(t, 0.001, 62 + col), ORANGE, lw=1.2,
+              label=f"{M - 135.13:.0f} Da（低 135 Da）")
+        trace(ax, t, 12 * frag, ORANGE, lw=0.9, ls=(0, (3, 2)), label="同一曲线 × 12")
+        style(ax, "保留时间 (min)", "强度（母体峰顶 = 1）", ylim=(0, 1.3))
+        legend(ax, loc="upper left")
+        band = frag >= 0.05 * frag.max()  # the band the software compares the traces over
+        r = float(np.corrcoef(frag[band], parent[band])[0, 1])
+        note(ax, rt + 0.06, 0.62, f"r = {r:.2f}", color=ORANGE)
+    heading(fig.axes[0], "正例", "与母体同步、峰形相同：多为源内碎片")
+    heading(fig.axes[1], "反例", "峰顶提前、峰形更宽：更可能是独立杂质")
+    return fig
+
+
 @fig_("mono-not-read")
 def _mono_not_read():
     fig, gs = figure(1, [2.4])

@@ -159,6 +159,10 @@ class ProcessResult:
     #: (:func:`lcmsdeconv.features.adduct_check.unattributed_adduct_signal`); None where
     #: ``deconvolution.adducts.unattributed_check`` is off
     unattributed_adduct_signal: list | None = None
+    #: lower masses that elute with a species at least insource_min_ratio times stronger:
+    #: candidate in-source fragments (:func:`lcmsdeconv.features.insource.insource_candidates`),
+    #: marked only; None where ``linking.insource_candidates`` is off
+    insource_candidates: dict | None = None
     #: the fitted adduct columns whose reading did not follow their species' elution, taken out
     #: (``linking.trim_untracked_forms``,
     #: :func:`lcmsdeconv.features.isobaric.trim_untracked_forms`): columns tested, columns
@@ -202,7 +206,9 @@ class ProcessResult:
             if self.adduct_evidence_run is not None else {}) | (
             {"form_trim": self.form_trim} if self.form_trim is not None else {}) | (
             {"unattributed_adduct_signal": self.unattributed_adduct_signal}
-            if self.unattributed_adduct_signal is not None else {}) | {
+            if self.unattributed_adduct_signal is not None else {}) | (
+            {"insource_candidates": self.insource_candidates}
+            if self.insource_candidates is not None else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
             "purity": self.purity,
@@ -1139,6 +1145,16 @@ def process_run(
         result.unattributed_adduct_signal = unattributed_adduct_signal(all_species, view,
                                                                        instrument, libs)
         result.timings["unattributed_check_s"] = time.perf_counter() - t_un
+
+    # lower masses eluting with a much stronger species: candidate in-source fragments, marked
+    # only (no species dropped, merged or counted differently)
+    if all_species and getattr(method.linking, "insource_candidates", True):
+        from .features.insource import insource_candidates
+
+        lk = method.linking
+        result.insource_candidates = insource_candidates(
+            all_species, float(getattr(lk, "insource_min_ratio", 5.0)),
+            float(getattr(lk, "insource_rt_tol", 0.05)), float(getattr(lk, "insource_min_r", 0.7)))
 
     if all_species:
         annotate_species(all_species)

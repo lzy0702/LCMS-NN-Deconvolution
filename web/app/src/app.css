@@ -566,6 +566,7 @@ details.runj-info[open] > summary .muted { display: none; }
 .judgements li.l-warn { border-color: var(--lvl-warn); }
 .judgements li.l-problem { border-color: var(--bad); }
 .judgements li.l-info { border-color: var(--lvl-info); }
+.judgements .jrel button { margin-left: 6px; }
 .notes-list { list-style: none; padding: 0; margin: 4px 0; }
 .notes-list li { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; border-bottom: 1px dashed var(--line); }
 .notes-list li .t { flex: 1 1 auto; }
@@ -620,6 +621,9 @@ details.runj-info[open] > summary .muted { display: none; }
 .dialog-body h3 { margin-top: 0; }
 .dialog-body pre { max-height: 280px; overflow: auto; background: var(--panel); padding: 8px; font: 12px/1.45 var(--mono); white-space: pre-wrap; word-break: break-all; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.batch-grid { display: grid; grid-template-columns: max-content minmax(10em, 16em); gap: 8px 12px; align-items: center; margin: 10px 0; }
+.batch-skip { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.toast button { margin-left: 4px; pointer-events: auto; }
 .toasts { position: fixed; right: 14px; bottom: 36px; display: flex; flex-direction: column; gap: 6px; z-index: 50; pointer-events: none; }
 .toast { background: var(--toast-bg); color: var(--toast-fg); padding: 7px 12px; border-radius: 6px; box-shadow: 0 4px 14px var(--shadow-lg);
          max-width: 440px; transition: opacity .3s; font-size: 12.5px; }

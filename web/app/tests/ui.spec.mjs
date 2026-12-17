@@ -375,6 +375,75 @@ uiTest('species table: filters change the counts, sorting orders the rows', asyn
   await ctx.close();
 });
 
+uiTest('in-source fragment candidates: filter, batch verdict with undo, links to the parent', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_protein.mzML');
+  const count = () => page.$$eval('#species-table tbody tr[data-sid]:not(.form-row)', (r) => r.length);
+  const total = await count();
+  const cands = await page.evaluate(() => LCMS.store.rows().filter((r) => !r.form_row && LCMS.ui.filters.isInsource(r)).map((r) => r.species_id));
+  assert.ok(cands.length >= 2, 'candidates in the protein run: ' + cands.length);
+  assert.ok(await page.isVisible('#flt-insource'));
+  assert.match(await page.textContent('#flt-insource'), new RegExp('只看候选（' + cands.length + '）'));
+  // only the candidates, then all but them
+  await page.selectOption('#flt-insource', 'only');
+  await page.waitForFunction((n) => document.querySelectorAll('#species-table tbody tr[data-sid]:not(.form-row)').length === n, cands.length);
+  const shown = await page.$$eval('#species-table tbody tr[data-sid]:not(.form-row)', (r) => r.map((x) => Number(x.dataset.sid)));
+  assert.deepEqual([...shown].sort((a, b) => a - b), [...cands].sort((a, b) => a - b));
+  await page.selectOption('#flt-insource', 'hide');
+  await page.waitForFunction((n) => document.querySelectorAll('#species-table tbody tr[data-sid]:not(.form-row)').length === n, total - cands.length);
+  await page.selectOption('#flt-insource', 'only');
+  await page.waitForFunction((n) => document.querySelectorAll('#species-table tbody tr[data-sid]:not(.form-row)').length === n, cands.length);
+  // one of them reviewed already: skipped by default, changed when asked
+  const first = cands[0];
+  await page.evaluate((id) => LCMS.store.setDecision(id, 'confirmed'), first);
+  await page.click('#flt-batch');
+  await page.waitForSelector('#error-dialog[open] #batch-apply');
+  assert.ok(await page.isDisabled('#batch-apply'), 'nothing chosen yet');
+  await page.selectOption('#batch-verdict', 'rejected');
+  assert.equal((await page.textContent('#batch-apply')).trim(), '应用到 ' + (cands.length - 1) + ' 个物种');
+  await page.uncheck('#batch-skip');
+  assert.equal((await page.textContent('#batch-apply')).trim(), '应用到 ' + cands.length + ' 个物种');
+  await page.check('#batch-skip');
+  await page.selectOption('#batch-include', 'false');
+  await page.click('#batch-apply');
+  await page.waitForSelector('#error-dialog:not([open])', { state: 'attached' });
+  const states = () => page.evaluate((ids) => ids.map((id) => { const d = LCMS.store.decision(id); return d ? [d.verdict || null, d.include_in_total === undefined ? null : d.include_in_total] : [null, null]; }), cands);
+  const after = await states();
+  assert.deepEqual(after[0], ['confirmed', null], 'the reviewed one is left as it was');
+  for (const s of after.slice(1)) assert.deepEqual(s, ['rejected', false]);
+  // species the filters hide are not touched
+  const others = await page.evaluate((ids) => LCMS.store.rows().filter((r) => !r.form_row && !ids.includes(r.species_id))
+    .filter((r) => { const d = LCMS.store.decision(r.species_id); return d && d.verdict; }).length, cands);
+  assert.equal(others, 0);
+  // 撤销 in the toast puts them back
+  await page.waitForSelector('#batch-undo');
+  assert.match(await page.textContent('#toasts'), new RegExp('已对 ' + (cands.length - 1) + ' 个物种设定：否决，不计入总量'));
+  await page.click('#batch-undo');
+  const undone = await states();
+  assert.deepEqual(undone[0], ['confirmed', null]);
+  for (const s of undone.slice(1)) assert.deepEqual(s, [null, null]);
+  // cancel changes nothing
+  await page.click('#flt-batch');
+  await page.waitForSelector('#error-dialog[open] #batch-verdict');
+  await page.selectOption('#batch-verdict', 'uncertain');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#error-dialog:not([open])', { state: 'attached' });
+  assert.deepEqual(await states(), undone);
+  // the review panel links a candidate to its parent and back
+  const cand = cands[1];
+  const parent = await page.evaluate((id) => LCMS.store.species(id).judgements.find((j) => j.code === 'INSOURCE_CANDIDATE').params.parent, cand);
+  await page.selectOption('#flt-insource', 'all');
+  await page.evaluate((id) => { LCMS.ui.results.select(id); LCMS.ui.shell.show('review'); }, cand);
+  await page.waitForSelector('#review-judgements button[data-goto="' + parent + '"]');
+  assert.match(await page.textContent('#review-judgements button[data-goto="' + parent + '"]'), new RegExp('转到母体 #' + parent));
+  await page.click('#review-judgements button[data-goto="' + parent + '"]');
+  await page.waitForFunction((p) => String(LCMS.store.selected) === String(p), parent);
+  await page.waitForSelector('#review-judgements button[data-goto="' + cand + '"]');
+  assert.equal((await page.textContent('#review-judgements button[data-goto="' + cand + '"]')).trim(), '#' + cand);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('review keyboard flow changes the store and survives a reload (autosave)', async () => {
   const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true });
   let { page, errors } = await openPage('?mock=1&fast=1', ctx);

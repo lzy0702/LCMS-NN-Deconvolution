@@ -6,6 +6,20 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Candidate in-source fragments are marked, never dropped** (`linking.insource_candidates`, on
+  in every method; `insource_min_ratio` 5, `insource_rt_tol` 0.05 min, `insource_min_r` 0.7). A
+  species of the same polarity whose apex lies within the tolerance of a species at least 5 times
+  its amount and more than 1.5 Da heavier, and whose trace follows that species' (Pearson r over
+  the points of its own peak above 5 % of its apex, where there are at least four), gets the
+  judgement `INSOURCE_CANDIDATE` naming the strongest such parent, the mass difference and, where
+  it matches one, the loss (H2O, NH3, CO2 for peptides; a base, base + H2O, HPO3 or H3PO4 for
+  nucleic acids; a sugar residue for glycans); the parent gets `INSOURCE_FRAGMENTS` and the run
+  `RUN_INSOURCE`, and `results.json`'s summary lists them under `insource_candidates`. Adduct forms,
+  species without an amount and possible harmonics are not tested. Elution alone does not tell an
+  in-source fragment from a co-eluting impurity (the n-1 shortmer under the main peak of a
+  synthetic oligonucleotide run is marked too), so nothing is merged, dropped or left out of the
+  total: amounts and every other output are as before. The page can show only the candidates or
+  hide them, and sets one verdict for every species its filters show (「批量判定…」, with undo).
 - **A run with an analysis window finds its regions on the whole run's trace**
   (`regions.window_trace`: `run`, the default for every method and left out of a method file while
   it holds; `window` integrates the trace cut to the window, as before). The whole run's TIC (or UV)

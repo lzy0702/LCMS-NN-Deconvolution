@@ -126,6 +126,13 @@ CODES: dict[str, dict[str, Any]] = {
     "UNATTRIBUTED_ADDUCT": {"scope": "species", "level": "info",
                             "source": "unattributed_adduct_signal",
                             "example": {"adduct": "+Na", "share": 0.042, "charges": [4, 5]}},
+    # --- lower masses eluting with a much stronger species (features/insource.py)
+    "INSOURCE_CANDIDATE": {"scope": "species", "level": "info", "source": "insource_candidates",
+                           "example": {"parent": 3, "parent_mass": 6795.42, "delta": -135.13,
+                                       "ratio": 12.4, "profile_r": 0.96, "loss": "A",
+                                       "mass_kind": "average", "parent_rt": 4.02}},
+    "INSOURCE_FRAGMENTS": {"scope": "species", "level": "info", "source": "insource_candidates",
+                           "example": {"n": 2, "ids": [7, 9]}},
     # --- species isobaric with an adduct form (features/isobaric.py)
     "ISOBARIC_SPLIT": {"scope": "species", "level": "warn", "source": "ISOBARIC_FLAG",
                        "example": {"adduct": "+TPAO", "parent_mass": 6812.4, "z": 3.4,
@@ -200,6 +207,8 @@ CODES: dict[str, dict[str, Any]] = {
                        "example": {"n_peaks": 1, "n_frames": 0}},
     "RUN_UNATTRIBUTED": {"scope": "run", "level": "info", "source": "unattributed_adduct_signal",
                          "example": {"n": 3}},
+    "RUN_INSOURCE": {"scope": "run", "level": "info", "source": "insource_candidates",
+                     "example": {"n": 4, "min_ratio": 5.0}},
     "RUN_LOCK_MASS": {"scope": "run", "level": "info", "source": "lock_mass",
                       "example": {"reference_mz": 554.2615, "applied_ppm": -3.2,
                                   "drift_ppm": 1.1, "scans": 40}},
@@ -762,7 +771,29 @@ def species_judgements(species, result=None) -> list[dict[str, Any]]:
                     "charges": [st.get("z") for st in rec.get("states") or []]}))
         out += _uv_scope_judgements(d, res)
         out += _edge_judgements(d, res)
+        out += _insource_judgements(sid, res)
     return sort_judgements(out)
+
+
+def _insource_candidates(res: _Result) -> list[dict]:
+    block = res.get("insource_candidates")
+    return list(block.get("candidates") or []) if isinstance(block, dict) else []
+
+
+def _insource_judgements(sid, res: _Result) -> list[dict]:
+    """The species as a candidate in-source fragment of a stronger co-eluting species, and as
+    the parent of such candidates (results.json ``insource_candidates``)."""
+    out = []
+    recs = _insource_candidates(res)
+    for rec in recs:
+        if rec.get("id") == sid:
+            out.append(make("INSOURCE_CANDIDATE", {k: rec.get(k) for k in (
+                "parent", "parent_mass", "delta", "ratio", "profile_r", "loss", "mass_kind",
+                "parent_rt")}))
+    kids = [rec.get("id") for rec in recs if rec.get("parent") == sid]
+    if kids:
+        out.append(make("INSOURCE_FRAGMENTS", {"n": len(kids), "ids": kids}))
+    return out
 
 
 def _kept_out_reasons(d: dict, res: _Result) -> dict[tuple[str, str], dict]:
@@ -1028,6 +1059,10 @@ def run_judgements(result) -> list[dict[str, Any]]:
     un = res.get("unattributed_adduct_signal")
     if un:
         out.append(make("RUN_UNATTRIBUTED", {"n": len(un)}))
+    ins = _insource_candidates(res)
+    if ins:
+        out.append(make("RUN_INSOURCE", {"n": len(ins), "min_ratio": (
+            res.get("insource_candidates") or {}).get("min_ratio")}))
     lock = res.get("lock_mass")
     if lock:
         out.append(make("RUN_LOCK_MASS", {k: lock.get(k) for k in (
@@ -1164,6 +1199,14 @@ def render_en(code: str, p: dict) -> str:
         "UNATTRIBUTED_ADDUCT": lambda: f"unattributed {p.get('adduct')} signal at z "
                                        f"{_zs(p.get('charges'))} ({_num(p.get('share'), 3)} of "
                                        "the base signal)",
+        "INSOURCE_CANDIDATE": lambda: f"lower mass co-eluting with {_num(p.get('parent_mass'))} "
+                                      f"Da (species {p.get('parent')}, {_num(p.get('ratio'), 1)} x "
+                                      f"stronger, delta {_num(p.get('delta'))} Da"
+                                      + (f", -{p.get('loss')}" if p.get("loss") else "")
+                                      + "): candidate in-source fragment",
+        "INSOURCE_FRAGMENTS": lambda: f"{p.get('n')} lower masses co-elute with it: candidate "
+                                      "in-source fragments (species "
+                                      + ", ".join(str(i) for i in p.get("ids") or []) + ")",
         "ISOBARIC_SPLIT": lambda: f"isobaric with the {p.get('adduct')} form of "
                                   f"{_num(p.get('parent_mass'))} Da: split from it by its "
                                   "elution profile",
@@ -1220,6 +1263,9 @@ def render_en(code: str, p: dict) -> str:
         "RUN_SATURATION": lambda: f"saturation: {p.get('n_peaks')} TIC peaks flagged, "
                                   f"{p.get('n_frames')} clipped MS frames",
         "RUN_UNATTRIBUTED": lambda: f"{p.get('n')} unattributed adduct signals listed",
+        "RUN_INSOURCE": lambda: f"{p.get('n')} species are lower masses co-eluting with a species "
+                                f"at least {_num(p.get('min_ratio'), 1)} x stronger: candidate "
+                                "in-source fragments",
         "RUN_LOCK_MASS": lambda: f"lock mass {p.get('reference_mz')}: m/z corrected by "
                                  f"{p.get('applied_ppm')} ppm",
         "RUN_UV_DELAY": lambda: f"UV-to-MS delay {p.get('delay_min')} min "

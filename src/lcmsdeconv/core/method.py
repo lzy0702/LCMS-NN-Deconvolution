@@ -475,6 +475,16 @@ class LinkSettings:
     #: in a weak species' column. What is taken out is attributed to no species; the parent's
     #: flags say how much of the form it was. Off by default
     trim_untracked_forms: bool = False
+    #: mark lower masses that elute with a much stronger species of their polarity as candidate
+    #: in-source fragments (:func:`lcmsdeconv.features.insource.insource_candidates`): the
+    #: parent at least ``insource_min_ratio`` times stronger, heavier by more than 1.5 Da, its
+    #: apex within ``insource_rt_tol`` min and its trace following the candidate's (Pearson r
+    #: at least ``insource_min_r`` where both traces have the scans). Marks only: nothing is
+    #: dropped, merged or counted differently. On by default
+    insource_candidates: bool = True
+    insource_min_ratio: float = 5.0
+    insource_rt_tol: float = 0.05
+    insource_min_r: float = 0.7
 
 
 @dataclass

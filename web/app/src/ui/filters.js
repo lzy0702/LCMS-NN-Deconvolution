@@ -24,8 +24,29 @@
     ownBasis: ownBasis,
     codeLevels: codeLevels,
     counts: function () { return apply().counts; },
+    isInsource: isInsource,
+    batch: batchDialog,
     draw: draw
   };
+
+  // the judgement that marks a candidate in-source fragment (lcmsdeconv.features.insource)
+  var INSOURCE = 'INSOURCE_CANDIDATE';
+  /** Whether a species row is marked as a candidate in-source fragment (its own species'
+   *  judgements, or the row's levels where the bundle gives only those); form rows never. */
+  function isInsource(row) {
+    if (!row || row.form_row) return false;
+    var id = row.species_id;
+    var sp = id !== null && id !== undefined ? S.species(id) : null;
+    if (sp && (sp.judgements || []).some(function (j) { return j && j.code === INSOURCE; })) return true;
+    var own = row.judgement_levels;
+    return !!(own && typeof own === 'object' && own[INSOURCE]);
+  }
+  function anyInsource() {
+    var b = S.bundle;
+    return !!b && Object.keys(b.species || {}).some(function (k) {
+      return (b.species[k].judgements || []).some(function (j) { return j && j.code === INSOURCE; });
+    });
+  }
 
   /** The row's primary percent: all forms where the result merged the adduct forms, else the base form. */
   function primaryPct(row) {
@@ -113,7 +134,7 @@
     var target = matchedIds();
     var counts = {rows: rows.length, species: 0, shownSpecies: 0, shownForms: 0, forms: 0,
                   warn: 0, problem: 0, reviewed: 0, warnReviewed: 0, confirmed: 0, rejected: 0, uncertain: 0, unreviewed: 0,
-                  target: 0};
+                  target: 0, insource: 0};
     var out = [];
     var parentShown = false;
     rows.forEach(function (row) {
@@ -132,6 +153,8 @@
       if (lvl === 'problem') counts.problem++;
       if (v) { counts.reviewed++; counts[v]++; if (lvl === 'warn' || lvl === 'problem') counts.warnReviewed++; } else counts.unreviewed++;
       if (target[String(id)]) counts.target++;
+      var ins = isInsource(row);
+      if (ins) counts.insource++;
 
       var ok = true;
       if (text) {
@@ -158,6 +181,8 @@
       if (ok && f.verdict && f.verdict !== 'all') ok = f.verdict === 'none' ? !v : v === f.verdict;
       if (ok && f.hideRejected) ok = v !== 'rejected';
       if (ok && f.onlyTarget) ok = !!target[String(id)];
+      if (ok && f.insource === 'only') ok = ins;
+      if (ok && f.insource === 'hide') ok = !ins;
       parentShown = ok;
       if (ok) { out.push(row); counts.shownSpecies++; }
     });
@@ -236,10 +261,19 @@
     root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '审阅'),
       sel('verdict', [['all', '全部'], ['none', '未审阅'], ['confirmed', '确认'], ['rejected', '否决'], ['uncertain', '存疑']], '审阅结论'),
       helpBtn('flt-verdict', '审阅')));
+    if (anyInsource() || (S.filters.insource && S.filters.insource !== 'all')) {
+      root.appendChild(h('span', {class: 'fgroup'}, h('span', {class: 'lbl'}, '源内碎片'),
+        sel('insource', [['all', '全部'], ['only', '只看候选'], ['hide', '隐藏候选']], '源内碎片候选'),
+        helpBtn('flt-insource', '源内碎片')));
+    }
     swHelp('hideForms', '隐藏加合物形式行', '不显示列在物种下方的加合物形式子行');
     swHelp('onlyTarget', '只看与样品相符', '只显示与「样品信息」理论值相符的物种（需先填写样品信息）');
     swHelp('hideRejected', '隐藏已否决');
     root.appendChild(reset);
+    var batch = h('button', {type: 'button', class: 'small', id: 'flt-batch',
+                             title: '对当前筛选出的全部物种设定人工结论或计入总量'}, '批量判定…');
+    batch.addEventListener('click', function () { batchDialog(); });
+    root.appendChild(h('span', {class: 'fgroup'}, batch, helpBtn('flt-batch', '批量判定')));
     root.appendChild(h('span', {class: 'counts', id: 'flt-counts'}));
     updateCounts();
   }
@@ -265,5 +299,99 @@
     }
     var tg = document.getElementById('flt-onlyTarget');
     if (tg) tg.disabled = !S.match && !S.filters.onlyTarget;
+    var ins = document.getElementById('flt-insource');
+    if (ins) {
+      ins.options[1].textContent = '只看候选（' + c.insource + '）';
+      ins.options[2].textContent = '隐藏候选（' + (c.species - c.insource) + ' 个其他物种）';
+    }
+    var bt = document.getElementById('flt-batch');
+    if (bt) bt.disabled = !c.shownSpecies;
+  }
+
+  // -------------------------------------------------------------- batch verdicts
+  /** The species ids the filters show now (species rows only, in table order). */
+  function shownIds() {
+    return apply().rows.filter(function (r) { return !r.form_row && r.species_id !== null && r.species_id !== undefined; })
+      .map(function (r) { return r.species_id; });
+  }
+
+  /** The dialog 「批量判定」: one verdict and/or 计入总量 for every species the filters show,
+   *  those with a verdict of their own skipped unless asked; resolves the count changed (0 when
+   *  cancelled). The change is one step of the review: 「撤销」 in the toast puts every species
+   *  back as it was. */
+  function batchDialog() {
+    var ids = shownIds();
+    if (!ids.length) return Promise.resolve(0);
+    return new Promise(function (resolve) {
+      var dlg = document.getElementById('error-dialog');
+      U.clear(dlg);
+      var vsel = h('select', {id: 'batch-verdict', 'aria-label': '人工结论'},
+        h('option', {value: 'keep'}, '不改'), h('option', {value: 'confirmed'}, '确认'),
+        h('option', {value: 'rejected'}, '否决'), h('option', {value: 'uncertain'}, '存疑'),
+        h('option', {value: 'clear'}, '清除结论（未审）'));
+      var isel = h('select', {id: 'batch-include', 'aria-label': '计入总量'},
+        h('option', {value: 'keep'}, '不改'), h('option', {value: 'true'}, '计入'),
+        h('option', {value: 'false'}, '不计入'), h('option', {value: 'clear'}, '按结论（清除设定）'));
+      var skip = h('input', {type: 'checkbox', id: 'batch-skip'});
+      skip.checked = true;
+      var decided = ids.filter(function (id) { var d = S.decision(id); return d && d.verdict; }).length;
+      var go = h('button', {type: 'button', class: 'primary', id: 'batch-apply'}, '应用');
+      var no = h('button', {type: 'button'}, '取消');
+      var note = h('p', {class: 'muted small', id: 'batch-note'});
+      function targets() { return skip.checked ? ids.filter(function (id) { var d = S.decision(id); return !(d && d.verdict); }) : ids; }
+      function refresh() {
+        var n = targets().length, none = vsel.value === 'keep' && isel.value === 'keep';
+        go.textContent = '应用到 ' + n + ' 个物种';
+        go.disabled = !n || none;
+        note.textContent = none ? '请至少选择一项要设定的内容。' :
+          (n ? '' : '筛选出的物种都已有结论；取消勾选「跳过已有结论的物种」才会改动它们。');
+      }
+      [vsel, isel, skip].forEach(function (el) { el.addEventListener('change', refresh); });
+      dlg.appendChild(h('div', {class: 'dialog-body'},
+        h('h3', null, '批量判定'),
+        h('p', null, '对当前筛选出的 ' + ids.length + ' 个物种（不含加合物形式行）设定：'),
+        h('div', {class: 'batch-grid'},
+          h('label', {for: 'batch-verdict'}, '人工结论'), vsel,
+          h('label', {for: 'batch-include'}, '计入总量'), isel),
+        h('label', {class: 'batch-skip'}, skip, ' 跳过已有结论的物种（' + decided + ' 个）'),
+        note,
+        h('p', {class: 'muted small'}, '应用后可在提示中「撤销」，也可以逐个物种再改。'),
+        h('div', {class: 'dialog-actions'}, no, go)));
+      refresh();
+      function onc() { done(0); }
+      function done(n) { dlg.removeEventListener('cancel', onc); if (dlg.open) dlg.close(); resolve(n); }
+      go.addEventListener('click', function () {
+        var list = targets();
+        var patch = {};
+        if (vsel.value !== 'keep') patch.verdict = vsel.value === 'clear' ? null : vsel.value;
+        if (isel.value !== 'keep') patch.include_in_total = isel.value === 'clear' ? null : isel.value === 'true';
+        var undo = S.batchDecide(list, patch);
+        var what = [];
+        if ('verdict' in patch) what.push(patch.verdict ? U.VERDICT_ZH[patch.verdict] : '清除结论');
+        if ('include_in_total' in patch) what.push(patch.include_in_total === null ? '计入总量按结论' : (patch.include_in_total ? '计入总量' : '不计入总量'));
+        undoToast('已对 ' + list.length + ' 个物种设定：' + what.join('，'), undo);
+        done(list.length);
+      });
+      no.addEventListener('click', function () { done(0); });
+      dlg.addEventListener('cancel', onc);
+      dlg.showModal();
+      vsel.focus();
+    });
+  }
+
+  /** A toast with 「撤销」 that restores the decisions a batch replaced (S.batchDecide's undo). */
+  function undoToast(text, undo) {
+    var box = document.getElementById('toasts');
+    if (!box) return;
+    var btn = h('button', {type: 'button', class: 'small', id: 'batch-undo'}, '撤销');
+    var el = h('div', {class: 'toast info', role: 'status'}, h('span', null, text + '　'), btn);
+    btn.addEventListener('click', function () {
+      undo();
+      if (el.parentNode) el.parentNode.removeChild(el);
+      if (LCMS.ui.toast) LCMS.ui.toast('已撤销批量判定', 'info');
+    });
+    box.appendChild(el);
+    setTimeout(function () { el.classList.add('leaving'); }, 11700);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 12000);
   }
 })();
