@@ -10,6 +10,9 @@ Generated once from a checked chemistry table, then maintained by hand. Conventi
 * an end group's ``smiles`` has one attachment point ``*``, which stands for the
   oligonucleotide's terminal oxygen: the group R replaces the H of that hydroxyl, and the
   change to the molecule (``net_formula``) is R - H. ``ends`` lists the ends it may stand at.
+  An end group whose change cannot be drawn as one fragment (Cap1, whose methyl sits on the
+  *first nucleotide's* 2'-O) has ``smiles`` ``None`` and says why in ``note_zh``; its
+  ``r_formula`` and ``net_formula`` are then the entry's only definition.
 
 Aliases are grouped by style. The sequence reader uses ``prefix``, ``name``, ``base_mod``,
 ``plain_dna``/``plain_rna``/``backbone_dependent`` (by the backbone), ``symbol`` (end
@@ -436,8 +439,9 @@ SPACERS: tuple[dict, ...] = (
      "aliases": {"name": ["Sp18", "Spacer 18", "HEG"], "vendor_code": ["iSp18"]}},
 )
 
-#: end groups: id, ends ("5'", "3'"), names, smiles (one '*': the terminal oxygen), the
-#: group R and the net change R - H, aliases, certainty
+#: end groups: id, ends ("5'", "3'"), names, smiles (one '*': the terminal oxygen, None when
+#: the group cannot be drawn as one fragment - then note_zh says why), the group R and the net
+#: change R - H, aliases, certainty
 END_GROUPS: tuple[dict, ...] = (
     {"id": "phosphate",
      "ends": ["5'", "3'"],
@@ -497,7 +501,9 @@ END_GROUPS: tuple[dict, ...] = (
      "ends": ["5'"],
      "name_zh": "帽结构 Cap1（m7G(5')ppp(5')Nm-，含首位核苷酸的 2'-O-甲基）",
      "name_en": "cap 1: m7G(5')ppp(5')Nm- (includes the first nucleotide's 2'-O-methyl)",
-     "smiles": "*P(=O)(O)OP(=O)(O)OP(=O)([O-])OC[C@H]1O[C@@H](N2C=[N+](C)C3=C2N=C(N)NC3=O)[C@H](O)[C@@H]1O.C",
+     "smiles": None,
+     "note_zh": "Cap1 的 2'-O-甲基在首位核苷酸上，不在帽基团内，无法画成单个端基片段，"
+                "因此这一条只给组成（含该甲基），不给结构。",
      "r_formula": "C12H19N5O13P3",
      "net_formula": "C12H18N5O13P3",
      "aliases": {"symbol": ["Cap1", "Cap 1", "m7GpppNm", "m7G(5')ppp(5')Nm"]},

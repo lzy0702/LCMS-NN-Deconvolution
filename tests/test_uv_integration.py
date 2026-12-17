@@ -266,7 +266,8 @@ def test_the_bundled_methods_read_their_uv_slope_threshold_from_the_noise():
                     q.uv_zone_margin) == ("sample", 0.02, 6.0, 13.0)
         else:
             assert (uv.peak_end, uv.shoulders, uv.height_snr_reject) == ("slope", "off", 0.0)
-            assert uv.slope_noise == ("trace" if name in ("orbitrap_topdown", "polymer_pos")
+            assert uv.slope_noise == ("trace" if name in ("orbitrap_topdown", "polymer_pos",
+                                                          "polymer_nh4_pos")
                                       else "blocks"), name
             assert (m.quant.uv_purity_scope, m.quant.uv_hump_width) == ("all", 0.0)
 

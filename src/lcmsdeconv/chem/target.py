@@ -1044,6 +1044,9 @@ _ATTACH_CACHE: dict[str, str | None] = {}
 
 def _library_attach_atom(eid: str) -> str | None:
     if eid not in _ATTACH_CACHE:
+        if not _LIB_END[eid].get("smiles"):  # given by formula only (see note_zh)
+            _ATTACH_CACHE[eid] = None
+            return None
         try:
             _ATTACH_CACHE[eid] = smiles.end_group(_LIB_END[eid]["smiles"])["attach_atom"]
         except smiles.SmilesError:  # pragma: no cover - the library's SMILES are tested

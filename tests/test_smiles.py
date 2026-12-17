@@ -148,6 +148,10 @@ def test_library_residue_formula_from_smiles(res):
 
 @pytest.mark.parametrize("eg", END_GROUPS, ids=lambda e: e["id"])
 def test_library_end_group_from_smiles(eg):
+    if not eg.get("smiles"):  # given by formula only: both formulas and a note saying why
+        assert Formula(eg["r_formula"]) - Formula("H") == Formula(eg["net_formula"])
+        assert eg.get("note_zh")
+        return
     r = S.end_group(eg["smiles"])
     assert r["r_formula"] == eg["r_formula"]
     assert r["net_formula"] == eg["net_formula"]
@@ -157,7 +161,7 @@ def test_library_end_group_from_smiles(eg):
 def test_library_ids_unique():
     ids = [r["id"] for r in RESIDUES + SPACERS] + [e["id"] for e in END_GROUPS]
     assert len(ids) == len(set(ids))
-    assert len(RESIDUES) == 41 and len(SPACERS) == 4 and len(END_GROUPS) == 19
+    assert len(RESIDUES) == 41 and len(SPACERS) == 4 and len(END_GROUPS) == 20
 
 
 # Valence checks, as a cheminformatics toolkit makes them (checked when written): too many bonds
