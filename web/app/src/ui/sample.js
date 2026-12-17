@@ -61,6 +61,9 @@
   // synthesis: the peptide's protecting-group scheme ('fmoc' default, 'boc', 'unknown' = guess it
   // from the impurities found); protecting_groups: ids of further groups a process uses, beyond
   // the scheme's own (lib.protecting_groups). Both are sent for peptide kinds only.
+  // transformations: list a formula target's common transformation products (+O, -2H, ...;
+  // the engine's default, so only `false` is sent, as 'none'); sm_groups: ids of the protecting
+  // or activating groups the target carries (lib.small_molecule_groups), sent for a formula.
   // ps_count '' = not given (a sequence then counts its '*'); extra_formula: a composition added
   // to the formula, oligo or peptide (a conjugate, protecting group or modification; '-' parts
   // remove atoms), sent only when filled in. conjugates: rows {key, id, count} of the library's
@@ -70,7 +73,7 @@
   var form = {
     kind: 'formula', name: '', formula: '', sequence: '', backbone: '', composition: {}, comp_other: '', ps_count: '',
     five_prime: 'OH', three_prime: 'OH', n_term: 'H', c_term: 'OH', disulfides: 0, mass: '', mass_kind: 'average',
-    synthesis: 'fmoc', protecting_groups: [],
+    synthesis: 'fmoc', protecting_groups: [], transformations: true, sm_groups: [],
     extra_formula: '', tol: '', tolUnit: 'Da',
     linkage_convention: 'star_ps', end_groups: [], conjugates: [], reference_mass: '', reference_mass_kind: 'average'
   };
@@ -239,6 +242,44 @@
     var box = U.$('#sample-pg', root);
     if (box && box.parentNode) box.parentNode.replaceChild(pgBox(), box);
   }
+  /** The formula's group box once the library has arrived. */
+  function refreshSmGroupBox() {
+    if (!root || form.kind !== 'formula') return;
+    var box = U.$('#sample-smg', root);
+    if (box && box.parentNode) box.parentNode.replaceChild(smGroupBox(), box);
+  }
+  var smOpen = false;                     // the box of a formula's groups, across redraws
+  /** A tick per protecting or activating group a formula target can carry (form.sm_groups). */
+  function smGroupBox() {
+    var groups = (lib && lib.small_molecule_groups) || [];
+    var box = h('details', {class: 'pg-box', id: 'sample-smg'});
+    box.open = smOpen;
+    box.addEventListener('toggle', function () { smOpen = box.open; });
+    var picked = (form.sm_groups || []).length;
+    box.appendChild(h('summary', {}, '保护或活化基团' + (picked ? '（已选 ' + picked + ' 个）' : ''),
+      helpBtn('sample:sm-groups', '保护或活化基团', {target: box, instance: 'list'})));
+    if (!groups.length) {
+      box.appendChild(h('p', {class: 'hint'}, lib ? '没有可选的基团。' : '基团列表加载中…'));
+      return box;
+    }
+    box.appendChild(h('p', {class: 'hint'}, '目标分子带有的保护或活化基团（中间体常见）。勾选后，脱去或转化该基团的产物也列入「相关产物」；未勾选的不列出，以免仅凭质量差给出结构里没有的基团。'));
+    var list = h('div', {class: 'pg-list'});
+    groups.forEach(function (g) {
+      var cb = h('input', {type: 'checkbox', id: 'sample-smg-' + g.id});
+      cb.checked = (form.sm_groups || []).indexOf(g.id) >= 0;
+      cb.addEventListener('change', function () {
+        var ids = (form.sm_groups || []).filter(function (x) { return x !== g.id; });
+        if (cb.checked) ids.push(g.id);
+        form.sm_groups = ids;
+        draw();
+        onEdit();
+      });
+      var what = (g.products || []).map(function (x) { return x.label_zh; }).join('；');
+      list.appendChild(h('label', {class: 'pg-item', title: what}, cb, h('span', {}, g.name_zh)));
+    });
+    box.appendChild(list);
+    return box;
+  }
   /** A tick per optional protecting group (ids in form.protecting_groups), in a closed box. */
   function pgBox() {
     var groups = optionalGroups();
@@ -375,6 +416,9 @@
     if (f.kind === 'formula') {
       if (!f.formula.trim()) return null;
       spec.formula = f.formula.replace(/\s+/g, '');
+      if (!f.transformations) spec.transformations = 'none';
+      var smg = (f.sm_groups || []).filter(function (id) { return !!id; });
+      if (smg.length) spec.groups = smg.slice();
     } else if (f.kind === 'oligo_sequence' || f.kind === 'peptide_sequence') {
       var s = f.sequence.trim();
       if (!s) return null;
@@ -468,6 +512,9 @@
     form.synthesis = spec.synthesis === 'boc' || spec.synthesis === 'unknown' ? spec.synthesis : 'fmoc';
     form.protecting_groups = Array.isArray(spec.protecting_groups)
       ? spec.protecting_groups.map(function (id) { return String(id); }) : [];
+    form.transformations = spec.transformations !== 'none';
+    form.sm_groups = Array.isArray(spec.groups)
+      ? spec.groups.map(function (id) { return String(id); }) : [];
     form.mass = spec.mass === undefined || spec.mass === null ? '' : String(spec.mass);
     form.mass_kind = spec.mass_kind || 'average';
     form.extra_formula = spec.extra_formula || '';
@@ -522,6 +569,7 @@
     form.name = ''; form.formula = ''; form.sequence = ''; form.composition = {}; form.comp_other = ''; form.ps_count = '';
     form.mass = ''; form.disulfides = 0; form.extra_formula = '';
     form.synthesis = 'fmoc'; form.protecting_groups = [];
+    form.transformations = true; form.sm_groups = [];
     END_POS.forEach(function (p) { if (rowByName(form[p[0]])) form[p[0]] = 'OH'; });
     form.end_groups = []; form.conjugates = []; form.reference_mass = '';
   }
@@ -605,6 +653,14 @@
       root.appendChild(field('分子式', input('formula', {id: 'sample-formula', placeholder: '例如 C10H13N5O4', class: 'seq-input', style: {maxWidth: '24em'}}),
         '中性分子的元素组成', helpBtn('sample:formula', '分子式')));
       root.appendChild(msgBox('formula'));
+      loadLibrary();
+      var tr = h('input', {type: 'checkbox', id: 'sample-transformations'});
+      tr.checked = form.transformations !== false;
+      tr.addEventListener('change', function () { form.transformations = tr.checked; draw(); onEdit(); });
+      root.appendChild(h('div', {class: 'row'}, h('label', {class: 'pg-item'}, tr,
+        h('span', {}, '列出常见转化产物（目标分子 +O、−2H、+H2O、脱甲基、脱卤等）')),
+        helpBtn('sample:transformations', '常见转化产物')));
+      if (form.transformations !== false) root.appendChild(smGroupBox());
     }
     if (isOligo(k)) {
       loadLibrary();
@@ -1009,6 +1065,7 @@
       if (!root) return;
       refreshConjSelects();
       refreshPeptideBoxes();
+      refreshSmGroupBox();
       if (!isOligo(form.kind)) return;
       refreshEndSelects();
       fillDatalist();

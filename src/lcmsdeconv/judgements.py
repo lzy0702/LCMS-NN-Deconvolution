@@ -139,6 +139,27 @@ CODES: dict[str, dict[str, Any]] = {
                                        "mass_kind": "average", "parent_rt": 4.02}},
     "INSOURCE_FRAGMENTS": {"scope": "species", "level": "info", "source": "insource_candidates",
                            "example": {"n": 2, "ids": [7, 9]}},
+    # --- small molecules: candidate formulas, element hints, clusters, dimers and adduct ions
+    # (features/small_molecule.py); hints only
+    "SM_FORMULA": {"scope": "species", "level": "info", "source": "small_molecule",
+                   "example": {"formula": "C17H19ClN2S", "ppm": 0.4, "isotope_match": 0.996,
+                               "n_candidates": 67, "others": ["C11H18ClF3N2O3", "C8H21ClFN6PS"],
+                               "hints": "Cl×1", "mass": 318.0957, "mass_source": "species"}},
+    "SM_NO_FORMULA": {"scope": "species", "level": "info", "source": "small_molecule",
+                      "example": {"reason_code": "none_within", "mass": 612.2001,
+                                  "tol_ppm": 5.0}},
+    "SM_ELEMENT_NOT_SEARCHED": {"scope": "species", "level": "warn", "source": "small_molecule",
+                                "example": {"elements": "B×1", "mass": 203.1357}},
+    "SM_CLUSTER_MEMBER": {"scope": "species", "level": "info", "source": "small_molecule",
+                          "example": {"of": 0}},
+    "SM_DIMER": {"scope": "species", "level": "info", "source": "small_molecule",
+                 "example": {"of": 2, "form": "[2M+H]+", "ppm": 1.2}},
+    "SM_ADDUCT_ION": {"scope": "species", "level": "info", "source": "small_molecule",
+                      "example": {"of": 8, "form": "[M+NH4]+", "ppm": 0.3}},
+    # --- a co-eluting form one dalton heavier in the isotope pattern (deconv/mono.py)
+    "ISOTOPE_PLUS1": {"scope": "species", "level": "warn", "source": "isotope_blends",
+                      "example": {"share": 0.12, "se": 0.02, "decision": "mono",
+                                  "mass": 2193.079}},
     # --- species isobaric with an adduct form (features/isobaric.py)
     "ISOBARIC_SPLIT": {"scope": "species", "level": "warn", "source": "ISOBARIC_FLAG",
                        "example": {"adduct": "+TPAO", "parent_mass": 6812.4, "z": 3.4,
@@ -226,6 +247,10 @@ CODES: dict[str, dict[str, Any]] = {
                       "example": {"fdr_estimate": 0.12, "n_species": 25, "n_decoys": 3,
                                   "n_q_below_0_05": 18}},
     # --- the file's MS2 scans linked to the species their isolation window held (features/ms2.py)
+    "RUN_SMALL_MOLECULE": {"scope": "run", "level": "info", "source": "small_molecule",
+                           "example": {"n_species": 6, "n_with_candidates": 5, "n_dimers": 1,
+                                       "n_adduct_ions": 1, "n_members": 3,
+                                       "suggested": [{"element": "B", "ids": [4]}]}},
     "RUN_MS2": {"scope": "run", "level": "info", "source": "ms2",
                 "example": {"n_scans": 118, "n_linked": 96, "n_species": 12, "n_unlinked": 20,
                             "n_without_precursor": 2, "activations": "HCD 116、ETD 2"}},
@@ -799,6 +824,13 @@ def species_judgements(species, result=None) -> list[dict[str, Any]]:
         out += _uv_scope_judgements(d, res)
         out += _edge_judgements(d, res)
         out += _insource_judgements(sid, res)
+        out += _small_molecule_judgements(sid, res)
+        for rec in res.get("isotope_blends") or []:
+            if rec.get("id") == sid:
+                out.append(make("ISOTOPE_PLUS1", {
+                    "share": rec.get("share"), "se": rec.get("se"),
+                    "decision": rec.get("decision"),
+                    "mass": rec.get("mass_mono") or rec.get("mass_read")}))
     return sort_judgements(out)
 
 
@@ -820,6 +852,50 @@ def _insource_judgements(sid, res: _Result) -> list[dict]:
     kids = [rec.get("id") for rec in recs if rec.get("parent") == sid]
     if kids:
         out.append(make("INSOURCE_FRAGMENTS", {"n": len(kids), "ids": kids}))
+    return out
+
+
+def _hint_text(hints) -> str:
+    return "、".join(f"{h.get('element')}×{h.get('count')}" for h in hints or [])
+
+
+def _small_molecule_judgements(sid, res: _Result) -> list[dict]:
+    """The species' candidate formulas, the elements its isotope pattern points to, and its
+    marks as an isotope-cluster member, a dimer or an adduct ion (results.json
+    ``small_molecule``)."""
+    block = res.get("small_molecule")
+    if not isinstance(block, dict):
+        return []
+    out = []
+    leader = (block.get("cluster_members") or {}).get(str(sid))
+    if leader is not None:
+        out.append(make("SM_CLUSTER_MEMBER", {"of": leader}))
+    for e in block.get("species") or []:
+        if e.get("id") != sid:
+            continue
+        cands = e.get("candidates") or []
+        if cands:
+            best = cands[0]
+            out.append(make("SM_FORMULA", {
+                "formula": best.get("formula"), "ppm": best.get("ppm"),
+                "isotope_match": best.get("isotope_match"), "n_candidates": e.get("n_candidates"),
+                "others": [c.get("formula") or "" for c in cands[1:3]],
+                "hints": _hint_text(e.get("hints")), "mass": e.get("mass_mono"),
+                "mass_source": e.get("mass_source")}))
+        elif e.get("reason_code") in ("none_within", "low_resolution", "too_many"):
+            out.append(make("SM_NO_FORMULA", {"reason_code": e.get("reason_code"),
+                                              "mass": e.get("mass_mono"),
+                                              "tol_ppm": block.get("tol_ppm")}))
+        missing = [h for h in e.get("hints") or [] if h.get("element") in
+                   (e.get("not_searched") or [])]
+        if missing:
+            out.append(make("SM_ELEMENT_NOT_SEARCHED", {"elements": _hint_text(missing),
+                                                        "mass": e.get("mass_mono")}))
+        for key, code in (("dimer_of", "SM_DIMER"), ("adduct_of", "SM_ADDUCT_ION")):
+            rel = e.get(key)
+            if rel:
+                out.append(make(code, {"of": rel.get("id"), "form": rel.get("form"),
+                                       "ppm": rel.get("ppm")}))
     return out
 
 
@@ -1111,6 +1187,15 @@ def run_judgements(result) -> list[dict[str, Any]]:
                 "n": cov.get("n_unreported"), "threshold": UNREPORTED_WARN_PCT,
                 "items": items},
                 level="warn" if strongest >= UNREPORTED_WARN_PCT else "info"))
+    sm = res.get("small_molecule")
+    if isinstance(sm, dict) and sm.get("n_species"):
+        sugg = sm.get("suggested_elements") or {}
+        out.append(make("RUN_SMALL_MOLECULE", {
+            "n_species": sm.get("n_species"), "n_with_candidates": sm.get("n_with_candidates"),
+            "n_dimers": len(sm.get("dimers") or []),
+            "n_adduct_ions": len(sm.get("adduct_ions") or []),
+            "n_members": len(sm.get("cluster_members") or {}),
+            "suggested": [{"element": el, "ids": list(ids)} for el, ids in sugg.items()]}))
     m2 = res.get("ms2")
     if m2 and m2.get("n_scans"):
         out.append(make("RUN_MS2", {
@@ -1181,6 +1266,14 @@ def codes_of(items: list[dict]) -> list[str]:
 
 
 # ------------------------------------------------------------------ English texts
+def _hundred(x):
+    """A share as a percentage (None stays None)."""
+    try:
+        return 100.0 * float(x)
+    except (TypeError, ValueError):
+        return None
+
+
 def _num(x, nd: int = 2) -> str:
     if x is None:
         return "-"
@@ -1264,6 +1357,35 @@ def render_en(code: str, p: dict) -> str:
                                       f"stronger, delta {_num(p.get('delta'))} Da"
                                       + (f", -{p.get('loss')}" if p.get("loss") else "")
                                       + "): candidate in-source fragment",
+        "SM_FORMULA": lambda: f"formula candidate {p.get('formula')} ({_num(p.get('ppm'), 1)} ppm"
+                              + (f", isotope match {_num(p.get('isotope_match'), 3)}"
+                                 if p.get("isotope_match") is not None else "")
+                              + f"; {p.get('n_candidates')} within the tolerance"
+                              + ("; next " + ", ".join(p.get("others") or [])
+                                 if p.get("others") else "")
+                              + ")" + (f"; isotope pattern points to {p.get('hints')}"
+                                       if p.get("hints") else ""),
+        "SM_NO_FORMULA": lambda: {"none_within": "no formula of the elements searched within "
+                                                 f"{_num(p.get('tol_ppm'), 1)} ppm",
+                                  "low_resolution": "resolving power too low for a formula",
+                                  "too_many": "the element limits are too wide to search"}.get(
+                                      p.get("reason_code"), "no formula"),
+        "SM_ELEMENT_NOT_SEARCHED": lambda: f"isotope pattern points to {p.get('elements')}, "
+                                           "which the formula search leaves out",
+        "SM_CLUSTER_MEMBER": lambda: f"read in the isotope cluster of species {p.get('of')} "
+                                     "(a heavier isotopologue of it?)",
+        "SM_DIMER": lambda: f"{p.get('form')} dimer of species {p.get('of')} "
+                            f"({_num(p.get('ppm'), 1)} ppm): an ESI cluster ion",
+        "ISOTOPE_PLUS1": lambda: f"about {_num(_hundred(p.get('share')), 0)} % "
+                                 f"(+/- {_num(_hundred(p.get('se')), 0)} %) of its isotope pattern is a "
+                                 "co-eluting form one dalton heavier (deamidation +0.984, a "
+                                 "C-terminal acid beside the amide, a deaminated cytidine): its "
+                                 "area is counted with this species"
+                                 + ("; the lighter form's monoisotopic peak falls short of the "
+                                    "pattern, so no monoisotopic mass is given"
+                                    if p.get("decision") != "mono" else ""),
+        "SM_ADDUCT_ION": lambda: f"{p.get('form')} ion of species {p.get('of')} "
+                                 f"({_num(p.get('ppm'), 1)} ppm) read as a molecule",
         "INSOURCE_FRAGMENTS": lambda: f"{p.get('n')} lower masses co-elute with it: candidate "
                                       "in-source fragments (species "
                                       + ", ".join(str(i) for i in p.get("ids") or []) + ")",
@@ -1336,6 +1458,15 @@ def render_en(code: str, p: dict) -> str:
             f"{_num(i.get('mass'))} Da (m/z {_num(i.get('mz'), 3)}, z {i.get('z')}) at "
             f"{_num(i.get('rt'))} min, {_num(i.get('pct'), 1)} % of its region"
             for i in p.get("items") or []),
+        "RUN_SMALL_MOLECULE": lambda: f"small molecules: formulas proposed for "
+                                      f"{p.get('n_with_candidates')} of {p.get('n_species')} "
+                                      f"isotope clusters; {p.get('n_dimers')} dimers and "
+                                      f"{p.get('n_adduct_ions')} adduct ions marked"
+                                      + ("; elements to add: " + "; ".join(
+                                          f"{x.get('element')} (species "
+                                          + ", ".join(str(i) for i in x.get("ids") or []) + ")"
+                                          for x in p.get("suggested") or [])
+                                         if p.get("suggested") else ""),
         "RUN_MS2": lambda: f"{p.get('n_linked')} of {p.get('n_scans')} MSn scans linked to "
                            f"{p.get('n_species')} species by their isolation windows "
                            f"({p.get('activations')}); {p.get('n_unlinked')} unlinked, "

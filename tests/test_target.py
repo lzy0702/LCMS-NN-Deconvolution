@@ -52,7 +52,11 @@ def test_glucose_masses_and_pattern():
     assert min(pat["abundance"]) >= 1e-3
     assert len(pat["mass"]) == len(pat["abundance"]) >= 2
     assert "葡萄糖" in r["description_zh"] and "C6H12O6" in r["description_zh"]
-    assert r["related"] == []
+    # common transformation products the formula allows: no halogen or boron products here
+    kinds = [x["kind"] for x in r["related"]]
+    assert "sm_oxidation" in kinds and "sm_dehydration" in kinds
+    assert not [k for k in kinds if k in ("sm_dechlorination", "sm_deboronation_boh2")]
+    assert ok({"kind": "formula", "formula": "C6H12O6", "transformations": "none"})["related"] == []
 
 
 def test_formula_notation():
@@ -335,7 +339,7 @@ def test_formula_and_kind_errors_in_chinese():
     # a real element the element table lacks is named as such, with the supported list
     e = err({"kind": "formula", "formula": "Cs"})
     assert "不含元素 Cs" in e and "支持的元素" in e and "'CS'" in e
-    assert "不含元素 Sn" in err({"kind": "formula", "formula": "SnCl4"})
+    assert "不含元素 Ge" in err({"kind": "formula", "formula": "GeCl4"})
     e = err({"kind": "formula", "formula": {"Hg": 1, "Qq": 2}})
     assert "Hg" in e and "Qq" in e and "支持的元素" in e
     assert ok({"kind": "formula", "formula": "CS2"})["formula"] == "CS2"
@@ -464,7 +468,8 @@ def test_related_peptide_and_others():
     assert not [k for k in kinds if k.startswith(("oxidation", "deamidation"))]
     assert ok({"kind": "peptide_sequence", "sequence": "GQG"})["related"][0]["kind"] \
         == "deamidation"
-    assert related(compute({"kind": "formula", "formula": "C6H12O6"})) == []
+    assert related(compute({"kind": "formula", "formula": "C6H12O6",
+                            "transformations": "none"})) == []
     assert related({"ok": False}) == []
 
 
@@ -992,7 +997,7 @@ def test_end_group_smiles_checks():
     r = ok(dict(base, end_groups={"Q": {"smiles": "*OP(=O)(O)O"}}))
     assert any("O–O" in w for w in r["warnings_zh"])
     assert "SMILES" in err(dict(base, end_groups={"Q": {"smiles": "*C(C"}}))
-    assert "Au" in err(dict(base, end_groups={"Q": {"smiles": "*[Au]"}}))
+    assert "Hg" in err(dict(base, end_groups={"Q": {"smiles": "*[Hg]"}}))
     assert "只填一项" in err(dict(base, end_groups={"Q": {"smiles": "*C", "mass": 15}}))
     assert "无法读成数字" in err(dict(base, end_groups={"Q": {"mass": "x"}}))
     # a broken definition stops the calculation only where it is used
@@ -1374,3 +1379,37 @@ def test_library_lists_the_impurities():
         assert g["scheme"] in ("fmoc", "boc", "any")
         assert g["residues"] or g["n_term"] or g["backbone"]
         assert g["delta_mono"] > 0 and g["delta_average"] > 0
+
+
+def test_formula_transformations_and_groups():
+    """A formula target lists its common transformation products and its groups' products."""
+    r = ok({"kind": "formula", "formula": "C17H19ClN2S"})
+    rel = {x["kind"]: x for x in r["related"]}
+    assert rel["sm_oxidation"]["formula"] == "C17H19ClN2OS"
+    assert rel["sm_oxidation"]["delta"] == pytest.approx(15.99491, abs=1e-4)
+    assert rel["sm_dechlorination"]["formula"] == "C17H20N2S"
+    assert "sm_debromination" not in rel and "sm_deboronation_boh2" not in rel
+    assert rel["sm_oxidation"]["label_zh"].startswith("目标分子 +O")
+    # a Bpin and TBS intermediate: the groups' products are listed only when named
+    base = {"kind": "formula", "formula": "C18H31BO3Si"}
+    assert not [x for x in ok(base)["related"] if x.get("group")]
+    g = ok(dict(base, groups=["Bpin", "tbdms", "foo"]))
+    grouped = [x for x in g["related"] if x.get("group")]
+    assert {x["group"] for x in grouped} == {"Bpin", "TBS"}
+    boh2 = next(x for x in grouped if "B(OH)2" in x["label_zh"])
+    assert boh2["formula"] == "C12H21BO3Si"
+    assert any("foo" in w for w in g["warnings_zh"])
+    assert ok(dict(base, groups=["Bpin"], transformations="none"))["related"] == []
+
+
+def test_formula_transformation_named_in_the_match():
+    """A species at the target's +O mass is named as the target's oxidation product."""
+    t = compute({"kind": "formula", "formula": "C17H19ClN2S"})
+    ox = next(x for x in t["related"] if x["kind"] == "sm_oxidation")
+    species = [{"id": 1, "mass": t["mono_mass"], "mass_type": "monoisotopic",
+                "mass_mono": t["mono_mass"]},
+               {"id": 2, "mass": ox["mono_mass"] + 1e-4, "mass_type": "monoisotopic",
+                "mass_mono": ox["mono_mass"] + 1e-4}]
+    m = match(t, species)
+    labels = {x["species_id"]: x["label_zh"] for x in m["matches"]}
+    assert labels[2].startswith("目标分子 +O")

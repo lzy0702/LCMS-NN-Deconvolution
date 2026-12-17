@@ -635,6 +635,32 @@
       type_zh: '多选'
     },
 
+    'sample:transformations': {
+      title_zh: '常见转化产物',
+      what_zh: [
+        '分子式类型的样品，在「相关产物」中列出小分子药物和中间体最常见的转化产物：+O（氧化、羟基化或 N-氧化）、+2O、−2H、+2H、±H2O、脱甲基、甲酯、脱乙基、乙酯、乙酰化、脱羧、脱卤（Cl/Br/I/F→H）、卤素被羟基取代、多一个卤素，以及硼酸的脱硼和氧化成酚。',
+        '只列出分子式允许的产物（例如脱氯要求含 Cl）。与结果比对时，相符的组分命名为「目标分子 +O（…）」这类名称；同一质量差可有几种结构解释，名称只说明质量相符。'
+      ],
+      default_zh: '勾选。',
+      when_zh: '样品是原料药、中间体或其降解样品，想直接看到哪些峰与目标分子的常见转化产物质量相符时。不勾选则只比对目标分子本身。',
+      doc: 'sample#transformations',
+      see: ['sample#related-forms', 'sample#sm-groups'],
+      type_zh: '开关'
+    },
+
+    'sample:sm-groups': {
+      title_zh: '保护或活化基团',
+      what_zh: [
+        '目标分子（多为合成中间体）带有的保护或活化基团：Boc、叔丁酯/醚、Cbz、Fmoc、苄基、乙酰基、硅醚（TMS、TES、TBS、TIPS、TBDPS）和硼酸频哪醇酯（Bpin）。',
+        '勾选后，脱去或转化该基团的产物（如脱 Boc、Boc 失去叔丁基、脱 TBS、Bpin 水解成硼酸、质子化脱硼、氧化成酚）也列入「相关产物」；未勾选的不列出，以免仅凭质量差给出结构里没有的基团。'
+      ],
+      default_zh: '不勾选。',
+      when_zh: '已知中间体带有这些基团，想核对脱保护或基团转化的产物时。含 B 或 Si 的分子式还需在「小分子」设置的「样品可能含的其它元素」中写上 B、Si，未知峰的分子式候选才会考虑这些元素。',
+      doc: 'sample#sm-groups',
+      see: ['sample#transformations', 'settings#small-molecule'],
+      type_zh: '多选'
+    },
+
     'sample:conjugates': {
       title_zh: '缀合物/连接臂',
       what_zh: [

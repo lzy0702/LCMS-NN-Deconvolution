@@ -149,11 +149,13 @@
     H: [1.00782503207, 1.00794], C: [12, 12.0107], N: [14.0030740048, 14.0067], O: [15.99491461956, 15.9994],
     P: [30.97376163, 30.973762], S: [31.972071, 32.065], Na: [22.9897692809, 22.98976928], K: [38.96370668, 39.0983],
     Cl: [34.96885268, 35.453], F: [18.99840322, 18.9984032], Br: [78.9183371, 79.904], I: [126.904473, 126.90447],
-    Se: [79.9165213, 78.96], Fe: [55.9349375, 55.845]
+    Se: [79.9165213, 78.96], Fe: [55.9349375, 55.845],
+    B: [11.0093054, 10.811], Si: [27.9769265325, 28.0855]   // B: 11B, the most abundant
   };
   // heavier isotopes: [nominal offset, abundance relative to the lightest]
   var ISO = {C: [[1, 0.0108]], H: [[1, 0.000115]], N: [[1, 0.00366]], O: [[1, 0.00038], [2, 0.00205]],
-             S: [[1, 0.0079], [2, 0.0447]], Cl: [[2, 0.3199]], K: [[2, 0.0722]], Br: [[2, 0.9728]]};
+             S: [[1, 0.0079], [2, 0.0447]], Cl: [[2, 0.3199]], K: [[2, 0.0722]], Br: [[2, 0.9728]],
+             Si: [[1, 0.0508], [2, 0.0335]]};
   var NUC = {
     dna: {A: 'C10H12N5O5P', C: 'C9H12N3O6P', G: 'C10H12N5O6P', T: 'C10H13N2O7P'},
     rna: {A: 'C10H12N5O6P', C: 'C9H12N3O7P', G: 'C10H12N5O7P', U: 'C9H11N2O8P'}
@@ -372,6 +374,50 @@
     var mm = masses(parseFormula(r.formula));
     return Object.assign({}, r, {mono: mm[0], average: mm[1]});
   }
+  // a formula target's common transformation products and its groups' products (the engine's
+  // chem/small_molecule_library; a shortened copy): [id, label, gain, loss]
+  var SM_TRANSFORMS = [
+    ['oxidation', '+O（氧化、羟基化或 N-氧化）', 'O', ''], ['dioxidation', '+2O（两次氧化）', 'O2', ''],
+    ['dehydrogenation', '−2H（脱氢、芳构化）', '', 'H2'], ['hydrogenation', '+2H（加氢、还原）', 'H2', ''],
+    ['hydrolysis', '+H2O（水解开环或加水）', 'H2O', ''], ['dehydration', '−H2O（脱水、环化）', '', 'H2O'],
+    ['demethylation', '−CH2（脱甲基、甲酯水解）', '', 'CH2'], ['methylation', '+CH2（甲基化、甲酯）', 'CH2', ''],
+    ['decarboxylation', '−CO2（脱羧）', '', 'CO2'], ['dechlorination', 'Cl→H（脱氯）', 'H', 'Cl'],
+    ['debromination', 'Br→H（脱溴）', 'H', 'Br'], ['chloro_hydrolysis', 'Cl→OH（氯被羟基取代）', 'HO', 'Cl']
+  ];
+  var SM_GROUP_LIB = [
+    ['Boc', 'Boc（叔丁氧羰基）', [['脱 Boc（−C5H8O2）', 'C5H8O2'], ['Boc 失去叔丁基（−C4H8，成氨基甲酸）', 'C4H8']]],
+    ['tBu', '叔丁酯或叔丁醚（tBu）', [['脱叔丁基（−C4H8）', 'C4H8']]],
+    ['Cbz', 'Cbz（苄氧羰基）', [['脱 Cbz（−C8H6O2）', 'C8H6O2']]],
+    ['Fmoc', 'Fmoc', [['脱 Fmoc（−C15H10O2）', 'C15H10O2']]],
+    ['Bn', '苄基（Bn）', [['脱苄基（−C7H6）', 'C7H6']]],
+    ['Ac', '乙酰基（Ac）', [['脱乙酰基（−C2H2O）', 'C2H2O']]],
+    ['TMS', 'TMS（三甲基硅基）', [['脱 TMS（−C3H8Si）', 'C3H8Si']]],
+    ['TBS', 'TBS/TBDMS（叔丁基二甲基硅基）', [['脱 TBS（−C6H14Si）', 'C6H14Si']]],
+    ['Bpin', 'Bpin（硼酸频哪醇酯）', [['Bpin→B(OH)2（频哪醇酯水解，−C6H10）', 'C6H10'],
+                                   ['Bpin→H（质子化脱硼，−C6H11BO2）', 'C6H11BO2']]]
+  ];
+  /** The related forms of a formula target: transformations the formula allows, then groups. */
+  function smallMoleculeRelated(comp, spec) {
+    var out = [];
+    function parse(f) { return f ? parseFormula(f) : {}; }
+    function has(loss) {
+      var l = parse(loss);
+      return Object.keys(l).every(function (el) { return (comp[el] || 0) >= l[el]; });
+    }
+    function push(id, label, gain, loss) {
+      if (!has(loss)) return;
+      var g = masses(parse(gain)), l = masses(parse(loss));
+      out.push({kind: 'sm_' + id, label_zh: '目标分子 ' + label, delta: g[0] - l[0],
+                delta_average: g[1] - l[1]});
+    }
+    if (spec.transformations === 'none') return out;
+    SM_TRANSFORMS.forEach(function (x) { push(x[0], x[1], x[2], x[3]); });
+    (spec.groups || []).forEach(function (id) {
+      var g = SM_GROUP_LIB.find(function (e) { return e[0].toLowerCase() === String(id).toLowerCase(); });
+      if (g) g[2].forEach(function (p, i) { push(g[0] + '_' + i, p[0], '', p[1]); });
+    });
+    return out;
+  }
   function library() {
     var all = Object.keys(RES).map(function (k) { return residueEntry(RES[k]); });
     return {
@@ -395,6 +441,11 @@
         return {id: g[0], name_zh: g[7], name_en: g[0], scheme: g[3], residues: g[2],
                 n_term: !!g[5], backbone: !!g[6], default: !!g[4], basis_zh: null,
                 delta_formula: formulaText(d), delta_mono: dm[0], delta_average: dm[1]};
+      }),
+      small_molecule_groups: SM_GROUP_LIB.map(function (g) {
+        return {id: g[0], name_zh: g[1], products: g[2].map(function (p) {
+          return {label_zh: p[0], delta_formula: '-' + p[1]};
+        })};
       }),
       styles: []
     };
@@ -1006,6 +1057,7 @@
       if (spec.kind === 'formula') {
         comp = parseFormula(spec.formula);
         desc = '分子式';
+        related = smallMoleculeRelated(comp, spec);
       } else if (spec.kind === 'oligo_sequence' || spec.kind === 'oligo_composition') {
         var ot = oligoTarget(spec, warns);
         comp = ot.comp; massOnly = ot.massOnly; desc = ot.desc; details = ot.details; related = ot.related;

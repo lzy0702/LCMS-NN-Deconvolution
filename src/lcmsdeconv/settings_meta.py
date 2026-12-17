@@ -53,6 +53,7 @@ GROUPS: list[tuple[str, str, str]] = [
     ("linking", "关联", "linking"),
     ("isobaric", "同量物种", "isobaric"),
     ("ms2", "二级谱", "ms2"),
+    ("small_molecule", "小分子", "small-molecule"),
     ("integration.uv", "积分 · UV", "integration"),
     ("integration.tic", "积分 · TIC", "integration"),
     ("integration.deic", "积分 · 反卷积 EIC", "integration"),
@@ -73,6 +74,7 @@ SECTIONS: list[tuple[str, type]] = [
     ("regions", M.RegionSettings),
     ("linking", M.LinkSettings),
     ("ms2", M.Ms2Settings),
+    ("small_molecule", M.SmallMoleculeSettings),
     ("quant", M.QuantSettings),
     ("quant.calibration", M.CalibrationSettings),
     ("saturation", M.SaturationSettings),
@@ -581,6 +583,39 @@ _s("ms2.min_elution_fraction", "关联所需的洗脱份额",
 _s("ms2.max_scans_listed", "每个组分列出的谱图数",
    "结果中每个组分最多列出多少张二级谱（按总离子强度从高到低），未关联谱图的清单也用同一上限；"
    "计数不受此项影响。", min=0, advanced=True, doc="ms2")
+
+# --- small molecules
+_s("small_molecule.formula_search", "小分子分子式候选",
+   "对小分子类的组分，按单同位素质量和同位素分布给出分子式候选，并指出同位素分布提示的元素（M+2 的 Cl、Br，"
+   "M−1 的 B，S、Si、Se 和所列金属），标记共洗脱的二聚体（[2M+H]+ 等）和被单列为分子的加合离子"
+   "（结果中的 small_molecule）。只作提示，不改变任何含量。", doc="small-molecule")
+_s("small_molecule.elements", "分子式可含的元素",
+   "每个分子式都可以含的元素，用空格或逗号分隔。默认 C H N O P S F Cl Br I。", doc="small-molecule")
+_s("small_molecule.extra_elements", "样品可能含的其它元素",
+   "样品可能还含的元素：B、Si（硼酸酯、硅基保护或活化中间体）、Se，以及催化剂或试剂带入的金属"
+   "（Pd、Ru、Rh、Ni、Cu、Fe、Zn、Sn、Pt、Ir 等）。同位素提示只尝试这里列出的金属，"
+   "因为一个 Ni 或 Cu 与一个 Cl 的同位素分布在多数谱图上相近。", doc="small-molecule")
+_s("small_molecule.element_limits", "元素数目的先验知识",
+   "已知的元素数目：「Cl:2, Pd:1」规定最多几个原子，「B:1-1」规定数目范围（恰好一个硼）。"
+   "未写的元素按默认上限：N 20、O 30、P 3、S 4、F 9、Cl 4、Br 3、I 3、B 2、Si 4、Se 1、金属 1。",
+   doc="small-molecule")
+_s("small_molecule.tol_ppm", "分子式的质量容差",
+   "分子式的单同位素质量与测得质量之差的上限。", unit="ppm", min=0.0, doc="small-molecule")
+_s("small_molecule.max_mass", "给出分子式的质量上限",
+   "单同位素质量高于此值的组分不给分子式（质量越大，容差内的分子式越多）。", unit="Da", min=0.0,
+   advanced=True, doc="small-molecule")
+_s("small_molecule.max_species", "给出分子式的组分数",
+   "按量从大到小，最多为多少个组分（同位素簇）给出分子式。", min=0, advanced=True,
+   doc="small-molecule")
+_s("small_molecule.max_candidates", "每个组分列出的分子式数",
+   "每个组分最多列出多少个分子式候选；候选总数另行给出。", min=1, advanced=True,
+   doc="small-molecule")
+_s("small_molecule.dimer_check", "标记二聚体和加合离子",
+   "质量为另一共洗脱组分两倍（加上 Na、K 或 NH4 代替 H）的组分标记为其非共价二聚体；质量比另一共洗脱组分"
+   "多一个 NH4+、Na+、K+ 等的组分标记为其加合离子。只标记，不删除或合并。", doc="small-molecule")
+_s("small_molecule.dimer_rt_tolerance_min", "二聚体与单体的保留时间容差",
+   "二聚体（或加合离子）与其单体的峰顶最多相差多少分钟。", unit="min", min=0.0, advanced=True,
+   doc="small-molecule")
 
 # --- quant
 _s("quant.purity_signal", "纯度所用信号",

@@ -130,7 +130,7 @@ def test_end_group_rules():
     assert r["charge"] == 1 and r["net_formula"] == "C6H13N" and r["dropped_parts"] == 1
     assert sorted(r["warnings"]) == ["charged", "dropped_parts"]
     assert S.end_group("*C([2H])([2H])[2H]")["net_formula"] == "CD3-H"
-    assert S.end_group("*[Au]")["unsupported"] == ["Au"]
+    assert S.end_group("*[Hg]")["unsupported"] == ["Hg"]
     for text, code in [("CCO", "attachments"), ("*CC*", "attachments"), ("*=C", "attach_bond"),
                        ("*", "dummy_bonds")]:
         with pytest.raises(S.SmilesError) as ei:

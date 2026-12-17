@@ -462,6 +462,49 @@ def _fit_offsets(o: np.ndarray, var: np.ndarray, shape: np.ndarray, rel_err: flo
     return shifts, np.array(chis), np.array(scales)
 
 
+#: the class pattern's error per tooth in the +1 Da blend fit (:func:`plus1_blend`), of the
+#: tooth's prediction: the composition the class does not describe exactly
+PLUS1_PATTERN_ERR = 0.02
+
+
+def plus1_blend(areas: np.ndarray, var: np.ndarray, pattern: np.ndarray, mi: int,
+                pattern_err: float = PLUS1_PATTERN_ERR) -> tuple[float, float] | None:
+    """The share of a co-eluting form one tooth heavier in the summed tooth areas, and its
+    standard error: ``areas`` fitted from the monoisotopic tooth ``mi`` up as the class
+    ``pattern`` (placed on its teeth) plus the same pattern moved up one tooth, weighted by the
+    noise ``var`` widened by ``pattern_err`` of each tooth's prediction. A deamidated form
+    (+0.984 Da), a C-terminal acid beside its amide or a cytidine deaminated to uridine puts its
+    peaks 0.02 Da from the parent's next isotope peaks, which no resolving power of these methods
+    separates: the parent's pattern is then too heavy at every tooth above its monoisotopic one.
+    None where fewer than three teeth are predicted or the fit has no amount."""
+    P = np.asarray(pattern, dtype=float)
+    Q = np.zeros_like(P)
+    Q[1:] = P[:-1]
+    sel = (np.arange(P.size) >= mi) & ((P > 0) | (Q > 0))
+    if int(sel.sum()) < 3:
+        return None
+    o, v = np.asarray(areas, dtype=float)[sel], np.asarray(var, dtype=float)[sel]
+    A = np.vstack([P[sel], Q[sel]]).T
+    s0 = float(np.sum(A[:, 0] * o) / max(float(np.sum(A[:, 0] ** 2)), 1e-300))
+    w = 1.0 / np.maximum(v + (pattern_err * max(s0, 0.0) * A[:, 0]) ** 2, 1e-300)
+    M = A.T @ (A * w[:, None])
+    try:
+        cov = np.linalg.inv(M)
+    except np.linalg.LinAlgError:
+        return None
+    x = cov @ (A.T @ (o * w))
+    dof = max(1, int(sel.sum()) - 2)
+    chi = float(np.sum(w * (o - A @ x) ** 2))
+    cov = cov * max(1.0, chi / dof)
+    tot = float(x[0] + x[1])
+    if not np.isfinite(tot) or tot <= 0:
+        return None
+    f = float(x[1] / tot)
+    g = np.array([-x[1] / tot ** 2, x[0] / tot ** 2])
+    se = float(np.sqrt(max(float(g @ cov @ g), 0.0)))
+    return f, se
+
+
 def decide(ev: dict, rule: dict | None = None) -> dict:
     """The monoisotopic reading the evidence supports: ``decision`` "mono" with ``mass`` (the
     monoisotopic tooth, ``mass_centroid`` its signal's centroid), or the reason none is named,
@@ -553,6 +596,8 @@ def decide(ev: dict, rule: dict | None = None) -> dict:
     if mi + 1 < L and a.size > 1 and a[0] > 0 and areas[mi] > 0:
         if areas[mi] >= 5.0 * np.sqrt(V[mi]) and areas[mi + 1] >= 5.0 * np.sqrt(V[mi + 1]):
             ratio01 = float((areas[mi + 1] / areas[mi]) / (a[1] / a[0]))
+    # a co-eluting form one dalton heavier, by the teeth's shape (:func:`plus1_blend`)
+    blend = plus1_blend(areas, V, np.roll(shape, n), mi)
     # reduced chi-square of the chosen offset over the teeth the pattern predicts
     used = int(np.count_nonzero(np.roll(shape, n) > 0))
     chi_red = float(chi[j]) / max(1, used * len(per) - len(per))
@@ -568,6 +613,8 @@ def decide(ev: dict, rule: dict | None = None) -> dict:
         "agree": float(agree), "lowest": int(low - MAX_SHIFT), "n_states": len(per),
         "overlap": float(overlap), "off_comb": off_comb, "apex_teeth": int(apex - mi),
         "ratio01": ratio01, "chi_red": chi_red,
+        "plus1_share": None if blend is None else blend[0],
+        "plus1_se": None if blend is None else blend[1],
         "per_state": {int(z): int(shifts[int(np.argmin(p["chis"]))]) for z, p in per.items()},
         "below2": below2, "below2_snr": below2_snr,
         "coherence": ev.get("coherence"), "width": _width(ev),
@@ -643,11 +690,41 @@ def _verdict(r: dict, rule: dict) -> str:
     return "mono"
 
 
+#: a co-eluting form one dalton heavier is reported (:func:`plus1_rows`) where the blend fit
+#: gives it at least this share of the species ...
+PLUS1_MIN_SHARE = 0.05
+#: ... and this many standard errors
+PLUS1_MIN_Z = 3.0
+#: ... on a reading that reached these decisions (the pattern was read; "absent" and "ratio"
+#: are what a blend of two similar amounts does to the monoisotopic reading)
+PLUS1_DECISIONS = ("mono", "absent", "ratio")
+
+
+def plus1_rows(species) -> list[dict]:
+    """The species whose isotope teeth show a co-eluting form one dalton heavier
+    (:func:`plus1_blend`): ``{"id", "share", "se", "decision", "mass_mono", "mass_read"}``, in
+    the species' order. The species keeps the whole area; ``share`` is the heavier form's part
+    of it as its pattern reads."""
+    out = []
+    for s in species:
+        r = getattr(s, "mono", None) or {}
+        f, se = r.get("plus1_share"), r.get("plus1_se")
+        if f is None or se is None or r.get("decision") not in PLUS1_DECISIONS:
+            continue
+        if f < PLUS1_MIN_SHARE or f < PLUS1_MIN_Z * se:
+            continue
+        out.append({"id": int(s.id), "share": round(float(f), 4), "se": round(float(se), 4),
+                    "decision": r.get("decision"), "mass_mono": s.mass_mono,
+                    "mass_read": r.get("mass") if r.get("mass") is not None
+                    else r.get("mass_read")})
+    return out
+
+
 #: what results.json, provenance and the report keep of a reading
 SUMMARY_KEYS = ("decision", "mass", "mass_read", "mass_from", "class", "share", "mono_snr", "present",
                 "below", "below_rel", "below2", "below2_snr", "ratio01", "agree", "margin", "overlap",
                 "coherence", "width", "states", "n", "lowest", "pieces", "spread_ppm", "family",
-                "isotopologue")
+                "isotopologue", "plus1_share", "plus1_se")
 
 
 def summary(r: dict | None) -> dict | None:

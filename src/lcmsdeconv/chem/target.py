@@ -33,6 +33,11 @@ Composition rules:
   (ids of :data:`lcmsdeconv.chem.peptide_library.CONJUGATE_GROUPS`, each with a ``count``): a
   fatty-acid or diacid side chain, a γGlu or AEEA spacer, a maleimide linker, a label, a chelator
   or a GalNAc ligand. Each adds its own (condensed) composition and brings its related products.
+* A formula target is taken for a drug substance or a synthesis intermediate: its related
+  products are the common transformations (+O, -2H, +H2O, dealkylation, dehalogenation, ...) its
+  formula allows, and the loss of each protecting or activating group ``groups`` names (Boc,
+  tBu, TBS, Bpin, ...: :data:`lcmsdeconv.chem.small_molecule_library.GROUPS`), named after the
+  target ("目标分子 +O"); ``transformations`` "none" lists none.
 * ``extra_formula`` adds a composition (negative counts allowed) to any composition kind: a
   conjugate the library does not know, a protecting group or a modification the sequence notation
   does not carry.
@@ -52,7 +57,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 
 from ..synth.compounds import AA_FORMULA
-from . import oligo_library, oligo_tokens, peptide_library, smiles
+from . import oligo_library, oligo_tokens, peptide_library, small_molecule_library, smiles
 from .elements import ISOTOPES, lightest_mass
 from .formula import Formula
 from .isotopes import isotope_pattern
@@ -1849,6 +1854,7 @@ def _compute(spec: Mapping) -> dict:
                 errors.extend(e.messages_zh)
                 f = Formula()
             desc = "按分子式"
+        details.update(_formula_options(spec, errors, warnings))
     elif kind.startswith("oligo"):
         f, details, desc = _oligo(spec, errors, warnings)
     else:
@@ -1904,6 +1910,41 @@ def _compute(spec: Mapping) -> dict:
     if reference is not None:
         _compare_reference(out, reference, details, warnings)
     out["related"] = related(out, _formula=f, _warnings=warnings)
+    return out
+
+
+def _formula_options(spec: Mapping, errors: list[str], warnings: list[str]) -> dict:
+    """A formula target's ``transformations`` ("small_molecule", the default, or "none") and
+    ``groups`` (the protecting and activating groups it carries, by id)."""
+    raw = spec.get("transformations")
+    mode = "small_molecule" if raw in (None, "") else _text(raw)
+    if mode not in ("small_molecule", "none"):
+        errors.append(f"转化产物（transformations）应为 small_molecule 或 none，不是 {_shown(raw)}。")
+        mode = "none"
+    groups, unknown = small_molecule_library.group_ids(spec.get("groups"))
+    if unknown:
+        warnings.append("未知的保护或活化基团已忽略：" + "、".join(_shown(u) for u in unknown)
+                        + "。可选：" + "、".join(small_molecule_library.GROUP_IDS) + "。")
+    return {"transformations": mode, "groups": groups}
+
+
+def _small_molecule_related(base: Formula, det: Mapping) -> list[dict]:
+    """The products a formula target's transformations and named groups give, where the
+    product's formula has no negative count."""
+    if (det.get("transformations") or "small_molecule") == "none":
+        return []
+    out = []
+    for t in small_molecule_library.products(det.get("groups") or ()):
+        f = base + parse_formula(small_molecule_library.delta_text(t["gain"], t["loss"]),
+                                 allow_negative=True)
+        if any(n < 0 for _, n in f.items()) or not len(f):
+            continue
+        item = _related_item(f"sm_{t['id']}", "目标分子 " + t["label_zh"],
+                             "target " + t["label_en"], base, f)
+        item["basis_zh"] = t["basis_zh"]
+        if t.get("group"):
+            item["group"] = t["group"]
+        out.append(item)
     return out
 
 
@@ -2049,7 +2090,15 @@ def library() -> dict:
     return {"residues": [unit(r) for r in oligo_library.RESIDUES],
             "spacers": [unit(r) for r in oligo_library.SPACERS],
             "end_groups": ends, "conjugates": conj, "conjugate_groups": groups,
-            "synthesis_schemes": schemes, "protecting_groups": pgs, "styles": []}
+            "synthesis_schemes": schemes, "protecting_groups": pgs,
+            "small_molecule_groups": [
+                {"id": g["id"], "name_zh": g["name_zh"],
+                 "products": [{"label_zh": x["label_zh"],
+                               "delta_formula": small_molecule_library.delta_text(x["gain"],
+                                                                                  x["loss"])}
+                              for x in g["products"]]}
+                for g in small_molecule_library.GROUPS],
+            "styles": []}
 
 
 def _impurity_entry(imp: Mapping, own: Formula) -> dict:
@@ -2165,7 +2214,11 @@ def related(target: Mapping, _formula: Formula | None = None,
     :data:`ISOBARIC_NEAR_DA` of it: MS1 cannot tell those apart, so the note says so and names
     them (:func:`_mark_isobaric`).
 
-    Formula and mass targets have none."""
+    * formula targets (a drug substance or an intermediate): the common transformations its
+      formula allows and the loss of the groups ``groups`` names
+      (:func:`_small_molecule_related`), unless ``transformations`` is "none".
+
+    Mass targets have none."""
     items = _related_items(target, _formula, _warnings)
     for it in items:
         it.pop("_f", None)
@@ -2241,6 +2294,8 @@ def _related_items(target: Mapping, _formula: Formula | None,
             return _related_ext(out, base, target, egs, _warnings)
     elif kind in ("peptide_sequence", "peptide_composition"):
         out += _peptide_related(base, det, _warnings)
+    elif kind == "formula":
+        out += _small_molecule_related(base, det)
     return out
 
 

@@ -186,6 +186,16 @@ class ProcessResult:
     #: ones; None where the file holds none or the setting is off, and then left out of the
     #: summary. The fragments themselves are not deconvolved or annotated
     ms2: dict | None = None
+    #: candidate formulas, the elements each isotope pattern points to and the co-eluting dimers
+    #: of the small-molecule species (``small_molecule.formula_search``,
+    #: :func:`lcmsdeconv.features.small_molecule.record`); None where the run holds no
+    #: small-molecule species or the setting is off. Hints only: no amount changes
+    small_molecule: dict | None = None
+    #: the species whose isotope pattern shows a co-eluting form one dalton heavier (a deamidated
+    #: form, a C-terminal acid beside its amide, a deaminated cytidine), with that form's share of
+    #: the species as the pattern reads (:func:`lcmsdeconv.deconv.mono.plus1_rows`); None where
+    #: there is none, and then left out of the summary. The species keeps the whole area
+    isotope_blends: list | None = None
     #: the ions left out of the total ion current (``regions.tic_exclude``,
     #: :func:`lcmsdeconv.chrom.tic.record`): the entries used and, per polarity, the windows
     #: applied and the share of the run's ion current they left out; None where the method lists
@@ -230,7 +240,10 @@ class ProcessResult:
             {"spectrum_coverage": self.spectrum_coverage}
             if self.spectrum_coverage is not None else {}) | (
             {"decoy_fdr": self.decoy_fdr} if self.decoy_fdr is not None else {}) | (
-            {"ms2": self.ms2} if self.ms2 is not None else {}) | {
+            {"ms2": self.ms2} if self.ms2 is not None else {}) | (
+            {"small_molecule": self.small_molecule}
+            if self.small_molecule is not None else {}) | (
+            {"isotope_blends": self.isotope_blends} if self.isotope_blends else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
             "purity": self.purity,
@@ -418,15 +431,42 @@ def mass_type_setting(value, warnings: list | None = None) -> str:
     return "average"
 
 
+#: a species of less than this share of the run's strongest counts that much less in the run's
+#: peak width (:func:`run_peak_width`)
+RUN_WIDTH_FULL_SHARE = 0.01
+
+
 def run_peak_width(species) -> float | None:
     """The run's isotope peak width over the method's instrument model's: the median of its
     species' readings' widths (:func:`lcmsdeconv.deconv.mono.peak_width_ratio`), each species
     once: a saturated main species' clipped peaks read wide (a Gaussian clipped at a quarter of
-    its apex reads 1.7 times as wide), and one species must not decide for the run. None where
-    none was measured (centroided data)."""
-    widths = [float(s.mono["width"]) for s in species
-              if s.mono and s.mono.get("width") is not None]
-    return float(np.median(widths)) if widths else None
+    its apex reads 1.7 times as wide), and one species must not decide for the run. A species of
+    less than :data:`RUN_WIDTH_FULL_SHARE` of the strongest one's amount counts in proportion
+    to its amount: a trace species read on another's isotope peaks (a 1+ reading among a 3+
+    ion's peaks reads three model widths) must not decide either, as it would in a run of two
+    species. None where none was measured (centroided data)."""
+    rows = [(float(s.mono["width"]), max(_amount(s), 0.0)) for s in species
+            if s.mono and s.mono.get("width") is not None]
+    if not rows:
+        return None
+    top = max(a for _w, a in rows)
+    if not top > 0:
+        return float(np.median([w for w, _a in rows]))
+    rows.sort()
+    weights = np.array([min(1.0, a / (RUN_WIDTH_FULL_SHARE * top)) for _w, a in rows])
+    cum = np.cumsum(weights)
+    half = 0.5 * float(cum[-1])
+    # the weighted median: the mean of the two middle widths where the halves meet exactly, as
+    # the plain median of an even count of equal weights
+    i = int(np.searchsorted(cum, half - 1e-12 * cum[-1]))
+    if abs(float(cum[i]) - half) <= 1e-9 * float(cum[-1]) and i + 1 < len(rows):
+        return 0.5 * (rows[i][0] + rows[i + 1][0])
+    return float(rows[i][0])
+
+
+def _amount(s) -> float:
+    """A species' amount: the sum of its charge states' intensities."""
+    return float(sum(float(v) for v in (getattr(s, "charges", None) or {}).values()))
 
 
 def apply_mass_type(species, mass_type: str, warnings: list | None = None,
@@ -1201,6 +1241,23 @@ def process_run(
             all_species, float(getattr(lk, "insource_min_ratio", 5.0)),
             float(getattr(lk, "insource_rt_tol", 0.05)), float(getattr(lk, "insource_min_r", 0.7)))
 
+    # a co-eluting form one dalton heavier, read off each species' isotope teeth; marked only
+    if all_species:
+        from .deconv.mono import plus1_rows
+
+        result.isotope_blends = plus1_rows(all_species) or None
+
+    # small molecules: candidate formulas from the mass and isotope pattern, the elements the
+    # pattern points to, and the co-eluting dimers; hints only
+    sm = getattr(method, "small_molecule", None)
+    if (all_species and sm is not None and sm.formula_search
+            and any(s.compound_class == "small_molecule" for s in all_species)):
+        result.small_molecule = _small_molecule_record(all_species, view, instrument, sm)
+        result.timings["small_molecule_s"] = result.small_molecule.pop("seconds", 0.0)
+        for w in result.small_molecule.get("warnings", []):
+            if w not in result.warnings:
+                result.warnings.append(w)
+
     if all_species:
         annotate_species(all_species)
         result.impurities = impurity_table(all_species, floor_pct=method.quant.impurity_floor_pct,
@@ -1255,6 +1312,28 @@ def process_run(
     return result
 
 
+def _small_molecule_record(species, view, instrument, sm) -> dict:
+    """The small-molecule record (:func:`lcmsdeconv.features.small_molecule.record`) under the
+    method's ``small_molecule`` settings; settings it cannot read give a record with a warning
+    and no formulas."""
+    from .features.small_molecule import parse_elements, parse_limits, record
+
+    try:
+        elements = parse_elements(sm.elements) or None
+        extra = parse_elements(sm.extra_elements)
+        caps, fixed = parse_limits(sm.element_limits)
+    except ValueError as e:
+        return {"species": [], "dimers": [], "n_species": 0, "n_with_candidates": 0,
+                "warnings": [f"small_molecule settings: {e}; no formula was proposed"],
+                "notes_zh": [], "seconds": 0.0}
+    kw = {} if elements is None else {"elements": elements}
+    return record(species, view, instrument, extra_elements=extra, max_atoms=caps,
+                  fixed=fixed, tol_ppm=float(sm.tol_ppm), max_mass=float(sm.max_mass),
+                  max_species=int(sm.max_species), max_candidates=int(sm.max_candidates),
+                  dimer_check=bool(sm.dimer_check),
+                  dimer_rt_tolerance_min=float(sm.dimer_rt_tolerance_min), **kw)
+
+
 def _decoy_fdr(run: Run, method: Method, predictor, species, assume_polarity,
                merge_adduct_forms, split_isobaric_forms) -> dict:
     """The signal decoy record of a processed run (:mod:`lcmsdeconv.features.fdr`): the run is
@@ -1273,6 +1352,10 @@ def _decoy_fdr(run: Run, method: Method, predictor, species, assume_polarity,
     d.second_charge_state_flag = False
     d.adducts.unattributed_check = False
     decoy_method.linking.insource_candidates = False
+    if getattr(decoy_method, "small_molecule", None) is not None:
+        decoy_method.small_molecule.formula_search = False
+    if getattr(decoy_method, "ms2", None) is not None:
+        decoy_method.ms2.read = False
     masses = excluded_masses(species)
     decoy = process_run(run, decoy_method, predictor, assume_polarity=assume_polarity,
                         merge_adduct_forms=merge_adduct_forms,

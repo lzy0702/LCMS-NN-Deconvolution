@@ -186,6 +186,14 @@ CODE_LABEL_ZH = {
     "RUN_COVERAGE": "谱图解释率",
     "RUN_UNREPORTED_SIGNALS": "未解释信号：无对应物种的质量",
     "RUN_MS2": "二级谱与组分的关联",
+    "RUN_SMALL_MOLECULE": "小分子的分子式候选与标记",
+    "SM_FORMULA": "分子式候选",
+    "SM_NO_FORMULA": "没有分子式候选",
+    "SM_ELEMENT_NOT_SEARCHED": "同位素分布提示的元素未被搜索",
+    "SM_CLUSTER_MEMBER": "属于另一组分的同位素簇",
+    "SM_DIMER": "非共价二聚体",
+    "SM_ADDUCT_ION": "加合离子被当作分子",
+    "ISOTOPE_PLUS1": "同位素分布中有重约 1 Da 的共洗脱成分",
     "RUN_DECOY_FDR": "诱饵估计的假发现率（实验性）",
     "RUN_LOCK_MASS": "锁定质量校正",
     "RUN_UV_DELAY": "UV 与 MS 的时间差",
@@ -649,6 +657,61 @@ def _ms2(p) -> str:
     return text + "关联只说明组分离子当时落在隔离窗内；碎片尚未注释。"
 
 
+def _isotope_plus1(p) -> str:
+    def pct(x):
+        try:
+            return _f(100.0 * float(x), 0)
+        except (TypeError, ValueError):
+            return "-"
+    text = (f"同位素分布显示约 {pct(p.get('share'))} %（±{pct(p.get('se'))} %）的信号来自重约 1 Da "
+            "的共洗脱成分（脱酰胺 +0.984、C 端酸与酰胺并存、胞苷脱氨 C→U 等）。两者的同位素峰只差 "
+            "0.02 Da，一级质谱无法把它分成单独的组分，其面积计入本组分；按提取离子流定量也会因同位素峰"
+            "重叠而高估它。")
+    if p.get("decision") != "mono":
+        text += "较轻成分的单同位素峰低于分布的预期，因此不给出单同位素质量。"
+    return text
+
+
+def _sm_formula(p) -> str:
+    text = f"分子式候选 {p.get('formula', '-')}（{_f(p.get('ppm'), 1)} ppm"
+    if p.get("isotope_match") is not None:
+        text += f"，同位素分布吻合度 {_f(p.get('isotope_match'), 3)}"
+    text += f"；容差内共 {p.get('n_candidates', '-')} 个"
+    if p.get("others"):
+        text += "，其次 " + "、".join(p["others"])
+    text += "）"
+    if p.get("hints"):
+        text += f"；同位素分布提示含 {p['hints']}"
+    if p.get("mass_source") == "isotope peaks":
+        text += "；单同位素质量取自同位素簇最轻的峰"
+    return text + "。只是候选，结构需二级谱或对照品确认。"
+
+
+def _sm_no_formula(p) -> str:
+    return {"none_within": f"所搜元素在 {_f(p.get('tol_ppm'), 1)} ppm 内没有分子式（可能含未列入的元素，"
+                           "或质量读偏）。",
+            "low_resolution": "仪器分辨率太低，不给分子式（只给同位素提示）。",
+            "too_many": "元素上限太宽，组合数过多，未搜索；请在元素数目先验中收窄。"}.get(
+                p.get("reason_code"), "没有分子式候选。")
+
+
+def _small_molecule(p) -> str:
+    text = (f"为 {p.get('n_with_candidates', '-')} / {p.get('n_species', '-')} 个小分子同位素簇"
+            "给出了分子式候选")
+    if p.get("n_members"):
+        text += f"；{p['n_members']} 个组分按同一同位素簇并入更强的组分"
+    if p.get("n_dimers"):
+        text += f"；标记 {p['n_dimers']} 个非共价二聚体"
+    if p.get("n_adduct_ions"):
+        text += f"；标记 {p['n_adduct_ions']} 个被当作分子的加合离子"
+    text += "。"
+    if p.get("suggested"):
+        text += "同位素分布提示样品可能含未搜索的元素：" + "；".join(
+            f"{x.get('element')}（组分 {'、'.join(str(i) for i in x.get('ids') or [])}）"
+            for x in p["suggested"]) + "。"
+    return text + "小分子的质谱响应随结构变化很大，含量以 UV 为准。"
+
+
 def _decoy_fdr(p) -> str:
     est = p.get("fdr_estimate")
     pct = _f(100 * est, 0) if isinstance(est, (int, float)) else "-"
@@ -808,6 +871,22 @@ _RENDER: dict[str, Any] = {
     "RUN_COVERAGE": _coverage,
     "RUN_UNREPORTED_SIGNALS": _unreported_signals,
     "RUN_MS2": _ms2,
+    "RUN_SMALL_MOLECULE": _small_molecule,
+    "SM_FORMULA": _sm_formula,
+    "SM_NO_FORMULA": _sm_no_formula,
+    "SM_ELEMENT_NOT_SEARCHED": lambda p: (
+        f"同位素分布提示含 {p.get('elements', '-')}，但分子式搜索没有包括它；如样品可能含该元素，"
+        "请在小分子设置中加入，否则上面的分子式候选可能不对。"),
+    "SM_CLUSTER_MEMBER": lambda p: (
+        f"与组分 {p.get('of', '-')} 共洗脱且质量相差不到 5 Da，按其同位素簇读取（可能是其 37Cl、81Br "
+        "等较重的同位素体），分子式见该组分。"),
+    "SM_DIMER": lambda p: (
+        f"是组分 {p.get('of', '-')} 的 {p.get('form', '-')} 非共价二聚体（{_f(p.get('ppm'), 1)} ppm）："
+        "电喷雾源在高浓度下形成的簇离子，不是样品中的杂质。"),
+    "ISOTOPE_PLUS1": _isotope_plus1,
+    "SM_ADDUCT_ION": lambda p: (
+        f"可能是组分 {p.get('of', '-')} 的 {p.get('form', '-')} 加合离子（{_f(p.get('ppm'), 1)} ppm），"
+        "被当作独立分子读出。"),
     "RUN_DECOY_FDR": _decoy_fdr,
     "RUN_LOCK_MASS": lambda p: (
         f"锁定质量 {_g(p.get('reference_mz'))}：m/z 校正 {_f(p.get('applied_ppm'), 1)} ppm"

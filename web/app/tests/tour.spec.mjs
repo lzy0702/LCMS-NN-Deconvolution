@@ -808,8 +808,8 @@ uiTest('contrast of the overlay in the light and the dark theme (e)', async () =
  *  no change here (adding one stays a change of ui/tourtext.js only). */
 const ENTRY_IDS = {
   top: 'tabs save theme tour',
-  process: 'input runinfo extras run method settings setrow tx sample sample-formula sample-oligo sample-linkage sample-seq ' +
-    'sample-comp sample-endgroups sample-paste sample-peptide sample-mass sample-conjugates sample-extra sample-ref sample-tol ' +
+  process: 'input runinfo extras run method settings setrow tx sample sample-formula sample-transform sample-oligo sample-linkage sample-seq ' +
+    'sample-comp sample-endgroups sample-paste sample-peptide sample-synthesis sample-mass sample-conjugates sample-extra sample-ref sample-tol ' +
     'sample-result sample-match',
   results: 'summary filters table peaks unmatched stale',
   review: 'list stale nav verdict include states judgements comment notes keys plots tools pin-compare uv eic states-zoom plot-notes',
@@ -891,8 +891,8 @@ NC dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5162.25
  *  in that kind). */
 const SAMPLE_STATES = [
   ['formula, computed', { kind: 'formula', formula: 'C10H13N5O4', reference_mass: 267.24 }, ['#sample-average', '#sample-refcmp'],
-    'sample sample-formula sample-extra sample-ref sample-tol sample-result sample-match',
-    'sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-peptide sample-mass sample-conjugates'],
+    'sample sample-formula sample-transform sample-extra sample-ref sample-tol sample-result sample-match',
+    'sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-peptide sample-synthesis sample-mass sample-conjugates'],
   ['nucleic acid sequence with end groups', {
     kind: 'oligo_sequence', sequence: 'dA*dC dG dT dA dC dG dT', backbone: 'dna', five_prime: 'Mod5',
     end_groups: { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, X1: { mass: 100.5, mass_kind: 'mono' } },
@@ -916,10 +916,10 @@ const SAMPLE_STATES = [
   ['peptide sequence', { kind: 'peptide_sequence', sequence: 'GIVEQCCTSICSLYQLENYCN', disulfides: 1, n_term: 'acetyl',
     conjugates: [{ id: 'aeea', count: 2 }] },
   ['#sample-nterm', 'textarea[aria-label="序列 N→C"]', '#sample-conjugates .eg-row'],
-  'sample-peptide sample-conjugates sample-extra sample-ref sample-result',
-  'sample-formula sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-mass'],
+  'sample-peptide sample-synthesis sample-conjugates sample-extra sample-ref sample-result',
+  'sample-formula sample-transform sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-mass'],
   ['amino acid composition', { kind: 'peptide_composition', composition: { G: 2, A: 1, C: 2 } }, ['#sample-aa'],
-    'sample-peptide', 'sample-seq sample-comp'],
+    'sample-peptide sample-synthesis', 'sample-seq sample-comp sample-transform'],
   ['expected mass', { kind: 'mass', mass: 7012.35, mass_kind: 'mono' }, ['#sample-mass'], 'sample-mass sample-tol sample-result sample-match',
     'sample-formula sample-extra sample-ref sample-seq sample-peptide sample-conjugates'],
 ];

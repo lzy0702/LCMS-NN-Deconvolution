@@ -528,6 +528,39 @@ class Ms2Settings:
 
 
 @dataclass
+class SmallMoleculeSettings:
+    """Candidate formulas, element hints and dimer marks for small-molecule species
+    (:mod:`lcmsdeconv.features.small_molecule`). Every result is a hint and changes no amount."""
+
+    #: propose formulas for the small-molecule species from their monoisotopic mass and isotope
+    #: pattern, and name the elements the pattern points to (results.json's ``small_molecule``)
+    formula_search: bool = True
+    #: the elements every formula may hold, separated by spaces or commas
+    elements: str = "C H N O P S F Cl Br I"
+    #: elements the sample may also hold: B and Si (boronic esters, silyl protecting and
+    #: activating groups), Se, and the metals of catalysts and reagents (Pd, Ru, Rh, Ni, Cu, Fe,
+    #: Zn, Sn, Pt, Ir, ...). A metal named here is also the only kind the isotope hints try
+    extra_elements: str = ""
+    #: prior knowledge of the counts: "Cl:2, Pd:1" sets the most atoms of an element, "B:1-1"
+    #: the range its count lies in (exactly one boron). The defaults: N 20, O 30, P 3, S 4, F 9,
+    #: Cl 4, Br 3, I 3, B 2, Si 4, Se 1, one atom of a metal
+    element_limits: str = ""
+    #: the mass error a formula may have (ppm of the monoisotopic mass)
+    tol_ppm: float = 5.0
+    #: no formula is proposed for a species above this monoisotopic mass (Da)
+    max_mass: float = 1200.0
+    #: how many species (the strongest first) are searched
+    max_species: int = 30
+    #: how many formulas each species lists
+    max_candidates: int = 5
+    #: mark a species twice the mass of a co-eluting one (plus Na, K or NH4 in place of H) as its
+    #: non-covalent dimer ([2M+H]+)
+    dimer_check: bool = True
+    #: how far apart (min) the apexes of a dimer and its monomer may lie
+    dimer_rt_tolerance_min: float = 0.05
+
+
+@dataclass
 class CalibrationSettings:
     mode: str = "none"  # none | external | response_factor
     levels: list[list[float]] = field(default_factory=list)  # [[amount, area], ...]
@@ -847,6 +880,7 @@ class Method:
     regions: RegionSettings = field(default_factory=RegionSettings)
     linking: LinkSettings = field(default_factory=LinkSettings)
     ms2: Ms2Settings = field(default_factory=Ms2Settings)
+    small_molecule: SmallMoleculeSettings = field(default_factory=SmallMoleculeSettings)
     integration: dict[str, IntegrationSettings] = field(
         default_factory=lambda: {
             "tic": IntegrationSettings(slope_sensitivity=0.0, peak_width=0.1),
@@ -1117,6 +1151,7 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             "regions": RegionSettings,
             "linking": LinkSettings,
             "ms2": Ms2Settings,
+            "small_molecule": SmallMoleculeSettings,
             "quant": QuantSettings,
             "saturation": SaturationSettings,
             "report": ReportSettings,

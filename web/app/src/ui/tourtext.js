@@ -223,6 +223,17 @@
      lines_zh: ['中性分子的元素组成，例如 C10H13N5O4',
                 '元素符号区分大小写；可用括号和 +、-、·'],
      help: 'sample:formula'},
+    // draw() kind formula: row with checkbox #sample-transformations 「列出常见转化产物」 (form
+    // .transformations; off sends "transformations": "none") and, while it is on, smGroupBox()
+    // details#sample-smg 「保护或活化基团」 (a tick #sample-smg-<id> per lib.small_molecule_groups
+    // entry -> form.sm_groups, sent as "groups"); helptext 'sample:transformations', 'sample:sm-groups'
+    {page: 'process', id: 'process.sample-transform', order: 81.5,
+     anchor: '#sample-root > .row:has(#sample-transformations), #sample-smg', all: true, mode: 'badge',
+     pre_zh: '类型选「分子式」后出现',
+     title_zh: '转化产物与基团',
+     lines_zh: ['勾选 = 相关产物中列出常见转化产物（+O、−2H、+H2O、脱甲基、脱卤等）',
+                '「保护或活化基团」= 目标分子带有的 Boc、TBS、Bpin 等，勾选后列出脱去或转化的产物'],
+     help: 'sample:transformations'},
     // draw() isOligo: row 骨架 #sample-backbone (sequence: 自动（按序列）/ DNA / RNA; composition:
     // DNA / RNA), 5′ 端 #sample-5p and 3′ 端 #sample-3p (fillEndSelect: 羟基 OH, 磷酸 phosphate,
     // optgroups 库中端基 and 自定义端基), 「新建…」 #sample-5p-new / #sample-3p-new (endNewBtn:
@@ -318,6 +329,17 @@
                 '序列按 N→C 写单字母或三字母代码；H-、Ac-、-OH、-NH2 读作末端',
                 '组成：20 种常见氨基酸各自的个数'],
      help: 'sample:peptide-sequence'},
+    // draw() peptide kinds: row 合成工艺 #sample-synthesis (schemeOptions(): Fmoc/tBu（默认）、
+    // Boc/Bzl、未知（由杂质推测）) with #sample-synthesis-hint, and pgBox() details#sample-pg
+    // 「其它保护基」 (a tick #sample-pg-<id> per optional group -> form.protecting_groups);
+    // helptext 'sample:synthesis', 'sample:protecting-groups'
+    {page: 'process', id: 'process.sample-synthesis', order: 88.5,
+     anchor: '#sample-root > .row:has(#sample-synthesis), #sample-pg', all: true, mode: 'badge',
+     pre_zh: '类型选「肽段：序列」或「肽段：氨基酸组成」后出现',
+     title_zh: '合成工艺与保护基',
+     lines_zh: ['「合成工艺」= 保护基体系：Fmoc/tBu（默认）、Boc/Bzl，或未知时由杂质推测',
+                '「其它保护基」= 正交保护等不在默认列表的基团，勾选后列出其未脱尽的产物'],
+     help: 'sample:synthesis'},
     // draw() kind mass: row 期望质量 #sample-mass (Da), 质量类型 #sample-masskind (平均质量 /
     // 单同位素质量); helptext 'sample:mass': only this mass is compared
     {page: 'process', id: 'process.sample-mass', order: 89, anchor: '#sample-root > .row:has(#sample-mass)', mode: 'badge',

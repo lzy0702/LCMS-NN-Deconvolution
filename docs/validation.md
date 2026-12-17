@@ -156,6 +156,61 @@ cleanup then drops the true mass as that reading's dimer. Real peptides of this 
 fewer charges, and the synth command's peptide preset (resin-made peptides, charged by their basic
 sites) does not show it; a method whose charge range is narrower than the sample's will.
 
+## Co-eluting impurities: template fit, isotope pattern and extracted ions
+
+`scripts/coelution_quant.py` renders a 2.2 kDa peptide (GLMNVEKTFGSQYRWLAHG, charges 2-4) with
+one impurity of it on the `qtof_rplc_pos_peptide` method's analyser (time-of-flight, R 45 000),
+no adducts, the impurity's apex at the main peak's or 0.1 min (two peak sigmas) after it, at 1,
+5 and 20 % of the main's amount, three noise seeds each. It quantifies the impurity three ways
+against the rendered amounts: the chain's template fit (the impurity's area over both species'
+areas, where it is reported as a species of its own); the share of a one-dalton-heavier form
+that the main species' isotope pattern gives (`isotope_blends`, below); and the usual
+extracted-ion quantitation, the most abundant isotopologue of each compound at each charge state
+within 10 ppm, summed over the charge states and the run. Shares are of main + impurity, in %
+(mean +/- s.d. of the seeds):
+
+| impurity | apex after main (min) | true | template fit (separate species) | runs without it | isotope pattern (+1 Da share) | XIC |
+| --- | --- | --- | --- | --- | --- | --- |
+| deamidation (N->D, +0.984 Da) | 0 | 0.99 | not reported | 3 | - | 35.96 ± 0.01 |
+| deamidation (N->D, +0.984 Da) | 0 | 4.76 | not reported | 3 | 6.37 ± 0.23 (2 of 3 runs) | 36.96 ± 0.01 |
+| deamidation (N->D, +0.984 Da) | 0 | 16.67 | not reported | 3 | 16.53 ± 0.45 | 40.03 ± 0.01 |
+| deamidation (N->D, +0.984 Da) | 0.1 | 0.99 | not reported | 3 | - | 35.99 ± 0.03 |
+| deamidation (N->D, +0.984 Da) | 0.1 | 4.76 | not reported | 3 | - | 36.98 ± 0.02 |
+| deamidation (N->D, +0.984 Da) | 0.1 | 16.67 | not reported | 3 | 17.32 ± 0.51 | 40.06 ± 0.04 |
+| oxidation (Met, +15.995 Da) | 0 | 0.99 | 1.00 ± 0.00 | 0 | - | 0.97 ± 0.01 |
+| oxidation (Met, +15.995 Da) | 0 | 4.76 | 4.81 ± 0.00 | 0 | - | 4.64 ± 0.01 |
+| oxidation (Met, +15.995 Da) | 0 | 16.67 | 16.84 ± 0.02 | 0 | - | 16.28 ± 0.04 |
+| oxidation (Met, +15.995 Da) | 0.1 | 0.99 | 1.00 ± 0.01 | 0 | - | 0.96 ± 0.01 |
+| oxidation (Met, +15.995 Da) | 0.1 | 4.76 | 4.81 ± 0.01 | 0 | - | 4.63 ± 0.02 |
+| oxidation (Met, +15.995 Da) | 0.1 | 16.67 | 16.83 ± 0.01 | 0 | - | 16.27 ± 0.01 |
+| des-Gly (-57.021 Da) | 0 | 0.99 | 0.99 ± 0.00 | 0 | - | 1.03 ± 0.01 |
+| des-Gly (-57.021 Da) | 0 | 4.76 | 4.77 ± 0.01 | 0 | - | 4.93 ± 0.01 |
+| des-Gly (-57.021 Da) | 0 | 16.67 | 16.70 ± 0.01 | 0 | - | 17.16 ± 0.02 |
+| des-Gly (-57.021 Da) | 0.1 | 0.99 | 0.99 ± 0.01 | 0 | - | 1.02 ± 0.01 |
+| des-Gly (-57.021 Da) | 0.1 | 4.76 | 4.78 ± 0.01 | 0 | - | 4.93 ± 0.03 |
+| des-Gly (-57.021 Da) | 0.1 | 16.67 | 16.72 ± 0.02 | 0 | - | 17.18 ± 0.01 |
+
+Where the impurity's ions lie apart from the main's (oxidation, a deleted glycine), the template
+fit and the extracted ions both recover the amount, the template fit within 0.2 percentage
+points. A deamidated form (+0.984 Da) is the case extracted ions cannot handle: each of its
+isotope peaks lies 0.019 Da (8.7 ppm at these charges) from one of the parent's, well inside a
+peak width (22 ppm at R 45 000), so its extracted ion current is mostly the parent's and reads
+36-40 % whatever its amount; a narrower window does not help while the peaks are unresolved. The
+chain reports the two as one species. Its isotope teeth then read as the class pattern plus the
+same pattern one tooth up (`deconv.mono.plus1_blend`, a least-squares fit from the
+monoisotopic tooth up), and the heavier form's share is reported where it is at least 5 % and
+three standard errors (judgement `ISOTOPE_PLUS1`, results.json `isotope_blends`): 16.5-17.3 %
+for a true 16.7 %, 6.4 % in two runs of three for a true 4.8 %, nothing for 1 %. The
+composition the class pattern does not describe exactly biases the share by about one to two
+percentage points; a share of a few per cent is a hint, not an amount. The species keeps the
+whole area: the share is reported beside it, not subtracted.
+
+Building this example showed that a run of two species could lose every monoisotopic mass to a
+trace one: a 1+ reading among the 3+ ion's isotope peaks (0.05 % of the main's amount) reads
+three peak widths wide, and the median of two widths then exceeded the resolution guard. The
+run's width (`process.run_peak_width`) now counts a species below 1 % of the strongest one's
+amount in proportion to its amount.
+
 ## Where each method can read a monoisotopic mass
 
 A monoisotopic mass is read only where the isotope spacing of a charge state (1.00336 / z) spans

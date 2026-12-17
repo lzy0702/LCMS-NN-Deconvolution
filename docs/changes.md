@@ -6,6 +6,50 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **A co-eluting form one dalton heavier is read off a species' isotope pattern**
+  (`deconv.mono.plus1_blend`). A deamidated form (+0.984 Da), a C-terminal acid beside its amide
+  or a deaminated cytidine puts its isotope peaks 0.02 Da from the parent's, which no method
+  here resolves: the two are one species, and extracted ions overstate the heavier one many
+  times over. The monoisotopic reading now fits its tooth areas as the class pattern plus the
+  same pattern one tooth up; where the heavier form's share is at least 5 % and three standard
+  errors, results.json's `isotope_blends` lists it with its share and a species judgement
+  (`ISOTOPE_PLUS1`) says so. `scripts/coelution_quant.py` compares the template fit, this share
+  and extracted-ion quantitation on synthetic co-eluting peptide impurities (docs/validation.md,
+  "Co-eluting impurities"). The run's isotope peak width (`process.run_peak_width`) now counts a
+  species below 1 % of the strongest in proportion to its amount: a trace species read on
+  another's isotope peaks could withhold every monoisotopic mass of a run of two species.
+- **Small molecules get candidate formulas, the elements their isotope pattern points to, and
+  marks for isotope clusters, dimers and adduct ions** (`chem.formula_search`,
+  `features.small_molecule`, `chem.small_molecule_library`). Processing reads each small-molecule
+  species' isotope peaks from the scans round its apex (the lightest peak where the species has
+  no monoisotopic mass, as with chlorine, bromine and boron compounds whose isotopologues the
+  deconvolution splits) and enumerates the formulas within the method's tolerance: C, H, N, O,
+  P, S, F, Cl, Br and I by default, B, Si, Se and metals (Li, Na, K, Mg, Ca, Al, Ti, Cr, Mn, Fe,
+  Co, Ni, Cu, Zn, Mo, Ru, Rh, Pd, Ag, Sn, Os, Ir, Pt, Au, Gd; one atom of a metal) when the
+  method names them, under
+  Kind and Fiehn's rules (valence and ring-plus-double-bond parity, element ratios, the
+  multi-element limits; BMC Bioinformatics 2007, 8:105), ranked by how well the predicted
+  isotope pattern matches the measured one and then by the mass error. A boronate read on its
+  10B peak is matched as such. The pattern also names the elements it shows (Cl, Br, S, B, Si,
+  Se; a metal only when named) with their count; one the search leaves out is reported with the
+  species and the run suggests adding it. Prior knowledge goes in the new `small_molecule`
+  block: `extra_elements` ("B Si Pd") and `element_limits` ("Cl:2, B:1-1", most atoms or an
+  exact range). The species of one compound's isotope cluster are grouped and read once;
+  [2M+H]+, [2M+Na]+ and the like, and [M+NH4]+, [M+Na]+ and the like read as a molecule of
+  their own, are marked against the co-eluting monomer. results.json's `small_molecule` holds
+  it all; species judgements (`SM_FORMULA`, `SM_NO_FORMULA`, `SM_ELEMENT_NOT_SEARCHED`,
+  `SM_CLUSTER_MEMBER`, `SM_DIMER`, `SM_ADDUCT_ION`) and a run judgement
+  (`RUN_SMALL_MOLECULE`) carry it to reports and the page. The search takes well under a second
+  per species. The isotope table gains Al, Ti, Cr, Mo, Ru, Rh, Pd, Ag, Sn, Os, Ir and Au.
+- **A formula target lists its common transformation products, and those of the protecting or
+  activating groups it carries** (`chem.target`). The related forms of a formula are now +O,
+  +2O, -2H, +2H, +H2O, -H2O, -CH2, +CH2, -C2H4, +C2H4, +C2H2O, -CO2, the dehalogenations, a
+  halogen replaced by OH, one halogen more, and a boronic acid's protodeboronation and oxidation
+  to the phenol, each where the formula holds the atoms it removes; a species at such a mass is
+  named "目标分子 +O（氧化、羟基化或 N-氧化）" and the like. `groups` names the groups the target
+  carries (Boc, tBu, Cbz, Fmoc, Bn, Ac, TMS, TES, TBS, TIPS, TBDPS, Bpin) and adds their
+  products (Boc off, Boc losing its tert-butyl, TBS off, Bpin to the boronic acid, to H or to
+  OH ...). `"transformations": "none"` turns the list off. The sample form in the page has both.
 - **MS2 and higher scans are read and each is linked to the species its isolation window held**
   (`io.mzml`, `features.ms2`; the data layer of the MS2 work, nothing is done to the fragments
   yet). `read_mzml(..., with_ms2=True)` reads them in the same pass as the MS1 scans into

@@ -628,7 +628,10 @@ NOT_ALIASED = {"instrument.shape", "instrument.saturation_kind", "acquisition.po
                "quant.uv_purity_scope",
                # a path, as the model's: the blank is read before the method is aliased, and its
                # file name is recorded aliased (results.json's uv_blank)
-               "acquisition.uv_blank"}
+               "acquisition.uv_blank",
+               # element symbols and counts, never a name
+               "small_molecule.elements", "small_molecule.extra_elements",
+               "small_molecule.element_limits"}
 
 
 def _texts(value, path=""):
