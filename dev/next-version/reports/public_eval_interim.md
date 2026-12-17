@@ -1,5 +1,7 @@
 # Public data: analyst, software and literature compared (interim)
 
+Chinese translation: `public_eval_interim.zh.md`.
+
 Interim report: the samples a simulated manual interpretation (SMI) covers.
 The full report, over all 145 public-run jobs, follows when the batch finishes.
 

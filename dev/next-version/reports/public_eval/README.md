@@ -1,6 +1,7 @@
 # Public-data evaluation: analyst tables and scoring scripts
 
 Material behind `../public_eval_interim.md` and `../public_eval_full.md`.
+Chinese translations: `../public_eval_interim.zh.md` and `../public_eval_full.zh.md` (the English reports are authoritative).
 
 `smi/` - the simulated manual interpretation (SMI), one table per read file:
 

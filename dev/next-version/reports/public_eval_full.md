@@ -1,5 +1,7 @@
 # Public data: analyst, software and literature compared (full report)
 
+Chinese translation: `public_eval_full.zh.md`.
+
 Full report over every public-run job. The interim report (`public_eval_interim.md`, beside
 this one) compares the simulated manual interpretation (SMI) with the software on the 17 runs
 the analyst read; this report adds the software's results on all 94 public runs and sets them
