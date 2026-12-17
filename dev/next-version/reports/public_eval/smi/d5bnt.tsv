@@ -1,0 +1,18 @@
+mono	avg	rt	evidence	name
+6362.961		12.75	z4-7,9-11	R4 1538-1557 3'OH (+1.0 ppm)
+6684.995		12.75	z3-4,6-11	R4 1472-1492 3'OH (+1.4 ppm)
+6781.013		12.75	z4,6-10	R4 3006-3026 3'OH, one missed cleavage (+2.9 ppm; uncertain)
+6450.961		12.75	z6,8-10	R4 306-325 3'OH, one missed cleavage (+2.4 ppm; uncertain)
+6507.970		12.75	z3,8	R4 3849-3868 mc2 (uncertain)
+6108.901		12.75	z3-7,9-10	unassigned
+6559.971		12.75	z4,6,8-9	unassigned
+8106.223		14.4	z4,7-9	R4 1291-1315 3'OH (+1.0 ppm)
+8345.256		14.4	z8-11	R4 1783-1808 3'OH, one missed cleavage (+0.9 ppm)
+7496.130		14.4	z3-8,10-12, 26% of window	unassigned (best fit is a TEA form, -2 to -4 ppm)
+7935.206		14.4	z4,6-9,11-12	unassigned
+8648.270		14.4	z4,7,9-12	uncertain (2039-2065 mc1, mono -1)
+8673.278		14.4	z9-13	unassigned
+14446.114		16.9	z15-17,19-20	unassigned (large product, isotopes barely resolved)
+15001.167		16.9	z14,16-20	unassigned
+13413.972		16.9	z14,17-18	uncertain (15-56 mc1 +2.2 ppm or 3477-3517 cP)
+18233.081		19.0	z17-20	unassigned; main TIC peak 18.97 min (86% of TIC) holds unresolved large products

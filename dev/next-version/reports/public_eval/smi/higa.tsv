@@ -1,0 +1,13 @@
+# higa (IP-HILIC GalNAc mix) SMI species
+mono	avg	rt	evidence	name
+6789.32	6793.96	16.40	z3-4 iso	FLP (main)
+6790.31	6794.85	16.01	z3-4 iso, own peak	DA-FLP (deaminated, +0.98)
+6444.29	6448.62	16.01	z3-4 iso	n-1 (-dG)
+7134.35	7138.33	16.98	z3-4 iso	n+1 (+dG)
+6773.35	-	16.98	z4 lone	PO-FLP
+5158.59	5162.12	13.76	z3-4 iso	NC (non-conjugated)
+6586.25	6590.51	15.35	z3-4 (1 iso)	FLP -GalNAc (-203.07)
+3525.44	3527.63	10.76	z3 lone (+Na,+K forms)	3'-11mer
+2996.34	2998.25	9.24	z2-3 iso	unassigned shortmer-like (same as IP-RP GalNAc run)
+2651.27	2652.25	9.24	z2-3 iso	unassigned shortmer-like (same as IP-RP GalNAc run)
+# forms: +Na, +K, +Na+K, +2K, +97.9 (H3PO4-like), +135.8; 6811.30 at 16.98 is FLP+Na or PO-FLP+K (ambiguous)

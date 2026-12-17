@@ -1,0 +1,27 @@
+# sirna (Zenodo 2D-LC siRNA antisense strand; product 7663.5 Da given, sequence not used). 1D 0-20 min, 2D 34-38 min. Residue names from mass differences only
+mono	avg	rt	evidence	name
+7659.06	7662.88	18.75	z4-10 iso	product, 1D
+7639.06	7643.28	18.75	z4-9 iso, co-eluting	-HF (-20.00), 1D
+7619.05	-	18.0	z4 lone	-2HF; weak
+7220.06	7223.59	17.01	z3-9 iso	shortmer n-1 (-439.0 = -mG -HPO3?)
+6873.03	6876.35	16.38	z3-8 iso	shortmer n-2 (-347.03 fG)
+6609.93	6613.06	16.38	z3-4 iso	shortmer n-3 +HPO3
+6529.96	6533.11	16.02	z3-8 iso	shortmer n-3 (-343.07 mA)
+6182.92	6185.90	15.32	z3-4 iso	shortmer n-4 (-347.04 fG)
+5862.88	5865.69	14.75	z3-7 iso	shortmer n-5 (-320.04 mU)
+5635.81	5638.40	14.75	z3-4 iso	shortmer n-6 +HPO3
+5555.84	5558.48	14.13	z3-7 iso	shortmer n-6 (-307.04 fC)
+5292.74	5295.05	14.13	z3-4 iso	shortmer n-7 +HPO3
+5212.77	5215.29	13.47	z3-6 iso	shortmer n-7 (-343.07 mA)
+4984.72	4986.69	13.47	z3-4 iso	unassigned shortmer
+4773.62	4775.43	13.47	z3-4 iso	unassigned shortmer
+7913.25	7916.79	19.1 / 35.65	z4-6 iso, own 2D peak	unassigned (+254.19), PS/PO partner of 7929.24
+7929.22	7933.21	19.1 / 35.65	z4-8 iso, own 2D peak	unassigned (+270.16)
+7967.10	7971.12	19.1	z4-5 iso	n+1-like (+308.04, fU?); weak
+7983.13	7987.70	19.1	z4-5 iso	n+1-like (+324.07); weak
+8003.11	8007.09	19.1	z4-5 iso	unassigned (+344.05); weak
+7659.07	7662.92	36.81	z4-10 iso	product, 2D
+7579.11	7582.89	36.0	z4-6 iso, own 2D peak	-HPO3 (5'-dephospho product), 2D
+7642.09	7645.12	37.4	z4-5 iso	-17.0 (PO form read 1 Da low, or -NH3?), 2D
+7850.27	7853.12	34.75	z4-5 (1 iso)	unassigned (+191.2), 2D; weak
+# forms: +Na, +K, +Na+K, +2K, +metal (Ni/Co -2H, 56.9; 2x 113.8), +18.99 (unassigned form)

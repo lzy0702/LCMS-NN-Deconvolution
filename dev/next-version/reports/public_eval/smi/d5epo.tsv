@@ -1,0 +1,16 @@
+mono	avg	rt	evidence	name
+4856.714		12.8	z2-8, 45% of window	T1 product A8C5G1U1 (U = mo5U) 3'p (-1.3 ppm); no sequence available, composition only
+4870.681		12.8	z2,4-8	A6C5G1U3 3'p (-1.3 ppm)
+5258.661		12.8	z3-8	A3C4G1U8 3'p (-1.3 ppm)
+5134.683		12.8	z3-8	A3C8G1U4 3'p (-1.3 ppm)
+4925.685		12.8	z3,6-7	A7C3G1U4 3'p (-1.6 ppm)
+4589.651		12.8	z2-3,5-6	A7C3G1U3 3'p (-1.4 ppm)
+4892.651		12.8	z2-3	uncertain composition
+5174.688		12.8	z6-7	A3C7G2U4 3'p, one missed cleavage (-1.5 ppm)
+7170.983		15.3	z3-9	A9C6G1U6 3'p (-1.5 ppm)
+7500.035		15.3	z4,7-10	A10C6G1U6 3'p (-1.5 ppm)
+7508.021		15.3	z4,7-10	A9C6G1U7 3'p, mono read +1 (-1.6 ppm)
+7894.101		15.3	z4-10,14, 30% of window	unassigned (composition ambiguous)
+7785.041		15.3	z4-12	unassigned
+7728.002		15.3	z4-10	unassigned
+7959.027		15.3	z4,10	A7C3G2U12 3'p mc1 (uncertain)

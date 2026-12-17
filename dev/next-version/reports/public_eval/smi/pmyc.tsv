@@ -1,0 +1,24 @@
+run	rt_window	M_mono	z_seen	pct_in_window	assignment	ppm	note
+pmyc	7.38-7.60	2241.1511	1,2,3,4	48.1	target (amide of MAAFFAWKNCIQIKISDIGS)	+3.3	main peak; UV 45.1% at 7.44; base peak 4.3e7 (near saturation)
+pmyc	7.38-7.60	2223.1293	3	2.3	target - H2O	-1.8	
+pmyc	7.38-7.60	2263.1213	1,2	1.5	target + Na	-1.9	
+pmyc	7.38-7.60	2154.1112	2,3	1.5	des-Ser (S16/S20)	-0.3	
+pmyc	7.38-7.60	2138.1262	2,3	2.4	des-Cys10	-3.9	
+pmyc	7.38-7.60	2024.0886	2,3	3.2	des-Asn9,Cys10 (or [4-20] + tBu)	-1.5	
+pmyc	7.38-7.60	2137.0814	2	0.6	b[1-19] in-source (or des-Ser - NH3)	-1.8	
+pmyc	7.38-7.60	2080.0659	2,3	0.8	b[1-18] in-source	+1.0	
+pmyc	7.38-7.60	1851.9550	2	0.7	b[1-16] in-source	+1.2	
+pmyc	7.38-7.60	2990.8379	4	9.0	unassigned	-	single isotope peak only; likely a co-eluting non-peptide
+pmyc	7.38-7.60	3738.6191	5	8.7	unassigned	-	single isotope peak only
+pmyc	7.38-7.60	4483.1188	6	2.1	dimer of the target (2x2241.15 = 4482.30)	-	mass 0.8 Da high; the 7.70-8.20 window gives 4482.26 (-5.3 ppm)
+pmyc	6.75-6.93	1113.6373	1,2	37.5	Ac-[11-20] (acetyl-capped C-terminal piece)	-1.8	own earlier peak, TIC 0.8%
+pmyc	6.75-6.93	1216.6462	1,2	5.1	Ac-[10-20]	-1.9	
+pmyc	6.75-6.93	1095.6302	2	3.9	Ac-[11-20] - H2O	+1.2	
+pmyc	6.75-6.93	1690.9422	2,3	3.6	unassigned	-	
+pmyc	7.70-8.20	4482.2638	6	11.3	dimer of the target	-5.3	the dimer tails later than the monomer
+pmyc	7.70-8.20	2127.1185	2,3	10.2	des-Ile,Gly19 + tBu (uncertain)	+8.3	ppm too high for a confident call
+pmyc	7.70-8.20	2113.0464	2,3	6.1	des-Ile,Gly19 + Ac	-1.2	
+pmyc	7.70-8.20	2010.0439	2,3	4.1	des-Trp7,Ser + Ac	+0.4	
+pmyc	7.70-8.20	2024.0970	2,3	6.1	des-Trp7,Ser + tBu	+0.9	
+pmyc	7.70-8.20	2297.2006	2,3,4	4.0	target + tBu	-2.5	incomplete deprotection, elutes after the target
+pmyc	7.70-8.20	1999.0063	1,2	3.6	des-Lys8,Asn9	+0.2	

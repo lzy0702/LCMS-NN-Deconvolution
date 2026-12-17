@@ -1,0 +1,24 @@
+# aso (Zenodo 2D-LC ASO; product = the GalNAc-conjugated PS 16-mer, 6794.0 Da). MS RT (UV leads by ~0.14 min). 1D 0-20 min, 2D heart cut 29-32 min
+mono	avg	rt	evidence	name
+6789.33	6793.99	14.19	z3-5 iso	ASO product (FLP), 1D
+6586.25	6590.45	14.6	z3-4 iso	-GalNAc (-203.08), 1D tail
+6772.35	-	14.2	z4 lone, co-eluting	PO form, 1D (inside main peak)
+6444.29	6448.42	13.62	z3-5 iso	n-1 (-dG)
+6428.32	6432.31	13.62	z3-4 iso	n-1 PO
+7134.35	7138.76	15.26	z3-5 iso	n+1 (+dG) (mono fit read 7133.35)
+7118.38	-	15.26	z4 lone	n+1 PO
+3525.44	3527.70	10.71	z2-4 iso	3'-11mer
+3509.47	-	10.71	z3 lone	3'-11mer PO
+3206.40	-	9.77	z3 lone	3'-10mer
+2996.34	2998.27	9.77	z2-4 iso	unassigned shortmer-like (also in the IP-RP/HILIC GalNAc runs)
+3163.36	-	9.77	z3 lone	unassigned (also in IP-RP GalNAc)
+2651.28	2654.01	8.74	z2-3 iso	unassigned shortmer-like (also in GalNAc runs)
+2637.31	2638.81	8.74	z2-4 iso	unassigned (also in IP-RP GalNAc)
+6913.29	-	15.26	z4 lone	unassigned (also in IP-RP GalNAc)
+6790.32	6794.91	30.94	z3-6 iso, own 2D peak	DA (deaminated, +0.98), 2D
+6789.33	6794.01	31.25	z4-8 iso	ASO product, 2D
+6586.27	6590.65	30.23	z4-5 iso	-GalNAc, 2D
+6773.36	6777.93	31.67	z3-6 iso, own 2D peak	PO form, 2D
+6757.38	-	31.67	z4 lone	2x PO (or -S), 2D; weak
+# forms: +Na, +K, +Na+K, -44.0 (in-source?), +57.9, +Ag on shortmers, +186.98 on 3'-11mer (unknown), [2M] in 2D
+# 18.09 min: heart-cut transfer spike (no isotope-read ladder)

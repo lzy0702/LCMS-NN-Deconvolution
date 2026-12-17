@@ -1,0 +1,32 @@
+# hinc (IP-HILIC NC mix) SMI species
+mono	avg	rt	evidence	name
+5158.59	5162.25	13.45	z3-5 iso	NC (main)
+5159.58	5163.21	12.84	z3-4 iso, own peak	DA-NC (deaminated)
+5142.62	5146.09	14.11	z3-4 iso, own peak	PO-NC
+4829.55	4832.87	13.1	z3-4 iso	n-1 (-dA)
+4838.56	4842.0	13.1-13.4	z3-4 iso	n-1 (-dT)
+4839.55	4842.75	12.84	z3-4 iso	n-1 (-dMeC) or n-1 (-dT)+DA (same mass)
+4813.56	4816.88	12.2-12.55	z3-4 iso	n-1 (-dG) / 3'-15mer
+5211.62	5214.69	12.2	z3-4 iso	NC +CNEt (+53.03, cyanoethyl)
+4493.54	-	12.2	z3 lone	n-2 (-dG -dT)
+4510.52	-	12.2	z3 lone	n-2 (-dA -dT)? (+1 Da off); uncertain
+4494.53	4497.3	11.0-11.7	z3 lone	3'-14mer
+4165.49	4168.18	11.0	z3-4 iso	3'-13mer
+3845.46	-	10.56-11.0	z3 lone	3'-12mer
+3525.44	3527.82	10.56	z3-4 iso	3'-11mer
+3206.40	3208.43	9.50	z2-4 iso	3'-10mer
+2886.38	2888.25	9.50	z2-3 iso	3'-9mer
+2557.34	2559.05	8.63	z2-3 iso	3'-8mer
+2228.31	2229.71	8.00	z2-3 iso	3'-7mer
+2212.3	2212.80	7.18	z2-3 iso	3'-7mer PO
+1908.3	1909.45	8.00	z2-3 iso	3'-6mer
+1899.27	1900.35	7.18	z2-3 iso	3'-7mer -dA
+1883.3	1884.30	6.31	z2-3 iso	3'-7mer -dA PO
+1579.24	1580.0	7.65	z1,3 iso	3'-5mer
+1563.3	1564.14	6.31	z2-3 iso	3'-5mer PO
+1234.2	1234.90	5.68	z1-3 iso	3'-4mer
+915.2	915.44	4.35-4.55	z1-2 iso	3'-3mer
+2237.32	2238.47	8.63	z2-3 iso	unassigned
+1464.2	1464.17	2.63	z1-3	unassigned
+905.6	905.61	5.18	z1-2	unassigned
+# forms: Na series (+1..+5 Na) on every species, K, Na+K, [2M] z5; background cluster 3310.7 (z6-8, no isotope charge) through the run

@@ -1,0 +1,25 @@
+# rpga (IP-RP GalNAc mix) SMI species. FLP mono read from data (GalNAc moiety +1630.73 mono over NC)
+mono	avg	rt	evidence	name
+6789.31	6793.9	19.25	z3-6 iso	FLP (main)
+6773.34	6777.79	19.2	z3-4 iso	PO-FLP
+6757.33	-	19.3	z4 lone	2xPO-FLP (or -S); weak
+6444.29	6448.72	18.71	z3-5 iso	n-1 (-dG)
+6428.31	6432.42	18.71	z3-4 iso	n-1 PO
+7134.34	7139.24	20.30	z3-5 iso	n+1 (+dG; same formula as +dA+O)
+7118.36	-	20.3	z4 lone	n+1 PO (or FLP +dA)
+5158.59	5162.25	20.30	z3-5 iso	NC (non-conjugated)
+5142.62	5145.67	20.3	z3-4 iso	PO-NC
+6586.24	6590.63	19.7	z3-4 iso	FLP -GalNAc (-203.08)
+6570.27	-	19.7	z4 lone	FLP -GalNAc PO
+6747.32	-	18.7	z4 lone	FLP -42.0 (deacetylation?); weak
+6656.26	-	19.7	z4 lone	FLP -133.05 (depurination G?); weak
+6672.28	-	19.7	z4 lone	FLP -117.03 (depurination A?); weak
+6803.34	-	18.7	z4 lone	FLP +14.03 (+CH2?); weak
+3525.44	3527.89	15.38	z2-4 iso	3'-11mer
+3206.40	-	14.30	z2-3 lone	3'-10mer
+2996.34	2998.42	14.30	z2-4 iso	unassigned shortmer-like (Na/K/TBAO forms)
+2651.27	2653.39	12.76	z2-3,6 iso	unassigned shortmer-like (PO?/Na/K/Ag forms)
+2637.30	2638.65	12.76	z2-3 iso	unassigned (2651.27 -13.97, or 3'-8mer +HPO3)
+6913.28	-	20.3	z4 lone	unassigned
+# forms (not species): +Na, +K, +TBA, +TBAO (1-3x), +TBAO+Na/K, +DIPEA, +98, +metal(Ni/Co -2H), +Ag-H, -44.01 (on FLP, n-1, n+1: in-source loss?), [2M] dimers z6/z8
+# DA (deaminated, +0.98) cannot be told from FLP: co-elutes, 1 Da apart

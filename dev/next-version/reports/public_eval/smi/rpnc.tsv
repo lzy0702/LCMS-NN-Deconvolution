@@ -1,0 +1,38 @@
+# rpnc (IP-RP NC mix) SMI species. mono Da (isotope fit, psdna averagine), avg Da where given, RT min, evidence, assignment
+mono	avg	rt	evidence	name
+5158.58	5162.25	18.24	z3-5 iso	NC (main)
+5142.60	5146.0	18.2-18.9	z3-4 iso	PO-NC (S>O)
+5159.56	5162.9	18.90	z3-5 iso, own peak	DA-NC (deaminated 5-MeC, +0.98)
+4829.55	4832.46	17.50	z3-5 iso	n-1 (-dA)
+4838.55	4842.23	17.50 (17.0)	z3-5 iso	n-1 (-dT)
+4813.55	4816.85	17.50	z3-4 iso	n-1 (-dG) / 3'-15mer
+4797.57	4800.46	17.50	z3-4 iso	n-1 (-dG) + PO
+4822.58	4825.22	17.0	z3-4 iso	n-1 (-dT) + PO
+4509.52	4512.31	16.0	z3-4,6 iso	n-2 (-dA -dT)
+4518.54	4521.14	16.0	z3-4 iso	n-2 (-2 dT)
+4493.54	4496.33	16.0	z3-4 iso	n-2 (-dG -dT) (1 Da from 3'-14mer; uncertain)
+4500.52	-	16.0	z3 lone	n-2 (-2 dA) (one charge state)
+4494.52	4497.72	16.99	z3-4 iso	3'-14mer
+4165.48	4168.2	15.99	z3-4 iso	3'-13mer
+4149.50	4151.99	15.99	z3 iso	3'-13mer PO
+3845.46	3847.4	14.59	z2-4 iso	3'-12mer
+3829.48	-	14.59	z3 lone	3'-12mer PO
+3836.45	-	14.59	z3 lone	3'-13mer -dA
+3525.44	3527.61	13.15	z2-4 iso	3'-11mer
+3516.43	-	13.15	z3 lone	3'-12mer -dA
+3500.44	-	13.15	z3 lone	3'-12mer -dA PO
+3206.40	3208.22	12.14	z2-3 iso	3'-10mer
+2886.37	2887.71	10.42	z2-3 iso	3'-9mer
+2557.34	2558.43	8.87	z2-3 iso	3'-8mer
+2228.30	2229.07	7.22	z2-3 iso	3'-7mer
+2212.31	2213.01	7.22	z2-3 iso	3'-7mer PO
+1908.24	1908.88	5.52	z2-3 iso	3'-6mer
+1892.29	-	5.52	z2 lone	3'-6mer PO
+1899.27	-	5.52	z2 lone	3'-7mer -dA
+1883.27	-	5.52	z2 lone	3'-7mer -dA PO
+1579.24	-	4.14	z2-3 iso	3'-5mer
+1563.25	-	4.14	z2 lone	3'-5mer PO
+1234.21	1234.95	3.12	z1-2 iso	3'-4mer
+915.2	915.54	2.44	z1-2 iso	3'-3mer
+# forms seen (not counted as species): +Na, +K, +Ni-2H (+56.9 avg 56.8), +DIPEA 129.15, +TBA 185.21, +TBAO 201.21 (and 2x), +98 (H3PO4/H2SO4), +Ag-H 105.90 on shortmers, [2M] dimers z5
+# unassigned: 4260.4 (16-17 min), 4923.4 / 4945.5 (17.5), 5265.5/5269.5 (18.9, DA+Ag?), 5398.3 (18.9), 4393.5 (17.5); 1.43 and 2.01 min BPC peaks: background clusters, no isotope-read ladders

@@ -1,0 +1,19 @@
+run	mono	rt	evidence	name
+d6ile	2875.363	24.0	z2-3, 31% of window 23.6-24.4	unassigned (tRNA digest; unmodified compositions miss by -4 ppm, modifications unknown without the sequence)
+d6ile	2545.327	24.0	z2-3	unassigned
+d6ile	2505.338	24.0	z2-3	T1 composition A1C5G1U1 3'cP (+2.5 ppm; uncertain)
+d6ile	2201.325	24.0	z2-3	unassigned
+d6ile	2183.316	24.0	z2-3	unassigned (2201.33 - H2O: 3'p / 3'cP pair)
+d6ile	2897.344	24.0	z2-3	2875.36 + Na
+d6ile	2567.310	24.0	z2-3	2545.33 + Na
+d6nist	1576.277	21.3	z1-2, 80% of window 21.0-21.6	unassigned (no T1 composition within 8 ppm; sequence unknown)
+d6nist	1598.259	21.3	z1-2	1576.28 + Na
+d6hdv	8023.035	25.5	z4-6, 30% of window 20-26	R4 composition A2C19G1U4 3'cP (-0.4 ppm; one of several)
+d6hdv	7387.960	25.5	z4-6	R4 composition A1C19G1U3 3'cP (-0.1 ppm; one of several)
+d6hdv	7098.951	25.5	z4-5	unassigned (two compositions)
+d6hdv	8044.004	25.5	z4-6	8023.04 + Na (+20.97; uncertain)
+d6hdv	4158.575	25.5	z3-4	R4 composition A3C6G3U1 3'cP (+0.5 ppm; uncertain)
+d6hdv	3549.477	25.5	z3-4	R4 composition A3C3G3U2 3'cP (+0.7 ppm; uncertain)
+d6hdv	6181.820	25.5	z4-5	unassigned (two compositions)
+d6hdv	8986.167	25.5	z5-6	unassigned
+d6hdv	8970.142	25.5	z5-6	unassigned
