@@ -1160,6 +1160,40 @@ def run_peaks(t0=0.0, n1=0.25):
             + peak(TR, 4.5 + t0, 0.04, n1, tail=1.3))
 
 
+@fig_("run-unreported-signals")
+def _run_unreported():
+    """What the fit leaves of a spectrum: a species it did not fit leaves its whole envelope
+    (left); an envelope fitted a little off leaves bumps on its own teeth (right)."""
+    fig, gs = figure(1, [2.5])
+    z = 6
+    ax = fig.add_subplot(gs[0, 0])
+    x = np.linspace(1074.0, 1138.0, 9000)
+    missed = state(x, N1, z, 0.35)
+    fitted = state(x, M, z, 0.98)
+    obs = state(x, M, z, 1.0) + missed + noise(x, 0.004, 71)
+    trace(ax, x, obs, MUTED, lw=0.9, label="实测")
+    trace(ax, x, fitted, BLUE, lw=1.0, label=f"已拟合：{M:.0f} Da")
+    trace(ax, x, np.clip(obs - fitted, 0, None) - 0.32, ORANGE, lw=1.0, label="残差（下移）")
+    note(ax, mz(N1, z) + 2.5, 0.12, f"未解释：z = {z}，约 {N1:.0f} Da\n没有对应的已报告物种",
+         color=ORANGE)
+    style(ax, "m/z", ylim=(-0.36, 1.3))
+    legend(ax, loc="upper left")
+    ax = fig.add_subplot(gs[0, 1])
+    c = mz(M, z)
+    x = np.linspace(c - 0.9, c + 2.1, 6000)
+    obs = state(x, M, z, 1.0) + noise(x, 0.004, 72)
+    fitted = state(x, M + 0.1, z, 0.93)
+    trace(ax, x, obs, MUTED, lw=0.9, label="实测")
+    trace(ax, x, fitted, BLUE, lw=1.0, label=f"已拟合：{M:.0f} Da")
+    trace(ax, x, np.clip(obs - fitted, 0, None) - 0.32, ORANGE, lw=1.0, label="残差（下移）")
+    note(ax, c + 1.2, 0.62, "残差落在已拟合包络的齿上：\n是拟合留下的部分，不是漏检", color=ORANGE)
+    style(ax, "m/z", ylim=(-0.36, 1.3))
+    legend(ax, loc="upper left")
+    heading(fig.axes[0], "正例", "漏拟合的物种把整个包络留在残差中")
+    heading(fig.axes[1], "反例", "包络拟得略偏：残差在已拟合的峰上")
+    return fig
+
+
 @fig_("run-uv-delay")
 def _run_uv_delay():
     fig, gs = figure(1, [2.4])

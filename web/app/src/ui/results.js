@@ -308,6 +308,8 @@
       }
       box.appendChild(wrap);
     }
+    var cov = coveragePanel(b);
+    if (cov) box.appendChild(cov);
     var wz = b.warnings_zh || [], we = b.warnings || [];
     var nw = Math.max(wz.length, we.length);
     if (nw) {
@@ -317,6 +319,93 @@
       }
       box.appendChild(h('details', {class: 'warnings'}, h('summary', null, '运行警告 ' + nw + ' 条（点击展开）'), list));
     }
+  }
+
+  // -------------------------------------------------------------- 谱图解释率
+  var COV_KEY = 'lcmsdeconv.web.coverage-open';
+  var KIND_ZH = {unreported: ['无对应物种', 'chip chip-warn', '读出了质量，与本区域已报告的物种都不同：可能是漏检的物种，请在谱图上核对'],
+                 unread: ['未读出电荷', 'chip', '孤立的峰，读不出电荷：单电荷背景离子、碎片或噪声'],
+                 on_fit: ['在已拟合包络上', 'chip', '该处一半以上的信号已被拟合解释：是已拟合包络留下的残差，电荷读数不可靠'],
+                 reported: ['已报告物种', 'chip chip-info', '质量与已报告的物种相同：是该物种拟合留下的部分；很强时说明它的包络拟合得不好，含量可能偏低']};
+  var FROM_ZH = {isotopes: '同位素间距', series: '电荷态系列'};
+  var KIND_ORDER = ['unreported', 'reported', 'unread', 'on_fit'];
+
+  /** 谱图解释率: how much of each region's spectrum the reported species explain, and the
+   *  strongest signals left (bundle.spectrum_coverage, features.coverage); folded into one line,
+   *  open where a signal has no reported species (remembered). Display only. */
+  function coveragePanel(b) {
+    var c = b.spectrum_coverage;
+    if (!c || c.explained_pct === null || c.explained_pct === undefined) return null;
+    var regs = c.regions || [];
+    var nUn = c.n_unreported || 0;
+    var pct = function (v) { return v === null || v === undefined ? '—' : U.fmt(v, '.1f') + ' %'; };
+    var low = c.explained_pct < 50;
+    var sum = h('summary', null, '谱图解释率 ',
+      h('strong', {class: low ? 'm-warn' : ''}, pct(c.explained_pct)),
+      h('span', {class: 'muted small'}, '　' + (c.n_regions || regs.length) + ' 个区域（按信号加权）· 未解释信号 ' + (c.n_signals || 0) + ' 条' +
+        (c.dropped_pct ? ' · 拟合后剔除的读数约 ' + pct(c.dropped_pct) : '')),
+      nUn ? h('span', {class: 'chip chip-warn', title: '读出了质量、与所在区域已报告的物种都不同的未解释信号'}, '无对应物种 ' + nUn + ' 条') : null);
+    var regRows = regs.map(function (r) {
+      return h('tr', null,
+        h('td', {class: 'num'}, U.fmt(r.start, '.2f') + '–' + U.fmt(r.end, '.2f')),
+        h('td', null, r.polarity > 0 ? '正' : r.polarity < 0 ? '负' : '—'),
+        h('td', {class: 'num'}, pct(r.explained_pct)),
+        h('td', {class: 'num'}, pct(r.dropped_pct)),
+        h('td', {class: 'num'}, String((r.signals || []).length)));
+    });
+    var regTable = h('table', {class: 'grid cov-regions', id: 'coverage-regions'},
+      h('thead', null, h('tr', null, h('th', {class: 'num'}, '区域 (min)'), h('th', null, '极性'),
+        h('th', {class: 'num', title: '高于 10 倍噪声的信号中，已报告物种的包络解释的比例'}, '解释率'),
+        h('th', {class: 'num', title: '解释的信号中，由拟合后剔除的读数（谐波、多聚体等）解释的比例'}, '剔除读数'),
+        h('th', {class: 'num'}, '未解释信号'))),
+      h('tbody', null, regRows));
+    // the informative kinds first (a mass no species has, then a reported species' remainder),
+    // each by its share; the region stays in the first column
+    var pairs = [];
+    regs.forEach(function (r) { (r.signals || []).forEach(function (sg) { pairs.push([r, sg]); }); });
+    pairs.sort(function (x, y) {
+      var kx = KIND_ORDER.indexOf(x[1].kind), ky = KIND_ORDER.indexOf(y[1].kind);
+      if (kx < 0) kx = KIND_ORDER.length;
+      if (ky < 0) ky = KIND_ORDER.length;
+      return kx - ky || (y[1].pct || 0) - (x[1].pct || 0);
+    });
+    var sigRows = [];
+    pairs.forEach(function (pr) {
+      var r = pr[0], sg = pr[1];
+      var k = KIND_ZH[sg.kind] || [sg.kind || '—', 'chip', ''];
+      var near = sg.nearest;
+      var nearCell = near ? h('span', null, (function () {
+        var a = h('button', {type: 'button', class: 'link', title: '选中该物种', dataset: {sid: String(near.id)}}, '#' + near.id);
+        a.addEventListener('click', function (ev) { ev.preventDefault(); select(near.id); });
+        return a;
+      })(), ' Δ ' + U.fmt(near.delta, '+,.2f') + ' Da') : '—';
+      var zs = (sg.charges && sg.charges.length) ? sg.charges.join(',') : (sg.z !== null && sg.z !== undefined ? String(sg.z) : '—');
+      sigRows.push(h('tr', {class: 'cov-' + (sg.kind || 'x')},
+        h('td', {class: 'num'}, U.fmt(r.rt, '.2f')),
+        h('td', {class: 'num'}, U.fmt(sg.mz, '.4f')),
+        h('td', {class: 'num'}, U.fmt(sg.pct, '.2f')),
+        h('td', null, zs),
+        h('td', {class: 'num'}, sg.mass === null || sg.mass === undefined ? '—' : U.fmt(sg.mass, ',.2f')),
+        h('td', null, FROM_ZH[sg.mass_from] || '—'),
+        h('td', {class: 'num'}, sg.fitted_share === null || sg.fitted_share === undefined ? '—' : U.fmt(100 * sg.fitted_share, '.0f') + ' %'),
+        h('td', null, nearCell),
+        h('td', null, h('span', {class: k[1], title: k[2]}, k[0]))));
+    });
+    var sigTable = sigRows.length ? h('table', {class: 'grid cov-signals', id: 'coverage-signals'},
+      h('thead', null, h('tr', null, h('th', {class: 'num'}, '区域 RT'), h('th', {class: 'num'}, 'm/z'),
+        h('th', {class: 'num', title: '占所在区域信号的比例'}, '占比 %'), h('th', null, '电荷'),
+        h('th', {class: 'num', title: '由电荷读出的中性质量：同位素读法为最轻一齿（包络完整时即单同位素质量），电荷态系列读法为峰顶质量'}, '质量 (Da)'),
+        h('th', null, '读法'),
+        h('th', {class: 'num', title: '该信号所在位置上，拟合已解释的比例'}, '该处已解释'),
+        h('th', null, '最接近的已报告物种'), h('th', null, '类别'))),
+      h('tbody', null, sigRows)) : h('div', {class: 'muted small'}, '没有超过列出下限的未解释信号。');
+    var det = h('details', {class: 'coverage', id: 'results-coverage'}, sum,
+      h('div', {class: 'cov-body'},
+        headRow(h('div', {class: 'muted small'}, '只读取拟合留下的残差，不改变任何物种或含量。'), helpBtn('coverage', '谱图解释率')),
+        regTable, sigTable));
+    det.open = U.storage.get(COV_KEY) === '1';
+    det.addEventListener('toggle', function () { U.storage.set(COV_KEY, det.open ? '1' : '0'); });
+    return det;
   }
 
   /** The review-match notices on the 结果 page (reviewMatchNotice), redrawn on review changes. */

@@ -7,6 +7,8 @@
 - 样品信息与理论值: the sample information, its theoretical values, related products, matches and
   the theoretical isotope pattern;
 - 标注: the review's verdicts and comments and the notes on plots;
+- 未解释信号: each region's spectrum coverage and its strongest unexplained signals
+  (:mod:`lcmsdeconv.features.coverage`), where the run measured them;
 - 设置与版本: the run, the method, the versions and the processing settings.
 
 Each sheet has a frozen header row, an autofilter, number formats and column widths.
@@ -38,6 +40,8 @@ NUMBER_FORMATS = {
     "mass": "#,##0.0000", "mass_mono": "#,##0.0000", "mass_average": "#,##0.00",
     "delta_vs_main": "+#,##0.000;-#,##0.000;0.000", "rt": "0.000", "rt_apex": "0.000",
     "rt_start": "0.000", "rt_end": "0.000", "start": "0.000", "end": "0.000",
+    "pct_a": "0.0", "pct_b": "0.00", "pct_c": "0", "mz_s": "0.0000", "mass_s": "#,##0.00",
+    "delta_s": "+#,##0.00;-#,##0.00;0.00",
     "area": "#,##0.0", "area_all_forms": "#,##0.0", "area_merged": "#,##0.0",
     "area_basis": "#,##0.0", "height": "#,##0.0",
     "percent": "0.0000", "percent_base": "0.0000", "percent_merged": "0.0000",
@@ -138,6 +142,42 @@ def _sheet(wb, taken: set, name: str, headers: list[str], keys: list[str], rows:
             _append(ws, [n])
             ws.cell(ws.max_row, 1).font = Font(italic=True, color="495057")
     return ws
+
+
+#: the kinds of an unexplained signal (:func:`lcmsdeconv.features.coverage.signal_kind`)
+SIGNAL_KIND_ZH = {"unreported": "无对应物种", "unread": "未读出电荷",
+                  "on_fit": "在已拟合包络上", "reported": "已报告物种"}
+#: how a signal's charge was read
+SIGNAL_FROM_ZH = {"isotopes": "同位素间距", "series": "电荷态系列"}
+
+
+def _coverage_sheet(wb, taken: set, cov: dict) -> None:
+    """未解释信号: one row per unexplained signal of each region, with the region's coverage."""
+    rows = []
+    for reg in cov.get("regions") or ():
+        for sig in reg.get("signals") or ():
+            near = sig.get("nearest") or {}
+            rows.append([
+                reg.get("region"), reg.get("start"), reg.get("end"),
+                "+" if (reg.get("polarity") or 0) >= 0 else "−",
+                reg.get("explained_pct"), reg.get("rt"), sig.get("mz"), sig.get("pct"),
+                sig.get("z"), cell_text("", sig.get("charges")) if sig.get("charges") else "",
+                sig.get("mass"), SIGNAL_FROM_ZH.get(sig.get("mass_from"), ""),
+                None if sig.get("fitted_share") is None else 100.0 * sig["fitted_share"],
+                near.get("id"), near.get("delta"),
+                SIGNAL_KIND_ZH.get(sig.get("kind"), sig.get("kind") or "")])
+    notes = [f"已报告物种解释了 {cov.get('explained_pct', 0):.1f} % 的离子流"
+             f"（{cov.get('n_regions') or 0} 个区域，按信号加权）；其中拟合后剔除的读数占 "
+             f"{cov.get('dropped_pct', 0):.1f} %。占比为该信号占区域总离子流的百分比。"]
+    if not rows:
+        notes.append("没有超过阈值的未解释信号。")
+    _sheet(wb, taken, "未解释信号",
+           ["区域", "起点 (min)", "终点 (min)", "极性", "区域解释率 (%)", "RT (min)", "m/z",
+            "占比 (%)", "电荷 z", "电荷态", "质量 (Da)", "读法", "该处已解释 (%)",
+            "最接近的已报告物种", "质量差 (Da)", "类别"],
+           ["region", "start", "end", "polarity", "pct_a", "rt", "mz_s", "pct_b", "z",
+            "charges", "mass_s", "from", "pct_c", "species_id", "delta_s", "kind"],
+           rows, widths={"charges": 18, "kind": 14}, notes=notes)
 
 
 def write_xlsx(bundle: dict, review: dict | None, final: dict, options: dict | None = None) -> bytes:
@@ -283,6 +323,11 @@ def write_xlsx(bundle: dict, review: dict | None, final: dict, options: dict | N
             "内容 / 备注", "时间"],
            ["kind", "species_id", "name", "plot", "pos", "verdict", "zv", "inc", "text", "at"],
            rows, widths={"name": 24, "text": 50, "zv": 24, "at": 22}, notes=sheet_notes)
+
+    # 未解释信号
+    cov = bundle.get("spectrum_coverage")
+    if isinstance(cov, dict) and cov.get("regions") is not None:
+        _coverage_sheet(wb, taken, cov)
 
     # 设置与版本
     run = bundle.get("run") or {}

@@ -183,6 +183,8 @@ CODE_LABEL_ZH = {
     "RUN_SATURATION": "饱和汇总",
     "RUN_UNATTRIBUTED": "未归属加合物信号汇总",
     "RUN_INSOURCE": "源内碎片候选汇总",
+    "RUN_COVERAGE": "谱图解释率",
+    "RUN_UNREPORTED_SIGNALS": "未解释信号：无对应物种的质量",
     "RUN_LOCK_MASS": "锁定质量校正",
     "RUN_UV_DELAY": "UV 与 MS 的时间差",
     "RUN_UV_SCOPE": "UV 纯度计入范围",
@@ -603,6 +605,35 @@ def _run_window(p) -> str:
     return f"分析时间窗：从 {start} 到 {end}；窗外的扫描与色谱不参与分析和纯度计算。"
 
 
+def _coverage(p) -> str:
+    text = (f"已报告的物种解释了 {_f(p.get('explained_pct'), 1)} % 的离子流"
+            f"（{p.get('n_regions', '-')} 个区域，按信号加权）")
+    if p.get("dropped_pct"):
+        text += f"，其中约 {_f(p.get('dropped_pct'), 1)} % 由拟合后剔除的读数解释（谐波、多聚体等）"
+    text += (f"。解释最少的区域在 {_f(p.get('worst_rt'))} min，未解释 "
+             f"{_f(p.get('worst_unexplained_pct'), 1)} %")
+    if p.get("n_signals"):
+        text += f"；共列出 {p.get('n_signals')} 条未解释信号"
+    text += "。"
+    if isinstance(p.get("explained_pct"), (int, float)) and isinstance(
+            p.get("threshold"), (int, float)) and p["explained_pct"] < p["threshold"]:
+        text += f"解释率低于 {_f(p.get('threshold'), 0)} %：查看未解释信号清单，可能有漏检的物种。"
+    return text
+
+
+def _unreported_signals(p) -> str:
+    rows = []
+    for i in p.get("items") or []:
+        near = (f"，与 #{i.get('nearest_id')} 相差 {_f(i.get('delta'), 2, sign=True)} Da"
+                if i.get("nearest_id") is not None else "")
+        zs = i.get("charges") or ([i.get("z")] if i.get("z") is not None else [])
+        rows.append(f"{_f(i.get('rt'))} min 处约 {_mass(i.get('mass'))}（m/z "
+                    f"{_f(i.get('mz'), 3)}，z = {_zs(zs) or '-'}{near}），占该区域信号 "
+                    f"{_f(i.get('pct'), 1)} %")
+    return (f"有 {p.get('n', '-')} 条未解释信号的质量与所在区域已报告的物种都不同，可能是漏检的物种"
+            + ("：" + "；".join(rows) if rows else "") + "。只做提示，不改变任何含量。")
+
+
 def _forms_listed_run(p) -> str:
     parts = []
     if p.get("fitted"):
@@ -750,6 +781,8 @@ _RENDER: dict[str, Any] = {
     "RUN_INSOURCE": lambda p: (
         f"{p.get('n', '-')} 个物种是与强 {_f(p.get('min_ratio'), 1)} 倍以上的物种共洗脱的较低质量，"
         "标为源内碎片候选（只做标记，不改变含量）。"),
+    "RUN_COVERAGE": _coverage,
+    "RUN_UNREPORTED_SIGNALS": _unreported_signals,
     "RUN_LOCK_MASS": lambda p: (
         f"锁定质量 {_g(p.get('reference_mz'))}：m/z 校正 {_f(p.get('applied_ppm'), 1)} ppm"
         + (f"，漂移 {_f(p.get('drift_ppm'), 1)} ppm" if p.get("drift_ppm") is not None else "")

@@ -157,6 +157,13 @@ def _results_json(bundle: dict) -> dict:
         return {}
 
 
+def _coverage(bundle: dict, rj: dict) -> dict:
+    """The run's spectrum coverage (:mod:`lcmsdeconv.features.coverage`): the bundle's, else
+    results.json's; empty where it was not measured."""
+    cov = bundle.get("spectrum_coverage") or rj.get("spectrum_coverage")
+    return cov if isinstance(cov, dict) else {}
+
+
 def select_species(bundle: dict, final: dict, review: dict | None, options: dict) -> list:
     """The species given a page: options["species_pages"] "default" (those reviewed, those
     needing attention and the 20 largest, in table order), "all", "none" or a list of ids;
@@ -294,6 +301,7 @@ def placeholder_values(bundle: dict, final: dict, rj: dict | None = None) -> dic
     uv = [r for r in pur.get("rows") or () if r.get("is_main")]
     po = rj.get("potency") or {}
     gen = str(s.get("generated_at") or "")
+    cov = _coverage(bundle, rj)
     return {
         "运行": run.get("name") or "",
         "文件": run.get("file") or "",
@@ -316,6 +324,8 @@ def placeholder_values(bundle: dict, final: dict, rj: dict | None = None) -> dic
         "含量": (f"{fmt(po.get('amount'), 4)} {po.get('unit') or ''}".strip()
                if po.get("amount") is not None else ""),
         "分析窗口": _x_text(run.get("rt_window")) + " min" if run.get("rt_window") else "",
+        "谱图解释率": (f"{fmt(cov.get('explained_pct'), 1)} %"
+                  if cov.get("explained_pct") is not None else ""),
     }
 
 
@@ -350,6 +360,13 @@ def _sec_summary(doc: Document, heading: str, ctx: dict) -> None:
         kv.append(("含量测定", f"{fmt(po.get('amount'), 4)} {po.get('unit') or ''}"))
     if run.get("rt_window"):
         kv.append(("分析窗口", _x_text(run.get("rt_window")) + " min"))
+    cov = _coverage(bundle, rj)
+    if cov.get("explained_pct") is not None:
+        text = (f"{fmt(cov.get('explained_pct'), 1)} %（{cov.get('n_regions') or 0} 个区域，"
+                f"按信号加权）；未解释信号 {cov.get('n_signals') or 0} 条")
+        if cov.get("n_unreported"):
+            text += f"，其中无对应物种 {cov['n_unreported']} 条"
+        kv.append(("谱图解释率", text))
     doc.add(KeyValue(kv))
     rjs = bundle.get("run_judgements") or []
     if rjs:

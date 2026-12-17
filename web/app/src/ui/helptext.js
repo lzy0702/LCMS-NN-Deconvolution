@@ -800,6 +800,21 @@
       value_of: 'flt-verdict'
     },
 
+    // results.js coveragePanel(): bundle.spectrum_coverage (features/coverage.py), display only
+    'coverage': {
+      title_zh: '谱图解释率',
+      what_zh: [
+        '已报告物种的包络解释了各区域加和谱中多少信号（高于 10 倍噪声的部分），整次运行按各区域的信号加权；「剔除读数」是其中由拟合后又剔除的读数（谐波、多聚体等）解释的比例。',
+        '下表列出每个区域最强的未解释信号：m/z、占该区域信号的比例、电荷（同位素分开时由同位素间距读出，分不开时由同一质量的电荷态系列读出）、由电荷得到的质量、该处已被拟合解释的比例，以及最接近的已报告物种和质量差。点物种编号可选中该物种。',
+        '类别：「无对应物种」读出了质量且与本区域已报告的物种都不同，可能是漏检的物种；「未读出电荷」是孤立的峰；「在已拟合包络上」是拟合留下的残差；「已报告物种」是某个已报告物种没有拟合到的部分（很强时它的含量可能偏低）。'
+      ],
+      default_zh: '默认折叠；展开与否记在本机浏览器中。处理设置「谱图解释率」关闭时不显示。',
+      when_zh: '怀疑漏检杂质、或想知道这次反卷积有多完整时查看；「无对应物种」的信号应在谱图上核对。',
+      doc: 'settings#coverage',
+      see: ['judgements#run-coverage', 'judgements#run-unreported-signals'],
+      type_zh: '表'
+    },
+
     // filters.js apply(): insource 'only' keeps species with the judgement INSOURCE_CANDIDATE,
     // 'hide' drops them; the select is drawn only when the result has such a species
     'flt-insource': {

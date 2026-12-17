@@ -308,6 +308,16 @@ class DeconvSettings:
     #: others are fitted in the region's summed spectrum and not reported
     #: (features.quantify.TemplateBank)
     quantify_max_components: int = 20
+    #: measure how much of each region's spectrum the reported species explain, and list the
+    #: strongest signals the fit left (:mod:`lcmsdeconv.features.coverage`;
+    #: ``spectrum_coverage`` in the results). It reads the residual the fit already computes:
+    #: nothing is fitted again, no species is added and no amount changes. The list is what to
+    #: read when an impurity is missing from the result
+    coverage: bool = True
+    #: at most this many unexplained signals per region, the strongest first
+    coverage_max_signals: int = 10
+    #: and only those holding at least this share of the region's signal (%)
+    coverage_min_share_pct: float = 0.2
 
 
 @dataclass

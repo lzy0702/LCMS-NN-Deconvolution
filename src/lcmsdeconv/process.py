@@ -34,6 +34,7 @@ from .core.model import Chromatogram, PeakTable, Run, Species
 from .core.polarity import PolarityError, select_polarities  # noqa: F401  (PolarityError: public)
 from .deconv.pipeline import DeconvParams, deconvolve_spectrum
 from .features.annotate import annotate_species, identified_adduct_forms, impurity_table
+from .features.coverage import attach_species, run_coverage
 from .features.link import (
     _is_flat,
     fold_adduct_forms,
@@ -168,6 +169,12 @@ class ProcessResult:
     #: :func:`lcmsdeconv.features.isobaric.trim_untracked_forms`): columns tested, columns
     #: trimmed and one record each; None where that is off
     form_trim: dict | None = None
+    #: how much of each region's spectrum the reported species explain, and the strongest
+    #: signals the fit left (``deconvolution.coverage``,
+    #: :func:`lcmsdeconv.features.coverage.run_coverage`): the run's signal-weighted shares, the
+    #: region that left the most, and one record per region with its unexplained signals; None
+    #: where the setting is off or no region carried signal, and then left out of the summary
+    spectrum_coverage: dict | None = None
     #: the ions left out of the total ion current (``regions.tic_exclude``,
     #: :func:`lcmsdeconv.chrom.tic.record`): the entries used and, per polarity, the windows
     #: applied and the share of the run's ion current they left out; None where the method lists
@@ -208,7 +215,9 @@ class ProcessResult:
             {"unattributed_adduct_signal": self.unattributed_adduct_signal}
             if self.unattributed_adduct_signal is not None else {}) | (
             {"insource_candidates": self.insource_candidates}
-            if self.insource_candidates is not None else {}) | {
+            if self.insource_candidates is not None else {}) | (
+            {"spectrum_coverage": self.spectrum_coverage}
+            if self.spectrum_coverage is not None else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
             "purity": self.purity,
@@ -652,6 +661,9 @@ def _deconv_params(method: Method) -> DeconvParams:
         adduct_ratio_bound=float(getattr(d, "adduct_ratio_bound", 0.0)),
         adduct_ratio_floor=float(getattr(d, "adduct_ratio_floor", 1.0)),
         mono_min_spacing_fwhm=float(getattr(d, "mono_min_spacing_fwhm", 2.0)),
+        coverage=bool(getattr(d, "coverage", True)),
+        coverage_max_signals=int(getattr(d, "coverage_max_signals", 10)),
+        coverage_min_share_pct=float(getattr(d, "coverage_min_share_pct", 0.2)),
     )
 
 
@@ -844,6 +856,9 @@ def process_run(
     # the decoder candidates the fit took as adduct forms of lighter species, by region: the
     # decoder's evidence for the profile split (linking.isobaric_decoder_evidence)
     walks: list[dict] = []
+    # what share of each region's spectrum the fit explained, and the signals it left
+    # (:mod:`lcmsdeconv.features.coverage`; deconvolution.coverage)
+    coverage_regions: list[dict] = []
     steps: dict[int, float] = {}
     sid = 0
     # the ions the method leaves out of the ion current, by polarity (none: every ion counts)
@@ -932,6 +947,11 @@ def process_run(
                 trace.append({"region": region.id, "start": region.start, "end": region.end,
                               "polarity": pol, "stages": region_trace, "species": []})
             evidenced.setdefault(pol, set()).update(fr.meta.get("adducts", ()))
+            cov = fr.meta.get("coverage")
+            if cov:   # how much of this region's spectrum the fit explained, and what is left
+                coverage_regions.append({"region": int(region.id), "polarity": int(pol),
+                                         "start": float(region.start), "end": float(region.end),
+                                         "rt": float(region.rt), **cov})
             if not fr.components:
                 if recorder is not None:
                     recorder.region(region, shared, summed, fr, keep)
@@ -1071,6 +1091,12 @@ def process_run(
     # which adduct forms each species' merged amount leaves out (contested, ambiguous)
     accounts = merged_amount_guards(all_species)
     result.form_accounts = accounts
+
+    if coverage_regions:  # what share of each region's spectrum the reported species explain
+        attach_species(coverage_regions, all_species)
+        run_cov = run_coverage(coverage_regions)
+        if run_cov is not None:
+            result.spectrum_coverage = run_cov | {"regions": coverage_regions}
 
     if tic_entries:  # what the windows left out, and a warning where it is most of the signal
         result.tic_exclude = tic_exclude_record(tic_entries, tic_traces)

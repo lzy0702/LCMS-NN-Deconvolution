@@ -45,6 +45,12 @@ UNCONFIRMED_WARN_PCT = 5.0
 UNCONFIRMED_PROBLEM_PCT = 25.0
 #: a species' apex this close to the analysis window's bounds (min) is noted
 WINDOW_EDGE_MIN = 0.05
+#: the run's spectra explained below this share (%, signal-weighted over the regions) is a
+#: warning (features.coverage)
+COVERAGE_WARN_PCT = 50.0
+#: an unexplained signal of a mass no reported species has, holding this share (%) of its
+#: region's signal or more, is a warning: a species the result may have missed
+UNREPORTED_WARN_PCT = 1.0
 
 #: every code: where it applies ("species", "run" or "peak"), its level (where the level depends
 #: on the reading, the usual one, with ``levels`` the others it can take), where it comes from,
@@ -209,6 +215,19 @@ CODES: dict[str, dict[str, Any]] = {
                          "example": {"n": 3}},
     "RUN_INSOURCE": {"scope": "run", "level": "info", "source": "insource_candidates",
                      "example": {"n": 4, "min_ratio": 5.0}},
+    # --- how much of the spectra the reported species explain (features/coverage.py)
+    "RUN_COVERAGE": {"scope": "run", "level": "info", "levels": ["warn"],
+                     "source": "spectrum_coverage",
+                     "example": {"explained_pct": 93.4, "dropped_pct": 2.1, "n_regions": 3,
+                                 "worst_rt": 12.84, "worst_unexplained_pct": 14.2,
+                                 "n_signals": 12, "threshold": COVERAGE_WARN_PCT}},
+    "RUN_UNREPORTED_SIGNALS": {"scope": "run", "level": "info", "levels": ["warn"],
+                               "source": "spectrum_coverage",
+                               "example": {"n": 2, "threshold": UNREPORTED_WARN_PCT,
+                                           "items": [{"rt": 12.84, "mz": 1132.47, "z": 6,
+                                                      "charges": [5, 6, 7], "mass": 6789.4,
+                                                      "pct": 1.8, "nearest_id": 3,
+                                                      "delta": -6.0}]}},
     "RUN_LOCK_MASS": {"scope": "run", "level": "info", "source": "lock_mass",
                       "example": {"reference_mz": 554.2615, "applied_ppm": -3.2,
                                   "drift_ppm": 1.1, "scans": 40}},
@@ -1063,6 +1082,27 @@ def run_judgements(result) -> list[dict[str, Any]]:
     if ins:
         out.append(make("RUN_INSOURCE", {"n": len(ins), "min_ratio": (
             res.get("insource_candidates") or {}).get("min_ratio")}))
+    cov = res.get("spectrum_coverage")
+    if cov and cov.get("explained_pct") is not None:
+        worst = cov.get("worst") or {}
+        out.append(make("RUN_COVERAGE", {
+            "explained_pct": cov.get("explained_pct"), "dropped_pct": cov.get("dropped_pct"),
+            "n_regions": cov.get("n_regions"), "worst_rt": worst.get("rt"),
+            "worst_unexplained_pct": worst.get("unexplained_pct"),
+            "n_signals": cov.get("n_signals"), "threshold": COVERAGE_WARN_PCT},
+            level="warn" if cov["explained_pct"] < COVERAGE_WARN_PCT else "info"))
+        if cov.get("n_unreported"):
+            items = [{"rt": u.get("rt"), "mz": u.get("mz"), "z": u.get("z"),
+                      "charges": list(u.get("charges") or []), "mass": u.get("mass"),
+                      "pct": u.get("pct"),
+                      "nearest_id": (u.get("nearest") or {}).get("id"),
+                      "delta": (u.get("nearest") or {}).get("delta")}
+                     for u in cov.get("unreported") or []]
+            strongest = max((i.get("pct") or 0.0 for i in items), default=0.0)
+            out.append(make("RUN_UNREPORTED_SIGNALS", {
+                "n": cov.get("n_unreported"), "threshold": UNREPORTED_WARN_PCT,
+                "items": items},
+                level="warn" if strongest >= UNREPORTED_WARN_PCT else "info"))
     lock = res.get("lock_mass")
     if lock:
         out.append(make("RUN_LOCK_MASS", {k: lock.get(k) for k in (
@@ -1266,6 +1306,16 @@ def render_en(code: str, p: dict) -> str:
         "RUN_INSOURCE": lambda: f"{p.get('n')} species are lower masses co-eluting with a species "
                                 f"at least {_num(p.get('min_ratio'), 1)} x stronger: candidate "
                                 "in-source fragments",
+        "RUN_COVERAGE": lambda: f"the reported species explain {_num(p.get('explained_pct'), 1)} % "
+                                f"of the ion current in {p.get('n_regions')} regions "
+                                f"({_num(p.get('dropped_pct'), 1)} % by readings dropped after "
+                                f"the fit); least explained at {_num(p.get('worst_rt'))} min "
+                                f"({_num(p.get('worst_unexplained_pct'), 1)} % left)",
+        "RUN_UNREPORTED_SIGNALS": lambda: f"{p.get('n')} unexplained signals at masses no "
+                                          "reported species of their region has: " + "; ".join(
+            f"{_num(i.get('mass'))} Da (m/z {_num(i.get('mz'), 3)}, z {i.get('z')}) at "
+            f"{_num(i.get('rt'))} min, {_num(i.get('pct'), 1)} % of its region"
+            for i in p.get("items") or []),
         "RUN_LOCK_MASS": lambda: f"lock mass {p.get('reference_mz')}: m/z corrected by "
                                  f"{p.get('applied_ppm')} ppm",
         "RUN_UV_DELAY": lambda: f"UV-to-MS delay {p.get('delay_min')} min "

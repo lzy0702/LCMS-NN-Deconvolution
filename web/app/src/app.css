@@ -524,6 +524,12 @@ details.warnings summary { cursor: pointer; color: var(--warn); }
 details.runj-info { margin: 2px 0; }
 details.runj-info > summary { cursor: pointer; color: var(--info-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 details.runj-info[open] > summary .muted { display: none; }
+details.coverage { margin: 2px 0 4px; }
+details.coverage > summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+details.coverage > summary .chip { margin-left: 6px; }
+details.coverage .cov-body { margin: 4px 0 6px 14px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+details.coverage table.grid { width: auto; }
+details.coverage table.grid tbody tr { cursor: default; }
 .filters { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 10px; margin: 6px 0 8px;
            background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .filters .fgroup { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }

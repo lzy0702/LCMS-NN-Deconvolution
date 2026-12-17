@@ -6,6 +6,24 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Each run says how much of its spectrum the reported species explain, and lists what is
+  left** (`features.coverage`, new; `deconvolution.coverage`, on by default). Every deconvolved
+  region records the share of its signal-bearing ion current the fitted components took away,
+  how much of that went to readings the judgement then dropped (harmonics, multimers), and the
+  strongest peak clusters of the residual. A cluster's charge is read from its resolved isotope
+  spacing (the mass then from its lightest tooth) or, where the instrument does not resolve the
+  isotopes, from the charge-state series it stands in (an apex mass); the charge states of one
+  mass are one signal. Each signal is compared with the region's reported species and called
+  one of four kinds: a mass no reported species has (无对应物种, the list to read for a missed
+  impurity), no charge read, standing on an envelope the fit did fit, or a reported species'
+  mass (what the fit left of it). The run's figure is weighted by each region's signal; two run
+  judgements carry it (`RUN_COVERAGE`, a warning below 50 %, and `RUN_UNREPORTED_SIGNALS`, a
+  warning when such a signal holds 1 % or more). The results page has a 谱图解释率 panel with a
+  table per region and per signal, the report's summary a row, the spreadsheet a 未解释信号 sheet
+  and the template a `{谱图解释率}` placeholder. On a synthetic 12 kDa protein deconvolved with one
+  component per spectrum, the two impurities it left out (−438 and −324 Da, about 4 % each) are
+  the strongest unreported signals, within 1 Da; with the bundled method the fit explains 94 %
+  of the same spectrum. The record takes 0.06–0.2 s a region.
 - **A target can name the conjugate or linker group it carries** (`conjugates` in the sample
   information; `chem.peptide_library.CONJUGATE_GROUPS`, `chem.target`). A peptide or nucleic-acid
   target now lists the groups conjugated to it, each with a count: the γGlu and AEEA (OEG)

@@ -176,6 +176,7 @@ const OPTIONS = {
   ],
   results: [
     ['#basis-switch button', 'basis-switch'],
+    ['#results-coverage .cov-body button', 'coverage', '#results-coverage'],
     ['#col-picker summary, #col-picker input, #col-picker button', 'col-picker'],
     ['#flt-text', 'flt-text'],
     ['#flt-minPct', 'flt-minPct'],
@@ -276,7 +277,7 @@ OPTIONS.export.push(['.help-target:has([data-help="review-file"]) button:not(.he
  *  have, and the "?" buttons the sweeps below must find. */
 const HELP_IDS = [
   'assume-polarity', 'basis-switch', 'cmp-add', 'cmp-csv', 'cmp-file', 'cmp-overview', 'cmp-sets', 'cmp-settings', 'cmp-table',
-  'cmp-tol', 'cmp-view', 'col-picker', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-template', 'exp-title',
+  'cmp-tol', 'cmp-view', 'col-picker', 'coverage', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-template', 'exp-title',
   'export-files', 'file-alias', 'file-run', 'file-uv', 'flt-batch', 'flt-hideForms', 'flt-hideRejected', 'flt-insource', 'flt-level', 'flt-mass',
   'flt-minPct', 'flt-onlyTarget', 'flt-polarity', 'flt-rt', 'flt-text', 'flt-verdict', 'heatmap:adducts',
   'heatmap:ceiling', 'heatmap:charge', 'heatmap:export', 'heatmap:floor', 'heatmap:hide-excluded', 'heatmap:iscale',
@@ -309,7 +310,7 @@ const ALLOW = {
   ],
   results: [
     ['#flt-reset', 'plain action'],
-    ['#run-judgements summary, details.warnings > summary, #peak-tables summary', 'disclosures of lists'],
+    ['#run-judgements summary, details.warnings > summary, #peak-tables summary, #results-coverage > summary', 'disclosures of lists'],
     ['#species-table *', 'rows of the result table'],
   ],
   review: [
@@ -428,6 +429,11 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
   await page.waitForSelector('#flt-polarity');
   await sweepAgain('results', 'polarity filter');
   await page.evaluate(() => LCMS.store.setFilters({ polarity: 'all' }));
+  // 谱图解释率 open: its tables, the species buttons and its "?"
+  await page.evaluate(() => { document.getElementById('results-coverage').open = true; });
+  await page.waitForSelector('#results-coverage .cov-body button.link', { state: 'visible' });
+  await sweepAgain('results', 'the spectrum coverage open');
+  await page.evaluate(() => { document.getElementById('results-coverage').open = false; });
   await page.evaluate(() => LCMS.ui.shell.show('viewer'));
   await page.evaluate(() => LCMS.ui.viewer.setPick(600.5));
   await page.waitForSelector('#viewer-root [data-ctl="tic-exclude-peak"]', { state: 'visible' });

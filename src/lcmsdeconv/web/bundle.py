@@ -24,7 +24,9 @@ says), ``chromatograms``
 ``warnings`` and ``warnings_zh``, ``uv_delay`` (the UV-to-MS delay the UV traces are drawn with:
 ``{delay_min, delay_from, label_zh}``, UV time - ``delay_min`` = MS time;
 :func:`lcmsdeconv.views.display_uv_delay`), ``lock_mass``, ``files`` (native outputs as text)
-and ``timings``; and ``tic_exclude`` (:func:`tic_exclude_info`) only where the method lists
+and ``timings``; ``spectrum_coverage`` (how much of each region's spectrum the reported species
+explain and the strongest signals left, :mod:`lcmsdeconv.features.coverage`) only where it was
+measured; and ``tic_exclude`` (:func:`tic_exclude_info`) only where the method lists
 ions to leave out of the TIC (``regions.tic_exclude``), with a ``tic_excluded:<polarity>``
 trace for each polarity the list leaves something out of: with the list empty the bundle has
 no such key and no excluded trace, as before the setting existed.
@@ -574,4 +576,7 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
     excluded = tic_exclude_info(result)
     if excluded is not None:  # only where ions are left out: otherwise no key at all
         bundle["tic_exclude"] = excluded
+    coverage = getattr(result, "spectrum_coverage", None)
+    if coverage is not None:  # only where it was measured (deconvolution.coverage)
+        bundle["spectrum_coverage"] = plain(coverage)
     return bundle

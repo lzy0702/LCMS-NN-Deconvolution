@@ -475,3 +475,54 @@ def test_formula_line_of_a_sample_given_by_its_mass():
     review["sample"] = {"kind": "mass", "mass": 5162.25, "mass_kind": "average", "name": "NC"}
     text = build_document(b, review, {"figures": False}, final=final_results(b, review)).text()
     assert "分子式" in text and "端基只给出质量" not in text
+
+
+# ------------------------------------------------------------------ spectrum coverage
+def _with_coverage(bundle: dict) -> dict:
+    sig = {"mz": 812.41, "intensity": 5.0e5, "pct": 3.2, "z": 3, "charges": [2, 3],
+           "mass": 2434.2, "mass_from": "isotopes", "peaks": 9, "fitted_share": 0.04,
+           "nearest": {"id": 4, "mass": 2400.0, "delta": 34.2, "same": False},
+           "kind": "unreported"}
+    lone = {"mz": 640.2, "intensity": 1.0e5, "pct": 0.6, "z": None, "charges": [],
+            "mass": None, "mass_from": None, "peaks": 1, "fitted_share": 0.7, "nearest": None,
+            "kind": "on_fit"}
+    region = {"region": 2, "polarity": -1, "start": 4.0, "end": 4.6, "rt": 4.3,
+              "observed": 1.6e7, "explained_pct": 88.5, "unexplained_pct": 11.5,
+              "dropped_pct": 2.0, "n_signals": 2, "signals": [sig, lone]}
+    bundle["spectrum_coverage"] = {
+        "n_regions": 1, "observed": 1.6e7, "explained_pct": 88.5, "unexplained_pct": 11.5,
+        "dropped_pct": 2.0, "worst": {"region": 2, "polarity": -1, "rt": 4.3,
+                                      "unexplained_pct": 11.5},
+        "n_signals": 2, "n_unreported": 1, "unreported": [], "regions": [region]}
+    return bundle
+
+
+def test_xlsx_lists_the_unexplained_signals():
+    openpyxl = pytest.importorskip("openpyxl")
+    _, _, data = export("xlsx", _with_coverage(make_bundle()), make_review(), {})
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    assert wb.sheetnames[-2:] == ["未解释信号", "设置与版本"]
+    ws = wb["未解释信号"]
+    head = [c.value for c in ws[1]]
+    rows = [dict(zip(head, r)) for r in ws.iter_rows(min_row=2, max_row=3, values_only=True)]
+    assert rows[0]["区域"] == 2 and rows[0]["极性"] == "−"
+    assert rows[0]["电荷 z"] == 3 and rows[0]["质量 (Da)"] == pytest.approx(2434.2)
+    assert rows[0]["读法"] == "同位素间距" and rows[0]["类别"] == "无对应物种"
+    assert rows[0]["最接近的已报告物种"] == 4 and rows[0]["质量差 (Da)"] == pytest.approx(34.2)
+    assert rows[1]["质量 (Da)"] is None and rows[1]["类别"] == "在已拟合包络上"
+    assert rows[1]["该处已解释 (%)"] == pytest.approx(70.0)
+    # a bundle without the record has no such sheet
+    _, _, data = export("xlsx", make_bundle(), make_review(), {})
+    assert "未解释信号" not in openpyxl.load_workbook(io.BytesIO(data)).sheetnames
+
+
+def test_summary_and_placeholder_carry_the_coverage():
+    from lcmsdeconv.report.document import build_document, placeholder_values
+
+    b, rv = _with_coverage(make_bundle()), make_review()
+    fin = final_results(b, rv)
+    text = build_document(b, rv, {"figures": False}, final=fin).text()
+    assert "谱图解释率" in text and "88.5 %（1 个区域，按信号加权）" in text
+    assert "无对应物种 1 条" in text
+    assert placeholder_values(b, fin)["谱图解释率"] == "88.5 %"
+    assert placeholder_values(make_bundle(), final_results(make_bundle(), rv))["谱图解释率"] == ""

@@ -170,6 +170,13 @@ def test_bundle_shape_and_json(processed):
     assert len(bundle["warnings_zh"]) == len(bundle["warnings"])
     for j in bundle["run_judgements"]:
         assert {"code", "level", "params", "text_en", "text_zh"} <= set(j)
+    # how much of each region's spectrum the species explain, with the signals left over
+    cov = bundle["spectrum_coverage"]
+    assert 0.0 <= cov["explained_pct"] <= 100.0 and cov["regions"]
+    for reg in cov["regions"]:
+        for sig in reg["signals"]:
+            assert sig["kind"] in ("unreported", "unread", "on_fit", "reported")
+    assert "RUN_COVERAGE" in {j["code"] for j in bundle["run_judgements"]}
 
 
 def test_native_files_are_what_process_writes(processed, native, tmp_path):

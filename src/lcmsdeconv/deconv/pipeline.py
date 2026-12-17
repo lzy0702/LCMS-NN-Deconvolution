@@ -10,6 +10,7 @@ import numpy as np
 from ..chem.adducts import AdductLibrary
 from ..chem.instrument import InstrumentModel, remove_baseline
 from ..core.model import Component, FrameResult, Spectrum
+from ..features.coverage import coverage_record
 from ..nn.grid import spectrum_to_grid
 from ..nn.infer import ChargePredictor
 from .classical import CombPredictor
@@ -133,6 +134,12 @@ class DeconvParams:
     vote_top2_after_z1: float | None = None
     state_min_top1: float = 0.0
     vote_iso_veto: bool = False
+    # measure how much of each spectrum the fit explained and list the strongest signals it left
+    # (features.coverage; ``meta["coverage"]``, deconvolution.coverage). Reads the residual the
+    # fit leaves and changes nothing in it
+    coverage: bool = True
+    coverage_max_signals: int = 10
+    coverage_min_share_pct: float = 0.2
 
 
 #: the strongest candidates of a region's first pass whose adduct forms decide which adduct
@@ -302,8 +309,13 @@ def deconvolve_spectrum(
     if not candidates:
         if evidence is not None:
             evidence.update(candidates=[], names=[])
-        return FrameResult(spectrum.rt, polarity, [], noise_sigma, 1.0,
-                           meta={"grid": grid, "adducts": []})
+        meta = {"grid": grid, "adducts": []}
+        if params.coverage:   # nothing was fitted here: all of this spectrum's signal is left
+            meta["coverage"] = coverage_record(
+                observed, observed, grid, noise_sigma,
+                max_signals=params.coverage_max_signals,
+                min_share_pct=params.coverage_min_share_pct, fwhm=instrument.fwhm)
+        return FrameResult(spectrum.rt, polarity, [], noise_sigma, 1.0, meta=meta)
 
     # every adduct the mobile phase could make, evidenced or not: what a stronger species'
     # adduct ladder may put where a weaker one's adduct column would sit
@@ -390,6 +402,10 @@ def deconvolve_spectrum(
         if not new:
             break
         components.extend(new)
+    # what the fit took, before the judgements below drop readings: the signal of a dropped
+    # reading is explained (it belongs to a species reported at another charge or label), so it
+    # counts apart from what the reported components hold (features.coverage)
+    fitted_intensity = float(sum(c.intensity for c in components))
     dropped: list | None = None
     if keep is not None:
         keep["residual"] = residual  # what the fit left of the grid view (clipped at zero)
@@ -447,9 +463,17 @@ def deconvolve_spectrum(
             # at time-of-flight resolving power the isotope envelopes of different compound
             # classes are nearly identical, so an automatic choice is a hint, not a finding
             c.flags.append(f"compound class {cls} chosen automatically")
+    meta = {"resolution": instrument.resolution, "grid": grid, "adducts": library.names(),
+            "walks": walks}
+    if params.coverage:
+        reported = float(sum(c.intensity for c in components))
+        meta["coverage"] = coverage_record(
+            observed, residual, grid, noise_sigma,
+            dropped_intensity=max(0.0, fitted_intensity - reported),
+            max_signals=params.coverage_max_signals,
+            min_share_pct=params.coverage_min_share_pct, fwhm=instrument.fwhm)
     return FrameResult(spectrum.rt, polarity, components, noise_sigma, residual_fraction,
-                       meta={"resolution": instrument.resolution, "grid": grid,
-                             "adducts": library.names(), "walks": walks})
+                       meta=meta)
 
 
 def _dedupe_by_mass(candidates, tol_ppm: float = 100.0, tol_da: float = 0.3):

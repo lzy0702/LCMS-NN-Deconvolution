@@ -305,6 +305,16 @@ _s("deconvolution.quantify_frames", "逐扫描拟合定量",
 _s("deconvolution.quantify_max_components", "逐扫描拟合的组分上限",
    "每个区域的逐扫描拟合只含最强的这么多个组分，其余在区域加和谱中拟合且不报告。", min=1,
    advanced=True, doc="deconvolution")
+_s("deconvolution.coverage", "谱图解释率",
+   "给出每个区域的加和谱中已拟合包络解释了多少信号（在高于 10 倍噪声的点上），并列出拟合剩下的最强"
+   "信号簇：m/z、占区域信号的比例、由分开的同位素间距读出的电荷和由此得到的质量。只读取拟合已经算出"
+   "的残差：不重新拟合、不增删物种、不改变含量。结果中为 spectrum_coverage。漏检杂质时先看这张清单。"
+   "默认开。", doc="coverage")
+_s("deconvolution.coverage_max_signals", "未解释信号条数",
+   "每个区域最多列出多少条未解释信号（按强度从大到小）。", min=1, advanced=True, doc="coverage")
+_s("deconvolution.coverage_min_share_pct", "未解释信号最小占比",
+   "只列出占区域信号不低于该比例的信号簇。", unit="%", min=0.0, max=100.0, advanced=True,
+   doc="coverage")
 
 # --- the charge-state test
 _s("deconvolution.charge_isotope_check", "电荷态检验",

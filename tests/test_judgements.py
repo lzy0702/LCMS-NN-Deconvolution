@@ -496,3 +496,32 @@ def test_peak_table_columns_have_their_own_names():
     # the species table keeps its own
     assert zh.column_zh("area", "Area (base form)") == zh.COLUMN_ZH["area"]
     assert zh.column_zh("id") == zh.COLUMN_ZH["id"]
+
+
+def test_spectrum_coverage_judgements_and_their_levels():
+    def cov(explained, items):
+        return {"species": [], "spectrum_coverage": {
+            "n_regions": 2, "explained_pct": explained, "dropped_pct": 3.0,
+            "worst": {"region": 1, "polarity": 1, "rt": 4.2, "unexplained_pct": 60.0},
+            "n_signals": 4, "n_unreported": len(items), "unreported": items}}
+
+    item = {"rt": 4.2, "mz": 812.4, "z": 3, "charges": [2, 3], "mass": 2434.2, "pct": 0.4,
+            "nearest": {"id": 1, "mass": 2400.0, "delta": 34.2, "same": False}}
+    run = {j["code"]: j for j in J.run_judgements(cov(92.0, [item]))}
+    assert run["RUN_COVERAGE"]["level"] == "info"
+    assert "92.0 %" in run["RUN_COVERAGE"]["text_zh"]
+    j = run["RUN_UNREPORTED_SIGNALS"]
+    assert j["level"] == "info" and j["params"]["items"][0]["nearest_id"] == 1
+    assert "2,434" in j["text_zh"] or "2434" in j["text_zh"]
+    json.dumps(list(run.values()), ensure_ascii=False, allow_nan=False)
+    # below half explained, and a strong signal no species accounts for: both warn
+    strong = dict(item, pct=J.UNREPORTED_WARN_PCT + 1.0)
+    run = {j["code"]: j for j in J.run_judgements(cov(J.COVERAGE_WARN_PCT - 1.0, [strong]))}
+    assert run["RUN_COVERAGE"]["level"] == "warn"
+    assert run["RUN_UNREPORTED_SIGNALS"]["level"] == "warn"
+    # nothing unreported: no list
+    run = J.codes_of(J.run_judgements(cov(99.0, [])))
+    assert "RUN_COVERAGE" in run and "RUN_UNREPORTED_SIGNALS" not in run
+    # not measured: neither
+    run = J.codes_of(J.run_judgements({"species": []}))
+    assert "RUN_COVERAGE" not in run

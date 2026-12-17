@@ -190,7 +190,8 @@
       "MS纯度": "MS 纯度（主成分 %），没有时为空",
       "UV纯度": "UV 纯度（主峰面积 %），没有时为空",
       "含量": "含量测定结果及单位，没有时为空",
-      "分析窗口": "分析时间窗（min），没有时为空"
+      "分析窗口": "分析时间窗（min），没有时为空",
+      "谱图解释率": "已报告物种解释的离子流比例（%），没有时为空"
     },
     "numbering": [
       "chinese",
@@ -465,6 +466,7 @@
     var pur = rj.purity || {}, ms = (pur.ms || {}).main_percent;
     var uv = (pur.rows || []).filter(function (r) { return r.is_main; });
     var po = rj.potency || {}, gen = String(s.generated_at || '');
+    var cov = b.spectrum_coverage || rj.spectrum_coverage || null;
     var nS = s.n_species, nR = s.n_reviewed;
     return {
       '运行': run.name || '', '文件': run.file || '', '方法': (b.method || {}).name || '',
@@ -478,7 +480,8 @@
       'MS纯度': ms === null || ms === undefined ? '' : num(ms, 3) + ' %',
       'UV纯度': uv.length ? num(uv[0].area_pct, 3) + ' %' : '',
       '含量': po.amount === null || po.amount === undefined ? '' : (num(po.amount, 4) + ' ' + (po.unit || '')).trim(),
-      '分析窗口': run.rt_window ? run.rt_window.map(function (x) { return x === null ? '' : x; }).join('–') + ' min' : ''
+      '分析窗口': run.rt_window ? run.rt_window.map(function (x) { return x === null ? '' : x; }).join('–') + ' min' : '',
+      '谱图解释率': cov && cov.explained_pct !== null && cov.explained_pct !== undefined ? num(cov.explained_pct, 1) + ' %' : ''
     };
   }
 
