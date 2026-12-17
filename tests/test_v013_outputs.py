@@ -56,8 +56,8 @@ N_SCANS = TIMES.size
 RESULTS_KEYS = ["run", "method", "software", "n_species", "n_regions", "rt_window", "lock_mass",
                 "polarity", "species", "impurities", "adduct_forms", "adduct_profile_checks",
                 "noise", "isobaric_split", "charge_check", "no_second_charge_state",
-                "insource_candidates", "review", "purity", "potency", "saturation", "peak_tables",
-                "warnings", "timings"]
+                "insource_candidates", "spectrum_coverage", "review", "purity", "potency",
+                "saturation", "peak_tables", "warnings", "timings"]
 #: species.csv's columns: those of 0.1.2 in their places, then both masses, both amounts and the
 #: forms counted in each with the primary percent's basis, then the split from an adduct form
 SPECIES_COLUMNS = ["id", "name", "mass", "delta_vs_main", "rt", "area", "area_all_forms",
