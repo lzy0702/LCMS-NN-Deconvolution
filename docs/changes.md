@@ -6,6 +6,21 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Manual calculations on the web page's spectra, kept with the review** (`web/app/src/manual_core.js`,
+  `ui/manual.js`). A 手工计算 panel under the spectrum of the free viewer and of the review: in
+  pick mode (the spectrum's 「选峰」 tool or M) a click picks or drops a peak (apex, half-height
+  centroid) and a drag boxes peaks in, out (also Alt) or inverts them; the picked peaks give the
+  charge and the neutral mass, isotope-resolved (the smallest z whose 1.00235/z step fits every
+  spacing; monoisotopic, intensity-weighted average and top-peak masses) or as a charge series
+  (the charges that put every peak on one mass, fewest missing states first), with the charge
+  carrier of the result. A neutral mass and charges give each state's m/z, marked on the spectrum
+  with the nearest peak, to be judged found or not found. Each calculation is a record with a
+  note, saved in the review file and the draft, listed in the report and the Excel 标注 sheet, and
+  exported as `<run>.manual.csv`.
+- **Notes on the software's marks.** Each judgement (the run's on 结果, a species' on 审阅) and each
+  charge state's reading takes a note of its own (「✎ 备注」), saved in the review file
+  (`run_notes`; a decision's `judgement_notes` and `charge_notes`), shown in the final results'
+  new column 标记备注 (`mark_notes_zh`), the report and the Excel 标注 sheet.
 - **Oligomer series of a polymer are found among the species, with their end groups and
   distributions** (`features.polymer`, `chem.polymer_library`, the method's `polymer` settings).
   The species are grouped by the remainder of their average masses modulo a repeat unit, and

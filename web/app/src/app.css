@@ -541,6 +541,33 @@ details.polymer > summary { cursor: pointer; white-space: nowrap; overflow: hidd
 details.polymer .poly-body { margin: 4px 0 6px 14px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
 details.polymer table.grid { width: auto; }
 details.polymer table.grid tbody tr { cursor: default; }
+/* ---------------------------------------------------------------- 手工计算 (manual.js) */
+details.manual { margin: 6px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+details.manual > summary { cursor: pointer; padding: 5px 10px; font-weight: 600; }
+details.manual .manual-sub, details.manual .manual-count { font-weight: 400; color: var(--muted); }
+details.manual .manual-body { padding: 2px 10px 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+details.manual .manual-sec { min-width: 0; }
+details.manual h4 { margin: 4px 0; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+details.manual .manual-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0; }
+details.manual .manual-row button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+details.manual .manual-l, details.manual .manual-msg { color: var(--muted); font-size: 12px; }
+details.manual .manual-msg { margin: 4px 0; }
+details.manual .manual-result { margin: 4px 0; font-size: 12.5px; }
+details.manual .manual-inline { display: inline-flex; align-items: center; gap: 4px; }
+details.manual input.manual-mass { width: 9em; }
+details.manual input.manual-z { width: 7em; }
+details.manual input.manual-note { min-width: 12em; flex: 1 1 14em; max-width: 30em; }
+details.manual textarea.manual-note { width: 100%; min-width: 10em; resize: vertical; font: inherit; }
+details.manual .manual-peaks, details.manual .manual-check, details.manual .manual-records { overflow-x: auto; }
+details.manual table.manual-table { border-collapse: collapse; font-size: 12px; width: auto; }
+details.manual table.manual-table th, details.manual table.manual-table td { padding: 2px 6px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: middle; }
+details.manual table.manual-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+details.manual table.manual-rec td { vertical-align: top; }
+details.manual table.manual-rec { width: 100%; }
+details.manual table.manual-rec td:nth-child(3) { min-width: 14em; }
+details.manual .manual-acts { white-space: nowrap; width: 1%; }
+details.manual .manual-acts-in { display: flex; flex-direction: column; gap: 3px; }
+details.manual .seg button { padding: 1px 8px; }
 .filters { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 10px; margin: 6px 0 8px;
            background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .filters .fgroup { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
@@ -581,6 +608,14 @@ details.polymer table.grid tbody tr { cursor: default; }
 .states-table .st-listed { color: var(--ok); }
 .states-table .st-unconfirmed { color: var(--warn); }
 .states-table .st-fitted { color: var(--muted); }
+.states-table tr:has(+ tr.state-note-row:not([hidden])) td { border-bottom: none; }
+.states-table td.st-note { width: 1%; padding-left: 2px; }
+.states-table tr.state-note-row td { padding: 0 3px 3px 12px; font-size: 11.5px; }
+/* notes on the software's marks (charge states, judgements): results.js markNote */
+.mark-note-box { display: inline-flex; gap: 4px; align-items: baseline; flex-wrap: wrap; max-width: 100%; }
+.mark-note { color: var(--warn-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mark-note-btn { font-size: 11.5px; }
+input.mark-note-input { width: 16em; max-width: 100%; font-size: 12px; padding: 1px 4px; }
 .states-table .seg button { padding: 0 6px; font-size: 11.5px; }
 .judgements { list-style: none; padding: 0; margin: 0; }
 .judgements li { padding: 3px 0 3px 8px; border-left: 3px solid var(--line); margin: 3px 0; }

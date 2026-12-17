@@ -291,10 +291,11 @@ def write_xlsx(bundle: dict, review: dict | None, final: dict, options: dict | N
         if r["row_kind"] != "species":
             continue
         if not (r["verdict"] or r["comment"] or r["charge_verdicts"]
-                or r["include_source"] == "review"):
+                or r["include_source"] == "review" or r.get("mark_notes_zh")):
             continue
         rows.append(["审阅结论", r["species_id"], r.get("name"), "", "", r["verdict_zh"],
-                     r["charge_verdicts_zh"], r["include_in_total_zh"], r["comment"],
+                     r["charge_verdicts_zh"], r["include_in_total_zh"],
+                     "；".join(t for t in (r["comment"], r.get("mark_notes_zh")) if t),
                      r.get("decided_at") or ""])
     for n in review.get("notes") or ():
         x = n.get("x")
@@ -314,6 +315,14 @@ def write_xlsx(bundle: dict, review: dict | None, final: dict, options: dict | N
                      "；".join(x for x in (u.get("comment") or "",
                                           f"标注 {u['n_notes']} 条" if u.get("n_notes") else "",
                                           u.get("reason_zh") or "") if x), ""])
+    # notes on the run's judgements, and the analyst's own calculations (手工计算)
+    for code, note in sorted((final["summary"].get("run_notes") or {}).items()):
+        rows.append(["运行判别意见备注", "", code, "", "", "", "", "", note, ""])
+    for m in final["summary"].get("manual") or ():
+        rows.append(["手工计算：" + m["kind_zh"], "", "", "spectrum", m["spectrum_zh"],
+                     m["status_zh"], "", "",
+                     "；".join(t for t in (m["content_zh"], m["note"] and "备注：" + m["note"])
+                              if t), m["created_at"]])
     sheet_notes = [f"审阅人：{final['summary']['reviewer'] or '—'}；审阅更新时间："
                    f"{final['summary']['review_updated_at'] or '—'}"]
     if final["summary"].get("unmatched_zh"):

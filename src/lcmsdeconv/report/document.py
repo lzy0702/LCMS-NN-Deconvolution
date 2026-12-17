@@ -26,6 +26,7 @@ from .final import (
     VERDICT_ZH,
     adducts_text,
     cell_text,
+    decision_of,
     final_results,
     spec_value_text,
     species_of,
@@ -475,7 +476,7 @@ def _sec_review(doc: Document, heading: str, ctx: dict) -> None:
     doc.add(Heading(1, heading))
     decided = [r for r in rows if r["row_kind"] == "species"
                and (r["verdict"] is not None or r["comment"] or r["include_source"] == "review"
-                    or r["charge_verdicts"])]
+                    or r["charge_verdicts"] or r.get("mark_notes_zh"))]
     if decided:
         doc.add(Table(["编号", "物种", "质量 (Da)", "审阅结论", "电荷态结论", "计入总量", "备注",
                        "时间"],
@@ -483,7 +484,8 @@ def _sec_review(doc: Document, heading: str, ctx: dict) -> None:
                         r["verdict_zh"], r["charge_verdicts_zh"] or "—",
                         r["include_in_total_zh"] + ("（审阅设定）" if r["include_source"] == "review"
                                                     else ""),
-                        r["comment"] or "—", (r.get("decided_at") or "")[:19].replace("T", " ")]
+                        "；".join(t for t in (r["comment"], r.get("mark_notes_zh")) if t) or "—",
+                        (r.get("decided_at") or "")[:19].replace("T", " ")]
                        for r in decided],
                       widths=[0.6, 1.6, 1.2, 0.9, 1.6, 1.1, 3.0, 1.4],
                       row_styles=["rejected" if r["verdict"] == "rejected" else ""
@@ -493,6 +495,15 @@ def _sec_review(doc: Document, heading: str, ctx: dict) -> None:
         doc.add(Para("尚无审阅结论。所有物种按「未审」列出，并按默认规则计入总量。", "note"))
     if s.get("unmatched_zh"):
         doc.add(Para(s["unmatched_zh"], "warn"))
+    run_notes = s.get("run_notes") or {}
+    if run_notes:
+        texts = {j.get("code"): j.get("text_zh") or "" for j in
+                 ctx["bundle"].get("run_judgements") or []}
+        doc.add(Heading(2, "对运行判别意见的备注"))
+        doc.add(Table(["判别意见", "备注"],
+                      [[f"{code} {texts.get(code, '')}".strip(), note]
+                       for code, note in sorted(run_notes.items())],
+                      widths=[5.0, 5.0]))
 
 
 def _sec_judgements(doc: Document, heading: str, ctx: dict) -> None:
@@ -507,12 +518,15 @@ def _sec_judgements(doc: Document, heading: str, ctx: dict) -> None:
         if not js:
             continue
         any_j = True
+        jnotes = decision_of(ctx["review"], r["species_id"]).get("judgement_notes") or {}
         doc.add(Para(f"#{r['species_id']} {_name(r)}（{fmt(r.get('mass'), 2)} Da）", "strong"))
         for j in js:
             doc.add(Para(f"[{LEVEL_ZH.get(j.get('level'), '提示')}] {j.get('text_zh') or ''}",
                          "bullet"))
             if j.get("text_en"):
                 doc.add(Para(j["text_en"], "en"))
+            if jnotes.get(j.get("code")):
+                doc.add(Para(f"审阅备注：{jnotes[j['code']]}", "note"))
     if not any_j:
         doc.add(Para("软件没有给出逐物种的判别意见。", "note"))
 
@@ -545,6 +559,13 @@ def _sec_notes(doc: Document, heading: str, ctx: dict) -> None:
                       widths=[0.9, 0.7, 0.9, 1.6, 4.2, 1.5]))
     else:
         doc.add(Para("没有人工标注。", "note"))
+    manual = ctx["final"]["summary"].get("manual") or []
+    if manual:
+        doc.add(Heading(2, "手工计算记录"))
+        doc.add(Table(["时间", "类型", "谱图", "内容", "结论", "备注"],
+                      [[m["created_at"], m["kind_zh"], m["spectrum_zh"], m["content_zh"],
+                        m["status_zh"] or "—", m["note"] or "—"] for m in manual],
+                      widths=[1.4, 0.9, 1.7, 4.0, 0.8, 2.0]))
 
 
 def _sec_method(doc: Document, heading: str, ctx: dict) -> None:
@@ -816,6 +837,8 @@ def _species_page(doc: Document, bundle: dict, review: dict, final: dict, r: dic
         cstates = (check or {}).get("states") or {}
         ref = (check or {}).get("reference_charge")
         zv = {str(k): v for k, v in (r.get("charge_verdicts") or {}).items()}
+        cnotes = {str(k): v for k, v in
+                  (decision_of(review, sid).get("charge_notes") or {}).items()}
         trows = []
         for st in states:
             z = st.get("z")
@@ -826,12 +849,15 @@ def _species_page(doc: Document, bundle: dict, review: dict, final: dict, r: dic
             trows.append([str(z), fmt(st.get("mz"), 4), f"{fmt(st.get('mz_lo'), 3)}–"
                           f"{fmt(st.get('mz_hi'), 3)}",
                           STATE_STATUS_ZH.get(st.get("status"), st.get("status") or "—"), cs,
-                          str(c.get("reason") or ""), VERDICT_ZH.get(zv.get(str(z)), "—")
-                          if zv.get(str(z)) else "—"])
+                          str(c.get("reason") or ""),
+                          "；".join(t for t in (VERDICT_ZH.get(zv.get(str(z)), "")
+                                               if zv.get(str(z)) else "",
+                                               cnotes.get(str(z)) or "") if t) or "—"])
         doc.add(Table(["z", "m/z", "EIC 范围 (m/z)", "软件状态", "同位素峰检验", "原因（原文）",
-                       "审阅结论"], trows, widths=[0.4, 1.1, 1.8, 0.8, 1.0, 3.0, 0.8],
+                       "审阅结论与备注"], trows, widths=[0.4, 1.1, 1.8, 0.8, 1.0, 3.0, 0.8],
                       align=["r", "r", "r", "l", "l", "l", "l"], font_size=7.0))
     js = sp.get("judgements") or []
+    jnotes = decision_of(review, sid).get("judgement_notes") or {}
     if js:
         doc.add(Heading(3, "软件判别意见"))
         for j in js:
@@ -839,6 +865,8 @@ def _species_page(doc: Document, bundle: dict, review: dict, final: dict, r: dic
                          "bullet"))
             if j.get("text_en"):
                 doc.add(Para(j["text_en"], "en"))
+            if jnotes.get(j.get("code")):
+                doc.add(Para(f"审阅备注：{jnotes[j['code']]}", "note"))
     notes = [n for n in (review or {}).get("notes") or ()
              if str(n.get("species_id")) == str(sid)]
     if notes:

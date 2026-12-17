@@ -4,7 +4,7 @@
  *   plotToSVG(plot, opts?)   -> string: a standalone SVG drawn from the plot's own data at the current zoom
  *                               (axes, ticks, grid, series with the dots on data points the screen
  *                               shows, plot.markerIndices, shaded windows, comb and isotope marks, the
- *                               theoretical envelope, notes, legend, title and subtitle, not the
+ *                               theoretical envelope, the picks and targets of 手工计算, notes, legend, title and subtitle, not the
  *                               on-screen note spec.subNote; a relative y axis with its per-cent ticks
  *                               and 「100 % = <value>」 placed as on screen; 「视图内无信号」 where the
  *                               view holds no point above zero; the m/z labels of 标峰 where the screen
@@ -349,6 +349,31 @@
       }
     });
     if (mk.length) out.push('<g class="markers">' + mk.join("") + "</g>");
+    // targets (质量核对) and picks (手工计算), as on screen
+    var man = [];
+    (spec.targets || []).forEach(function (t, k) {
+      if (t.x < g.xmin || t.x > g.xmax) return;
+      var x = n2(g.x(t.x)), tc = t.color || C.target;
+      man.push('<line x1="' + x + '" x2="' + x + '" y1="' + n2(g.top) + '" y2="' + n2(g.top + g.ph) + '"' + paint("stroke", tc) + ' stroke-width="1.25" stroke-dasharray="6 3"/>');
+      if (t.label) {
+        var tw = textWidth(t.label, 10), tx = +x + 3 + tw > g.left + g.pw ? +x - 3 - tw : +x + 3, ty = g.top + 16 + (k % 3) * 13;
+        man.push('<rect x="' + n2(tx - 2) + '" y="' + n2(ty - 1) + '" width="' + n2(tw + 4) + '" height="13"' + paint("fill", C.labelBg) + "/>" +
+                 '<text x="' + n2(tx) + '" y="' + n2(ty + 9) + '" font-size="10"' + paint("fill", tc) + ">" + esc(t.label) + "</text>");
+      }
+    });
+    (spec.picks || []).forEach(function (pk) {
+      if (pk.x < g.xmin || pk.x > g.xmax) return;
+      var x = g.x(pk.x), pc = pk.color || C.pick;
+      var yp = pk.y != null && isFinite(pk.y) ? g.y(pk.y) : g.top + g.ph / 2;
+      var y = Math.min(g.top + g.ph, Math.max(g.top + 20, yp - 3));
+      man.push('<path d="M' + n2(x) + " " + n2(y) + "L" + n2(x - 4.5) + " " + n2(y - 8) + "L" + n2(x + 4.5) + " " + n2(y - 8) + 'Z"' + paint("fill", pc) + "/>");
+      if (pk.label) {
+        var pw = textWidth(pk.label, 10);
+        man.push('<rect x="' + n2(x - pw / 2 - 2) + '" y="' + n2(y - 22) + '" width="' + n2(pw + 4) + '" height="13"' + paint("fill", C.labelBg) + "/>" +
+                 '<text x="' + n2(x - pw / 2) + '" y="' + n2(y - 12) + '" font-size="10" font-weight="600"' + paint("fill", pc) + ">" + esc(pk.label) + "</text>");
+      }
+    });
+    if (man.length) out.push('<g class="manual">' + man.join("") + "</g>");
     // notes
     var noteRight = -1e9, noteRow = 0;
     notes.forEach(function (nt) {

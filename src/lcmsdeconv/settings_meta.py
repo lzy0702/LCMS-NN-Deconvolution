@@ -657,10 +657,10 @@ _s("polymer.max_gap", "系列中可缺的聚合度",
    "系列中相邻两个聚合度之间最多可以缺几个（信号弱、未检出的寡聚物）；缺得更多则分成两个系列。", min=0,
    advanced=True, doc="polymer")
 _s("polymer.mass_tolerance_da", "系列的质量容差（Da）",
-   "组分的平均质量与其系列的偏差上限（取此值与下一项按质量折算的较大者）。", unit="Da", min=0.0,
+   "组分的平均质量与其系列的偏差上限，以 Da 计；实际容差取此值与「系列的质量容差（ppm）」按质量折算的值中较大者。", unit="Da", min=0.0,
    advanced=True, doc="polymer")
 _s("polymer.mass_tolerance_ppm", "系列的质量容差（ppm）",
-   "同上，按质量的百万分比；质量大时起作用。", unit="ppm", min=0.0, advanced=True, doc="polymer")
+   "组分的平均质量与其系列的偏差上限，以质量的百万分比计，质量大时起作用；实际容差取此值折算的 Da 与「系列的质量容差（Da）」中较大者。", unit="ppm", min=0.0, advanced=True, doc="polymer")
 _s("polymer.mono_tolerance_ppm", "端基比对的单同位素容差",
    "组分有单同位素质量时，端基还要在此容差内与之相符（至少 0.01 Da）。", unit="ppm", min=0.0,
    advanced=True, doc="polymer")

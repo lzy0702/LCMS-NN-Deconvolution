@@ -528,3 +528,54 @@ def test_summary_and_placeholder_carry_the_coverage():
     assert "无对应物种 1 条" in text
     assert placeholder_values(b, fin)["谱图解释率"] == "88.5 %"
     assert placeholder_values(make_bundle(), final_results(make_bundle(), rv))["谱图解释率"] == ""
+
+
+# ------------------------------------------------------------------ 手工计算 and mark notes
+def _review_with_manual() -> dict:
+    review = make_review()
+    review["decisions"]["4"]["charge_notes"] = {"5": "同位素峰被干扰"}
+    review["decisions"]["4"]["judgement_notes"] = {"INSOURCE_FRAGMENT": "已核对，非碎片"}
+    review["run_notes"] = {"RUN_DECOY_FDR": "仅供参考"}
+    review["manual"] = [
+        {"id": "m1", "kind": "charge", "mode": "isotope", "created_at": "2026-12-15T09:30:00+08:00",
+         "spectrum": {"from": "viewer", "kind": "scan", "rt": 5.01, "polarity": 1}, "carrier": "H",
+         "peaks": [{"mz": 745.37, "y": 10}, {"mz": 745.70, "y": 8}], "z": 3, "mono_index": 0,
+         "mass_mono": 2233.088, "mass_mean": 2233.5, "mass_top": 2233.088, "mass": 2233.088,
+         "note": "与主峰一致"},
+        {"id": "m2", "kind": "check", "created_at": "2026-12-15T09:31:00+08:00",
+         "spectrum": {"from": "review", "kind": "species", "species_id": 4, "polarity": 1,
+                      "species": {"mass": 2233.09}},
+         "carrier": "H", "mass": 2249.08, "z": 3, "mz": 750.70, "nearest": None,
+         "status": "not_found", "note": "无氧化形式"},
+    ]
+    return review
+
+
+def test_final_results_carry_the_mark_notes_and_manual_records():
+    final = final_results(make_bundle(), _review_with_manual())
+    row = next(r for r in final["rows"] if r["species_id"] == 4 and r["row_kind"] == "species")
+    assert row["mark_notes_zh"] == "z=5：同位素峰被干扰；INSOURCE_FRAGMENT：已核对，非碎片"
+    manual = final["summary"]["manual"]
+    assert [m["kind_zh"] for m in manual] == ["选峰计算", "质量核对"]
+    assert "z=3" in manual[0]["content_zh"] and "2233.0880" in manual[0]["content_zh"]
+    assert manual[1]["status_zh"] == "未找到" and manual[1]["spectrum_zh"] == "物种 2233.1 Da（正）"
+    assert final["summary"]["run_notes"] == {"RUN_DECOY_FDR": "仅供参考"}
+    assert "标记备注" in [c["zh"] for c in final["final_columns"]]
+
+
+def test_report_lists_manual_records_and_notes():
+    name, _mime, data = export("html", make_bundle(), _review_with_manual(), {"figures": False})
+    text = data.decode("utf-8")
+    assert "手工计算记录" in text and "无氧化形式" in text and "未找到" in text
+    assert "z=5：同位素峰被干扰" in text
+    assert "对运行判别意见的备注" in text and "仅供参考" in text
+
+
+def test_xlsx_lists_manual_records():
+    openpyxl = pytest.importorskip("openpyxl")
+    _, _, data = export("xlsx", make_bundle(), _review_with_manual(), {})
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    rows = [[c.value for c in r] for r in wb["标注"].iter_rows(min_row=2)]
+    assert any(r[0] == "手工计算：质量核对" and r[5] == "未找到" for r in rows)
+    assert any(r[0] == "运行判别意见备注" and r[8] == "仅供参考" for r in rows)
+    assert any(r[0] == "审阅结论" and "同位素峰被干扰" in (r[8] or "") for r in rows)

@@ -59,6 +59,11 @@
  *                                                                   labels that do not fit are left out, the
  *                                                                   highest priority placed first
  *   notes:    [{id, x: number | [a,b], y?, text}]
+ *   picks:    [{x, y, label?, color?}]                             peaks picked by hand (手工计算): a small
+ *                                                                   triangle over (x, y), the label above it
+ *   targets:  [{x, label?, color?}]                                 m/z worked out by hand (质量核对): a dashed
+ *                                                                   line over the whole height, the label at
+ *                                                                   the top (three rows, in order)
  *   legendExtra: [{label, color, dash?, kind?: "line"|"bar"|"area"|"stick"|"text"}]   ("text": no mark)
  *   syncKey:  cursor and zoom group (plots with the same key share the cursor and the x zoom); a
  *             plot joins its group when it is made and leaves it when destroyed; update({syncKey})
@@ -72,8 +77,11 @@
  *             (same data-tool).
  *   onClick(x, y, event, plot)            single click on the plot area (runs after a short wait, and not
  *                                         at all for a double-click, which resets the zoom)
- *   onRangeSelect(x0, x1, event, plot)    Shift + drag (zoom is plain drag); a plain drag too while
- *                                         plot.setRangeMode(true) (the viewer's 扣背景 picks a time range)
+ *   onRangeSelect(x0, x1, event, plot, box)  Shift + drag (zoom is plain drag); a plain drag too while
+ *                                         plot.setRangeMode(true) (the viewer's 扣背景 picks a time range;
+ *                                         手工计算 picks peaks), where Ctrl (⌘) + drag zooms. box: {y0, y1}
+ *                                         the y range of a box drag (null for a drag across, which spans
+ *                                         the whole height); event.altKey: Alt was held
  *   onNote({plot, x, y?, text}, plot)     a note was placed with 添加标注; return a Promise or nothing.
  *                                         Without it the note is kept on the plot only.
  *   onHover(x, y, plot)                   cursor moved inside the plot area (no tooltip where the
@@ -157,7 +165,7 @@
     "--bg": "#ffffff", "--panel": "#f6f8fa", "--fg": "#1d2329", "--muted": "#5b6670", "--line": "#d8dde2",
     "--line-soft": "#eceff2", "--line-strong": "#c3cad1", "--control-border": "#7d8791", "--hover": "#f0f4f8",
     "--sel": "#dbeafe", "--sel-line": "#7aa7e8", "--accent": "#1f6feb", "--on-accent": "#ffffff", "--info": "#0969da",
-    "--bad": "#cf222e", "--warn-bg": "#fff8c5", "--warn-text": "#6b4a00",
+    "--bad": "#cf222e", "--ok": "#1a7f37", "--warn-bg": "#fff8c5", "--warn-text": "#6b4a00",
     "--shadow-sm": "rgba(0,0,0,0.08)", "--shadow-md": "rgba(0,0,0,0.12)",
   });
   // a token reference with its light value as the CSS fallback, so it also works in CSS on a page
@@ -169,7 +177,7 @@
     surface: ref("--plot-surface"), trace: ref("--plot-trace"), grey: ref("--plot-grey"), mark: ref("--plot-mark"),
     range: ref("--plot-range"), note: ref("--plot-note"), noteFill: ref("--plot-note-fill"), noteLine: ref("--plot-note-line"),
     select: ref("--plot-select"), window: ref("--plot-window"), labelBg: ref("--plot-label-bg"), tipBg: ref("--plot-tip-bg"),
-    warn: ref("--warn-text"),
+    warn: ref("--warn-text"), ok: ref("--ok"), bad: ref("--bad"), pick: ref("--plot-window"), target: ref("--plot-cat-7"),
   };
   // Colour-blind-safe categorical order (validated adjacent-pair order). A charge state's colour is
   // fixed by z, never by its rank among the states shown.
@@ -1359,6 +1367,44 @@
         }
         if (m.label && x >= b.left && x <= b.left + b.width) drawLabel(ctx, m.label, x + 3 * r, ly, { color: COLORS.mark, box: true, size: 10 });
       });
+      // targets (质量核对): dashed lines over the whole height, labels in three rows at the top
+      (spec.targets || []).forEach(function (t, k) {
+        var x = Math.round(u.valToPos(t.x, "x", true)) + 0.5;
+        if (!(x >= b.left - 1 && x <= b.left + b.width + 1)) return;
+        ctx.strokeStyle = col(t.color || COLORS.target);
+        ctx.lineWidth = 1.25 * r;
+        ctx.setLineDash([6 * r, 3 * r]);
+        ctx.beginPath();
+        ctx.moveTo(x, b.top);
+        ctx.lineTo(x, b.top + b.height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (t.label) {
+          ctx.font = Math.round(10 * r) + "px " + FONT_FAMILY;
+          var tw = ctx.measureText(t.label).width;
+          drawLabel(ctx, t.label, x + 3 * r + tw > b.left + b.width ? x - 3 * r - tw : x + 3 * r, b.top + (16 + (k % 3) * 13) * r,
+                    { color: t.color || COLORS.target, box: true, size: 10 });
+        }
+      });
+      // picks (手工计算): a triangle over each peak, its label above
+      (spec.picks || []).forEach(function (p) {
+        var x = u.valToPos(p.x, "x", true);
+        if (!(x >= b.left - 1 && x <= b.left + b.width + 1)) return;
+        var yp = p.y != null && isFinite(p.y) ? u.valToPos(p.y, "y", true) : b.top + b.height / 2;
+        var y = Math.min(b.top + b.height, Math.max(b.top + 20 * r, yp - 3 * r));
+        ctx.fillStyle = col(p.color || COLORS.pick);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 4.5 * r, y - 8 * r);
+        ctx.lineTo(x + 4.5 * r, y - 8 * r);
+        ctx.closePath();
+        ctx.fill();
+        if (p.label) {
+          ctx.font = "600 " + Math.round(10 * r) + "px " + FONT_FAMILY;
+          var pw = ctx.measureText(p.label).width;
+          drawLabel(ctx, p.label, x - pw / 2, y - 21 * r, { color: p.color || COLORS.pick, box: true, size: 10, bold: true });
+        }
+      });
       // notes
       var noteRight = -1e9, noteRow = 0;
       notesAll().forEach(function (n) {
@@ -1451,7 +1497,10 @@
       var ctx = drag;
       drag = null;
       if (ctx.note) { if (!upDown) finishNote([x0, x1], null); return; }
-      if ((ctx.shift || plot._rangeMode) && spec.onRangeSelect) { if (!upDown) spec.onRangeSelect(x0, x1, ctx.event, plot); return; }
+      if ((ctx.shift || (plot._rangeMode && !ctx.ctrl)) && spec.onRangeSelect) {
+        if (!upDown) spec.onRangeSelect(x0, x1, ctx.event, plot, across ? null : { y0: Math.min(yLow, yTop), y1: Math.max(yLow, yTop) });
+        return;
+      }
       pushZoomHistory(zoomScope(plot));
       // the y zoom first: the plots whose x changes take it when their y is ranged on the new x
       // (uPlot commits the scales after this hook)
@@ -1687,7 +1736,7 @@
           if (pendingClick.plot === plot && ev.detail >= 2) dropClick(plot); // second press of a double-click
           else flushClick();
         }
-        drag = { plot: plot, x: ev.clientX, y: ev.clientY, shift: ev.shiftKey, note: plot.noteMode, event: ev };
+        drag = { plot: plot, x: ev.clientX, y: ev.clientY, shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey, note: plot.noteMode, event: ev };
         var up = function (e2) {
           window.removeEventListener("mouseup", up, true);
           var ctx = drag;
@@ -2113,7 +2162,7 @@
     };
     plot.setSeries = function (series, opts) { return plot.update({ series: series || [] }, opts); };
     plot.setOverlays = function (o) {
-      ["windows", "sticks", "envelope", "markers", "legendExtra"].forEach(function (k) { if (o && k in o) spec[k] = o[k]; });
+      ["windows", "sticks", "envelope", "markers", "legendExtra", "picks", "targets"].forEach(function (k) { if (o && k in o) spec[k] = o[k]; });
       renderLegend();
       if (plot.u) plot.u.redraw(false);
       return plot;

@@ -79,7 +79,7 @@ COLUMN_ZH = {
     # added by the final results
     "verdict_zh": "审阅结论", "charge_verdicts_zh": "电荷态结论", "include_in_total_zh": "计入总量",
     "include_source_zh": "计入依据", "percent_software": "软件 %（主要基准）",
-    "percent_final": PERCENT_FINAL_LABEL, "area_basis": "面积（主要基准）", "comment": "备注",
+    "percent_final": PERCENT_FINAL_LABEL, "area_basis": "面积（主要基准）", "comment": "备注", "mark_notes_zh": "标记备注",
     "judgements_zh": "判别意见", "judgements_en": "判别意见（英文原文）",
     "target_match": "与样品信息比对", "target_basis": "比对质量类型",
     "target_delta_da": "与理论值之差 (Da)", "target_delta_ppm": "与理论值之差 (ppm)",
@@ -92,10 +92,11 @@ DEFAULT_KEYS = ("id", "name", "mass", "mass_mono", "mass_average", "delta_vs_mai
 
 #: the columns the final results add, in the order the CSV and the spreadsheet show them
 FINAL_KEYS = ("verdict_zh", "charge_verdicts_zh", "include_in_total_zh", "include_source_zh",
-              "percent_software", "percent_final", "comment", "judgements_zh", "judgements_en")
+              "percent_software", "percent_final", "comment", "mark_notes_zh", "judgements_zh",
+              "judgements_en")
 TARGET_KEYS = ("target_match", "target_basis", "target_delta_da", "target_delta_ppm")
 #: the final columns holding text the analyst typed
-ANALYST_TEXT_KEYS = ("comment",)
+ANALYST_TEXT_KEYS = ("comment", "mark_notes_zh")
 
 MIME = {
     "json": "application/json",
@@ -298,7 +299,86 @@ NO_SUCH_SPECIES_ZH = "本次结果中没有该编号的物种"
 
 def _has_content(d: dict | None) -> bool:
     return bool(d) and bool(d.get("verdict") or d.get("charges") or d.get("comment")
+                            or d.get("charge_notes") or d.get("judgement_notes")
                             or isinstance(d.get("include_in_total"), bool))
+
+
+def mark_notes_text(d: dict | None) -> str:
+    """The notes a decision holds on the software's marks: per charge state (``charge_notes``,
+    "z=5：…") and per judgement code (``judgement_notes``, "RUN_X：…"), joined by "；"."""
+    d = d or {}
+    parts = []
+    cn = d.get("charge_notes") or {}
+    for z in sorted(cn, key=_zkey):
+        if cn[z]:
+            parts.append(f"z={z}：{cn[z]}")
+    jn = d.get("judgement_notes") or {}
+    for code in sorted(jn):
+        if jn[code]:
+            parts.append(f"{code}：{jn[code]}")
+    return "；".join(parts)
+
+
+#: 手工计算 records (the page's LCMS.ui.manual): what each kind and status is called
+MANUAL_KIND_ZH = {"charge": "选峰计算", "check": "质量核对"}
+MANUAL_STATUS_ZH = {"found": "找到", "not_found": "未找到", None: "未判断"}
+
+
+def _fnum(v, digits: int) -> str:
+    v = _num(v)
+    return "—" if v is None else f"{v:.{digits}f}"
+
+
+def manual_spectrum_zh(sp: dict | None) -> str:
+    """Where a 手工计算 record was made: the spectrum, in words."""
+    sp = sp or {}
+    p = "负" if (_num(sp.get("polarity")) or 1) < 0 else "正"
+    if sp.get("kind") == "species":
+        a = sp.get("species") or {}
+        what = (f"{_fnum(a.get('mass'), 1)} Da" if _num(a.get("mass")) is not None
+                else f"#{sp.get('species_id')}")
+        return f"物种 {what}（{p}）"
+    if sp.get("kind") == "range":
+        return f"RT {_fnum(sp.get('rt0'), 2)}–{_fnum(sp.get('rt1'), 2)} min 平均（{p}）"
+    return f"RT {_fnum(sp.get('rt'), 3)} min 扫描（{p}）"
+
+
+def manual_content_zh(m: dict) -> str:
+    """What a 手工计算 record found, in words."""
+    carrier = m.get("carrier") or "H"
+    cz = "" if carrier == "H" else f"，载体 {carrier}"
+    if m.get("kind") == "check":
+        near = m.get("nearest") or None
+        return (f"质量 {_fnum(m.get('mass'), 3)} Da，z={m.get('z')} → m/z {_fnum(m.get('mz'), 4)}"
+                + cz + (f"；最近峰 {_fnum(near.get('mz'), 4)}（{_fnum(near.get('ppm'), 1)} ppm）"
+                        if near else "；附近无峰"))
+    peaks = m.get("peaks") or []
+    mz = "、".join(_fnum(p.get("mz"), 3) for p in peaks)
+    if m.get("mode") == "series":
+        zs = "、".join(str(z) for z in m.get("charges") or [])
+        return (f"电荷系列，{len(peaks)} 个峰（{mz}）：z {zs}，{_fnum(m.get('mass'), 3)} ± "
+                f"{_fnum(m.get('sd'), 3)} Da" + cz)
+    return (f"同位素分辨，{len(peaks)} 个峰（{mz}）：z={m.get('z')}，单同位素 "
+            f"{_fnum(m.get('mass_mono'), 4)} Da，加权平均 {_fnum(m.get('mass_mean'), 4)} Da" + cz)
+
+
+def manual_rows(review: dict | None) -> list[dict]:
+    """The review's 手工计算 records as rows: ``{id, kind, kind_zh, created_at, spectrum_zh,
+    content_zh, status, status_zh, note}`` (status_zh empty for a 选峰计算)."""
+    out = []
+    for m in (review or {}).get("manual") or []:
+        if not isinstance(m, dict) or m.get("kind") not in MANUAL_KIND_ZH:
+            continue
+        status = m.get("status") if m.get("status") in ("found", "not_found") else None
+        out.append({"id": m.get("id") or "", "kind": m["kind"],
+                    "kind_zh": MANUAL_KIND_ZH[m["kind"]],
+                    "created_at": str(m.get("created_at") or "")[:19].replace("T", " "),
+                    "spectrum_zh": manual_spectrum_zh(m.get("spectrum")),
+                    "content_zh": manual_content_zh(m),
+                    "status": status,
+                    "status_zh": MANUAL_STATUS_ZH[status] if m["kind"] == "check" else "",
+                    "note": str(m.get("note") or "")})
+    return out
 
 
 def checked_review(bundle: dict, review: dict | None) -> dict:
@@ -639,6 +719,7 @@ def final_results(bundle: dict, review: dict | None = None, options: dict | None
             "charge_verdicts": dict(dec.get("charges") or {}),
             "charge_verdicts_zh": charge_verdicts_text(dec.get("charges")),
             "comment": dec.get("comment") or "",
+            "mark_notes_zh": mark_notes_text(dec),
             "decided_at": dec.get("decided_at") or "",
             "include_in_total": include,
             "include_in_total_zh": "" if include is None else ("是" if include else "否"),
@@ -694,6 +775,10 @@ def final_results(bundle: dict, review: dict | None = None, options: dict | None
     summary["n_unmatched"] = len(unmatched)
     summary["unmatched"] = unmatched
     summary["unmatched_zh"] = unmatched_text(unmatched)
+    # the analyst's own calculations and the notes on the run's judgements
+    summary["manual"] = manual_rows(review)
+    summary["run_notes"] = {str(k): str(v) for k, v in (review.get("run_notes") or {}).items()
+                            if v}
     run = bundle.get("run") or {}
     columns = bundle_columns(basis_table(bundle, basis)[0])
     final_cols = [{"key": k, "en": k, "zh": COLUMN_ZH[k]} for k in

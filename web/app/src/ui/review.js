@@ -581,12 +581,7 @@
     var partial = n > 0 && spec.points != null && spec.points > n && spec.mz_range && spec.scans && spec.rt;
     var detail = partial ? spectrumDetail(sp, spec) : null;
     if (detail && !runForSpectrum()) detail.note = noRunNote();
-    var V = LCMS.ui.viewer;
-    var tools = V && typeof V.addPin === "function" && rt.length === 2 && isFinite(rt[0]) && isFinite(rt[1]) ? [{
-      id: "pin-compare", label: "加入对比", help: "review:pin-compare",
-      title: "把该物种平均谱的保留时间范围加入「自由浏览」的对比谱图（那里按全部 m/z 的显示用平均谱计算）",
-      onClick: function () { pinToViewer(sp, spec, rt); },
-    }] : [];
+    var tools = spectrumTools(sp, view);
     return {
       id: "spectrum", title: "质谱",
       subtitle: subtitle, subNote: detail ? detail.note : "",
@@ -600,9 +595,29 @@
       notes: specNotes(),
       tools: tools,
       emptyText: "该物种没有谱图数据",
+      // 手工计算 (manual.js): a click or a drag picks peaks while 选峰 is on
+      onClick: function (x, y, ev, plot) {
+        if (LCMS.ui.manual && isFinite(x)) LCMS.ui.manual.click("review", x, y, plot);
+      },
+      onRangeSelect: function (x0, x1, ev, plot, box) {
+        if (!(LCMS.ui.manual && LCMS.ui.manual.box("review", x0, x1, ev, plot, box))) plot.setXRange(x0, x1);
+      },
       onNote: onNoteFor("spectrum"),
       fileBase: fileBase(sp, "spectrum"),
     };
+  }
+  // the spectrum's own tools: 加入对比 (where the free viewer is on the page) and 选峰 (手工计算)
+  function spectrumTools(sp, view) {
+    var spec = view.spectrum || { mz: [], y: [] };
+    var rt = spec.rt || view.half_height || [];
+    var V = LCMS.ui.viewer;
+    var tools = V && typeof V.addPin === "function" && rt.length === 2 && isFinite(rt[0]) && isFinite(rt[1]) ? [{
+      id: "pin-compare", label: "加入对比", help: "review:pin-compare",
+      title: "把该物种平均谱的保留时间范围加入「自由浏览」的对比谱图（那里按全部 m/z 的显示用平均谱计算）",
+      onClick: function () { pinToViewer(sp, spec, rt); },
+    }] : [];
+    if (LCMS.ui.manual) tools.push(LCMS.ui.manual.tool("review"));
+    return tools;
   }
   // 「加入对比」: the species' RT range as a pinned spectrum of the free viewer; a notice says which
   // (or why not); the tab stays
@@ -667,10 +682,42 @@
     wrap.appendChild(st.statesEl);
     st.plots.spectrum = plots.create(wrap, spectrumSpec(sp, view, hts));
     renderStates();
+    if (LCMS.ui.manual) LCMS.ui.manual.plotReady("review", st.plots.spectrum);
     st.notesEl = h("div", "rv-notes");
     wrap.appendChild(st.notesEl);
     renderNoteList();
+    // 手工计算 on the species' spectrum
+    if (LCMS.ui.manual) {
+      var mbox = h("div", "rv-manual");
+      wrap.appendChild(mbox);
+      LCMS.ui.manual.mount(mbox, manualHost());
+    }
     updateEnvelope();
+  }
+  // the species' spectrum as 手工计算 (manual.js) sees it
+  function manualHost() {
+    return {
+      id: "review",
+      plot: function () { return st.plots.spectrum || null; },
+      polarity: function () { var c = st.ctx; return c ? pol(c.sp.polarity) : 1; },
+      carrier: function () { var c = st.ctx; return (c && c.sp.charge_carrier) || "H"; },
+      spectrum: function () {
+        var c = st.ctx;
+        if (!c) return null;
+        var spec = c.view.spectrum || {};
+        var rt = spec.rt || c.view.half_height || [];
+        var S = store(), U = LCMS.ui.util;
+        var o = { from: "review", kind: "species", polarity: pol(c.sp.polarity), species_id: c.sp.id,
+                  key: "species:" + c.sp.id + "|" + (S && S.resultKey ? S.resultKey() : "") };
+        if (U && U.speciesAnchor) o.species = U.speciesAnchor(c.sp);
+        if (rt.length === 2) { o.rt0 = rt[0]; o.rt1 = rt[1]; }
+        return o;
+      },
+      refreshTools: function () {
+        var c = st.ctx, p = st.plots.spectrum;
+        if (c && p && !p.destroyed) p.update({ tools: spectrumTools(c.sp, c.view) });
+      },
+    };
   }
 
   function rebuildUv() {

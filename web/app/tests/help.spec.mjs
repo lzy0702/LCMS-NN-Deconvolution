@@ -195,6 +195,7 @@ const OPTIONS = {
     ['#flt-insource', 'flt-insource'],
     ['#flt-batch', 'flt-batch'],
     ['#results-add-compare', 'cmp-add'],
+    ['#run-judgements :is(.mark-note-btn, .mark-note-input)', 'mark-notes', '#run-judgements'],
   ],
   review: [
     ['#rl-unreviewed', 'rl-unreviewed'],
@@ -209,6 +210,13 @@ const OPTIONS = {
     ['[data-tool="deconv-scale"]', 'plot:deconv-scale', '.lp-plot'],
     ['[data-tool^="tic-"]', 'plot:tic-mode', '.lp-plot'],
     ['[data-tool="pin-compare"]', 'review:pin-compare', '.lp-plot'],
+    ['#review-judgements :is(.mark-note-btn, .mark-note-input)', 'mark-notes', '.help-target'],
+    ['.states-table .mark-note-input', 'review-charge-verdicts', '.help-target'],
+    // 手工计算 (ui/manual.js): the spectrum's 「选峰」 tool and the panel's three sections
+    ['[data-tool="manual-pick"]', 'manual:pick', '.lp-plot'],
+    ['details.manual [data-tour="manual-pick"] :is(button, input, select)', 'manual:pick', '.manual-sec'],
+    ['details.manual [data-tour="manual-check"] :is(button, input, select)', 'manual:check', '.manual-sec'],
+    ['details.manual [data-tour="manual-records"] :is(button, input, select, textarea)', 'manual:records', '.manual-sec'],
     ['[data-tool="save-image"], [data-tool="export-csv"], [data-tool="add-note"], [data-tool="zoom-back"], [data-tool="reset-zoom"]', 'plot:common', '.lp-plot'],
   ],
   viewer: [
@@ -226,6 +234,11 @@ const OPTIONS = {
     ['[data-ctl="pin-link"]', 'viewer:pin-link'],
     ['[data-ctl="pin-ymode"]', 'viewer:spectrum-y'],
     ['[data-ctl="pins-export"]', 'viewer:pins-export'],
+    // 手工计算 (ui/manual.js): the spectrum's 「选峰」 tool and the panel's three sections
+    ['[data-tool="manual-pick"]', 'manual:pick', '.lp-plot'],
+    ['details.manual [data-tour="manual-pick"] :is(button, input, select)', 'manual:pick', '.manual-sec'],
+    ['details.manual [data-tour="manual-check"] :is(button, input, select)', 'manual:check', '.manual-sec'],
+    ['details.manual [data-tour="manual-records"] :is(button, input, select, textarea)', 'manual:records', '.manual-sec'],
     ['[data-tool="uv-aligned"], [data-tool="uv-raw"]', 'plot:uv-align', '.lp-plot'],
     ['[data-tool^="tic-"]', 'plot:tic-mode', '.lp-plot'],
     ['[data-tool="save-image"], [data-tool="export-csv"], [data-tool="add-note"], [data-tool="zoom-back"], [data-tool="reset-zoom"]', 'plot:common', '.lp-plot'],
@@ -286,7 +299,7 @@ const HELP_IDS = [
   'flt-minPct', 'flt-onlyTarget', 'flt-polarity', 'flt-rt', 'flt-text', 'flt-verdict', 'heatmap:adducts',
   'heatmap:ceiling', 'heatmap:charge', 'heatmap:export', 'heatmap:floor', 'heatmap:hide-excluded', 'heatmap:iscale',
   'heatmap:kind', 'heatmap:legend', 'heatmap:marks', 'heatmap:polarity', 'heatmap:ramp', 'heatmap:range',
-  'heatmap:yscale', 'method-select', 'plot:common', 'plot:deconv-scale', 'plot:tic-mode', 'plot:uv-align',
+  'heatmap:yscale', 'manual:check', 'manual:pick', 'manual:records', 'mark-notes', 'method-select', 'plot:common', 'plot:deconv-scale', 'plot:tic-mode', 'plot:uv-align',
   'review-auto', 'review-charge-verdicts', 'review-comment', 'review-file', 'review-heatmap', 'review-include',
   'review-notes', 'review-verdict', 'review:pin-compare', 'review:states-zoom', 'rl-unreviewed', 'runchrom', 'runchrom-align',
   'runchrom-pairs', 'runchrom-range', 'sample:aa-composition',
@@ -323,8 +336,10 @@ const ALLOW = {
     ['#review-prev, #review-next', 'plain actions (keys J / K)'],
     ['#review-list .rl-item, #review-list .rl-item *', 'the species list'],
     ['.lp-menu *, .lp-note *', 'menus and prompts of a plot, open only after a click'],
+    ['details.manual > summary', 'opens the 手工计算 panel; each of its sections has its "?"'],
   ],
-  viewer: [['.lp-menu *, .lp-note *', 'menus and prompts of a plot, open only after a click']],
+  viewer: [['.lp-menu *, .lp-note *', 'menus and prompts of a plot, open only after a click'],
+           ['details.manual > summary', 'opens the 手工计算 panel; each of its sections has its "?"']],
   heatmap: [['.hm-menu *', 'menu of the save button, open only after a click']],
   export: [['#exp-refresh', 'plain action']],
   compare: [],
@@ -469,6 +484,32 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
   await page.evaluate(() => LCMS.ui.shell.show('viewer'));
   await page.waitForSelector('#viewer-root [data-tool="tic-all"]');
   await sweepAgain('viewer', 'an ion left out of the TIC');
+  // 手工计算 open on the free viewer and on 审阅: pick mode on, the peaks of the spectrum's range
+  // picked (their table), a mass checked (its rows) and one row judged (a record, with its own
+  // buttons and note)
+  const manualAgain = async (tab) => {
+    await page.evaluate((t) => {
+      LCMS.ui.shell.show(t);
+      document.getElementById('manual-' + t).open = true;
+      const s = LCMS.ui.manual._hosts[t];
+      if (!s.picking) LCMS.ui.manual.api(t).setPicking(true);
+      const p = s.host.plot();
+      const r = p.getXRange();
+      LCMS.ui.manual.box(t, r[0], r[1], null, p, null);
+    }, tab);
+    await page.waitForSelector('#manual-peaks-' + tab);
+    await page.fill('#manual-mass-' + tab, '1200');
+    await page.fill('#manual-z-' + tab, '1-2');
+    await page.click('#manual-check-go-' + tab);
+    await page.click('#manual-check-' + tab + ' tr[data-z="2"] button[data-status="found"]');
+    await page.waitForSelector('#manual-records-' + tab + ' tbody tr');
+    await sweepAgain(tab, 'the manual panel');
+    await page.evaluate((t) => { LCMS.ui.manual.api(t).setPicking(false); document.getElementById('manual-' + t).open = false; }, tab);
+  };
+  await manualAgain('viewer');
+  await page.evaluate((id) => { LCMS.ui.shell.show('review'); LCMS.bus.emit('species:select', { species_id: id }); }, sids[0]);
+  await page.waitForSelector('#review-plots [data-plot="spectrum"] .u-over');
+  await manualAgain('review');
   // the sample information editor: each kind, and what only some input shows (an end's own
   // definition row, a row for a word of the sequence, the switch to * = PO, the sequence's
   // reading and its legend, an unknown word, rows read from a pasted table)

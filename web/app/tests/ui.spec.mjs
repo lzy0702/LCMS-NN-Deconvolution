@@ -2459,6 +2459,158 @@ uiTest('自由浏览: after processing the spectrum shown and every pin are read
   await ctx.close();
 });
 
+uiTest('手工计算 on 审阅: M and a click pick peaks, a charge series gives the mass; a mass is checked, judged and recorded; notes on the marks go with the review', async () => {
+  const { page, ctx, errors } = await openPage();
+  await processRun(page, 'demo_oligo.mzML');
+  // the largest species with listed charge states 12 to 15
+  const sp = await page.evaluate(() => {
+    const list = Object.values(LCMS.store.bundle.species).filter((s) => [12, 13, 14, 15].every((z) => ((s.view && s.view.states) || []).some((t) => t.z === z && t.mz)));
+    list.sort((a, b) => (b.percent || 0) - (a.percent || 0));
+    const s = list[0];
+    return { id: s.id, mass: s.mass, polarity: s.polarity, states: s.view.states.filter((t) => t.mz).map((t) => ({ z: t.z, mz: t.mz })) };
+  });
+  await page.evaluate((id) => { LCMS.bus.emit('species:select', { species_id: id }); LCMS.ui.shell.show('review'); }, sp.id);
+  await page.waitForSelector('#review-plots [data-plot="spectrum"] [data-tool="manual-pick"]');
+  await page.click('#manual-review > summary');
+  // M on the page: pick mode on, the spectrum's tool pressed; an M typed in a field does nothing
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await page.keyboard.press('m');
+  assert.equal(await page.evaluate(() => LCMS.ui.manual.picking('review')), true);
+  assert.equal(await page.getAttribute('#review-plots [data-tool="manual-pick"]', 'aria-pressed'), 'true');
+  await page.click('#manual-mass-review');
+  await page.keyboard.press('m');
+  assert.equal(await page.evaluate(() => LCMS.ui.manual.picking('review')), true);
+  await page.evaluate(() => document.activeElement.blur());
+  // 不分辨: a click at four charge states' m/z picks the apex of each
+  await page.click('#manual-review [data-mode="series"]');
+  await page.evaluate((st) => {
+    const p = LCMS.ui.manual._hosts.review.host.plot();
+    for (const t of st) if (t.z >= 12 && t.z <= 15) LCMS.ui.manual.click('review', t.mz, 0, p);
+  }, sp.states);
+  const r = await page.evaluate(() => ({ peaks: LCMS.ui.manual.api('review').peaks().length, res: LCMS.ui.manual.api('review').result(),
+    text: document.getElementById('manual-result-review').textContent }));
+  assert.equal(r.peaks, 4);
+  assert.deepEqual(r.res.charges, [15, 14, 13, 12], 'peaks in m/z order, the highest m/z the lowest charge');
+  assert.ok(Math.abs(r.res.mass - sp.mass) < 3, 'mass ' + r.res.mass + ' against ' + sp.mass);
+  assert.match(r.text, /^中性质量 \d+\.\d{3} ± /);
+  await page.fill('#manual-note-review', '系列核对');
+  await page.click('#manual-record-review');
+  let recs = await page.evaluate(() => LCMS.store.manual());
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].kind, 'charge');
+  assert.equal(recs[0].mode, 'series');
+  assert.equal(recs[0].note, '系列核对');
+  assert.equal(recs[0].spectrum.kind, 'species');
+  assert.equal(recs[0].spectrum.species_id, sp.id);
+  // a second click on a picked peak drops it
+  await page.evaluate((st) => {
+    const p = LCMS.ui.manual._hosts.review.host.plot();
+    LCMS.ui.manual.click('review', st.find((t) => t.z === 12).mz, 0, p);
+  }, sp.states);
+  assert.equal(await page.evaluate(() => LCMS.ui.manual.api('review').peaks().length), 3);
+  // 质量核对: the species' mass at z 10-12, its states found near their m/z
+  await page.fill('#manual-mass-review', String(sp.mass));
+  await page.fill('#manual-z-review', '10-12');
+  await page.press('#manual-z-review', 'Enter');
+  await page.waitForSelector('#manual-check-review tbody tr[data-z="12"]');
+  const near = await page.evaluate(() => LCMS.ui.manual._hosts.review.check.rows.map((x) => ({ z: x.z, mz: x.mz, near: x.nearest })));
+  assert.equal(near.length, 3);
+  for (const x of near) {
+    const want = sp.states.find((t) => t.z === x.z).mz;
+    assert.ok(Math.abs(x.mz - want) < 1e-6 * want, 'z=' + x.z + ' m/z ' + x.mz + ' against the state ' + want);
+    assert.ok(x.near && Math.abs(x.near.ppm) < 100, 'a peak beside z=' + x.z);
+  }
+  // 找到 saves a record at once; again clears it (the same record); 未找到 sets it
+  const judge = (st) => page.click('#manual-check-review tr[data-z="11"] button[data-status="' + st + '"]');
+  await judge('found');
+  recs = await page.evaluate(() => LCMS.store.manual());
+  assert.equal(recs.length, 2);
+  assert.deepEqual([recs[1].kind, recs[1].z, recs[1].status], ['check', 11, 'found']);
+  await judge('found');
+  await judge('not_found');
+  recs = await page.evaluate(() => LCMS.store.manual());
+  assert.equal(recs.length, 2);
+  assert.equal(recs[1].status, 'not_found');
+  // the records table: newest first; its note box saves on change
+  await page.waitForSelector('#manual-records-review tbody tr[data-id="' + recs[1].id + '"]');
+  assert.equal(await page.getAttribute('#manual-records-review tbody tr:first-child', 'data-id'), recs[1].id);
+  await page.fill('#manual-records-review tr[data-id="' + recs[1].id + '"] textarea', '该电荷态被干扰');
+  await page.press('#manual-records-review tr[data-id="' + recs[1].id + '"] textarea', 'Tab');
+  assert.equal((await page.evaluate(() => LCMS.store.manual()))[1].note, '该电荷态被干扰');
+  await page.evaluate(() => document.getElementById('manual-review').scrollIntoView());
+  await shot(page, 'manual-review');
+  // the CSV of the records
+  const csv = await page.evaluate(async () => {
+    const keep = LCMS.saveFile;
+    let got = null;
+    LCMS.saveFile = (text, name) => { got = { text, name }; return Promise.resolve({ saved: true, name }); };
+    document.getElementById('manual-csv-review').click();
+    await new Promise((res) => setTimeout(res, 50));
+    LCMS.saveFile = keep;
+    return got;
+  });
+  assert.match(csv.name, /\.manual\.csv$/);
+  const lines = csv.text.replace(/^\ufeff/, '').trim().split('\n');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /^id,created_at,kind,mode,/);
+  assert.match(lines[2], /check/);
+  assert.match(lines[2], /not_found,该电荷态被干扰$/);
+  // notes on the software's marks: a charge state's (Enter saves, Esc keeps), a judgement's, the run's
+  const z0 = await page.getAttribute('#review-panel .states-table .mark-note-box', 'data-note');
+  await page.click('#review-panel .states-table .mark-note-btn');
+  await page.fill('#review-panel .states-table .mark-note-input', '肩峰干扰');
+  await page.press('#review-panel .states-table .mark-note-input', 'Enter');
+  await page.click('#review-panel .states-table .mark-note-btn');
+  await page.fill('#review-panel .states-table .mark-note-input', '不保存');
+  await page.press('#review-panel .states-table .mark-note-input', 'Escape');
+  let ser = JSON.parse(await page.evaluate(() => LCMS.store.serialise()));
+  const dec = ser.decisions[String(sp.id)];
+  assert.equal(dec.charge_notes[z0], '肩峰干扰');
+  assert.match(await page.textContent('#review-panel .states-table .mark-note-box'), /备注：肩峰干扰/);
+  const jcode = await page.evaluate(() => {
+    const b = document.querySelector('#review-judgements .mark-note-box');
+    return b ? b.getAttribute('data-note') : null;
+  });
+  assert.ok(jcode, 'the species has judgements');
+  {
+    await page.click('#review-judgements .mark-note-btn');
+    await page.fill('#review-judgements .mark-note-input', '已核对');
+    await page.press('#review-judgements .mark-note-input', 'Enter');
+  }
+  await page.evaluate(() => LCMS.ui.shell.show('results'));
+  const rcode = await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('#run-judgements .mark-note-box')).find((x) => x.getClientRects().length);
+    return b ? b.getAttribute('data-note') : null;
+  });
+  assert.ok(rcode, 'the run has judgements shown');
+  {
+    await page.click('#run-judgements .mark-note-box[data-note="' + rcode + '"] .mark-note-btn');
+    await page.fill('#run-judgements .mark-note-input', '运行层面已知');
+    await page.press('#run-judgements .mark-note-input', 'Enter');
+    assert.equal(await page.evaluate((c) => LCMS.store.runNote(c), rcode), '运行层面已知');
+    await shot(page, 'results-run-notes');
+  }
+  ser = JSON.parse(await page.evaluate(() => LCMS.store.serialise()));
+  assert.equal(ser.manual.length, 2);
+  assert.equal(ser.run_notes[rcode], '运行层面已知');
+  // the review file again: records and notes come back
+  const back = await page.evaluate((j) => {
+    LCMS.store.clearReview();
+    const n0 = LCMS.store.manual().length;
+    const res = LCMS.store.loadReview(j);
+    return { n0, manual: res.manual, ok: res.ok, ser: JSON.parse(LCMS.store.serialise()) };
+  }, ser);
+  assert.equal(back.n0, 0, 'a new blank review has no records');
+  assert.equal(back.ok, true);
+  assert.equal(back.manual, 2);
+  const dec2 = back.ser.decisions[String(sp.id)];
+  assert.equal(dec2.charge_notes[z0], '肩峰干扰');
+  assert.equal(dec2.judgement_notes[jcode], '已核对');
+  assert.equal(back.ser.run_notes[rcode], '运行层面已知');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('screenshots of every tab at 1366 x 768', { skip: !SHOTS }, async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_oligo.mzML');

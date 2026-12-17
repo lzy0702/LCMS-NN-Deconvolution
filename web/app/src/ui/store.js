@@ -5,7 +5,12 @@
  * (decisions, notes on its plots) record the species they were made on and are matched to each
  * new result by mass and retention time, not by species id (S.reconcile). The review also holds
  * the spectra pinned in the free viewer for comparison (viewer_pins: their times and polarity,
- * no data; S.pins, S.setPins, S.normalisePins), kept only for the data file they were made on. */
+ * no data; S.pins, S.setPins, S.normalisePins), kept only for the data file they were made on.
+ * The analyst's own calculations on a spectrum (手工计算: picked peaks with their charge and
+ * neutral mass, m/z worked out from a mass and marked found or not found, each with a note) are
+ * kept in manual (S.manual, S.addManual, S.updateManual, S.removeManual); notes on the
+ * software's marks are kept on the species' decision (charge_notes: per charge state;
+ * judgement_notes: per judgement code) and on the run (run_notes: per run judgement code). */
 (function () {
   'use strict';
 
@@ -299,7 +304,81 @@
     var now = U.nowIso();
     return {schema: REVIEW_SCHEMA, run: {name: '', file: '', fingerprint: null}, method: {name: ''},
             reviewer: '', created_at: now, updated_at: now, sample: null, decisions: {}, notes: [],
-            unmatched: [], result: null, viewer_pins: []};
+            unmatched: [], result: null, viewer_pins: [], manual: [], run_notes: {}};
+  }
+
+  // ------------------------------------------------------------------ manual calculations
+  // A record of 手工计算 (LCMS.ui.manual):
+  //   {id: "m3", kind: "charge" | "check", created_at, updated_at, note,
+  //    spectrum: {from: "viewer" | "review", kind: "scan" | "range" | "species", polarity, rt?, rt0?,
+  //               rt1?, species_id?, species? (anchor)}   the spectrum it was made on
+  //    carrier,                                           the ion carrying each charge (H, NH4, ...)
+  //    charge:  mode: "isotope" | "series", peaks: [{mz, y}], z? (isotope), mono_index?, mass_mono?,
+  //             mass_mean?, mass_top?, charges? (series, per peak), mass, sd?, ppm?
+  //    check:   mass, z, mz, nearest: {mz, ppm, rel} | null, status: "found" | "not_found" | null}
+  var MANUAL_KINDS = {charge: 1, check: 1};
+  var MANUAL_STATUS = {found: 1, not_found: 1};
+  function finiteOr(v) {
+    if (typeof v === 'string' && v.trim() !== '') v = Number(v);
+    return typeof v === 'number' && isFinite(v) ? v : null;
+  }
+  function normaliseManualOne(m) {
+    if (!m || typeof m !== 'object' || !MANUAL_KINDS[m.kind]) return null;
+    var o = {id: String(m.id || ''), kind: m.kind, created_at: m.created_at || null, updated_at: m.updated_at || null,
+             note: String(m.note || ''), carrier: String(m.carrier || 'H')};
+    var sp = m.spectrum && typeof m.spectrum === 'object' ? m.spectrum : {};
+    o.spectrum = {from: sp.from === 'review' ? 'review' : 'viewer',
+                  kind: sp.kind === 'range' || sp.kind === 'species' ? sp.kind : 'scan',
+                  polarity: pinPolarity(sp.polarity) || 1};
+    ['rt', 'rt0', 'rt1'].forEach(function (k) { if (finiteOr(sp[k]) !== null) o.spectrum[k] = finiteOr(sp[k]); });
+    if (sp.species_id !== undefined && sp.species_id !== null) o.spectrum.species_id = sp.species_id;
+    if (sp.species && typeof sp.species === 'object') o.spectrum.species = normaliseAnchor(sp.species);
+    if (m.kind === 'charge') {
+      o.mode = m.mode === 'series' ? 'series' : 'isotope';
+      o.peaks = (Array.isArray(m.peaks) ? m.peaks : []).map(function (p) {
+        return p && finiteOr(p.mz) !== null ? {mz: finiteOr(p.mz), y: finiteOr(p.y)} : null;
+      }).filter(Boolean);
+      if (!o.peaks.length) return null;
+      ['z', 'mono_index', 'mass_mono', 'mass_mean', 'mass_top', 'mass', 'sd', 'ppm'].forEach(function (k) {
+        if (finiteOr(m[k]) !== null) o[k] = finiteOr(m[k]);
+      });
+      if (Array.isArray(m.charges)) o.charges = m.charges.map(finiteOr);
+      if (o.mass === undefined) return null;
+    } else {
+      o.mass = finiteOr(m.mass);
+      o.z = finiteOr(m.z);
+      o.mz = finiteOr(m.mz);
+      if (o.mass === null || o.z === null || o.mz === null) return null;
+      var n = m.nearest && typeof m.nearest === 'object' ? m.nearest : null;
+      o.nearest = n && finiteOr(n.mz) !== null ? {mz: finiteOr(n.mz), ppm: finiteOr(n.ppm), rel: finiteOr(n.rel)} : null;
+      o.status = MANUAL_STATUS[m.status] ? m.status : null;
+    }
+    return o;
+  }
+  /** The valid records of a list: {records, dropped}; ids made unique (m1, m2, ...). */
+  function normaliseManual(list) {
+    var out = [], dropped = 0, used = {};
+    (Array.isArray(list) ? list : []).forEach(function (m) {
+      var o = normaliseManualOne(m);
+      if (!o) { dropped++; return; }
+      if (!o.id || used[o.id]) {
+        var k = out.length + 1;
+        while (used['m' + k]) k++;
+        o.id = 'm' + k;
+      }
+      used[o.id] = true;
+      out.push(o);
+    });
+    return {records: out, dropped: dropped};
+  }
+  function normaliseNoteMap(src, keyOk) {
+    var out = {};
+    if (!src || typeof src !== 'object') return out;
+    Object.keys(src).forEach(function (k) {
+      var t = String(src[k] == null ? '' : src[k]);
+      if (t && (!keyOk || keyOk(k))) out[k] = t;
+    });
+    return out;
   }
 
   // ------------------------------------------------------------------ pinned spectra
@@ -450,6 +529,7 @@
   };
   function hasContent(d) {
     return !!d && !!(d.verdict || Object.keys(d.charges || {}).length || d.comment ||
+                     Object.keys(d.charge_notes || {}).length || Object.keys(d.judgement_notes || {}).length ||
                      d.include_in_total === true || d.include_in_total === false);
   }
   U.hasDecision = hasContent;
@@ -893,8 +973,7 @@
   function pruneDecision(id) {
     var key = String(id), d = S.review.decisions[key];
     if (!d) return;
-    if (!d.verdict && !Object.keys(d.charges || {}).length && !d.comment &&
-        (d.include_in_total === null || d.include_in_total === undefined)) {
+    if (!hasContent(d)) {
       delete S.review.decisions[key];
     }
   }
@@ -928,6 +1007,85 @@
     pruneDecision(id);
     touch(cleanId(id));
   };
+  /** A note on one charge state's reading (the software's mark): text '' removes it. */
+  S.setChargeNote = function (id, z, text) {
+    var d = decisionFor(id);
+    d.charge_notes = d.charge_notes || {};
+    var t = String(text || '');
+    if (t) d.charge_notes[String(z)] = t; else delete d.charge_notes[String(z)];
+    if (!Object.keys(d.charge_notes).length) delete d.charge_notes;
+    if (t) d.decided_at = U.nowIso();
+    pruneDecision(id);
+    touch(cleanId(id));
+  };
+  /** A note on one of the species' judgements (by its code): text '' removes it. */
+  S.setJudgementNote = function (id, code, text) {
+    var d = decisionFor(id);
+    d.judgement_notes = d.judgement_notes || {};
+    var t = String(text || '');
+    if (t) d.judgement_notes[String(code)] = t; else delete d.judgement_notes[String(code)];
+    if (!Object.keys(d.judgement_notes).length) delete d.judgement_notes;
+    if (t) d.decided_at = U.nowIso();
+    pruneDecision(id);
+    touch(cleanId(id));
+  };
+  /** A note on one of the run's judgements (by its code): text '' removes it. */
+  S.setRunNote = function (code, text) {
+    var r = S.review;
+    r.run_notes = r.run_notes || {};
+    var t = String(text || '');
+    if (t) r.run_notes[String(code)] = t; else delete r.run_notes[String(code)];
+    touch();
+  };
+  S.runNote = function (code) {
+    return (S.review.run_notes && S.review.run_notes[String(code)]) || '';
+  };
+
+  // the records of 手工计算 (copies; change them with addManual / updateManual / removeManual)
+  S.manual = function () {
+    return (S.review.manual || []).map(function (m) { return JSON.parse(JSON.stringify(m)); });
+  };
+  S.normaliseManual = normaliseManual;
+  /** Keep a record of 手工计算; returns it as stored (id given, times stamped). */
+  S.addManual = function (rec) {
+    var r = S.review;
+    r.manual = r.manual || [];
+    var now = U.nowIso();
+    var o = normaliseManualOne(Object.assign({}, rec, {id: '', created_at: now, updated_at: now}));
+    if (!o) throw new Error('invalid manual record');
+    var used = {};
+    r.manual.forEach(function (m) { used[m.id] = true; });
+    var k = r.manual.length + 1;
+    while (used['m' + k]) k++;
+    o.id = 'm' + k;
+    r.manual.push(o);
+    touch();
+    bus.emit('manual:changed', {op: 'add', record: o});
+    return JSON.parse(JSON.stringify(o));
+  };
+  /** Change a record (its note, status, ...); returns it as stored, or null. */
+  S.updateManual = function (id, patch) {
+    var list = S.review.manual || [];
+    var i = list.findIndex(function (m) { return m.id === id; });
+    if (i < 0) return null;
+    var o = normaliseManualOne(Object.assign({}, list[i], patch || {}, {id: id, kind: list[i].kind, created_at: list[i].created_at,
+                                                                       updated_at: U.nowIso()}));
+    if (!o) return null;
+    list[i] = o;
+    touch();
+    bus.emit('manual:changed', {op: 'update', record: o});
+    return JSON.parse(JSON.stringify(o));
+  };
+  S.removeManual = function (id) {
+    var list = S.review.manual || [];
+    var i = list.findIndex(function (m) { return m.id === id; });
+    if (i < 0) return false;
+    var o = list.splice(i, 1)[0];
+    touch();
+    bus.emit('manual:changed', {op: 'remove', record: o});
+    return true;
+  };
+
   S.setInclude = function (id, value) {
     var d = decisionFor(id);
     d.include_in_total = value === null || value === undefined ? null : !!value;
@@ -1056,6 +1214,9 @@
       if (d.verdict) o = Object.assign({verdict: d.verdict}, o);
       if (d.species) o.species = d.species;      // the species it was made on
       if (d.result) o.result = d.result;         // the processing it was made on
+      // notes on the software's marks (left out where there are none: older files stay the same)
+      if (d.charge_notes && Object.keys(d.charge_notes).length) o.charge_notes = Object.assign({}, d.charge_notes);
+      if (d.judgement_notes && Object.keys(d.judgement_notes).length) o.judgement_notes = Object.assign({}, d.judgement_notes);
       return o;
     };
     Object.keys(r.decisions).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (k) {
@@ -1064,6 +1225,9 @@
     if (r.result) out.result = r.result;
     // the free viewer's pinned spectra (left out where there are none: older files stay the same)
     if (Array.isArray(r.viewer_pins) && r.viewer_pins.length) out.viewer_pins = r.viewer_pins.map(copyPin);
+    // 手工计算 and the notes on the run's judgements (left out where there are none)
+    if (Array.isArray(r.manual) && r.manual.length) out.manual = JSON.parse(JSON.stringify(r.manual));
+    if (r.run_notes && Object.keys(r.run_notes).length) out.run_notes = Object.assign({}, r.run_notes);
     // entries no species of the result matches: kept, never applied to a species
     out.unmatched = (r.unmatched || []).map(function (u) {
       return {former_id: u.former_id, species: u.species || null, decision: u.decision ? one(u.decision) : null,
@@ -1108,6 +1272,10 @@
              decided_at: d.decided_at || null};
     if (d.species && typeof d.species === 'object') o.species = normaliseAnchor(d.species);
     if (typeof d.result === 'string') o.result = d.result;
+    var cn = normaliseNoteMap(d.charge_notes, function (z) { return /^-?\d+$/.test(z); });
+    if (Object.keys(cn).length) o.charge_notes = cn;
+    var jn = normaliseNoteMap(d.judgement_notes);
+    if (Object.keys(jn).length) o.judgement_notes = jn;
     return o;
   }
   function normaliseAnchor(a) {
@@ -1176,6 +1344,13 @@
       r.viewer_pins = np.pins;
       if (np.dropped) warnings.push(np.dropped + ' 条对比谱图的定义无效，已忽略');
     }
+    var nm = normaliseManual(obj.manual);
+    r.manual = nm.records;
+    if (nm.dropped) warnings.push(nm.dropped + ' 条手工计算记录无效，已忽略');
+    if (otherRun && nm.records.length) {
+      warnings.push('其中 ' + nm.records.length + ' 条手工计算记录是在另一数据文件的谱图上做的，已载入，请核对。');
+    }
+    r.run_notes = normaliseNoteMap(obj.run_notes);
     S.review = r;
     S.sample = r.sample;
     S.match = null;
@@ -1200,7 +1375,7 @@
     bus.emit('review:changed', {loaded: true});
     bus.emit('sample:changed', {target: S.sample});
     return {ok: true, warnings_zh: warnings, decisions: Object.keys(S.review.decisions).length, notes: S.review.notes.length,
-            pins: S.review.viewer_pins.length, unmatched: S.review.unmatched.length, rematch: rm};
+            pins: S.review.viewer_pins.length, manual: S.review.manual.length, unmatched: S.review.unmatched.length, rematch: rm};
   };
 
   /** Start a new, empty review for the open run (the browser's draft is replaced too; the
@@ -1237,6 +1412,8 @@
       var np = normalisePins(obj.viewer_pins);
       r.viewer_pins = np.pins;
       draftPinsDropped = np.dropped;
+      r.manual = normaliseManual(obj.manual).records;
+      r.run_notes = normaliseNoteMap(obj.run_notes);
       return r;
     } catch (err) {
       return null;

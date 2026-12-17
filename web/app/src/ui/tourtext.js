@@ -414,7 +414,8 @@
      title_zh: '结果概览',
      lines_zh: ['「列」= 选择表中显示的列',
                 '含量基准：基本形式 / 全部形式（合并）',
-                '判别意见的「说明」= 打开解释；「软件提示」单击展开'],
+                '判别意见的「说明」= 打开解释；「软件提示」单击展开',
+                '判别意见后的「✎ 备注」= 写审阅备注'],
      help: 'col-picker'},
     // filters.js draw(): #flt-text, 含量 ≥, RT, 质量, 极性 (both polarities only), 判别, 审阅,
     // 源内碎片 (only with candidates), switches 隐藏加合物形式行 / 只看与样品相符 / 隐藏已否决,
@@ -520,14 +521,17 @@
      pre_zh: '选择一个列出电荷态的物种后出现',
      title_zh: '电荷态结论',
      lines_zh: ['每个电荷态：✔ 确认、✘ 否决、? 存疑',
-                '再单击已按下的一项 = 取消'],
+                '再单击已按下的一项 = 取消',
+                '「✎ 备注」= 给该电荷态写备注'],
      help: 'review-charge-verdicts'},
     // results.js drawPanel(): ul#review-judgements 「软件判别意见」 (only when the species has
     // judgements), each with a 「说明」 link (a[data-doc]) that opens the 说明 tab at its section
     {page: 'review', id: 'review.judgements', order: 55, anchor: '#review-judgements', mode: 'badge',
      pre_zh: '选择一个有判别意见的物种后出现',
      title_zh: '软件判别意见',
-     lines_zh: ['「说明」= 在「说明」页打开该条判别意见的解释'],
+     lines_zh: ['「说明」= 在「说明」页打开该条判别意见的解释',
+                '「✎ 备注」= 给该条写备注（随审阅文件保存）'],
+     help: 'mark-notes',
      doc: 'judgements'},
     // results.js commentSection(): review keydown Enter focuses #review-comment; Esc (not while
     // composing) saves, leaves and focuses the list; saves after a pause and on blur
@@ -617,6 +621,19 @@
      lines_zh: ['单击 = 缩放到该标注',
                 '「删除」= 移除该标注'],
      help: 'review-notes'},
+    // manual.js mount(): details#manual-review 「手工计算」 (closed at first, its state remembered):
+    // 选峰计算 (「选峰模式」, the spectrum's tool 「选峰」 or M; in pick mode a click on the spectrum
+    // toggles a peak, a drag boxes peaks: 加入 / 去掉 / 反选, Alt+drag removes, Ctrl/⌘+drag zooms;
+    // 同位素分辨 / 不分辨 (电荷系列)), 质量核对 (mass and charges -> the m/z marked, the nearest peak,
+    // 找到 / 未找到), 手工计算记录 (结论, 备注, 显示, 删除, 导出 CSV; kept with the review)
+    {page: 'review', id: 'review.manual', order: 125, anchor: '#manual-review', place: 'top',
+     pre_zh: SEL,
+     title_zh: '手工计算',
+     lines_zh: ['「选峰」或 <kbd>M</kbd> = 选峰模式：单击峰 = 选中或取消，拖动 = 框选（<kbd>Alt</kbd>+拖动 = 去掉）',
+                '同位素分辨 / 不分辨 = 由所选峰算电荷和中性质量',
+                '质量核对 = 由中性质量和电荷标出 m/z，记下找到或未找到',
+                '「记录」= 存入手工计算记录（可写备注，随审阅文件保存）'],
+     help: 'manual:pick'},
 
     // ================================================================= 自由浏览 (viewer)
 
@@ -772,6 +789,19 @@
      help: 'plot:common'},
     // viewer.js renderNoteList(): .vw-notes 「自由浏览标注（n）」, li click or 「跳转」 zooms,
     // 「删除」 removes
+    // manual.js mount(): details#manual-viewer 「手工计算」 (closed at first, its state remembered):
+    // 选峰计算 (「选峰模式」, the spectrum's tool 「选峰」 or M; in pick mode a click on the spectrum
+    // toggles a peak, a drag boxes peaks: 加入 / 去掉 / 反选, Alt+drag removes, Ctrl/⌘+drag zooms;
+    // 同位素分辨 / 不分辨 (电荷系列)), 质量核对 (mass and charges -> the m/z marked, the nearest peak,
+    // 找到 / 未找到), 手工计算记录 (结论, 备注, 显示, 删除, 导出 CSV; kept with the review)
+    {page: 'viewer', id: 'viewer.manual', order: 65, anchor: '#manual-viewer', place: 'top',
+     pre_zh: R0,
+     title_zh: '手工计算',
+     lines_zh: ['「选峰」或 <kbd>M</kbd> = 选峰模式：单击峰 = 选中或取消，拖动 = 框选（<kbd>Alt</kbd>+拖动 = 去掉）',
+                '同位素分辨 / 不分辨 = 由所选峰算电荷和中性质量',
+                '质量核对 = 由中性质量和电荷标出 m/z，记下找到或未找到',
+                '「记录」= 存入手工计算记录（可写备注，随审阅文件保存）'],
+     help: 'manual:pick'},
     {page: 'viewer', id: 'viewer.notes', order: 70, anchor: '#pane-viewer .vw-notes li', up: '.vw-notes',
      mode: 'badge',
      pre_zh: '添加标注后出现',

@@ -554,6 +554,68 @@ test('a comb label at the right edge is drawn left of its stick, on screen and i
   await t.close();
 });
 
+test('手工计算 marks: picks and target lines on screen and in the SVG; in range mode a plain drag selects (with its intensity band), Ctrl+drag zooms', async () => {
+  const t = await open('unit');
+  const { page } = t;
+  await page.evaluate(() => {
+    const P = LCMS.ui.plots, root = document.getElementById('unit-root');
+    const box = document.createElement('div');
+    box.id = 'manual-box';
+    root.appendChild(box);
+    const xs = Array.from({ length: 400 }, (_, i) => 500 + i * 0.05);
+    const ys = xs.map((x) => 10 + 1000 * Math.exp(-((x - 505) ** 2) / 0.02) + 500 * Math.exp(-((x - 512) ** 2) / 0.02));
+    window.__sel = [];
+    window.__plot = P.create(box, { id: 'spectrum', title: '选峰', x: { label: 'm/z' }, series: [{ label: '质谱', x: xs, y: ys }],
+      onRangeSelect: (x0, x1, ev, plot, b) => window.__sel.push({ x0, x1, b }) });
+  });
+  // the marks: on the canvas and in the SVG
+  const r = await page.evaluate(async () => {
+    const plot = window.__plot;
+    plot.setOverlays({ picks: [{ x: 505, y: 1010, label: '1 单' }, { x: 512, y: 510, label: '2' }],
+                       targets: [{ x: 508, label: '✓ z=3 508.000', color: LCMS.ui.plots.COLORS.ok }] });
+    const calls = [];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text) { calls.push(String(text)); return fill.apply(this, arguments); };
+    plot.u.redraw(false);
+    await new Promise((res) => setTimeout(res, 100));
+    CanvasRenderingContext2D.prototype.fillText = fill;
+    const svg = LCMS.ui.plotexport.plotToSVG(plot);
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    return { calls, svgTexts: Array.from(doc.querySelectorAll('g.manual text')).map((e) => e.textContent),
+             svgLines: doc.querySelectorAll('g.manual line').length, svgPicks: doc.querySelectorAll('g.manual path, g.manual polygon').length };
+  });
+  for (const l of ['1 单', '2', '✓ z=3 508.000']) {
+    assert.ok(r.calls.includes(l), 'drawn: ' + l);
+    assert.ok(r.svgTexts.includes(l), 'in the SVG: ' + l);
+  }
+  assert.ok(r.svgLines >= 1, 'the target line in the SVG');
+  assert.equal(r.svgPicks, 2, 'a mark per pick in the SVG');
+  // range mode: a plain drag selects, the view stays; a drag inside the plot gives its intensity band
+  await page.evaluate(() => window.__plot.setRangeMode(true));
+  const home = await page.evaluate(() => window.__plot.getXRange());
+  const box = await overBox(page, '#manual-box');
+  await drag2(page, box, 0.2, 0.3, 0.45, 0.8);
+  let sel = await page.evaluate(() => window.__sel);
+  assert.equal(sel.length, 1, 'one selection');
+  assert.ok(sel[0].x1 > sel[0].x0 && sel[0].x0 > home[0], 'the m/z range of the drag');
+  assert.ok(sel[0].b && sel[0].b.y1 > sel[0].b.y0, 'the intensity band of the box');
+  assert.deepEqual(await page.evaluate(() => window.__plot.getXRange()), home, 'no zoom');
+  // Ctrl + drag zooms and selects nothing
+  await page.keyboard.down('Control');
+  await drag(page, box, 0.2, 0.6);
+  await page.keyboard.up('Control');
+  sel = await page.evaluate(() => window.__sel);
+  assert.equal(sel.length, 1, 'Ctrl+drag selects nothing');
+  const z = await page.evaluate(() => window.__plot.getXRange());
+  assert.ok(z[1] - z[0] < (home[1] - home[0]) * 0.6, 'Ctrl+drag zooms: ' + z);
+  // range mode off: a plain drag zooms again
+  await page.evaluate(() => { window.__plot.setRangeMode(false); window.__plot.setXRange(500, 520); });
+  await drag(page, box, 0.3, 0.5);
+  assert.equal((await page.evaluate(() => window.__sel)).length, 1);
+  await noProblems(t);
+  await t.close();
+});
+
 test('spectrum dots: on sparse data points only, not on the zeros of gaps nor on sticks; the SVG draws them; CSV has the data', async () => {
   const t = await open('unit');
   const r = await t.page.evaluate(async () => {

@@ -449,6 +449,10 @@
     pick.appendChild(st.els.pickStatus);
     st.els.pick = pick;
     body.appendChild(pick);
+    // 手工计算 (manual.js): picked peaks' charge and mass, mass checks, their records
+    st.els.manual = h("div", "vw-manual");
+    body.appendChild(st.els.manual);
+    if (LCMS.ui.manual) LCMS.ui.manual.mount(st.els.manual, manualHost());
     // pinned spectra: the bar, then their panels (the pick row stays right under the live spectrum)
     buildPinBar(body);
     st.els.pinStack = h("div", "vw-pinstack");
@@ -980,7 +984,35 @@
     t.push({ id: "peak-labels", label: "标峰", pressed: st.peakLabels, help: "viewer:peak-labels",
              title: "在当前谱和固定的谱图上标出显示范围内最高的几个峰的 m/z（导出的图中也有）",
              onClick: function () { setPeakLabels(!st.peakLabels); } });
+    if (st.spectrum && LCMS.ui.manual) t.push(LCMS.ui.manual.tool("viewer"));
     return t;
+  }
+  // the live spectrum as 手工计算 (manual.js) sees it
+  function manualHost() {
+    return {
+      id: "viewer",
+      plot: function () { return st.plots.spectrum || null; },
+      polarity: function () { var sp = st.spectrum; return sp && sp.polarity != null ? sp.polarity : st.polarity; },
+      // the carrier most of the species of this polarity were read with (H where none)
+      carrier: function () {
+        var count = {};
+        speciesList().forEach(function (s) { var c = s.charge_carrier || "H"; count[c] = (count[c] || 0) + 1; });
+        var best = "H";
+        Object.keys(count).forEach(function (c) { if (count[c] > (count[best] || 0)) best = c; });
+        return best;
+      },
+      spectrum: function () {
+        var d = liveDef();
+        if (!d) return null;
+        var o = { from: "viewer", kind: d.kind, polarity: d.polarity, key: JSON.stringify(d) };
+        if (d.kind === "scan") o.rt = d.rt; else { o.rt0 = d.rt0; o.rt1 = d.rt1; }
+        return o;
+      },
+      refreshTools: function () {
+        var p = st.plots.spectrum;
+        if (p && !p.destroyed) p.update({ tools: liveTools() });
+      },
+    };
   }
   function renderSpectrum() {
     if (!st.els.spectrum) return;
@@ -1012,15 +1044,21 @@
       emptyText: !sp ? "单击上方色谱选择时间" : sp.bg ? "扣除背景后没有信号" : sp.kind === "range" ? "该时间范围没有信号" : "该扫描没有信号",
       onClick: function (x, y, ev, plot) {
         if (!(plot.table[0] || []).length || !isFinite(x)) return;   // nothing drawn: no peak to take
+        if (LCMS.ui.manual && LCMS.ui.manual.click("viewer", x, y, plot)) return;   // 选峰 mode
         var mz = peakNear(plot, x);
         if (st.els.mz) st.els.mz.value = mz.toFixed(4);
         setPick(mz);
         addEic(mz, parseFloat(st.els.tol.value), st.els.unit.value, { reveal: true });
       },
+      onRangeSelect: function (x0, x1, ev, plot, box) {
+        // 选峰 mode takes the drag; otherwise Shift + drag zooms as before
+        if (!(LCMS.ui.manual && LCMS.ui.manual.box("viewer", x0, x1, ev, plot, box))) plot.setXRange(x0, x1);
+      },
       onNote: onNoteFor("spectrum", liveDef),
       fileBase: base("spectrum"),
     });
     if (range && signal) st.plots.spectrum.setXRange(range[0], range[1], { group: false });
+    if (LCMS.ui.manual) LCMS.ui.manual.plotReady("viewer", st.plots.spectrum);
     // made again by a switch of 纵轴 / 联动 / 紧凑: its y zoom and zoom steps (rebuildPanels)
     var zk = st.liveZoomKeep;
     st.liveZoomKeep = null;

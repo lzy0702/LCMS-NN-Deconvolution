@@ -116,6 +116,8 @@
     var what = [];
     if (d.verdict) what.push('结论「' + U.VERDICT_ZH[d.verdict] + '」');
     if (Object.keys(d.charges || {}).length) what.push(Object.keys(d.charges).length + ' 个电荷态结论');
+    var nn = Object.keys(d.charge_notes || {}).length + Object.keys(d.judgement_notes || {}).length;
+    if (nn) what.push(nn + ' 条标记备注');
     if (d.comment) what.push('备注「' + (d.comment.length > 24 ? d.comment.slice(0, 24) + '…' : d.comment) + '」');
     if (d.include_in_total === true || d.include_in_total === false) what.push(d.include_in_total ? '计入总量' : '不计入总量');
     if ((u.notes || []).length) what.push(u.notes.length + ' 条标注');
@@ -291,11 +293,13 @@
         return h('li', {class: 'l-' + (j.level || 'info')},
           h('span', {class: 'jb l-' + (j.level || 'info')}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en,
           ' ', h('a', {href: '#doc:' + docLinkFor(j.code), dataset: {doc: docLinkFor(j.code)}, class: 'small'}, '说明'),
+          ' ', markNote(S.runNote(j.code), function (t) { S.setRunNote(j.code, t); }, '判别意见 ' + j.code, j.code),
           j.text_en && j.text_en !== j.text_zh ? h('div', {class: 'en'}, j.text_en) : null);
       };
       var serious = rj.filter(function (j) { return j.level === 'warn' || j.level === 'problem'; });
       var plain = rj.filter(function (j) { return j.level !== 'warn' && j.level !== 'problem'; });
-      var wrap = h('div', {id: 'run-judgements'});
+      var wrap = h('div', {id: 'run-judgements', class: 'help-target'},
+        headRow(h('h4', {class: 'runj-head'}, '运行判别意见'), helpBtn('mark-notes', '给判别意见写备注', {small: true})));
       if (serious.length) wrap.appendChild(h('ul', {class: 'runj judgements'}, serious.map(item)));
       if (plain.length) {
         var det = h('details', {class: 'runj-info'},
@@ -799,6 +803,52 @@
 
   /** Buttons that open the species a judgement names: the parent of a candidate in-source
    *  fragment (「转到母体 #n」), the candidates of a parent (「#n」 each). */
+  // A note on one of the software's marks (a charge state's reading, a judgement): 「✎ 备注」
+  // opens a one-line box, saved on Enter or on leaving it (Escape keeps the note as it was); a
+  // note written shows beside the mark. save(text) writes it ('' removes it). opts.bare: nothing
+  // shown without a note (the box's edit() opens it from a button elsewhere); opts.onShow(shown)
+  // says whether the box shows anything (a note or the open input).
+  function markNote(text, save, label, key, opts) {
+    var o = opts || {};
+    var cur = text || '';
+    var box = h('span', {class: 'mark-note-box', dataset: {note: key || ''}});
+    function show() {
+      U.clear(box);
+      if (o.onShow) o.onShow(!!cur || !o.bare);
+      if (!cur && o.bare) return;
+      if (cur) box.appendChild(h('span', {class: 'mark-note', title: cur}, '备注：' + cur));
+      var b = h('button', {type: 'button', class: 'link small mark-note-btn', title: '给' + label + '写备注（随审阅文件保存）',
+                           'aria-label': label + '：' + (cur ? '修改备注' : '写备注')}, cur ? '✎' : '✎ 备注');
+      b.addEventListener('click', edit);
+      box.appendChild(b);
+    }
+    function edit() {
+      var inp = h('input', {type: 'text', class: 'mark-note-input', 'aria-label': label + ' 的备注', placeholder: '备注（Enter 保存，Esc 取消）'});
+      inp.value = cur;
+      var done = false;
+      var commit = function (keep) {
+        if (done) return;
+        done = true;
+        var t = inp.value.trim();
+        if (keep && t !== cur) { cur = t; save(t); }
+        show();
+      };
+      inp.addEventListener('keydown', function (e) {
+        e.stopPropagation();
+        if (e.isComposing) return;
+        if (e.key === 'Enter') { e.preventDefault(); commit(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+      });
+      inp.addEventListener('blur', function () { commit(true); });
+      U.clear(box);
+      if (o.onShow) o.onShow(true);
+      box.appendChild(inp);
+      inp.focus();
+    }
+    box.edit = edit;
+    show();
+    return box;
+  }
   function relatedLinks(j) {
     var p = j && j.params || {};
     var ids = j.code === 'INSOURCE_CANDIDATE' && p.parent !== null && p.parent !== undefined ? [p.parent] :
@@ -1015,6 +1065,14 @@
       var tbl = h('table', {class: 'states-table'});
       sts.forEach(function (st) {
         var cv = d && d.charges ? d.charges[String(st.z)] : null;
+        // the state's note: 「✎」 at the end of its row, the note (or its box) on a row below
+        var noteRow = h('tr', {class: 'state-note-row'});
+        var note = markNote(d && d.charge_notes ? d.charge_notes[String(st.z)] : '', function (t) { S.setChargeNote(id, st.z, t); },
+                            '电荷态 z=' + st.z, String(st.z), {bare: true, onShow: function (on) { noteRow.hidden = !on; }});
+        noteRow.appendChild(h('td', {colspan: 5}, note));
+        var pen = h('button', {type: 'button', class: 'link small mark-note-btn', title: '给电荷态 z=' + st.z + ' 写备注（随审阅文件保存）',
+                               'aria-label': '电荷态 z=' + st.z + '：备注'}, '✎');
+        pen.addEventListener('click', function () { note.edit(); });
         var seg = h('div', {class: 'seg'});
         [['confirmed', '✔', '确认'], ['rejected', '✘', '否决'], ['uncertain', '?', '存疑']].forEach(function (x) {
           var b = h('button', {type: 'button', class: 'v-' + x[0] + (cv === x[0] ? ' on' : ''), title: 'z=' + st.z + ' ' + x[2] + (cv === x[0] ? '（再点一次取消）' : ''),
@@ -1028,19 +1086,23 @@
           h('td', {class: 'num'}, st.mz ? U.fmt(st.mz, '.3f') : ''),
           h('td', {class: 'st-' + (st.status || ''), title: st.reason || ''}, (STATUS_ZH[st.status] || st.status || '') +
             (st.check ? ' · ' + (CHECK_ZH[st.check] || st.check) : '')),
-          h('td', {style: {textAlign: 'right'}}, seg)));
+          h('td', {style: {textAlign: 'right'}}, seg),
+          h('td', {class: 'st-note'}, pen)));
+        tbl.appendChild(noteRow);
       });
       add(h('section', {class: 'help-target'}, headRow(h('h4', null, '电荷态结论'), helpBtn('review-charge-verdicts', '电荷态结论')), tbl));
     }
 
     // judgements
     var js = (sp.judgements || []).slice().sort(function (a, b) { return (U.LEVEL_RANK[b.level] || 0) - (U.LEVEL_RANK[a.level] || 0); });
-    add(h('section', null, h('h4', null, '软件判别意见'),
+    add(h('section', {class: 'help-target'}, headRow(h('h4', null, '软件判别意见'), js.length ? helpBtn('mark-notes', '给判别意见写备注') : null),
       js.length ? h('ul', {class: 'judgements', id: 'review-judgements'}, js.map(function (j) {
         return h('li', {class: 'l-' + (j.level || 'info')},
           h('span', {class: 'jb l-' + (j.level || 'info'), title: '代码 ' + j.code}, U.LEVEL_ZH[j.level] || j.level), ' ', j.text_zh || j.text_en, ' ',
           h('a', {href: '#doc:' + docLinkFor(j.code), dataset: {doc: docLinkFor(j.code)}, class: 'small'}, '说明'),
-          relatedLinks(j),
+          relatedLinks(j), ' ',
+          markNote(d && d.judgement_notes ? d.judgement_notes[j.code] : '', function (t) { S.setJudgementNote(id, j.code, t); },
+                   '判别意见 ' + j.code, j.code),
           j.text_en && j.text_en !== j.text_zh ? h('div', {class: 'en'}, j.text_en) : null);
       })) : h('p', {class: 'hint'}, '没有判别意见。')));
 

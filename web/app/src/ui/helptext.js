@@ -1014,7 +1014,7 @@
     'review-charge-verdicts': {
       title_zh: '电荷态结论',
       what_zh: '对当前物种的每个电荷态单独给出确认（✔）、否决（✘）或存疑（?），再点一次取消。表中列出电荷态、m/z、软件状态（已列出、未确认、仅拟合）和同位素峰检验结果。' +
-        '电荷态结论记在审阅文件和导出的「电荷态」表中，不改变含量。',
+        '电荷态结论记在审阅文件和导出的「电荷态」表中，不改变含量。每个电荷态下的「✎ 备注」可写对该电荷态的说明，随审阅文件保存（见「给软件的判别意见写备注」）。',
       default_zh: '无：每个电荷态都没有结论。',
       when_zh: '软件列为未确认、而从质谱判断确属该物种的电荷态，或已列出但实为干扰的电荷态。',
       doc: 'review#charge-verdicts',
@@ -1347,6 +1347,92 @@
       type_zh: '菜单'
     },
 
+    // ------------------------------------------------------------------ 手工计算 (manual.js, manual_core.js)
+
+    // manual.js tool() 「选峰」 / renderPickRow 「选峰模式」 / keydown M (viewer and review tabs, no
+    // modifier, not while typing) -> setPicking -> plot.setRangeMode (plain drag = box, Ctrl/⌘ +
+    // drag zooms); click -> manual_core peakAt (highest point within 6 px, climbed to its apex
+    // within 12 px, half-height centroid); box -> peaksIn (local maxima in the box; its intensity
+    // band when drawn inside the plot), add / remove (also Alt) / invert; at most MAX_ROWS = 60;
+    // compute -> isotopeCharge (smallest z whose step 1.00235 / z fits every spacing within
+    // max(0.01, 20 ppm)) or chargeSeries (spread within max(1.5 x best, 100 ppm), fewest missing
+    // charges, then the lowest); carriers: manual_core CARRIERS, the host's carrier first
+    'manual:pick': {
+      title_zh: '选峰计算',
+      what_zh: [
+        '在质谱上手工选几个峰，计算电荷和中性质量。点质谱工具栏的「选峰」或面板中的「选峰模式」，或按 M 键（光标不在输入框中时），打开或关闭选峰模式。' +
+          '选峰模式下：单击峰 = 选中或取消（取指针附近最高的点，峰位取该峰半高以上部分的强度加权质心）；拖动画框 = 按「框选」方式处理框内的峰：加入、去掉或反选（已选的去掉、未选的加入），按住 Alt 拖动总是去掉。' +
+          '框画在图内时只取框的强度范围内的峰，从图外拖过时不限强度。按住 Ctrl（Mac 上 ⌘）拖动仍是缩放。最多选 60 个峰；换一张谱图后先前选的峰清空。',
+        '同位素分辨：所选峰是同一个离子的同位素峰。电荷取让各峰间距都是 1.00235 / z 整数倍的最小 z（容差取 0.01 与 20 ppm 中较大者）；' +
+          '给出单同位素中性质量（默认第 1 个峰为单同位素峰，可在表中改选）、所选峰强度加权的平均中性质量（选全整个峰组时即平均质量）和最高峰的中性质量；跳过了同位素峰时也符合的较大电荷列在后面。',
+        '不分辨（电荷系列）：所选峰是同一物种的不同电荷态（可以不相邻）。找让各峰算出的中性质量最一致的一组电荷，给出质量的平均值 ± 标准差、ppm 和中间缺几个电荷态；' +
+          '几组电荷同样一致时（相差在 100 ppm 或最小偏差的 1.5 倍之内）取缺得最少、电荷最低的一组，其余列为「其它可能」。',
+        '电荷载体决定 m/z 与中性质量的换算：M = z × (m/z − 载体的质量偏移)。正离子可选质子化（H+）、NH4+、Na+、K+、Li+，负离子可选去质子（H−）、Cl−、甲酸根、乙酸根；默认取当前物种（自由浏览页为本次结果中最常见）的电荷载体。',
+        '「记录」把这次计算（谱图、所选峰、结果和备注）记为一条手工计算记录。只改变显示和审阅记录，不改变软件的结果。'
+      ],
+      default_zh: '选峰模式关；计算方式同位素分辨（上次所选保存在本机浏览器中）；电荷载体同当前物种或结果。',
+      when_zh: '软件没有找出某个物种，或要核对软件给出的电荷和质量时。',
+      doc: 'viewer#manual',
+      see: ['viewer#manual-records'],
+      type_zh: '按钮与表'
+    },
+
+    // manual.js runCheck: parseFloat mass, M.parseCharges ('5', '3-8', '3,5,7'; 1-200, at most 60)
+    // -> mzFor(mass, z, carrier shift); recheck -> nearestPeak within max(50 ppm, 0.3 / z) (rel to
+    // the spectrum's highest point); the range widened to show them; 跳到 -> jumpTo (± max(3 / z,
+    // 200 ppm)); 找到 / 未找到 -> setStatus (click again clears) -> saveCheck (adds or updates the
+    // record); 在图上标出 -> targets overlay (green found, red not found)
+    'manual:check': {
+      title_zh: '质量核对',
+      what_zh: [
+        '对给定的中性质量（Da）和电荷，计算各电荷态的 m/z（m/z = M / z + 载体的质量偏移，载体同「选峰计算」中所选），在质谱上用竖线标出，并列出每个 m/z 附近（50 ppm 与 0.3 / z 中较大的范围内）最高的峰：m/z、偏差 ppm 和相对强度。' +
+          '电荷可写一个（5）、一段（3-8）或几个（3,5,7），1 到 200，最多 60 个。标出的 m/z 不在当前范围内时质谱自动放宽到能看见它们。',
+        '「跳到」把质谱缩放到该 m/z 附近。「找到」「未找到」记下人工判断（再点一次取消），并立即保存为一条手工计算记录；不判断也可以点「记录」。备注写在每行的备注框中，随记录保存。' +
+          '图上的竖线在判为找到时变绿、未找到时变红；取消勾选「在图上标出」可隐藏，「清除」去掉这些行（已保存的记录不受影响）。'
+      ],
+      default_zh: '无：输入质量和电荷后点「计算 m/z」或按 Enter。',
+      when_zh: '要确认某个预期的物种（如某种杂质或加合物）在谱图上有没有信号时。',
+      doc: 'viewer#manual-check',
+      see: ['viewer#manual-records'],
+      type_zh: '输入与表'
+    },
+
+    // store.js S.addManual / updateManual / removeManual / manual() (review.manual, saved in the
+    // review file and the draft); manual.js renderRecords (newest first), showRecord, exportCsv
+    // (<run>.manual.csv, UTF-8 with BOM); report/final.py manual_rows -> 报告「手工计算记录」,
+    // Excel 标注 sheet
+    'manual:records': {
+      title_zh: '手工计算记录',
+      what_zh: [
+        '列出记下的全部手工计算（最新的在上面）：时间、所在谱图（扫描、区间平均或物种的谱图）、内容（所选峰和算出的电荷、质量，或核对的质量、电荷、m/z 和最近峰）、结论（质量核对的找到或未找到，可在此修改）和备注（可随时修改）。',
+        '「显示」在本页质谱上重新标出该记录的峰或 m/z 并缩放到该处；「删除」移除该记录（先询问）。「导出 CSV」把全部记录存为 <运行名>.manual.csv（UTF-8，Excel 可直接打开）。',
+        '记录属于审阅内容：随草稿和审阅文件保存，「自由浏览」和「审阅」两页共用同一份记录，并列入报告的「手工计算记录」一节和 Excel 的「标注」表。新建空白审阅时一并清除。'
+      ],
+      default_zh: '无记录。',
+      when_zh: '要留下手工核对的依据，或把它们交给他人复核时。',
+      doc: 'viewer#manual-records',
+      see: ['export#review-file'],
+      type_zh: '表'
+    },
+
+    // results.js markNote(): 「✎ 备注」 -> one-line box (Enter or leaving saves, Esc keeps the old
+    // text; '' removes); S.setRunNote (run judgements on 结果), S.setJudgementNote (a species'
+    // judgements), S.setChargeNote (a charge state's reading, 审阅); report/final.py mark_notes_text
+    // -> 最终结果 column 标记备注, report and Excel 标注 sheet
+    'mark-notes': {
+      title_zh: '给软件的判别意见写备注',
+      what_zh: [
+        '每条判别意见（结果页的运行判别意见，审阅页的物种判别意见）和每个电荷态后面的「✎ 备注」打开一行输入框，写下对这条软件标记的说明，例如为什么不同意、已经核对过什么。' +
+          'Enter 或离开输入框时保存，Esc 放弃修改；清空文字即删除备注。写好的备注显示在该标记旁边，再点「✎」可修改。',
+        '备注随草稿和审阅文件保存：物种的判别意见和电荷态的备注进入最终结果的「标记备注」列，三种备注都列入报告和 Excel 的「标注」表。只记录审阅意见，不改变软件的结果。'
+      ],
+      default_zh: '无备注。',
+      when_zh: '不同意或要补充说明软件的某条判别意见或某个电荷态的读数时。',
+      doc: 'review#mark-notes',
+      see: ['export#review-file'],
+      type_zh: '文本'
+    },
+
     // ------------------------------------------------------------------ 二维图 (heatmap.js)
 
     // heatmap.js E.kind -> setKind; S.kind 'mz' at start; KIND_ZH
@@ -1617,8 +1703,8 @@
     'review-file': {
       title_zh: '审阅文件',
       what_zh: [
-        '保存审阅文件（Ctrl+S，任何页面）：把人工结论、电荷态结论、备注、计入总量、标注、自由浏览的对比谱图（只记时间和极性）、样品信息和审阅人存为 <运行名>.review.json，不含原始数据和处理结果。',
-        '载入审阅文件…：载入以前保存的审阅，替换当前的审阅内容（先询问）。另一数据文件的审阅文件中的对比谱图不载入。新建空白审阅：清除当前运行的全部结论、标注和对比谱图，样品信息保留（先询问）。',
+        '保存审阅文件（Ctrl+S，任何页面）：把人工结论、电荷态结论、备注（含对判别意见和电荷态的备注）、计入总量、标注、手工计算记录、自由浏览的对比谱图（只记时间和极性）、样品信息和审阅人存为 <运行名>.review.json，不含原始数据和处理结果。',
+        '载入审阅文件…：载入以前保存的审阅，替换当前的审阅内容（先询问）。另一数据文件的审阅文件中的对比谱图不载入。新建空白审阅：清除当前运行的全部结论、备注、标注、手工计算记录和对比谱图，样品信息保留（先询问）。',
         '审阅内容随时自动存为本机浏览器中的草稿；换电脑、清除浏览器数据或使用隐私窗口时草稿不可用，因此请保存审阅文件。'
       ],
       action: true,

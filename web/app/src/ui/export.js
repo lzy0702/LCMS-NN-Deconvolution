@@ -89,7 +89,7 @@
   function wasCancelled(r) { return !!(r && (r.cancelled || r.saved === false)); }
 
   function saveReview() {
-    if (!S.runInfo && !Object.keys(S.review.decisions).length && !S.review.notes.length) {
+    if (!S.runInfo && !Object.keys(S.review.decisions).length && !S.review.notes.length && !(S.review.manual || []).length) {
       LCMS.ui.shell.toast('尚无审阅内容可保存', 'warn');
       return Promise.resolve(null);
     }
@@ -239,10 +239,11 @@
   }
 
   var PREVIEW_KEYS = ['species_id', 'name', 'mass', 'rt', 'percent_software', 'verdict_zh', 'charge_verdicts_zh',
-                      'include_in_total_zh', 'include_source_zh', 'percent_final', 'comment', 'target_match'];
+                      'include_in_total_zh', 'include_source_zh', 'percent_final', 'comment', 'mark_notes_zh', 'target_match'];
   var PREVIEW_ZH = {species_id: '编号', name: '物种', mass: '质量 (Da)', rt: 'RT (min)', percent_software: '软件 %',
                     verdict_zh: '审阅结论', charge_verdicts_zh: '电荷态结论', include_in_total_zh: '计入总量',
                     include_source_zh: '计入依据', percent_final: '最终 %（按审阅结果重算）', comment: '备注',
+                    mark_notes_zh: '标记备注',
                     target_match: '样品比对'};
 
   function drawPreview(res) {
@@ -267,6 +268,7 @@
     var labels = {};
     (res.columns || []).concat(res.final_columns || []).forEach(function (c) { labels[c.key] = c.zh || c.en; });
     var keys = PREVIEW_KEYS.filter(function (k) {
+      if (k === 'mark_notes_zh') return rows.some(function (r) { return !!r.mark_notes_zh; });
       return k !== 'target_match' || rows.some(function (r) { return 'target_match' in r; });
     });
     var table = h('table', {class: 'grid static', id: 'final-table'},
@@ -284,7 +286,7 @@
             if (k === 'name' && typeof v === 'string') v = v.trim();
             if (k === 'verdict_zh' && !form && !v) v = '未审';
             var isNum = typeof v === 'number';
-            return h('td', {class: (isNum ? 'num ' : '') + (k === 'percent_final' ? 'derived' : '') + (k === 'comment' || k === 'name' ? ' c-name' : '')}, fmtCell(k, v));
+            return h('td', {class: (isNum ? 'num ' : '') + (k === 'percent_final' ? 'derived' : '') + (k === 'comment' || k === 'mark_notes_zh' || k === 'name' ? ' c-name' : '')}, fmtCell(k, v));
           }));
       })));
     box.appendChild(h('div', {class: 'table-wrap', style: {maxHeight: 'calc(100vh - 330px)'}}, table));
