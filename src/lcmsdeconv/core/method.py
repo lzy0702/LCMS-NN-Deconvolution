@@ -318,6 +318,12 @@ class DeconvSettings:
     coverage_max_signals: int = 10
     #: and only those holding at least this share of the region's signal (%)
     coverage_min_share_pct: float = 0.2
+    #: estimate the species list's false discoveries from signal decoys: the run is processed a
+    #: second time with every species' mass excluded, and what that reading reports instead are
+    #: counted against the species at or above each score (:mod:`lcmsdeconv.features.fdr`;
+    #: ``decoy_fdr`` in the results). Experimental and off: it doubles the processing time, and
+    #: on synthetic runs its estimate is within about 0.1-0.3 of the true proportion
+    decoy_fdr: bool = False
 
 
 @dataclass

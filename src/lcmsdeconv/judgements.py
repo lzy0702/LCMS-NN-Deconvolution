@@ -221,6 +221,10 @@ CODES: dict[str, dict[str, Any]] = {
                      "example": {"explained_pct": 93.4, "dropped_pct": 2.1, "n_regions": 3,
                                  "worst_rt": 12.84, "worst_unexplained_pct": 14.2,
                                  "n_signals": 12, "threshold": COVERAGE_WARN_PCT}},
+    # --- the signal decoy estimate of false species (features/fdr.py; experimental, off by default)
+    "RUN_DECOY_FDR": {"scope": "run", "level": "info", "source": "decoy_fdr",
+                      "example": {"fdr_estimate": 0.12, "n_species": 25, "n_decoys": 3,
+                                  "n_q_below_0_05": 18}},
     "RUN_UNREPORTED_SIGNALS": {"scope": "run", "level": "info", "levels": ["warn"],
                                "source": "spectrum_coverage",
                                "example": {"n": 2, "threshold": UNREPORTED_WARN_PCT,
@@ -1103,6 +1107,10 @@ def run_judgements(result) -> list[dict[str, Any]]:
                 "n": cov.get("n_unreported"), "threshold": UNREPORTED_WARN_PCT,
                 "items": items},
                 level="warn" if strongest >= UNREPORTED_WARN_PCT else "info"))
+    fdr = res.get("decoy_fdr")
+    if fdr and fdr.get("fdr_estimate") is not None:
+        out.append(make("RUN_DECOY_FDR", {k: fdr.get(k) for k in (
+            "fdr_estimate", "n_species", "n_decoys", "n_q_below_0_05")}))
     lock = res.get("lock_mass")
     if lock:
         out.append(make("RUN_LOCK_MASS", {k: lock.get(k) for k in (
@@ -1316,6 +1324,11 @@ def render_en(code: str, p: dict) -> str:
             f"{_num(i.get('mass'))} Da (m/z {_num(i.get('mz'), 3)}, z {i.get('z')}) at "
             f"{_num(i.get('rt'))} min, {_num(i.get('pct'), 1)} % of its region"
             for i in p.get("items") or []),
+        "RUN_DECOY_FDR": lambda: f"signal decoys: an estimated "
+                                 f"{_num(100 * (p.get('fdr_estimate') or 0), 0)} % of the "
+                                 f"{p.get('n_species')} species may be readings of other species' "
+                                 f"ions ({p.get('n_decoys')} decoys); {p.get('n_q_below_0_05')} "
+                                 "species at q <= 0.05 (experimental)",
         "RUN_LOCK_MASS": lambda: f"lock mass {p.get('reference_mz')}: m/z corrected by "
                                  f"{p.get('applied_ppm')} ppm",
         "RUN_UV_DELAY": lambda: f"UV-to-MS delay {p.get('delay_min')} min "

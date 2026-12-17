@@ -185,6 +185,7 @@ CODE_LABEL_ZH = {
     "RUN_INSOURCE": "源内碎片候选汇总",
     "RUN_COVERAGE": "谱图解释率",
     "RUN_UNREPORTED_SIGNALS": "未解释信号：无对应物种的质量",
+    "RUN_DECOY_FDR": "诱饵估计的假发现率（实验性）",
     "RUN_LOCK_MASS": "锁定质量校正",
     "RUN_UV_DELAY": "UV 与 MS 的时间差",
     "RUN_UV_SCOPE": "UV 纯度计入范围",
@@ -634,6 +635,15 @@ def _unreported_signals(p) -> str:
             + ("：" + "；".join(rows) if rows else "") + "。只做提示，不改变任何含量。")
 
 
+def _decoy_fdr(p) -> str:
+    est = p.get("fdr_estimate")
+    pct = _f(100 * est, 0) if isinstance(est, (int, float)) else "-"
+    return (f"按信号诱饵估计，{p.get('n_species', '-')} 个物种中约 {pct} % 可能是其他物种离子的误读"
+            f"（诱饵 {p.get('n_decoys', '-')} 个）；q 值不超过 0.05 的物种 "
+            f"{p.get('n_q_below_0_05', '-')} 个。这一估计是实验性的：在合成数据上与真实比例平均相差 "
+            "0.1–0.3，且看不到加合物形式和同一物种重复读数这类假物种。只做参考，不改变任何物种或含量。")
+
+
 def _forms_listed_run(p) -> str:
     parts = []
     if p.get("fitted"):
@@ -783,6 +793,7 @@ _RENDER: dict[str, Any] = {
         "标为源内碎片候选（只做标记，不改变含量）。"),
     "RUN_COVERAGE": _coverage,
     "RUN_UNREPORTED_SIGNALS": _unreported_signals,
+    "RUN_DECOY_FDR": _decoy_fdr,
     "RUN_LOCK_MASS": lambda p: (
         f"锁定质量 {_g(p.get('reference_mz'))}：m/z 校正 {_f(p.get('applied_ppm'), 1)} ppm"
         + (f"，漂移 {_f(p.get('drift_ppm'), 1)} ppm" if p.get("drift_ppm") is not None else "")

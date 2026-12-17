@@ -315,6 +315,12 @@ _s("deconvolution.coverage_max_signals", "未解释信号条数",
 _s("deconvolution.coverage_min_share_pct", "未解释信号最小占比",
    "只列出占区域信号不低于该比例的信号簇。", unit="%", min=0.0, max=100.0, advanced=True,
    doc="coverage")
+_s("deconvolution.decoy_fdr", "诱饵估计假发现率（实验性）",
+   "把运行再处理一遍，这一遍不许任何组分取已报告物种的质量（及其加合物形式和谐波）；它报告出的物种"
+   "是同一批离子的其他读法（诱饵）。按反卷积得分把诱饵与物种比较，给出整次运行的假发现率估计和每个物种"
+   "的 q 值（结果中为 decoy_fdr）。处理时间约加倍；在合成数据上估计值与真实比例平均相差 0.1–0.3，"
+   "且看不到加合物形式和同一物种重复读数这类假物种，所以只做参考，不写入报告、不改变任何物种或含量。"
+   "默认关。", advanced=True, doc="decoy-fdr")
 
 # --- the charge-state test
 _s("deconvolution.charge_isotope_check", "电荷态检验",

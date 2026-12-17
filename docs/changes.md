@@ -6,6 +6,18 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **An experimental estimate of the false species in a run** (`features.fdr`, new;
+  `deconvolution.decoy_fdr`, off by default). The run is processed a second time with every
+  reported species' mass excluded (`DeconvParams.exclude_masses`: no candidate or component on an
+  excluded mass, one of its adduct forms or one of its harmonics, in any pass), and what that
+  reading reports in their place - other readings of the same ions - are counted against the
+  species at or above each deconvolution score, as FLASHDeconv's signal decoys are. The results
+  get a `decoy_fdr` block (the estimate, each species' q-value and the strongest decoys) and a
+  run judgement, `RUN_DECOY_FDR`; reports do not. On synthetic runs of the bundled methods
+  (`scripts/decoy_fdr_check.py`, validation.md) the estimate differs from the true proportion by
+  0.1-0.3 per run on average: low for proteins (0.40 against 0.56), resin-made peptides (0.05
+  against 0.15) and phosphorothioate RNA (0.23 against 0.31), high for DNA (0.36 against 0.19). The false species it misses are adduct forms reported apart and second readings of a
+  strong species, which the decoy reading excludes. Processing takes about twice as long with it.
 - **Each run says how much of its spectrum the reported species explain, and lists what is
   left** (`features.coverage`, new; `deconvolution.coverage`, on by default). Every deconvolved
   region records the share of its signal-bearing ion current the fitted components took away,

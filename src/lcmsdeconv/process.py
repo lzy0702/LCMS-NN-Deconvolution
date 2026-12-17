@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import time
 from dataclasses import dataclass, field
@@ -175,6 +176,10 @@ class ProcessResult:
     #: region that left the most, and one record per region with its unexplained signals; None
     #: where the setting is off or no region carried signal, and then left out of the summary
     spectrum_coverage: dict | None = None
+    #: the signal decoy estimate of the species list's false discoveries, where the method asks
+    #: for it (``deconvolution.decoy_fdr``; :func:`lcmsdeconv.features.fdr.decoy_record`): the
+    #: run's estimate, each species' q-value and the strongest decoys. Experimental
+    decoy_fdr: dict | None = None
     #: the ions left out of the total ion current (``regions.tic_exclude``,
     #: :func:`lcmsdeconv.chrom.tic.record`): the entries used and, per polarity, the windows
     #: applied and the share of the run's ion current they left out; None where the method lists
@@ -217,7 +222,8 @@ class ProcessResult:
             {"insource_candidates": self.insource_candidates}
             if self.insource_candidates is not None else {}) | (
             {"spectrum_coverage": self.spectrum_coverage}
-            if self.spectrum_coverage is not None else {}) | {
+            if self.spectrum_coverage is not None else {}) | (
+            {"decoy_fdr": self.decoy_fdr} if self.decoy_fdr is not None else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
             "purity": self.purity,
@@ -680,6 +686,7 @@ def process_run(
     merge_adduct_forms: bool | None = None,
     split_isobaric_forms: bool | None = None,
     uv_blank=None,
+    exclude_masses: tuple = (),
 ) -> ProcessResult:
     """Process one run end to end.
 
@@ -754,6 +761,8 @@ def process_run(
     t_start = time.perf_counter()
     if aliases:  # the method with the run as read: its trace references follow the traces
         run, method = aliases.alias_run(run), aliases.alias_method(method, run)
+    # the run as given (aliased), which a decoy run reads again (features.fdr)
+    run_given = run
     result = ProcessResult(run_name=run.name, method=method,
                            alias_pairs=len(aliases) if aliases else 0)
     # what reading the method file changed (a file written before 0.1.3)
@@ -800,6 +809,9 @@ def process_run(
                     f"scans; the run's {name} scans span {min(rts):.2f}-{max(rts):.2f} min")
     instrument = method.instrument
     params = _deconv_params(method)
+    if exclude_masses:  # a signal decoy run: no species may take these masses (features.fdr)
+        params = dataclasses.replace(params, exclude_masses=tuple(float(m)
+                                                                  for m in exclude_masses))
 
     if predictor is None:
         from .deconv.classical import make_predictor
@@ -1209,10 +1221,44 @@ def process_run(
     if result.saturation and result.saturation.messages:
         result.warnings.extend(result.saturation.messages)
 
+    # the false discovery estimate: the run read again with every species' mass excluded
+    if all_species and not exclude_masses and getattr(method.deconvolution, "decoy_fdr", False):
+        result.decoy_fdr = _decoy_fdr(run_given, method, predictor, all_species,
+                                      assume_polarity, merge_adduct_forms, split_isobaric_forms)
+        result.timings["decoy_fdr_s"] = result.decoy_fdr.get("seconds", 0.0)
+
     if recorder is not None:
         result.provenance = recorder.finish(result, merges)
     result.timings["total_s"] = time.perf_counter() - t_start
     return result
+
+
+def _decoy_fdr(run: Run, method: Method, predictor, species, assume_polarity,
+               merge_adduct_forms, split_isobaric_forms) -> dict:
+    """The signal decoy record of a processed run (:mod:`lcmsdeconv.features.fdr`): the run is
+    processed again with every mass its species took excluded, and with the steps that only
+    mark or list species (charge-state test, coverage, in-source and adduct-signal lists) off,
+    since the decoys are compared by their deconvolution score alone."""
+    from .deconv.pipeline import DeconvParams, drop_excluded
+    from .features.fdr import decoy_record, excluded_masses
+
+    t0 = time.perf_counter()
+    decoy_method = copy.deepcopy(method)
+    d = decoy_method.deconvolution
+    d.decoy_fdr = False
+    d.coverage = False
+    d.charge_isotope_check = False
+    d.second_charge_state_flag = False
+    d.adducts.unattributed_check = False
+    decoy_method.linking.insource_candidates = False
+    masses = excluded_masses(species)
+    decoy = process_run(run, decoy_method, predictor, assume_polarity=assume_polarity,
+                        merge_adduct_forms=merge_adduct_forms,
+                        split_isobaric_forms=split_isobaric_forms, uv_blank=False,
+                        exclude_masses=masses)
+    # a decoy whose linked mass still lands on an excluded one (the frames' readings averaged)
+    decoys = drop_excluded(decoy.species, masses, [0.0], DeconvParams.exclude_tolerance_da, True)
+    return decoy_record(species, decoys, seconds=time.perf_counter() - t0)
 
 
 def run_adduct_types(per_region, scope: str = "all") -> set[str]:

@@ -122,6 +122,40 @@ package could not reach:
 - Vendor application notes for oligonucleotide ion-pairing LC-MS, which document the adduct
   patterns the ion-pairing adduct library is built around.
 
+## Decoy estimate of false species
+
+`deconvolution.decoy_fdr` (off by default; `features.fdr`) reads a run a second time with every
+reported species' mass excluded, together with its adduct forms and harmonics (1.5 Da or 100 ppm,
+whichever is wider), and counts what that reading reports against the species at or above each
+deconvolution score: FLASHDeconv's signal decoys (Feroz et al., Proteomics 2026,
+doi:10.1002/pmic.70209). `scripts/decoy_fdr_check.py` sets the estimate against the truth of
+synthetic runs of four realistic settings, eight seeds each, a species counting as true when it
+lies within 1.5 Da (or 100 ppm) and 0.5 min of a true species:
+
+| setting | species | false | decoys | true proportion | estimate | mean per-run difference | true proportion at q <= 0.05 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| protein 12-40 kDa (rplc_pos_protein) | 86 | 48 | 34 | 0.56 | 0.40 | 0.22 | 0.33 (46 species) |
+| resin-made peptide 0.8-6 kDa (qtof_rplc_pos_peptide) | 80 | 12 | 4 | 0.15 | 0.05 | 0.11 | 0.12 (74) |
+| DNA 4-12 kDa, real-like charges (iprp_neg_oligo) | 67 | 13 | 24 | 0.19 | 0.36 | 0.27 | 0.09 (44) |
+| phosphorothioate RNA 4-12 kDa (iprp_neg_oligo) | 65 | 20 | 15 | 0.31 | 0.23 | 0.21 | 0.17 (41) |
+
+The score separates true from false species (area under the curve 0.89 for the proteins, 0.81
+for the peptides, 0.66 for the DNA), and the decoys' scores resemble the false species' (0.53-0.62
+against them). The counts do not: the estimate is low for proteins, peptides and phosphorothioate RNA and high for DNA,
+by 0.1-0.3 per run on average, about what FLASHDeconv's authors report for top-down data. The
+false species the decoys miss are those the decoy reading cannot make again because it excludes
+their masses: adduct forms reported as species of their own and second readings of a strong
+species, which are most of the false species of the protein and peptide runs. The estimate
+therefore stays out of reports; the plan's condition for reporting it (agreement on synthetic
+data) is not met.
+
+While building the check, a synthetic peptide run drawn with the protein charge model (a 3.2 kDa
+peptide up to 18+) lost its main species to its own half-mass reading: the peptide method reads
+charges 1-8, so every even charge state above 8 votes for the half mass, and the candidate
+cleanup then drops the true mass as that reading's dimer. Real peptides of this size carry far
+fewer charges, and the synth command's peptide preset (resin-made peptides, charged by their basic
+sites) does not show it; a method whose charge range is narrower than the sample's will.
+
 ## Known limitations
 
 - No model is loaded by default; the deterministic comb estimator is used until one is trained

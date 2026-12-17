@@ -1051,6 +1051,18 @@
 
 英文原文示例：`2 unexplained signals at masses no reported species of their region has: 6789.40 Da (m/z 1132.470, z 6) at 12.84 min, 1.8 % of its region`
 
+### 诱饵估计的假发现率（实验性） {#run-decoy-fdr}
+
+代码 `RUN_DECOY_FDR` · 级别：说明
+
+方法开启了[诱饵估计假发现率](settings.md#decoy-fdr)时给出：运行再处理一遍、排除已报告物种的质量后报告出的诱饵数，占物种数的比例，以及 q 值不超过 0.05 的物种数。这一估计是实验性的：在合成数据上与真实比例平均相差 0.1–0.3，蛋白、多肽和硫代 RNA 偏低，DNA 偏高；加合物形式和同一物种的重复读数这两类假物种没有对应的诱饵。
+
+**在图中查看：**估计偏高时，逐个查看得分低、q 值大的物种，核对它们是否只是强物种离子的另一种读法（电荷态少、只在强物种的峰上出现）。
+
+示例：按信号诱饵估计，25 个物种中约 12 % 可能是其他物种离子的误读（诱饵 3 个）；q 值不超过 0.05 的物种 18 个。这一估计是实验性的：在合成数据上与真实比例平均相差 0.1–0.3，且看不到加合物形式和同一物种重复读数这类假物种。只做参考，不改变任何物种或含量。
+
+英文原文示例：`signal decoys: an estimated 12 % of the 25 species may be readings of other species' ions (3 decoys); 18 species at q <= 0.05 (experimental)`
+
 ### 锁定质量校正 {#run-lock-mass}
 
 代码 `RUN_LOCK_MASS` · 级别：说明

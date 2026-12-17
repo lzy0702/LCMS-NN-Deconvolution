@@ -140,6 +140,37 @@ class DeconvParams:
     coverage: bool = True
     coverage_max_signals: int = 10
     coverage_min_share_pct: float = 0.2
+    # masses (Da) no component may take: the signal decoy run of the false discovery estimate
+    # (features.fdr) reads the spectrum again with the reported species' masses excluded, and
+    # what it reports in their place are other readings of the same ions. A candidate within
+    # ``exclude_tolerance_da`` of an excluded mass, of one of its adduct forms or of one of its
+    # harmonics is dropped in every pass, and so is a final component on one. Empty in every
+    # ordinary run
+    exclude_masses: tuple = ()
+    exclude_tolerance_da: float = 1.5
+    exclude_harmonics: bool = True
+
+
+def drop_excluded(items: list, masses, offsets, tolerance_da: float, harmonics: bool,
+                  suppress_multimers: bool = True) -> list:
+    """The candidates or components of ``items`` (anything with a ``mass``) not on an excluded
+    mass: not within ``tolerance_da`` (or 100 ppm) of one of ``masses`` shifted by one of
+    ``offsets`` (0 and the adduct forms' shifts), and with ``harmonics`` not on one of their
+    harmonics either (:func:`~lcmsdeconv.deconv.decode.drop_harmonics_of`)."""
+    masses = [float(m) for m in masses]
+    if not masses or not items:
+        return list(items)
+    shifted = np.asarray(sorted(m + d for m in masses for d in offsets), dtype=float)
+    keep = []
+    for c in items:
+        j = int(np.searchsorted(shifted, c.mass))
+        near = min((abs(c.mass - shifted[k]) for k in (j - 1, j) if 0 <= k < len(shifted)),
+                   default=np.inf)
+        if near > max(tolerance_da, c.mass * 1e-4):
+            keep.append(c)
+    if harmonics:
+        keep = drop_harmonics_of(keep, masses, suppress_multimers=suppress_multimers)
+    return keep
 
 
 #: the strongest candidates of a region's first pass whose adduct forms decide which adduct
@@ -354,6 +385,20 @@ def deconvolve_spectrum(
         cls = _auto_class(candidates, grid, observed, noise_sigma, instrument, library,
                           params.class_candidates)
 
+    # a signal decoy run (DeconvParams.exclude_masses): the candidates on an excluded mass, on
+    # its adduct forms or on its harmonics go, after the region's adduct types were evidenced
+    # on all of them as in the run it decoys
+    unexcluded = None
+    if params.exclude_masses:
+        offsets = sorted({0.0} | {float(s.avg_mass) for s in mode_library.states()})
+
+        def unexcluded(items):
+            return drop_excluded(items, params.exclude_masses, offsets,
+                                 params.exclude_tolerance_da, params.exclude_harmonics,
+                                 params.suppress_multimers)
+
+        candidates = unexcluded(candidates)
+
     # Fit, then look again at what is left. Subtracting the strong envelopes uncovers the
     # low-abundance species that the first pass could not separate from their tails, which is
     # where impurities below one percent of the ion current live.
@@ -380,9 +425,13 @@ def deconvolve_spectrum(
                     comb_test=params.harmonic_comb_test, raw_profile=raw_profile)]
             candidates = drop_harmonics_of(candidates, bases,
                                            suppress_multimers=params.suppress_multimers)
+            if unexcluded is not None:
+                candidates = unexcluded(candidates)
             snap("not_yet_found", candidates, iteration)
             if not candidates:
                 break
+        elif not candidates:   # a decoy run whose every candidate was excluded
+            break
         new, residual_fraction, residual = refine_frame(
             candidates, grid, observed, noise_sigma, instrument, cls, library,
             raw_mz=raw_mz, raw_int=raw_int,
@@ -450,6 +499,8 @@ def deconvolve_spectrum(
                                              dropped=dropped)
     # a species whose templates its own isotope comb placed is reported where they sit
     report_comb_masses(components)
+    if unexcluded is not None:   # a component the fit moved onto an excluded mass
+        components = unexcluded(components)
     # each final component's monoisotopic reading, on its own signal (deconv.mono); it reads the
     # fit and changes nothing in it
     read_components(components, observed, grid, instrument, noise_sigma,
