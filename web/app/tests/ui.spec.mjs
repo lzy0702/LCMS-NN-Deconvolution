@@ -805,6 +805,93 @@ uiTest('sample information computes through the engine and matches the species',
   await ctx.close();
 });
 
+// a stand-in antibody: a heavy chain that ends in Lys and starts with Glu (so the related forms
+// hold the C-terminal Lys and the pyroGlu variants) and a light chain with a Met (oxidation)
+const P_HEAVY = 'EVQLVESGGGLVQPGGSLRK';
+const P_LIGHT = 'DIQMTQSPSSLSASVGDRVT';
+
+uiTest('a protein target: chains, glycoform combinations and the payload (DAR) distribution', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  await processRun(page, 'demo_oligo.mzML');
+  await page.evaluate(() => LCMS.ui.shell.show('process'));
+  await page.selectOption('#sample-kind', 'protein');
+  await page.waitForSelector('#sample-chains .ch-row');
+  const num = async (sel) => Number((await page.textContent(sel)).replace(/[, ]/g, ''));
+  const ch = (n, cls) => `#sample-chains .ch-row:nth-of-type(${n}) ${cls}`;
+  await page.fill(ch(1, '.ch-name'), '重链');
+  await page.fill(ch(1, '.ch-seq'), P_HEAVY);
+  await page.fill(ch(1, '.ch-copies'), '2');
+  await page.fill(ch(1, '.ch-sites'), '1');
+  await page.click('#sample-chain-add');
+  await page.waitForFunction(() => document.querySelectorAll('#sample-chains .ch-row').length === 2);
+  await page.fill(ch(2, '.ch-name'), '轻链');
+  await page.fill(ch(2, '.ch-seq'), P_LIGHT);
+  await page.fill(ch(2, '.ch-copies'), '2');
+  await page.waitForFunction(() => /4 条、80 个残基/.test(document.getElementById('sample-result').textContent));
+  await page.waitForSelector('#sample-average');
+  // two glycosylation sites (one on each heavy chain): the related forms hold the combinations,
+  // and taking the glycans off lowers the mass by exactly two G0F residues
+  assert.match(await page.textContent('#sample-result'), /糖型 G0F\/G1F/);
+  const glyco = { avg: await num('#sample-average'), mono: await num('#sample-mono') };
+  await page.selectOption('#sample-glycostate', 'none');
+  await page.waitForFunction((m) => {
+    const e = document.getElementById('sample-average');
+    return e && Number(e.textContent.replace(/,/g, '')) < m - 1000;
+  }, glyco.avg);
+  const bare = { avg: await num('#sample-average'), mono: await num('#sample-mono') };
+  // G0F = HexNAc4Hex3Fuc1: 1444.5339 monoisotopic, 1445.33 average
+  assert.ok(Math.abs(glyco.mono - bare.mono - 2 * 1444.5339) < 0.01, `${glyco.mono} − ${bare.mono}`);
+  assert.ok(Math.abs(glyco.avg - bare.avg - 2 * 1445.333) < 0.05, `${glyco.avg} − ${bare.avg}`);
+  await page.selectOption('#sample-glycostate', 'glycosylated');
+  await page.waitForFunction((m) => {
+    const e = document.getElementById('sample-average');
+    return e && Math.abs(Number(e.textContent.replace(/,/g, '')) - m) < 0.01;
+  }, glyco.avg);
+  // the glycoforms listed are the user's: unticking one drops its combinations
+  await page.click('#sample-glycans > summary');
+  await page.waitForSelector('#sample-gl-G1F');
+  assert.match(await page.textContent('#sample-glycans > summary'), /列出的糖型（7 种）/);
+  await page.click('#sample-gl-G1F');
+  await page.waitForFunction(() => !/糖型 G0F\/G1F/.test(document.getElementById('sample-result').textContent));
+  assert.match(await page.textContent('#sample-glycans > summary'), /列出的糖型（6 种）/);
+  await page.click('#sample-gl-G1F');
+  await page.waitForFunction(() => /糖型 G0F\/G1F/.test(document.getElementById('sample-result').textContent));
+  // an ADC payload: DAR 1…n, each also with the first few glycoforms
+  await page.click('#sample-payload > summary');
+  await page.waitForSelector('#sample-payload-value');
+  await page.fill('#sample-payload-value', 'C47H62N4O13S');
+  await page.fill('#sample-maxdar', '4');
+  await page.waitForFunction(() => /DAR 4/.test(document.getElementById('sample-result').textContent));
+  assert.match(await page.textContent('#sample-result'), /DAR 2：偶联 2 个载荷（主糖型 G0F\/G0F）/);
+  await shot(page, '06b_protein');
+  // a payload mass that puts DAR 1 on the heaviest species: the match gives the DAR and
+  // glycoform distributions
+  const species = await page.evaluate(() => LCMS.store.rows().filter((r) => !r.form_row)
+    .map((r) => LCMS.store.species(r.species_id)).map((s) => ({ id: s.id, mass: s.mass, kind: s.mass_type })));
+  const big = species.slice().sort((a, b) => b.mass - a.mass)[0];
+  const base = await num(big.kind === 'mono' ? '#sample-mono' : '#sample-average');
+  assert.ok(big.mass > base + 1000, `${big.mass} vs ${base}`);
+  await page.selectOption('#sample-payload-attach', 'none');
+  await page.selectOption('#sample-payload-kind', 'mass');
+  await page.fill('#sample-payload-value', (big.mass - base).toFixed(3));
+  await page.waitForFunction(() => LCMS.store.match && LCMS.store.match.dar);
+  await page.waitForSelector('#sample-dar');
+  const dar = await page.evaluate(() => LCMS.store.match.dar);
+  assert.ok(dar.distribution.some((x) => x.n === 1), JSON.stringify(dar.distribution));
+  assert.ok(dar.average > 0 && dar.average <= 4, String(dar.average));
+  assert.match(await page.textContent('#sample-result'), /载荷分布（DAR）：平均 /);
+  assert.ok(await page.$('#sample-glycodist'), '糖型分布');
+  assert.match(await page.textContent('#sample-glycodist'), /G0F\/G0F/);
+  // the sample is kept in the review file, chains and all
+  const saved = JSON.parse(await page.evaluate(() => LCMS.store.serialise()));
+  assert.equal(saved.sample.kind, 'protein');
+  assert.equal(saved.sample.chains.length, 2);
+  assert.equal(saved.sample.chains[0].copies, 2);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('documentation: contents, search and deep links', async () => {
   const { page, ctx, errors } = await openPage();
   await waitReady(page);

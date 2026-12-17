@@ -340,6 +340,35 @@
      lines_zh: ['「合成工艺」= 保护基体系：Fmoc/tBu（默认）、Boc/Bzl，或未知时由杂质推测',
                 '「其它保护基」= 正交保护等不在默认列表的基团，勾选后列出其未脱尽的产物'],
      help: 'sample:synthesis'},
+    // draw() kind protein: .ch-field 链 with #sample-chains, a chainRow() each (名称, 份数,
+    // 糖基化位点, 「删除」, the sequence box under them) and #sample-chain-add 「添加链」; row
+    // 二硫键 #sample-ss, 糖基化 #sample-glycostate (糖基化（按主糖型计）/ PNGase F 脱糖（Asn→Asp）/
+    // 无糖基), 主糖型 #sample-glycan (lib.glycans by class); glycanBox() details#sample-glycans
+    // 「列出的糖型」 (a tick #sample-gl-<id> each -> form.glycans)
+    {page: 'process', id: 'process.sample-protein', order: 88.6,
+     anchor: '#sample-root > .ch-field, #sample-root > .row:has(#sample-glycostate), ' +
+             '#sample-root > .paste-head:has(#sample-glycans)',
+     all: true, mode: 'badge',
+     pre_zh: '类型选「蛋白：多条链（单抗、ADC）」后出现',
+     title_zh: '蛋白的链与糖型',
+     lines_zh: ['每种链一行：序列、「份数」和「糖基化位点」个数',
+                '完整 IgG：重链 2 份、每份 1 个位点，轻链 2 份',
+                '「糖基化」「主糖型」= 位点上按哪种糖型计（或脱糖、无糖基）',
+                '「列出的糖型」= 相关形式中列出哪些糖型的组合'],
+     help: 'sample:chains'},
+    // draw() kind protein: payloadBox() details#sample-payload 「载荷（抗体偶联药物，ADC）」:
+    // #sample-payload-kind (分子式 / 质量 (Da) / 多肽序列 / 核酸序列), #sample-payload-value,
+    // #sample-payload-masskind (a mass), #sample-payload-attach (lib.payload_attachments),
+    // #sample-maxdar; the match then gives 载荷分布（DAR） and 糖型分布
+    {page: 'process', id: 'process.sample-payload', order: 88.7,
+     anchor: '#sample-root > .paste-head:has(#sample-payload)', mode: 'badge',
+     pre_zh: '类型选「蛋白：多条链（单抗、ADC）」后出现',
+     title_zh: '载荷（ADC）',
+     lines_zh: ['一个载荷的分子式、质量，或它自身的序列',
+                '「连接方式」= 成键对质量的影响（半胱氨酸 +H、赖氨酸 −H2O）',
+                '目标分子为未偶联形式；相关形式列出 DAR 1…n',
+                '比对后给出平均载荷数（DAR）与分布'],
+     help: 'sample:payload'},
     // draw() kind mass: row 期望质量 #sample-mass (Da), 质量类型 #sample-masskind (平均质量 /
     // 单同位素质量); helptext 'sample:mass': only this mass is compared
     {page: 'process', id: 'process.sample-mass', order: 89, anchor: '#sample-root > .row:has(#sample-mass)', mode: 'badge',

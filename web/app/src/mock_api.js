@@ -164,6 +164,80 @@
             I: 'C6H11NO', N: 'C4H6N2O2', D: 'C4H5NO3', Q: 'C5H8N2O2', K: 'C6H12N2O', E: 'C5H7NO3', M: 'C5H9NOS',
             H: 'C6H7N3O', F: 'C9H9NO', R: 'C6H12N4O', Y: 'C9H9NO2', W: 'C11H10N2O'};
 
+  // N-glycans and ADC payload attachments (mirrors chem/glycan_library.py): a glycan adds the sum
+  // of its monosaccharide residues (the anhydro forms), G0F = HexNAc4Hex3Fuc1 = +1444.53 Da
+  var SUGAR = {HexNAc: 'C8H13NO5', Hex: 'C6H10O5', Fuc: 'C6H10O4', NeuAc: 'C11H17NO8', NeuGc: 'C11H17NO9'};
+  var GLYCAN_KINDS = [['complex', '复合型（双触角）'], ['high_mannose', '高甘露糖型'],
+                      ['sialylated', '唾液酸化'], ['none', '无糖基']];
+  // [id, name_zh, composition, kind, listed by default, note_zh]
+  var GLYCAN_LIB = [
+    ['G0F', 'G0F（HexNAc4Hex3Fuc1）', {HexNAc: 4, Hex: 3, Fuc: 1}, 'complex', 1, 'CHO 表达 IgG 的主要糖型，常作为主峰'],
+    ['G1F', 'G1F（HexNAc4Hex4Fuc1）', {HexNAc: 4, Hex: 4, Fuc: 1}, 'complex', 1, '一个半乳糖，常为第二主峰'],
+    ['G2F', 'G2F（HexNAc4Hex5Fuc1）', {HexNAc: 4, Hex: 5, Fuc: 1}, 'complex', 1, '两个半乳糖'],
+    ['G0', 'G0（HexNAc4Hex3）', {HexNAc: 4, Hex: 3}, 'complex', 1, '去岩藻糖型（afucosylation）'],
+    ['G1', 'G1（HexNAc4Hex4）', {HexNAc: 4, Hex: 4}, 'complex', 0, null],
+    ['G2', 'G2（HexNAc4Hex5）', {HexNAc: 4, Hex: 5}, 'complex', 0, null],
+    ['G0F-GlcNAc', 'G0F−GlcNAc（HexNAc3Hex3Fuc1）', {HexNAc: 3, Hex: 3, Fuc: 1}, 'complex', 1, '少一个触角端 GlcNAc 的截短型'],
+    ['G0-GlcNAc', 'G0−GlcNAc（HexNAc3Hex3）', {HexNAc: 3, Hex: 3}, 'complex', 0, null],
+    ['Man5', 'Man5（HexNAc2Hex5）', {HexNAc: 2, Hex: 5}, 'high_mannose', 1, '高甘露糖型，影响清除速率'],
+    ['Man6', 'Man6（HexNAc2Hex6）', {HexNAc: 2, Hex: 6}, 'high_mannose', 0, null],
+    ['Man7', 'Man7（HexNAc2Hex7）', {HexNAc: 2, Hex: 7}, 'high_mannose', 0, null],
+    ['Man8', 'Man8（HexNAc2Hex8）', {HexNAc: 2, Hex: 8}, 'high_mannose', 0, null],
+    ['Man9', 'Man9（HexNAc2Hex9）', {HexNAc: 2, Hex: 9}, 'high_mannose', 0, null],
+    ['G1FS1', 'G1FS1（HexNAc4Hex4Fuc1NeuAc1）', {HexNAc: 4, Hex: 4, Fuc: 1, NeuAc: 1}, 'sialylated', 0, null],
+    ['G2FS1', 'G2FS1（HexNAc4Hex5Fuc1NeuAc1）', {HexNAc: 4, Hex: 5, Fuc: 1, NeuAc: 1}, 'sialylated', 0, null],
+    ['G2FS2', 'G2FS2（HexNAc4Hex5Fuc1NeuAc2）', {HexNAc: 4, Hex: 5, Fuc: 1, NeuAc: 2}, 'sialylated', 0, null],
+    ['G2FS1g', 'G2FS1（Neu5Gc，HexNAc4Hex5Fuc1NeuGc1）', {HexNAc: 4, Hex: 5, Fuc: 1, NeuGc: 1}, 'sialylated', 0, '鼠源细胞系表达时出现'],
+    ['none', '无糖基（aglycosylated）', {}, 'none', 1, '该位点未被糖基化']
+  ];
+  var GLYCAN_BY_ID = {};
+  GLYCAN_LIB.forEach(function (g) { GLYCAN_BY_ID[g[0]] = g; });
+  // [id, name_zh, name_en, the formula one bond adds, default]
+  var ATTACH_LIB = [
+    ['cys', '半胱氨酸（链间二硫键还原后的巯基，马来酰亚胺加成）', 'cysteine', 'H', 1,
+     '每个载荷占用一个巯基：相对于完整抗体，每个载荷使质量增加「载荷 + H」'],
+    ['lys', '赖氨酸（活化酯成酰胺，载荷按酸计）', 'lysine', '-H2O', 0, '成酰胺脱去一分子水'],
+    ['none', '直接按净增组成计（不另加减原子）', 'as given', '', 0, '载荷已按净增加的组成给出时选此项']
+  ];
+  var DEFAULT_GLYCAN = 'G0F', DEFAULT_MAX_DAR = 8, MAX_COMBO_SITES = 4, MAX_GLYCAN_COMBOS = 200;
+
+  /** What a glycan adds to a protein: the sum of its monosaccharide residues. */
+  function glycanFormula(id) {
+    var g = GLYCAN_BY_ID[id], out = {};
+    if (!g) throw '未知的糖型 ' + id;
+    Object.keys(g[2]).forEach(function (r) { add(out, parseFormula(SUGAR[r]), g[2][r]); });
+    return out;
+  }
+  function glycanLabel(combo) {
+    return combo.map(function (i) { return i === 'none' ? '—' : i; }).join('/');
+  }
+  function glycanComboFormula(combo) {
+    var out = {};
+    combo.forEach(function (i) { add(out, glycanFormula(i)); });
+    return out;
+  }
+  /** The unordered combinations of the chosen glycans over the sites, in the library's order. */
+  function glycanCombos(ids, sites) {
+    if (sites <= 0 || !ids.length) return [];
+    var order = {};
+    GLYCAN_LIB.forEach(function (g, i) { order[g[0]] = i; });
+    var got = ids.slice().sort(function (a, b) { return order[a] - order[b]; });
+    var out = [];
+    var walk = function (start, combo) {
+      if (combo.length === sites) { out.push(combo.slice()); return; }
+      for (var i = start; i < got.length; i++) walk(i, combo.concat([got[i]]));
+    };
+    walk(0, []);
+    out.sort(function (a, b) {
+      var sa = a.reduce(function (t, i) { return t + order[i]; }, 0);
+      var sb = b.reduce(function (t, i) { return t + order[i]; }, 0);
+      if (sa !== sb) return sa - sb;
+      for (var i = 0; i < a.length; i++) if (order[a[i]] !== order[b[i]]) return order[a[i]] - order[b[i]];
+      return 0;
+    });
+    return out.slice(0, MAX_GLYCAN_COMBOS);
+  }
+
   function parseFormula(f) {
     var out = {}, re = /([A-Z][a-z]?)(\d*)/g, m, seen = '';
     f = String(f || '').replace(/\s+/g, '');
@@ -442,6 +516,21 @@
                 n_term: !!g[5], backbone: !!g[6], default: !!g[4], basis_zh: null,
                 delta_formula: formulaText(d), delta_mono: dm[0], delta_average: dm[1]};
       }),
+      glycans: GLYCAN_LIB.map(function (g) {
+        var f = glycanFormula(g[0]), mm = masses(f);
+        return {id: g[0], name_zh: g[1], kind: g[3], kind_zh: (GLYCAN_KINDS.filter(function (k) { return k[0] === g[3]; })[0] || [])[1],
+                composition: Object.assign({}, g[2]), formula: Object.keys(f).length ? formulaText(f) : '',
+                mono: mm[0], average: mm[1], 'default': !!g[4], note_zh: g[5]};
+      }),
+      glycan_kinds: GLYCAN_KINDS.map(function (k) { return {id: k[0], name_zh: k[1]}; }),
+      payload_attachments: ATTACH_LIB.map(function (a) {
+        var d = a[3] ? extraFormula(a[3]) : {}, dm = masses(d);
+        return {id: a[0], name_zh: a[1], name_en: a[2], delta_formula: a[3] || '',
+                delta_mono: dm[0], delta_average: dm[1], 'default': !!a[4], note_zh: a[5]};
+      }),
+      glycan_defaults: {glycan: DEFAULT_GLYCAN,
+                        glycans: GLYCAN_LIB.filter(function (g) { return g[4]; }).map(function (g) { return g[0]; }),
+                        max_dar: DEFAULT_MAX_DAR, max_dar_limit: 32, max_sites: 12, combo_sites: MAX_COMBO_SITES},
       small_molecule_groups: SM_GROUP_LIB.map(function (g) {
         return {id: g[0], name_zh: g[1], products: g[2].map(function (p) {
           return {label_zh: p[0], delta_formula: '-' + p[1]};
@@ -1047,6 +1136,207 @@
     return out;
   }
 
+  /** A protein target (kind 'protein'): its chains, disulfides, glycosylation and ADC payload,
+   *  with the forms expected beside it (glycoforms, the DAR series, the terminal variants). */
+  function proteinTarget(spec, warns) {
+    var raw = spec.chains;
+    if ((raw === undefined || raw === null || raw === '' || (Array.isArray(raw) && !raw.length)) && spec.sequence) {
+      raw = [{name: '链 1', sequence: spec.sequence}];
+    }
+    if (typeof raw === 'string' || (raw && typeof raw === 'object' && !Array.isArray(raw))) raw = [raw];
+    if (!Array.isArray(raw) || !raw.length) throw '请输入蛋白的链（chains）：每条链一段序列，并给出拷贝数与糖基化位点数。';
+    var chains = [], comp = {}, cys = 0, sites = 0, nRes = 0, nChains = 0;
+    raw.forEach(function (c, i) {
+      var o = typeof c === 'string' ? {sequence: c} : (c || {});
+      var name = String(o.name || ('链 ' + (i + 1)));
+      var pt = peptideText(o.sequence);
+      var own = {}, n = 0;
+      pt.residues.forEach(function (L) {
+        if (!AA[L]) throw name + '：序列中有无法识别的氨基酸：' + L;
+        own[L] = (own[L] || 0) + 1; n++;
+      });
+      if (!n) throw name + '：请输入序列。';
+      var copies = o.copies === undefined || o.copies === null || o.copies === '' ? 1 : Number(o.copies);
+      if (!isFinite(copies) || copies < 1 || copies !== Math.round(copies)) throw name + ' 的拷贝数（copies）须是正整数。';
+      var gs = o.glycan_sites === undefined || o.glycan_sites === null || o.glycan_sites === '' ? 0 : Number(o.glycan_sites);
+      if (!isFinite(gs) || gs < 0 || gs !== Math.round(gs)) throw name + ' 的糖基化位点数（glycan_sites）须是不小于 0 的整数。';
+      var f = {};
+      Object.keys(own).forEach(function (L) { add(f, parseFormula(AA[L]), own[L]); });
+      add(f, {H: 2, O: 1});
+      add(comp, f, copies);
+      cys += (own.C || 0) * copies;
+      sites += gs * copies;
+      nRes += n * copies;
+      nChains += copies;
+      chains.push({name: name, sequence: pt.residues.join(''), n_residues: n, copies: copies,
+                   glycan_sites: gs, composition: own});
+    });
+    var ss = Number(spec.disulfides) || 0;
+    if (ss * 2 > cys) throw '二硫键数（' + ss + '）需要 ' + (ss * 2) + ' 个半胱氨酸（C），所有链合计只有 ' + cys + ' 个。';
+    add(comp, {H: -2 * ss});
+    var state = spec.glycan_state ? String(spec.glycan_state) : 'glycosylated';
+    if (['glycosylated', 'pngase', 'none'].indexOf(state) < 0) throw '糖基化状态（glycan_state）只能是 glycosylated、pngase 或 none。';
+    var main = spec.glycan ? String(spec.glycan) : DEFAULT_GLYCAN;
+    if (!GLYCAN_BY_ID[main]) throw '未知的糖型 ' + main + '。';
+    var listed = [];
+    if (Array.isArray(spec.glycans) && spec.glycans.length) {
+      spec.glycans.forEach(function (g) {
+        if (!GLYCAN_BY_ID[String(g)]) warns.push('未知的糖型已忽略：' + String(g) + '。');
+        else if (listed.indexOf(String(g)) < 0) listed.push(String(g));
+      });
+    } else {
+      listed = GLYCAN_LIB.filter(function (g) { return g[4]; }).map(function (g) { return g[0]; });
+    }
+    if (listed.indexOf(main) < 0) listed.unshift(main);
+    if (state === 'glycosylated' && !sites) warns.push('没有给出糖基化位点数，按无糖基计算；如需列出糖型，请在链上填写位点数。');
+    var baseCombo = [];
+    if (sites && state === 'glycosylated') {
+      for (var i = 0; i < sites; i++) baseCombo.push(main);
+      add(comp, glycanComboFormula(baseCombo));
+    } else if (sites && state === 'pngase') {
+      add(comp, {O: sites, N: -sites, H: -sites});
+    }
+    var payload = proteinPayload(spec, warns);
+    var related = proteinRelated(chains, sites, state, main, listed, baseCombo, payload, warns);
+    var desc = '蛋白，' + chains.length + ' 种链（' + chains.map(function (c) {
+      return c.copies > 1 ? c.name + '×' + c.copies : c.name;
+    }).join('、') + '），共 ' + nChains + ' 条、' + nRes + ' 个残基，二硫键 ' + ss + ' 个';
+    if (sites) {
+      desc += state === 'glycosylated' ? '，' + sites + ' 个糖基化位点（每个位点按 ' + main + ' 计）'
+        : '，' + sites + ' 个糖基化位点（' + (state === 'pngase' ? 'PNGase F 脱糖（位点 Asn→Asp）' : '无糖基') + '）';
+    }
+    if (payload) desc += '，载荷 ' + payload.what + '（' + payload.attach_zh + '，目标为未偶联形式 DAR 0）';
+    var details = {chains: chains.map(function (c) {
+      return {name: c.name, sequence: c.sequence, n_residues: c.n_residues, copies: c.copies,
+              glycan_sites: c.glycan_sites, composition: c.composition};
+    }), n_chains: nChains, n_residues: nRes, disulfides: ss, glycan_sites: sites,
+    glycan_state: state, glycan: sites && state === 'glycosylated' ? main : null, glycans: listed};
+    if (payload) details.payload = {attach: payload.attach, max_dar: payload.max_dar, formula: payload.formula || null};
+    return {comp: comp, desc: desc, details: details, related: related, massOnly: null};
+  }
+
+  /** The ADC payload of a protein target: what one payload adds, and how many to list. */
+  function proteinPayload(spec, warns) {
+    var p = spec.payload;
+    if (p === undefined || p === null || p === '') return null;
+    if (typeof p === 'string') p = {formula: p};
+    else if (typeof p === 'number') p = {mass: p};
+    if (typeof p !== 'object') throw '载荷（payload）的格式不正确（应为一个对象）。';
+    var at = ATTACH_LIB.filter(function (x) { return x[0] === String(p.attach || 'cys'); })[0];
+    if (!at) throw '载荷的连接方式（attach）只能是 ' + ATTACH_LIB.map(function (x) { return x[0]; }).join('、') + '。';
+    var maxDar = p.max_dar === undefined || p.max_dar === null || p.max_dar === '' ? DEFAULT_MAX_DAR : Number(p.max_dar);
+    if (!isFinite(maxDar) || maxDar < 1 || maxDar !== Math.round(maxDar)) throw '最大载荷数（max_dar）须是正整数。';
+    var bond = at[3] ? extraFormula(at[3]) : {};
+    var given = ['formula', 'mass', 'spec'].filter(function (k) {
+      return p[k] !== undefined && p[k] !== null && p[k] !== '';
+    });
+    if (given.length > 1) throw '载荷只能用一种方式给出：分子式（formula）、质量（mass）或样品信息（spec）。';
+    if (!given.length) throw '请给出载荷的分子式、质量，或它自身的样品信息。';
+    var out = {attach: at[0], attach_zh: at[1], max_dar: maxDar};
+    if (given[0] === 'spec') {
+      var sub = Object.assign({}, p.spec);
+      delete sub.payload;
+      var r = compute(sub);
+      if (!r.ok) throw '载荷：' + (r.errors_zh[0] || '样品信息有误。');
+      var f = Object.assign({}, parseFormula(r.formula || ''));
+      add(f, bond);
+      out.formula = formulaText(f);
+      out.mono = masses(f)[0];
+      out.average = masses(f)[1];
+      out.what = out.formula;
+    } else if (given[0] === 'formula') {
+      var pf = parseFormula(p.formula);
+      add(pf, bond);
+      out.formula = formulaText(pf);
+      out.mono = masses(pf)[0];
+      out.average = masses(pf)[1];
+      out.what = out.formula;
+    } else {
+      var m = Number(p.mass);
+      if (!isFinite(m) || m <= 0) throw '载荷的质量必须是正数。';
+      var bm = masses(bond);
+      // the stand-in uses one value for both mass kinds (the engine keeps the kind given)
+      out.formula = null;
+      out.mono = m + bm[0];
+      out.average = m + bm[1];
+      out.what = m.toFixed(2) + ' Da';
+      if (String(p.mass_kind || 'average') !== 'mono') warns.push('载荷只给了平均质量：载荷数（DAR）系列只有平均质量，没有单同位素质量。');
+    }
+    return out;
+  }
+
+  /** The forms expected beside a protein target: its glycoforms, the payload (DAR) series, the
+   *  C-terminal lysine and pyroglutamate variants, glycation, deamidation and oxidation. */
+  function proteinRelated(chains, sites, state, main, listed, baseCombo, payload, warns) {
+    var out = [], deltas = [];
+    var combos = [];
+    if (sites && state === 'glycosylated') {
+      if (sites > MAX_COMBO_SITES) {
+        warns.push('糖基化位点有 ' + sites + ' 个，组合过多：只列出每个位点糖型相同的组合。');
+        combos = listed.map(function (g) {
+          var c = [];
+          for (var i = 0; i < sites; i++) c.push(g);
+          return c;
+        });
+      } else combos = glycanCombos(listed, sites);
+    }
+    var baseGlyco = baseCombo.length ? glycanComboFormula(baseCombo) : {};
+    var mainLabel = baseCombo.length ? glycanLabel(baseCombo) : null;
+    combos.forEach(function (combo) {
+      if (glycanLabel(combo) === mainLabel) return;
+      var d = Object.assign({}, glycanComboFormula(combo));
+      add(d, baseGlyco, -1);
+      var dm = masses(d);
+      deltas.push([glycanLabel(combo), dm]);
+      out.push({kind: 'glycoform', label_zh: '糖型 ' + glycanLabel(combo), delta: dm[0], delta_average: dm[1],
+                basis_zh: 'N-糖基化的糖型分布（同一位点可带不同糖链，位点之间组合）',
+                glycoform: glycanLabel(combo), payload_count: payload ? 0 : undefined});
+    });
+    if (payload) {
+      for (var n = 1; n <= payload.max_dar; n++) {
+        out.push({kind: 'dar_' + n, label_zh: 'DAR ' + n + '：偶联 ' + n + ' 个载荷' + (mainLabel ? '（主糖型 ' + mainLabel + '）' : ''),
+                  delta: payload.mono * n, delta_average: payload.average * n,
+                  basis_zh: '抗体偶联药物的载荷分布（DAR），由偶联反应的随机性产生',
+                  payload_count: n, glycoform: mainLabel || undefined});
+        deltas.slice(0, 6).forEach(function (g) {
+          out.push({kind: 'dar_' + n + '_glycoform', label_zh: 'DAR ' + n + '，糖型 ' + g[0],
+                    delta: payload.mono * n + g[1][0], delta_average: payload.average * n + g[1][1],
+                    payload_count: n, glycoform: g[0]});
+        });
+      }
+    }
+    var lysCopies = chains.reduce(function (t, c) { return t + (/K$/.test(c.sequence) ? c.copies : 0); }, 0);
+    var lys = masses(parseFormula(AA.K));
+    for (var k = 1; k <= Math.min(lysCopies, 2); k++) {
+      out.push({kind: 'c_term_lys_' + k, label_zh: 'C 端赖氨酸切除 ' + k + ' 处（−Lys）',
+                delta: -lys[0] * k, delta_average: -lys[1] * k,
+                basis_zh: '表达过程中羧肽酶切去重链 C 端赖氨酸，常以 K0 为主'});
+    }
+    [['Q', 'NH3', '谷氨酰胺环化为焦谷氨酸（−NH3）'], ['E', 'H2O', '谷氨酸环化为焦谷氨酸（−H2O）']].forEach(function (x) {
+      var copies = chains.reduce(function (t, c) { return t + (c.sequence.charAt(0) === x[0] ? c.copies : 0); }, 0);
+      var lost = masses(parseFormula(x[1]));
+      for (var i = 1; i <= Math.min(copies, 2); i++) {
+        out.push({kind: 'pyroglu_' + x[0] + '_' + i, label_zh: 'N 端焦谷氨酸 ' + i + ' 处（' + x[2] + '）',
+                  delta: -lost[0] * i, delta_average: -lost[1] * i,
+                  basis_zh: 'N 端 Gln/Glu 自发环化，常在表达与贮存过程中产生'});
+      }
+    });
+    var hex = masses(parseFormula(SUGAR.Hex));
+    [1, 2].forEach(function (k) {
+      out.push({kind: 'glycation_' + k, label_zh: '糖化 ' + k + ' 处（+Hex，赖氨酸的美拉德加成）',
+                delta: hex[0] * k, delta_average: hex[1] * k,
+                basis_zh: '培养基中的还原糖与赖氨酸加成（糖化），与糖基化不同'});
+      out.push({kind: 'deamidation_' + k, label_zh: '脱酰胺 ' + k + ' 处（+0.98 Da）',
+                delta: 0.984016 * k, delta_average: 0.9847 * k,
+                basis_zh: 'Asn/Gln 水解为 Asp/Glu，碱性条件与贮存过程中常见'});
+    });
+    if (chains.some(function (c) { return c.composition.M; })) {
+      out.push({kind: 'oxidation_1', label_zh: '氧化 1 处（+O，甲硫氨酸亚砜）', delta: EL.O[0],
+                delta_average: EL.O[1], basis_zh: 'Met 氧化为亚砜，光照与氧化性杂质下常见'});
+    }
+    return out;
+  }
+
   function compute(spec) {
     var errs = [];
     var warns = [];
@@ -1090,6 +1380,9 @@
         desc = na + ' 个氨基酸';
         if (aa.M) related.push({label_zh: '+O（氧化）', delta: EL.O[0]});
         if (aa.N || aa.Q) related.push({label_zh: '脱酰胺 +0.984', delta: 0.984016});
+      } else if (spec.kind === 'protein') {
+        var pr = proteinTarget(spec, warns);
+        comp = pr.comp; desc = pr.desc; details = pr.details; related = pr.related;
       } else if (spec.kind === 'mass') {
         var m = Number(spec.mass);
         if (!isFinite(m) || m <= 0) throw '期望质量须为正数';
@@ -1102,7 +1395,7 @@
         var cjIn = spec.conjugates;
         if (typeof cjIn === 'string' || (cjIn && typeof cjIn === 'object' && !Array.isArray(cjIn))) cjIn = [cjIn];
         if (!Array.isArray(cjIn)) throw '缀合物（conjugates）应为一个列表，每项是库中缀合物的 id，或 {id, count}。';
-        var cjCls = /^peptide_/.test(spec.kind) ? ['peptide'] : ['dna', 'rna', 'ps_dna', 'ps_rna'];
+        var cjCls = /^peptide_/.test(spec.kind) || spec.kind === 'protein' ? ['peptide'] : ['dna', 'rna', 'ps_dna', 'ps_rna'];
         if (spec.kind === 'formula') throw '分子式不能指定缀合物（conjugates）：只有多肽和核酸类型可以。';
         cjIn.forEach(function (c) {
           var o = c && typeof c === 'object' ? c : {id: c};
@@ -1177,8 +1470,15 @@
     var out = {target: t, matches: [], best: null};
     if (!t.ok || !lastBundle) return out;
     var tolDa = tol && tol.tolDa, tolPpm = tol && tol.tolPpm;
-    var cands = [{label_zh: spec.name || '目标分子', mono: t.mono_mass, average: t.average_mass}];
-    (t.related || []).forEach(function (r) { cands.push({label_zh: r.label_zh, mono: r.mono_mass, average: r.average_mass}); });
+    var det = t.details || {};
+    var mainGlyco = det.glycan && det.glycan_sites
+      ? glycanLabel(new Array(det.glycan_sites).fill(det.glycan)) : null;
+    var cands = [{label_zh: spec.name || '目标分子', mono: t.mono_mass, average: t.average_mass,
+                  payload_count: det.payload ? 0 : undefined, glycoform: mainGlyco || undefined}];
+    (t.related || []).forEach(function (r) {
+      cands.push({label_zh: r.label_zh, mono: r.mono_mass, average: r.average_mass,
+                  payload_count: r.payload_count, glycoform: r.glycoform});
+    });
     Object.keys(lastBundle.species).forEach(function (k) {
       var sp = lastBundle.species[k];
       cands.forEach(function (c, ci) {
@@ -1187,11 +1487,56 @@
         if (ref === null || ref === undefined) return;
         var d = sp.mass - ref, ppm = 1e6 * d / ref;
         var ok = tolPpm ? Math.abs(ppm) <= tolPpm : Math.abs(d) <= (tolDa || (basis === 'mono' ? 0.02 : 2.0));
-        if (ok) out.matches.push({species_id: sp.id, label_zh: c.label_zh, delta_da: d, delta_ppm: ppm, basis: basis, _rank: ci});
+        if (ok) {
+          out.matches.push({species_id: sp.id, label_zh: c.label_zh, delta_da: d, delta_ppm: ppm, basis: basis,
+                            _rank: ci, _amount: sp.area_all_forms || sp.area || 0,
+                            _n: c.payload_count, _glyco: c.glycoform});
+        }
       });
     });
     out.matches.sort(function (a, b) { return a._rank - b._rank || Math.abs(a.delta_da) - Math.abs(b.delta_da); });
-    out.matches.forEach(function (m) { delete m._rank; });
+    // the payload (DAR) and glycoform distributions: the share of each form among the species
+    // matched, weighted by their peak areas (the engine does the same)
+    var dist = function (field, label) {
+      var got = {}, total = 0, byCount = out.matches.some(function (m) { return !m._amount; });
+      var done = {};
+      out.matches.forEach(function (m) {
+        var v = m[field];
+        // a species counts once, under the form it fits best (the stand-in lists every form
+        // within the tolerance; the engine keeps only the best one)
+        if (v === undefined || v === null || done[m.species_id]) return;
+        done[m.species_id] = true;
+        var a = byCount ? 1 : m._amount;
+        got[v] = (got[v] || 0) + a;
+        total += a;
+      });
+      var keys = Object.keys(got);
+      if (!keys.length || total <= 0) return null;
+      var basis = byCount ? '物种个数（没有峰面积可用）' : '峰面积';
+      return {rows: keys.map(function (k) {
+        return {key: k, amount: got[k], percent: got[k] / total * 100};
+      }), total: total, basis_zh: '按匹配物种的' + basis + '加权' + label};
+    };
+    if (det.payload) {
+      var d1 = dist('_n', '（' + '载荷数' + '）；仅统计容差内匹配上的物种，未匹配的信号不计入');
+      if (d1) {
+        var rows = d1.rows.map(function (r) { return {n: Number(r.key), amount: r.amount, percent: r.percent}; })
+          .sort(function (a, b) { return a.n - b.n; });
+        out.dar = {average: rows.reduce(function (t, r) { return t + r.n * r.amount; }, 0) / d1.total,
+                   distribution: rows, basis: d1.basis_zh.indexOf('峰面积') >= 0 ? 'area' : 'count',
+                   max_dar: det.payload.max_dar, basis_zh: d1.basis_zh};
+      }
+    }
+    if (det.glycan) {
+      var d2 = dist('_glyco', '；同质量的糖型组合（例如 G0F/G2F 与 G1F/G1F）无法区分，按列在前的一组计');
+      if (d2) {
+        out.glycoforms = {distribution: d2.rows.map(function (r) {
+          return {label: r.key, amount: r.amount, percent: r.percent};
+        }).sort(function (a, b) { return b.percent - a.percent; }),
+        basis: d2.basis_zh.indexOf('峰面积') >= 0 ? 'area' : 'count', basis_zh: d2.basis_zh};
+      }
+    }
+    out.matches.forEach(function (m) { delete m._rank; delete m._amount; delete m._n; delete m._glyco; });
     out.best = out.matches.length ? out.matches[0].species_id : null;
     return out;
   }

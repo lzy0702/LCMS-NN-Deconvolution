@@ -544,6 +544,57 @@
       range_zh: '0 – 半胱氨酸个数的一半'
     },
 
+    // sample.js draw() k === 'protein': .ch-field #sample-chains, chainRow() per chain,
+    // #sample-chain-add; toSpec() chainsSpec(); target.py _protein, _chain (each chain's own
+    // errors carry its name; copies, glycan_sites)
+    'sample:chains': {
+      title_zh: '链',
+      what_zh: '蛋白由哪几种多肽链组成：每种链一行，给出序列（N→C，单字母或三字母代码）、「份数」（分子中有几条这样的链）和「糖基化位点」（每条链上的 N-糖基化位点数）。整分子的质量为各链之和，再按「二硫键」每个减去 H2，并按位点加上糖型。完整 IgG 填两行：重链 2 份、每份 1 个位点，轻链 2 份；还原后分别测定时，只填该链一行。',
+      default_zh: '一行空白的链。',
+      when_zh: '样品是单抗、融合蛋白、ADC 或其它多链蛋白时。单链蛋白也可只填一行。',
+      doc: 'sample#protein',
+      see: ['sample#protein-glycan', 'sample#peptide'],
+      type_zh: '每行：名称、序列、份数、位点数'
+    },
+
+    // sample.js draw() #sample-glycostate, glycanSelect() #sample-glycan; target.py
+    // _glycosylation (state glycosylated | pngase | none), glycan_library.GLYCANS
+    'sample:glycan': {
+      title_zh: '糖基化与主糖型',
+      what_zh: '「糖基化」= 位点上有没有糖：「糖基化」按所选主糖型计入每个位点；「PNGase F 脱糖」按酶切后计算（位点的 Asn 变为 Asp，每个位点 +0.98 Da）；「无糖基」不计糖。「主糖型」= 目标分子每个位点带的糖型，相关形式中的其它糖型都相对它给出。糖型的质量为各单糖残基（脱水形式）之和，例如 G0F = HexNAc4Hex3Fuc1 = +1444.53 Da（单同位素）。',
+      default_zh: '糖基化，主糖型 G0F（CHO 表达 IgG 的主要糖型）。',
+      when_zh: '样品为糖蛋白时按实际工艺选择；完整质量法测定脱糖样品时选 PNGase F。',
+      doc: 'sample#protein-glycan',
+      see: ['sample#protein', 'sample#related-forms'],
+      type_zh: '选项'
+    },
+
+    // sample.js glycanBox() details#sample-glycans (a tick #sample-gl-<id> per lib.glycans entry
+    // -> form.glycans, sent as "glycans"); target.py _glycoform_combos, glycan_library
+    // .combinations (unordered combinations over the sites, MAX_COMBINATIONS)
+    'sample:glycan-list': {
+      title_zh: '列出的糖型',
+      what_zh: '哪些糖型列入「相关形式」。位点多于一个时，勾选的糖型按位点两两（或多个）组合，例如两个位点给出 G0F/G1F、G1F/G1F 等；MS1 无法区分位点顺序，因此组合不分先后。位点超过 4 个时只列出每个位点糖型相同的组合。组合过多时只列出前 200 组。',
+      default_zh: 'G0F、G1F、G2F、G0、G0F−GlcNAc、Man5 与无糖基这几种常见糖型。',
+      when_zh: '需要比对唾液酸化、高甘露糖等更多糖型，或只想看少数几种时。',
+      doc: 'sample#protein-glycan',
+      see: ['sample#protein-glycan'],
+      type_zh: '多选'
+    },
+
+    // sample.js payloadBox() details#sample-payload: #sample-payload-kind, #sample-payload-value,
+    // #sample-payload-masskind, #sample-payload-attach, #sample-maxdar; toSpec() payloadSpec();
+    // target.py _payload, _payload_item, match() _dar_summary
+    'sample:payload': {
+      title_zh: '载荷（ADC）',
+      what_zh: '抗体偶联药物上一个载荷的组成：可给出分子式、质量（平均或单同位素），或载荷自身的序列（多肽、寡核苷酸）。「连接方式」决定成键使质量怎样变化：半胱氨酸偶联（链间二硫键还原后的马来酰亚胺加成）每个载荷另加 H；赖氨酸偶联（活化酯成酰胺）每个载荷减去 H2O，此时载荷按羧酸形式给出；「直接按净增组成计」不另加减原子。目标分子为未偶联形式（DAR 0），相关形式中列出 DAR 1 至「最大载荷数」，并与前几种糖型组合。比对后按匹配物种的峰面积加权给出平均载荷数（DAR）与分布。',
+      default_zh: '不填 = 不是偶联物；连接方式为半胱氨酸，最大载荷数 8。',
+      when_zh: '样品是 ADC，需要 DAR 分布与平均 DAR 时。',
+      doc: 'sample#protein-payload',
+      see: ['sample#protein', 'sample#compare'],
+      type_zh: '分子式、质量或序列'
+    },
+
     // sample.js draw() textarea#sample-sequence (序列 N→C), seqInfo(); target.py
     // _peptide_sequence_text (one-letter codes, U upper case, O only as Pyl, B Z X J refused;
     // three-letter codes; D-/L- prefixes; H-/Ac-, -OH/-NH2; FASTA headers and position numbers

@@ -225,6 +225,7 @@ its own charge range gives the mass up to which at least one charge state qualif
 | `qtof_rplc_pos_peptide` | TOF, 45 000 | 2.0 | 500 - 12 000 | 22.5 kDa |
 | `rplc_pos_protein` | TOF, 30 000 | 2.0 | 2 000 - 200 000 | 15.0 kDa |
 | `iprp_neg_oligo` | TOF, 30 000 | 2.0 | 1 000 - 60 000 | 15.0 kDa |
+| `iprp_neg_long_rna` | TOF, 30 000 | 2.0 | 5 000 - 50 000 | 15.0 kDa |
 | `rda_iprp_neg_oligo` | TOF, 15 000 | 1.5 | 1 000 - 60 000 | 10.0 kDa |
 | `orbitrap_topdown` | Orbitrap, 53 666 | 2.0 | 1 000 - 100 000 | 35.0 kDa |
 
@@ -271,6 +272,60 @@ judgement says so where a series is a copolymer.
 The scan was checked against false series on the other synthetic presets (protein, peptide,
 oligonucleotide, mixture and small molecule, two seeds each, processed with their default
 methods): none reported a polymer series.
+
+## Long RNA (guide RNA, mRNA fragments)
+
+`iprp_neg_long_rna` is `iprp_neg_oligo` with RNA as the compound class, 5 000-50 000 Da, z 5-60
+and a 1 Da linking floor. `synth --preset long_rna` renders a 75-100 nt RNA (24-32 kDa) with its
+n-1, n+1, cyanoethyl, PS->PO and 2'-O-methyl family at a time-of-flight's resolving power, where
+the isotopes are not resolved:
+
+```bash
+lcmsdeconv synth --preset long_rna --out runs/lrna --peaks 2 --minutes 5 --seed 1
+lcmsdeconv process runs/lrna/run.mzML --method iprp_neg_long_rna --out runs/lrna/out
+cp runs/lrna/truth.json runs/lrna/out/ && lcmsdeconv evaluate runs/lrna/out
+```
+
+| seed | true components | species listed | >= 10 % | 1-10 % | below 1 % | median mass error |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10 | 15 | 2/2 | 2/4 | 0/3 | 1.0 ppm |
+| 2 | 9 | 15 | 2/2 | 2/5 | 0/2 | 1.7 ppm |
+| 3 | 10 | 9 | 2/2 | 2/2 | 0/6 | 1.5 ppm |
+
+One run takes about 16 s. The same three runs read with `iprp_neg_oligo` matched the same
+components in every tier, but with median mass errors of 8.2, 17.2 and 5.6 ppm (0.2-0.6 Da at
+30 kDa, enough to confuse a PS->PO form with the main species) and listed 7, 7 and 8 species.
+Naming the compound class is what buys the accuracy, not the charge range: the oligonucleotide
+method with RNA as the class and its own z 2-40 reached 1.0-1.7 ppm as well, and listed 22, 12
+and 7 species. The wider charge range is what the size needs - a 48 kDa fragment carries up to
+60 charges over m/z 800-2500 - and costs little: narrowing it to z 10-50 lost a 1-10 % component
+on seed 1 and listed no fewer species.
+
+Nothing below 1 % was found at this size, and the species lists hold more entries than there are
+true components. Both have the same cause: under an unresolved 30 kDa envelope, a -16 Da
+(PS->PO) or +329 Da (n+1) form at a few per mille is not separable from the main species' own
+envelope, and what the fit leaves over is reported as species a few hundred daltons from the
+main one. They are what the review page is for; the decoy estimate above measures how many to
+expect.
+
+## Antibody and ADC targets
+
+The protein target kind (chains, glycosylation sites, glycoform combinations, an ADC payload and
+its DAR series) is checked by arithmetic, not against a run: no public antibody or ADC data has
+been processed with it yet.
+
+- Glycoform masses are the sums of the anhydro monosaccharide residues (HexNAc C8H13NO5, Hex
+  C6H10O5, Fuc C6H10O4, NeuAc C11H17NO8, NeuGc C11H17NO9); the library's 18 entries and the
+  monoisotopic masses they give (G0F 1444.5339, G1F 1606.5867, G2F 1768.6395, G0 1298.4760,
+  Man5 1216.4229, G2FS2 2350.8303) are pinned by `tests/test_target.py`.
+- A 148 kDa IgG (two heavy and two light chains, two G0F sites, 16 disulfides) computes in about
+  0.2 s with 36 related forms; an ADC on top of it has 92.
+- Combinations that cannot be told apart by MS1 are marked on each other: G0F/G2F and G1F/G1F
+  are both HexNAc8Hex8Fuc2 and have the same mass, and one Hex (+162.05) is also one glycation.
+- The DAR average is the area-weighted mean of the payload counts matched: synthetic species at
+  DAR 0, 2, 4, 6 and 8 with areas 5, 30, 40, 20 and 5 give 3.80 exactly. Only species matched
+  within the tolerance count, and a reduced antibody's chains are not added up for the user
+  (for an IgG the whole molecule's DAR is 2x light + 2x heavy).
 
 ## Known limitations
 

@@ -57,13 +57,20 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 
 from ..synth.compounds import AA_FORMULA
-from . import oligo_library, oligo_tokens, peptide_library, small_molecule_library, smiles
+from . import (
+    glycan_library,
+    oligo_library,
+    oligo_tokens,
+    peptide_library,
+    small_molecule_library,
+    smiles,
+)
 from .elements import ISOTOPES, lightest_mass
 from .formula import Formula
 from .isotopes import isotope_pattern
 
 KINDS = ("formula", "oligo_sequence", "oligo_composition", "peptide_sequence",
-         "peptide_composition", "mass")
+         "peptide_composition", "protein", "mass")
 
 #: phosphodiester residues: the 2'-deoxynucleoside 5'-monophosphate less water
 DNA_RESIDUES = {"A": "C10H12N5O5P", "C": "C9H12N3O6P", "G": "C10H12N5O6P", "T": "C10H13N2O7P"}
@@ -132,7 +139,8 @@ _FIVE_ZH = {"OH": "5'-OH", "phosphate": "5'-磷酸"}
 _THREE_ZH = {"OH": "3'-OH", "phosphate": "3'-磷酸"}
 _N_TERM_ZH = {"H": "N 端游离氨基（H-）", "acetyl": "N 端乙酰化（Ac-）"}
 _C_TERM_ZH = {"OH": "C 端游离羧基（-OH）", "amide": "C 端酰胺（-NH2）"}
-_KIND_ZH = {"formula": "分子式", "oligo_sequence": "核酸序列", "oligo_composition": "核酸碱基组成",
+_KIND_ZH = {"formula": "分子式", "protein": "蛋白（多条链）",
+            "oligo_sequence": "核酸序列", "oligo_composition": "核酸碱基组成",
             "peptide_sequence": "多肽序列", "peptide_composition": "多肽氨基酸组成",
             "mass": "预期质量"}
 _QUOTES = "'’′‘`"
@@ -575,6 +583,7 @@ def _extra(spec: Mapping, errors: list[str]) -> Formula | None:
 _CONJ_BY_ID = {c["id"]: c for c in peptide_library.CONJUGATE_GROUPS}
 #: the compound classes of a target kind, to tell a peptide drug's groups from an oligo's
 _KIND_CLASSES = {"peptide_sequence": ("peptide",), "peptide_composition": ("peptide",),
+                 "protein": ("peptide",),
                  "oligo_sequence": ("dna", "rna", "ps_dna", "ps_rna"),
                  "oligo_composition": ("dna", "rna", "ps_dna", "ps_rna")}
 
@@ -1770,6 +1779,251 @@ def _extra_protecting_groups(value, errors: list[str]) -> tuple[str, ...]:
     return tuple(out)
 
 
+# ------------------------------------------------------------------------------- proteins
+#: most chains one protein target may list
+MAX_CHAINS = 20
+#: most copies of one chain
+MAX_CHAIN_COPIES = 50
+#: most glycosylation sites in one molecule
+MAX_GLYCAN_SITES = 12
+#: glycoform combinations are listed for a molecule with at most this many sites
+MAX_COMBO_SITES = 4
+
+_GLYCO_STATE_ZH = {"glycosylated": "按所选糖型计", "pngase": "PNGase F 脱糖（位点 Asn→Asp）",
+                   "none": "无糖基"}
+_GLYCO_STATES = {"glycosylated": ("glycosylated", "糖基化", "glyco", "yes", "糖基化"),
+                 "pngase": ("pngase", "pngasef", "pngase_f", "deglycosylated", "脱糖"),
+                 "none": ("none", "no", "aglycosylated", "无", "无糖基")}
+
+
+def _chain(raw, index: int, errors: list[str], warnings: list[str]) -> dict | None:
+    """One chain of a protein target: its residues, copies and glycosylation sites."""
+    if isinstance(raw, str):
+        raw = {"sequence": raw}
+    if not isinstance(raw, Mapping):
+        errors.append(f"第 {index} 条链的格式不正确（应为一段序列，或一个带 sequence 的对象）。")
+        return None
+    name = _text(raw.get("name")) or f"链 {index}"
+    own: list[str] = []
+    residues, n_note, c_note = _peptide_sequence_text(_text(raw.get("sequence")), own, warnings)
+    errors.extend(f"{name}：{m}" for m in own)
+    copies = _count(raw.get("copies"), f"{name} 的拷贝数（copies）", errors)
+    copies = 1 if copies in (None, 0) else copies
+    if copies > MAX_CHAIN_COPIES:
+        errors.append(f"{name} 的拷贝数过多（{copies}，最多 {MAX_CHAIN_COPIES}）。")
+        return None
+    sites = _count(raw.get("glycan_sites"), f"{name} 的糖基化位点数（glycan_sites）", errors) or 0
+    if own or not residues:
+        return None
+    counts = _letter_counts(r for r in residues if r in PEPTIDE_RESIDUES)
+    n_term = n_note or "H"
+    c_term = c_note or "OH"
+    f = peptide_composition_formula(counts, n_term, c_term, 0)
+    return {"name": name, "sequence": "".join(residues), "n_residues": len(residues),
+            "copies": copies, "glycan_sites": sites, "composition": counts,
+            "n_term": n_term, "c_term": c_term, "formula": f, "mass": float(f.avg_mass)}
+
+
+def _glycosylation(spec: Mapping, sites: int, errors: list[str],
+                   warnings: list[str]) -> dict:
+    """The glycosylation of a protein target: its state, the glycan at every site and the list
+    of glycoforms the related products are built from."""
+    raw = spec.get("glycan_state")
+    state = "glycosylated"
+    if raw not in (None, ""):
+        key = _text(raw).lower()
+        state = next((s for s, al in _GLYCO_STATES.items() if key in al), None)
+        if state is None:
+            errors.append(f"糖基化状态（glycan_state）只能是 glycosylated、pngase 或 none"
+                          f"（收到 {_shown(raw)}）。")
+            state = "glycosylated"
+    main = glycan_library.DEFAULT_GLYCAN
+    if spec.get("glycan") not in (None, ""):
+        g = glycan_library.glycan(spec.get("glycan"))
+        if g is None:
+            errors.append(f"未知的糖型 {_shown(spec.get('glycan'))}。可选："
+                          + "、".join(g["id"] for g in glycan_library.GLYCANS) + "。")
+        else:
+            main = g["id"]
+    listed: list[str] = []
+    raw_list = spec.get("glycans")
+    if raw_list in (None, "", ()):
+        listed = list(glycan_library.DEFAULT_LIST)
+    else:
+        if isinstance(raw_list, str):
+            raw_list = re.split(r"[\s,;，；、]+", raw_list.strip())
+        if not isinstance(raw_list, (list, tuple)):
+            errors.append("糖型列表（glycans）应为一组糖型名称。")
+            raw_list = ()
+        unknown = []
+        for item in raw_list:
+            g = glycan_library.glycan(item)
+            if g is None:
+                unknown.append(_shown(item))
+            elif g["id"] not in listed:
+                listed.append(g["id"])
+        if unknown:
+            warnings.append("未知的糖型已忽略：" + "、".join(unknown) + "。可选："
+                            + "、".join(g["id"] for g in glycan_library.GLYCANS) + "。")
+    if main not in listed:
+        listed.insert(0, main)
+    if state == "glycosylated" and not sites:
+        warnings.append("没有给出糖基化位点数，按无糖基计算；如需列出糖型，请在链上填写位点数。")
+    return {"state": state, "glycan": main, "glycans": listed}
+
+
+def _payload(spec: Mapping, errors: list[str], warnings: list[str]) -> dict | None:
+    """An antibody-drug conjugate's payload: what one payload adds and how many to list."""
+    raw = spec.get("payload")
+    if raw in (None, "", {}):
+        return None
+    if isinstance(raw, (str, int, float)):
+        raw = {"formula": raw} if isinstance(raw, str) else {"mass": raw}
+    if not isinstance(raw, Mapping):
+        errors.append("载荷（payload）的格式不正确（应为一个对象）。")
+        return None
+    attach = glycan_library.DEFAULT_ATTACHMENT
+    if raw.get("attach") not in (None, ""):
+        key = _text(raw.get("attach")).lower()
+        if key in glycan_library.ATTACHMENT_BY_ID:
+            attach = key
+        else:
+            errors.append("载荷的连接方式（attach）只能是 "
+                          + "、".join(glycan_library.ATTACHMENT_BY_ID)
+                          + f"（收到 {_shown(raw.get('attach'))}）。")
+    max_dar = _count(raw.get("max_dar"), "最大载荷数（max_dar）", errors)
+    if max_dar in (None, 0):
+        max_dar = glycan_library.DEFAULT_MAX_DAR
+    if max_dar > glycan_library.MAX_DAR:
+        errors.append(f"最大载荷数过大（{max_dar}，最多 {glycan_library.MAX_DAR}）。")
+        max_dar = glycan_library.MAX_DAR
+    bond = parse_formula(glycan_library.ATTACHMENT_BY_ID[attach]["delta"] or "H0",
+                         allow_negative=True)
+    out = {"attach": attach, "max_dar": max_dar,
+           "attach_zh": glycan_library.ATTACHMENT_BY_ID[attach]["name_zh"]}
+    nested = raw.get("spec")
+    text = raw.get("formula")
+    mass = raw.get("mass")
+    given = [k for k, v in (("spec", nested), ("formula", text), ("mass", mass))
+             if v not in (None, "", {})]
+    if len(given) > 1:
+        errors.append("载荷只能用一种方式给出：分子式（formula）、质量（mass）或样品信息（spec）。")
+        return None
+    if not given:
+        errors.append("请给出载荷的分子式、质量，或它自身的样品信息（小分子、多肽、寡核苷酸或蛋白）。")
+        return None
+    if nested not in (None, "", {}):
+        if not isinstance(nested, Mapping):
+            errors.append("载荷的样品信息（payload.spec）格式不正确（应为一个对象）。")
+            return None
+        sub = dict(nested)
+        if sub.pop("payload", None) is not None:
+            warnings.append("载荷自身的载荷（payload）已忽略：载荷不再套载荷。")
+        res = compute(sub)
+        if not res.get("ok"):
+            errors.extend(f"载荷：{m}" for m in res.get("errors_zh") or ["样品信息有误。"])
+            return None
+        warnings.extend(f"载荷：{m}" for m in res.get("warnings_zh") or ())
+        out["spec"] = sub
+        out["description_zh"] = res.get("description_zh")
+        if res.get("formula"):
+            f = Formula(res["formula"]) + bond
+            out.update(formula=f.hill(), mono=float(f.mono_mass), average=float(f.avg_mass),
+                       mass_kind=None)
+        else:  # a payload whose own spec gives one mass kind only
+            mk = "mono" if res.get("mono_mass") is not None else "average"
+            m = res.get("mono_mass") if mk == "mono" else res.get("average_mass")
+            d = float(bond.mono_mass if mk == "mono" else bond.avg_mass)
+            out.update(formula=None, mass_kind=mk, **{mk: float(m) + d})
+    elif text not in (None, ""):
+        try:
+            f = parse_formula(text) + bond
+        except TargetError as e:
+            errors.extend(f"载荷：{m}" for m in e.messages_zh)
+            return None
+        out.update(formula=f.hill(), mono=float(f.mono_mass), average=float(f.avg_mass),
+                   mass_kind=None)
+    else:
+        m = _mass_number(mass)
+        if m is None or m <= 0:
+            errors.append(f"载荷的质量必须是正数（收到 {_shown(mass)}）。")
+            return None
+        mk = _mass_kind(raw.get("mass_kind"), "average") or "average"
+        d = float(bond.mono_mass if mk == "mono" else bond.avg_mass)
+        out.update(formula=None, mass_kind=mk, **{mk: m + d})
+        if mk == "average":
+            warnings.append("载荷只给了平均质量：载荷数（DAR）系列只有平均质量，没有单同位素质量。")
+    return out
+
+
+def _protein(spec: Mapping, errors: list[str], warnings: list[str]) -> tuple[Formula, dict, str]:
+    """A protein target: one or more chains, their disulfides, glycosylation and payload."""
+    raw_chains = spec.get("chains")
+    if raw_chains in (None, "", (), []) and spec.get("sequence") not in (None, ""):
+        raw_chains = [{"name": "链 1", "sequence": spec.get("sequence")}]
+    if isinstance(raw_chains, (str, Mapping)):
+        raw_chains = [raw_chains]
+    if not isinstance(raw_chains, (list, tuple)) or not raw_chains:
+        errors.append("请输入蛋白的链（chains）：每条链一段序列，并给出拷贝数与糖基化位点数"
+                      "（一个完整 IgG：重链 2 份、每份 1 个位点，轻链 2 份）。")
+        return Formula(), {}, ""
+    if len(raw_chains) > MAX_CHAINS:
+        errors.append(f"链数过多（{len(raw_chains)}，最多 {MAX_CHAINS}）。")
+        return Formula(), {}, ""
+    chains = [c for c in (_chain(r, i, errors, warnings)
+                          for i, r in enumerate(raw_chains, 1)) if c]
+    if errors or not chains:
+        return Formula(), {}, ""
+    sites = sum(c["glycan_sites"] * c["copies"] for c in chains)
+    if sites > MAX_GLYCAN_SITES:
+        errors.append(f"糖基化位点过多（{sites} 个，最多 {MAX_GLYCAN_SITES}）。")
+        return Formula(), {}, ""
+    ss = _count(spec.get("disulfides"), "二硫键数（disulfides）", errors) or 0
+    n_cys = sum(c["composition"].get("C", 0) * c["copies"] for c in chains)
+    if ss and 2 * ss > n_cys:
+        errors.append(f"二硫键数（{ss}）需要 {2 * ss} 个半胱氨酸（C），所有链合计只有 {n_cys} 个。")
+    glyco = _glycosylation(spec, sites, errors, warnings)
+    payload = _payload(spec, errors, warnings)
+    if errors:
+        return Formula(), {}, ""
+    f = Formula()
+    for c in chains:
+        f = f + c["formula"] * c["copies"]
+    f = f - Formula("H2") * ss
+    glyco_f = Formula()
+    if sites:
+        if glyco["state"] == "glycosylated":
+            glyco_f = glycan_library.formula(glyco["glycan"]) * sites
+        elif glyco["state"] == "pngase":
+            glyco_f = parse_formula(glycan_library.PNGASE_DELTA, allow_negative=True) * sites
+    f = f + glyco_f
+    n_chains = sum(c["copies"] for c in chains)
+    n_res = sum(c["n_residues"] * c["copies"] for c in chains)
+    details = {"chains": [{k: v for k, v in c.items() if k != "formula"} for c in chains],
+               "n_chains": n_chains, "n_residues": n_res, "disulfides": ss,
+               "glycan_sites": sites, "glycan_state": glyco["state"],
+               "glycan": glyco["glycan"] if sites and glyco["state"] == "glycosylated" else None,
+               "glycans": glyco["glycans"]}
+    if payload:
+        details["payload"] = {k: v for k, v in payload.items() if k != "spec"}
+        if payload.get("spec"):
+            details["payload"]["spec"] = payload["spec"]
+    kinds = "、".join(f"{c['name']}×{c['copies']}" if c["copies"] > 1 else c["name"]
+                      for c in chains)
+    desc = (f"蛋白，{len(chains)} 种链（{kinds}），共 {n_chains} 条、{n_res} 个残基，"
+            f"二硫键 {ss} 个")
+    if sites:
+        if glyco["state"] == "glycosylated":
+            desc += f"，{sites} 个糖基化位点（每个位点按 {glyco['glycan']} 计）"
+        else:
+            desc += f"，{sites} 个糖基化位点（{_GLYCO_STATE_ZH[glyco['state']]}）"
+    if payload:
+        what = payload.get("formula") or (
+            f"{payload.get(payload['mass_kind']):.2f} Da" if payload.get("mass_kind") else "")
+        desc += f"，载荷 {what}（{payload['attach_zh']}，目标为未偶联形式 DAR 0）"
+    return f, details, desc
+
+
 def compute(spec: Mapping) -> dict:
     """The theoretical values of a target (TargetResult): ``ok``, ``errors_zh``, ``formula``
     (Hill), ``mono_mass``, ``average_mass``, ``most_abundant_mass``, ``pattern`` ({mass,
@@ -1857,6 +2111,8 @@ def _compute(spec: Mapping) -> dict:
         details.update(_formula_options(spec, errors, warnings))
     elif kind.startswith("oligo"):
         f, details, desc = _oligo(spec, errors, warnings)
+    elif kind == "protein":
+        f, details, desc = _protein(spec, errors, warnings)
     else:
         f, details, desc = _peptide(spec, errors, warnings)
     failed = details.pop("_failed", False)
@@ -2087,10 +2343,35 @@ def library() -> dict:
                     "default": bool(pg.get("default")), "basis_zh": pg.get("basis_zh"),
                     "delta_formula": _signed_formula(d), "delta_mono": float(d.mono_mass),
                     "delta_average": float(d.avg_mass)})
+    glycans = []
+    for g in glycan_library.GLYCANS:
+        f = glycan_library.formula(g["id"])
+        glycans.append({"id": g["id"], "name_zh": g["name_zh"], "kind": g["kind"],
+                        "kind_zh": glycan_library.KINDS[g["kind"]],
+                        "composition": dict(g["composition"]),
+                        "formula": f.hill() if len(f) else "",
+                        "mono": float(f.mono_mass), "average": float(f.avg_mass),
+                        "default": bool(g["default"]), "note_zh": g.get("note_zh")})
+    attachments = []
+    for at in glycan_library.ATTACHMENTS:
+        d = parse_formula(at["delta"] or "H0", allow_negative=True)
+        attachments.append({"id": at["id"], "name_zh": at["name_zh"], "name_en": at["name_en"],
+                            "delta_formula": _signed_formula(d) if len(d) else "",
+                            "delta_mono": float(d.mono_mass), "delta_average": float(d.avg_mass),
+                            "default": bool(at.get("default")), "note_zh": at.get("note_zh")})
     return {"residues": [unit(r) for r in oligo_library.RESIDUES],
             "spacers": [unit(r) for r in oligo_library.SPACERS],
             "end_groups": ends, "conjugates": conj, "conjugate_groups": groups,
             "synthesis_schemes": schemes, "protecting_groups": pgs,
+            "glycans": glycans, "glycan_kinds": [{"id": k, "name_zh": v}
+                                                 for k, v in glycan_library.KINDS.items()],
+            "payload_attachments": attachments,
+            "glycan_defaults": {"glycan": glycan_library.DEFAULT_GLYCAN,
+                                "glycans": list(glycan_library.DEFAULT_LIST),
+                                "max_dar": glycan_library.DEFAULT_MAX_DAR,
+                                "max_dar_limit": glycan_library.MAX_DAR,
+                                "max_sites": MAX_GLYCAN_SITES,
+                                "combo_sites": MAX_COMBO_SITES},
             "small_molecule_groups": [
                 {"id": g["id"], "name_zh": g["name_zh"],
                  "products": [{"label_zh": x["label_zh"],
@@ -2294,6 +2575,8 @@ def _related_items(target: Mapping, _formula: Formula | None,
             return _related_ext(out, base, target, egs, _warnings)
     elif kind in ("peptide_sequence", "peptide_composition"):
         out += _peptide_related(base, det, _warnings)
+    elif kind == "protein":
+        out += _protein_related(base, det, target, _warnings)
     elif kind == "formula":
         out += _small_molecule_related(base, det)
     return out
@@ -2478,6 +2761,144 @@ def _peptide_protecting_groups(base: Formula, comp: Mapping, n_residues: int, n_
         it["basis_zh"] = pg.get("basis_zh")
         it["scheme"] = pg["scheme"]
         out.append(it)
+    return out
+
+
+# ------------------------------------------------------------------- protein heterogeneity
+#: most glycoform combinations crossed with the payload (DAR) series
+MAX_DAR_GLYCOFORMS = 6
+#: most related products listed for one protein target (the rest are left out with a warning)
+MAX_PROTEIN_RELATED = 300
+#: C-terminal lysine and N-terminal pyroglutamate are listed on at most this many chain copies
+MAX_TERMINAL_VARIANTS = 2
+
+_LYS = Formula(PEPTIDE_RESIDUES["K"])
+_HEX = Formula(glycan_library.RESIDUES["Hex"][0])
+
+
+def _payload_item(base: Formula, payload: Mapping, n: int, label_zh: str, label_en: str,
+                  kind: str, extra: Formula | None = None) -> dict:
+    """One rung of the payload (DAR) series: the target with ``n`` payloads (and ``extra``, the
+    change of a glycoform). A payload known by its mass alone gives that mass kind only."""
+    extra = extra if extra is not None else Formula()
+    if payload.get("formula"):
+        return _related_item(kind, label_zh, label_en, base,
+                             base + extra + Formula(payload["formula"]) * n)
+    mk = payload["mass_kind"]
+    d = payload[mk] * n + float(extra.mono_mass if mk == "mono" else extra.avg_mass)
+    bm = float(base.mono_mass if mk == "mono" else base.avg_mass)
+    return {"kind": kind, "label_zh": label_zh, "label_en": label_en,
+            "delta": d if mk == "mono" else None,
+            "delta_average": d if mk == "average" else None, "formula": None,
+            "mono_mass": bm + d if mk == "mono" else None,
+            "average_mass": bm + d if mk == "average" else None,
+            "note_zh": COMPUTED_NOTE_ZH, "_f": None}
+
+
+def _glycoform_combos(det: Mapping, warnings: list[str] | None) -> list[tuple[str, ...]]:
+    """The glycoform combinations of a target's sites: every combination of the listed glycans
+    where the sites are few, else the uniform ones (the same glycan at every site)."""
+    sites = int(det.get("glycan_sites") or 0)
+    if not sites or det.get("glycan_state") != "glycosylated":
+        return []
+    listed = [g for g in (det.get("glycans") or ()) if g in glycan_library.GLYCAN_BY_ID]
+    if sites > MAX_COMBO_SITES:
+        if warnings is not None:
+            warnings.append(f"糖基化位点有 {sites} 个，组合过多：只列出每个位点糖型相同的组合"
+                            f"（位点数不超过 {MAX_COMBO_SITES} 时列出全部组合）。")
+        return [tuple([g] * sites) for g in listed]
+    combos = glycan_library.combinations(listed, sites)
+    if warnings is not None and len(combos) >= glycan_library.MAX_COMBINATIONS:
+        warnings.append(f"糖型组合过多，只列出前 {glycan_library.MAX_COMBINATIONS} 组；"
+                        "可减少所选糖型。")
+    return combos
+
+
+def _protein_related(base: Formula, det: Mapping, target: Mapping,
+                     warnings: list[str] | None) -> list[dict]:
+    """The forms a protein target is expected to show beside itself: its glycoforms, the payload
+    (DAR) series of a conjugate, the C-terminal lysine and N-terminal pyroglutamate variants of
+    its chains, glycation, deamidation and oxidation."""
+    out: list[dict] = []
+    chains = [c for c in (det.get("chains") or ()) if isinstance(c, Mapping)]
+    sites = int(det.get("glycan_sites") or 0)
+    payload = det.get("payload") if isinstance(det.get("payload"), Mapping) else None
+    combos = _glycoform_combos(det, warnings)
+    base_combo = tuple([det.get("glycan")] * sites) if sites and det.get("glycan") else ()
+    base_glyco = glycan_library.combination_formula(base_combo) if base_combo else Formula()
+    glyco_deltas: list[tuple[str, Formula]] = []
+    for combo in combos:
+        if combo == base_combo:
+            continue
+        label = glycan_library.combination_label(combo)
+        d = glycan_library.combination_formula(combo) - base_glyco
+        glyco_deltas.append((label, d))
+        it = _related_item("glycoform", f"糖型 {label}", f"glycoform {label}", base, base + d)
+        it["basis_zh"] = "N-糖基化的糖型分布（同一位点可带不同糖链，位点之间组合）"
+        it["glycoform"] = label
+        if payload:
+            it["payload_count"] = 0
+        out.append(it)
+    if payload:
+        n_max = int(payload.get("max_dar") or glycan_library.DEFAULT_MAX_DAR)
+        main = glycan_library.combination_label(base_combo) if base_combo else None
+        for n in range(1, n_max + 1):
+            suffix = f"（主糖型 {main}）" if main else ""
+            it = _payload_item(base, payload, n, f"DAR {n}：偶联 {n} 个载荷{suffix}",
+                               f"DAR {n}", f"dar_{n}")
+            it["basis_zh"] = "抗体偶联药物的载荷分布（DAR），由偶联反应的随机性产生"
+            it["payload_count"] = n
+            if main:
+                it["glycoform"] = main
+            out.append(it)
+            for label, d in glyco_deltas[:MAX_DAR_GLYCOFORMS]:
+                it = _payload_item(base, payload, n, f"DAR {n}，糖型 {label}",
+                                   f"DAR {n}, glycoform {label}", f"dar_{n}_glycoform", d)
+                it["payload_count"] = n
+                it["glycoform"] = label
+                out.append(it)
+    # C-terminal lysine: the heavy chain is written with it, the product mostly lacks it
+    lys_copies = sum(c.get("copies") or 1 for c in chains
+                     if str(c.get("sequence") or "").endswith("K"))
+    for k in range(1, min(lys_copies, MAX_TERMINAL_VARIANTS) + 1):
+        it = _related_item(f"c_term_lys_{k}", f"C 端赖氨酸切除 {k} 处（−Lys）",
+                           f"C-terminal Lys loss x{k}" if k > 1 else "C-terminal Lys loss",
+                           base, base - _LYS * k)
+        it["basis_zh"] = "表达过程中羧肽酶切去重链 C 端赖氨酸，常以 K0 为主"
+        out.append(it)
+    # N-terminal pyroglutamate: Gln loses ammonia, Glu loses water
+    for first, lost, zh in (("Q", Formula("NH3"), "谷氨酰胺环化为焦谷氨酸（−NH3）"),
+                            ("E", Formula("H2O"), "谷氨酸环化为焦谷氨酸（−H2O）")):
+        copies = sum(c.get("copies") or 1 for c in chains
+                     if str(c.get("sequence") or "").startswith(first))
+        for k in range(1, min(copies, MAX_TERMINAL_VARIANTS) + 1):
+            it = _related_item(f"pyroglu_{first}_{k}", f"N 端焦谷氨酸 {k} 处（{zh}）",
+                               f"pyroglutamate x{k}" if k > 1 else "pyroglutamate",
+                               base, base - lost * k)
+            it["basis_zh"] = "N 端 Gln/Glu 自发环化，常在表达与贮存过程中产生"
+            out.append(it)
+    for k in (1, 2):
+        it = _related_item(f"glycation_{k}", f"糖化 {k} 处（+Hex，赖氨酸的美拉德加成）",
+                           f"glycation (+Hex) x{k}" if k > 1 else "glycation (+Hex)",
+                           base, base + _HEX * k)
+        it["basis_zh"] = "培养基中的还原糖与赖氨酸加成（糖化），与糖基化不同"
+        out.append(it)
+    for k in (1, 2):
+        it = _related_item(f"deamidation_{k}", f"脱酰胺 {k} 处（+0.98 Da）",
+                           f"deamidation x{k}" if k > 1 else "deamidation",
+                           base, base + _DEAMIDATION * k)
+        it["basis_zh"] = "Asn/Gln 水解为 Asp/Glu，碱性条件与贮存过程中常见"
+        out.append(it)
+    has_met = any((c.get("composition") or {}).get("M") for c in chains)
+    if has_met:
+        it = _related_item("oxidation_1", "氧化 1 处（+O，甲硫氨酸亚砜）", "oxidation (+O)",
+                           base, base + _OXIDATION)
+        it["basis_zh"] = "Met 氧化为亚砜，光照与氧化性杂质下常见"
+        out.append(it)
+    if len(out) > MAX_PROTEIN_RELATED:
+        if warnings is not None:
+            warnings.append(f"相关产物过多（{len(out)} 条），只列出前 {MAX_PROTEIN_RELATED} 条。")
+        out = out[:MAX_PROTEIN_RELATED]
     return out
 
 
@@ -2711,6 +3132,104 @@ def _species_list(species) -> list[tuple[object, Mapping]]:
         return []
 
 
+def _amount(sp: Mapping) -> tuple[float | None, str]:
+    """How much of a species there is, for the weighted averages: its peak area where the
+    species table has one, else its share of the total."""
+    a = _num(sp.get("area_all_forms"))
+    if a is None:
+        a = _num(sp.get("area"))
+    if a is not None and a > 0:
+        return a, "area"
+    p = _num(sp.get("percent"))
+    if p is not None and p > 0:
+        return p, "percent"
+    return None, "count"
+
+
+_AMOUNT_ZH = {"area": "峰面积", "percent": "占比", "count": "物种个数（没有峰面积可用）"}
+
+
+def _by_reference(tgt: Mapping, matches: list[dict], amounts: Mapping, field: str,
+                  base) -> tuple[list[tuple[object, float]], str, float]:
+    """The matched species grouped by one field of the reference they matched (``payload_count``
+    or ``glycoform``), with the amount of each group: ``(groups, basis, total)``. The target
+    itself counts as ``base``: no payload, the main glycoform."""
+    related = tgt.get("related") or []
+    got: dict[object, float] = {}
+    kinds: set[str] = set()
+    total = 0.0
+    for m in matches:
+        idx = m.get("related_index")
+        if idx is None:
+            value = base
+        else:
+            r = related[idx] if 0 <= idx < len(related) else {}
+            if field not in r:
+                continue
+            value = r[field]
+        if value is None:
+            continue
+        a, kind = amounts.get(m.get("species_id"), (None, "count"))
+        if a is None:
+            a, kind = 1.0, "count"
+        kinds.add(kind)
+        got[value] = got.get(value, 0.0) + a
+        total += a
+    # amounts of two kinds cannot be added up: the weaker basis then counts the species
+    basis = "count" if "count" in kinds or len(kinds) > 1 else kinds.pop() if kinds else "count"
+    if basis == "count":
+        got = {k: 0.0 for k in got}
+        total = 0.0
+        for m in matches:
+            idx = m.get("related_index")
+            r = related[idx] if idx is not None and 0 <= idx < len(related) else {}
+            value = base if idx is None else r.get(field)
+            if value is None or (idx is not None and field not in r):
+                continue
+            got[value] = got.get(value, 0.0) + 1.0
+            total += 1.0
+    return sorted(got.items(), key=lambda kv: (kv[0] is None, kv[0])), basis, total
+
+
+def _dar_summary(tgt: Mapping, matches: list[dict], amounts: Mapping) -> dict | None:
+    """The payload distribution of a conjugate and its average (DAR): the share of the matched
+    species at each payload count, weighted by their peak areas. The whole molecule's DAR is
+    this value for an intact conjugate; for a reduced one it is the sum over the chains
+    (2 x light + 2 x heavy for an IgG), which the report leaves to the user."""
+    payload = ((tgt.get("details") or {}).get("payload")) or None
+    if not payload or not matches:
+        return None
+    groups, basis, total = _by_reference(tgt, matches, amounts, "payload_count", 0)
+    if not groups or total <= 0:
+        return None
+    dist = [{"n": int(n), "amount": float(a), "percent": float(a / total * 100.0)}
+            for n, a in groups]
+    average = sum(d["n"] * d["amount"] for d in dist) / total
+    return {"average": float(average), "distribution": dist, "basis": basis,
+            "max_dar": int(payload.get("max_dar") or 0),
+            "basis_zh": f"按匹配物种的{_AMOUNT_ZH[basis]}加权（{len(dist)} 种载荷数）；"
+                        "仅统计容差内匹配上的物种，未匹配的信号不计入"}
+
+
+def _glycoform_summary(tgt: Mapping, matches: list[dict], amounts: Mapping) -> dict | None:
+    """The glycoform distribution: the share of the matched species at each glycoform (or pair
+    of glycoforms), weighted by their peak areas."""
+    det = tgt.get("details") or {}
+    if not det.get("glycan") or not matches:
+        return None
+    sites = int(det.get("glycan_sites") or 0)
+    main = glycan_library.combination_label([det["glycan"]] * sites) if sites else None
+    groups, basis, total = _by_reference(tgt, matches, amounts, "glycoform", main)
+    if len(groups) < 1 or total <= 0:
+        return None
+    dist = [{"label": str(g), "amount": float(a), "percent": float(a / total * 100.0)}
+            for g, a in groups]
+    dist.sort(key=lambda d: -d["percent"])
+    return {"distribution": dist, "basis": basis,
+            "basis_zh": f"按匹配物种的{_AMOUNT_ZH[basis]}加权；同质量的糖型组合"
+                        "（例如 G0F/G2F 与 G1F/G1F）无法区分，按列在前的一组计"}
+
+
 def _isotope_offset(d_mono: float, tol: float) -> int | None:
     """The isotope step k (:data:`ISOTOPE_OFFSETS`) whose k x 13C spacing a monoisotopic mass
     difference is within ``tol`` of, or None."""
@@ -2781,8 +3300,10 @@ def match(target_result: Mapping, species, tol_da: float | None = None,
     skipped = 0
     shadowed = 0
     matches: list[dict] = []
+    amounts: dict = {}
     for sid, sp in _species_list(species):
         s_mono, s_avg = _species_masses(sp)
+        amounts[sid] = _amount(sp)
         compared = False
         direct: list[dict] = []
         fallback: list[dict] = []
@@ -2840,6 +3361,16 @@ def match(target_result: Mapping, species, tol_da: float | None = None,
     if guess is not None:
         out["scheme_guess"] = guess
         notes.append(guess["note_zh"])
+    dar = _dar_summary(tgt, matches, amounts)
+    if dar is not None:
+        out["dar"] = dar
+        notes.append(f"载荷分布（DAR）：平均 {dar['average']:.2f}（{dar['basis_zh']}）。")
+    glyco = _glycoform_summary(tgt, matches, amounts)
+    if glyco is not None:
+        out["glycoforms"] = glyco
+        top = glyco["distribution"][0]
+        notes.append(f"糖型分布：以 {top['label']} 为主（{top['percent']:.1f}%，"
+                     f"{glyco['basis_zh']}）。")
     return out
 
 

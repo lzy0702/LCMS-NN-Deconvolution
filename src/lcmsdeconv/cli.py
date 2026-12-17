@@ -498,8 +498,8 @@ def _csv_names(names: list[str]) -> dict[str, str]:
 
 @main.command(cls=_AliasedCommand)
 @click.option("--preset", default="protein",
-              type=click.Choice(["protein", "peptide", "oligo", "polymer", "small_molecule",
-                                 "mixture"]))
+              type=click.Choice(["protein", "peptide", "oligo", "long_rna", "polymer",
+                                 "small_molecule", "mixture"]))
 @click.option("--out", "-o", default="runs/demo", type=click.Path(file_okay=False))
 @click.option("--peaks", default=3, help="Number of chromatographic peaks.")
 @click.option("--minutes", default=6.0, help="Run length in minutes.")
@@ -529,6 +529,9 @@ def synth(preset, out, peaks, minutes, rate, saturate, switch_polarity, seed):
         "peptide": ([ClassConfig("peptide", (800.0, 6000.0), extra={"synthesis": "spps"})],
                     "rplc", 1),
         "oligo": ([ClassConfig("ps_rna", (4000.0, 25000.0)), ClassConfig("rna", (4000.0, 25000.0))], "iprp", -1),
+        # a guide RNA (about 100 nt, 32 kDa) and its n-1 family: the run the
+        # iprp_neg_long_rna method reads
+        "long_rna": ([ClassConfig("rna", (28000.0, 36000.0))], "iprp", -1),
         "polymer": ([ClassConfig("peg", (1000.0, 20000.0))], "polymer", 1),
         "small_molecule": ([ClassConfig("small_molecule", (150.0, 900.0))], "rplc", 1),
         "mixture": (list(DEFAULT_CLASSES), "rplc", 1),

@@ -341,7 +341,7 @@ def test_target_library_and_modified_sequence():
 
     lib = Session().target_library()
     assert len(lib["residues"]) == 41 and len(lib["spacers"]) == 4
-    assert len(lib["end_groups"]) == 19 and lib["styles"] == []
+    assert len(lib["end_groups"]) == 20 and lib["styles"] == []
     assert [c["id"] for c in lib["conjugates"]] == ["galnac", "maleimide"]
     reply = json.loads(json.dumps(worker_entry.dispatch("target_library", {})))
     assert reply == lib

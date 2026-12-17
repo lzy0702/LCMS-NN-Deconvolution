@@ -35,7 +35,7 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 
-from ..chem import peptide_library
+from ..chem import glycan_library, peptide_library
 
 SCHEMA = "lcmsdeconv.web.final/1"
 REVIEW_SCHEMA = "lcmsdeconv.web.review/1"
@@ -531,6 +531,8 @@ SPEC_ZH = {"kind": "类型", "name": "名称", "formula": "分子式", "sequence
            "backbone": "骨架", "composition": "组成", "ps_count": "硫代磷酸酯 (PS) 数",
            "five_prime": "5' 端", "three_prime": "3' 端", "n_term": "N 端", "c_term": "C 端",
            "disulfides": "二硫键数", "mass": "质量 (Da)", "mass_kind": "质量类型",
+           "chains": "链", "glycan": "主糖型", "glycan_state": "糖基化状态",
+           "glycans": "列出的糖型", "payload": "载荷（ADC）",
            "conjugates": "缀合物/连接臂", "synthesis": "合成工艺",
            "protecting_groups": "其它保护基",
            "extra_formula": "另加组成", "notation": "序列写法", "notation_styles": "写法风格",
@@ -538,7 +540,8 @@ SPEC_ZH = {"kind": "类型", "name": "名称", "formula": "分子式", "sequence
            "reference_mass": "文献质量 (Da)", "reference_mass_kind": "文献质量类型"}
 SPEC_KIND_ZH = {"formula": "分子式", "oligo_sequence": "核酸序列",
                 "oligo_composition": "核酸碱基组成", "peptide_sequence": "肽序列",
-                "peptide_composition": "氨基酸组成", "mass": "已知质量"}
+                "peptide_composition": "氨基酸组成", "protein": "蛋白（多条链）",
+                "mass": "已知质量"}
 _SPEC_VALUE_ZH = {
     "notation": {"auto": "自动识别", "letters": "单字母", "tokens": "记号"},
     "linkage_convention": {"star_ps": "'*' = 硫代（PS），未标出的为磷酸二酯（PO）",
@@ -547,6 +550,9 @@ _SPEC_VALUE_ZH = {
                   "monoisotopic": "单同位素"},
 }
 _SPEC_VALUE_ZH["reference_mass_kind"] = _SPEC_VALUE_ZH["mass_kind"]
+_SPEC_VALUE_ZH["glycan_state"] = {"glycosylated": "糖基化（按主糖型计）",
+                                  "pngase": "PNGase F 脱糖（位点 Asn→Asp）",
+                                  "none": "无糖基"}
 _SPEC_VALUE_ZH["synthesis"] = {s["id"]: s["name_zh"]
                                for s in peptide_library.SYNTHESIS_SCHEMES}
 #: a protecting group's id as the sample-information table names it
@@ -593,6 +599,49 @@ def _conjugate_text(c) -> str:
     return cell_text("", c)
 
 
+#: how long a chain's sequence is shown in the sample-information table before it is cut
+CHAIN_SEQUENCE_SHOWN = 40
+
+
+def _chain_text(c, index: int) -> str:
+    """One chain of a protein target: its name, length, copies, sites and sequence."""
+    if not isinstance(c, dict):
+        return f"链 {index}：{cell_text('', c)}"
+    seq = str(c.get("sequence") or "")
+    shown = seq if len(seq) <= CHAIN_SEQUENCE_SHOWN else (
+        seq[:CHAIN_SEQUENCE_SHOWN] + f"…（共 {len(seq)} 个残基）")
+    parts = [f"{len(seq)} 个残基" if seq else "无序列"]
+    copies = c.get("copies")
+    if isinstance(copies, int) and copies > 1:
+        parts.append(f"{copies} 份")
+    sites = c.get("glycan_sites")
+    if isinstance(sites, int) and sites > 0:
+        parts.append(f"{sites} 个糖基化位点")
+    name = str(c.get("name") or f"链 {index}")
+    return f"{name}（{'，'.join(parts)}）：{shown}" if shown else f"{name}（{'，'.join(parts)}）"
+
+
+def _payload_text(p: dict) -> str:
+    """An ADC payload of the sample information: what one payload is and how it is attached."""
+    what = p.get("formula")
+    if not what and p.get("mass") not in (None, ""):
+        what = f"{cell_text('', p.get('mass'))} Da"
+        kind = _SPEC_VALUE_ZH["mass_kind"].get(str(p.get("mass_kind") or "average").lower())
+        if kind:
+            what += f"（{kind}）"
+    if not what and isinstance(p.get("spec"), dict):
+        sub = p["spec"]
+        what = (str(sub.get("name") or "") + " "
+                + SPEC_KIND_ZH.get(str(sub.get("kind")), str(sub.get("kind") or ""))).strip()
+    parts = [what or "—"]
+    attach = glycan_library.ATTACHMENT_BY_ID.get(str(p.get("attach") or ""))
+    if attach:
+        parts.append(attach["name_zh"])
+    if p.get("max_dar") not in (None, ""):
+        parts.append(f"最多 {cell_text('', p.get('max_dar'))} 个")
+    return "，".join(parts)
+
+
 def spec_value_text(key: str, v) -> str:
     """A sample-information value as the documents and the workbook show it: the kind and
     the options in Chinese, a residue composition as ``A3 C2`` (one-letter keys) or
@@ -609,6 +658,12 @@ def spec_value_text(key: str, v) -> str:
         return "；".join(_end_group_def_text(n, d) for n, d in v.items())
     if key == "conjugates" and isinstance(v, list):
         return "、".join(_conjugate_text(c) for c in v) or "—"
+    if key == "chains" and isinstance(v, (list, tuple)):
+        return "；".join(_chain_text(c, i) for i, c in enumerate(v, 1)) or "—"
+    if key == "payload" and isinstance(v, dict):
+        return _payload_text(v)
+    if key == "glycans" and isinstance(v, (list, tuple)):
+        return "、".join(str(g) for g in v) or "—"
     if key == "protecting_groups" and isinstance(v, (list, tuple)):
         return "、".join(_PROTECTING_ZH.get(str(g), str(g)) for g in v) or "—"
     if key == "reference_mass" and isinstance(v, (int, float)) and not isinstance(v, bool) \

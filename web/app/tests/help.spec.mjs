@@ -163,6 +163,10 @@ const OPTIONS = {
     ['#sample-sequence[aria-label="序列 N→C"]', 'sample:peptide-sequence'],
     ['#sample-nterm, #sample-cterm', 'sample:peptide-ends'],
     ['#sample-ss', 'sample:disulfides'],
+    ['#sample-chains :is(input, textarea, button), #sample-chain-add', 'sample:chains', '.ch-field'],
+    ['#sample-glycostate, #sample-glycan', 'sample:glycan'],
+    ['#sample-glycans > summary, #sample-glycans input', 'sample:glycan-list', '.paste-head'],
+    ['#sample-payload > summary, #sample-payload :is(input, select)', 'sample:payload', '.paste-head'],
     ['#sample-synthesis', 'sample:synthesis'],
     ['#sample-pg > summary, #sample-pg input', 'sample:protecting-groups', '#sample-pg'],
     ['#sample-transformations', 'sample:transformations'],
@@ -306,6 +310,7 @@ const HELP_IDS = [
   'sample:backbone', 'sample:comp-other', 'sample:composition', 'sample:conjugates', 'sample:disulfides', 'sample:eg-implied', 'sample:endgroups',
   'sample:ends', 'sample:extra', 'sample:formula', 'sample:kind', 'sample:linkage', 'sample:mass', 'sample:paste',
   'sample:paste-reading', 'sample:peptide-ends', 'sample:peptide-sequence', 'sample:protecting-groups',
+  'sample:chains', 'sample:glycan', 'sample:glycan-list', 'sample:payload',
   'sample:ps', 'sample:refmass', 'sample:sequence', 'sample:sm-groups', 'sample:synthesis',
   'sample:tol', 'sample:transformations', 'set-show-advanced', 'theme-select', 'tpl-basic', 'tpl-columns', 'tpl-editor', 'tpl-placeholders',
   'tpl-sections', 'tpl-text', 'tpl-titleblock', 'viewer:background', 'viewer:eic', 'viewer:pin', 'viewer:pin-link', 'viewer:pins',
@@ -546,6 +551,15 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
     conjugates: [{ id: 'aeea', count: 2 }] },
   ['#sample-nterm', 'textarea[aria-label="序列 N→C"]', '#sample-conjugates .eg-row', '#sample-cj-add']);
   await sampleAgain('amino acid composition', { kind: 'peptide_composition', composition: { G: 2, A: 1, C: 2 } }, ['#sample-aa']);
+  await sampleAgain('protein: chains, glycoforms and an ADC payload', {
+    kind: 'protein', name: 'ADC',
+    chains: [{ name: '重链', sequence: 'EVQLVESGGGLVQPGGSLRK', copies: 2, glycan_sites: 1 },
+      { name: '轻链', sequence: 'DIQMTQSPSSLSASVGDRVC', copies: 2 }],
+    disulfides: 2, payload: { formula: 'C47H62N4O13S', attach: 'cys', max_dar: 4 },
+  }, ['#sample-chains .ch-row', '#sample-glycan', '#sample-glycans', '#sample-payload-value']);
+  await page.evaluate(() => { document.getElementById('sample-glycans').open = true; });
+  await page.waitForSelector('#sample-glycans input');
+  await sweepAgain('process', 'sample: the glycoform box open');
   await sampleAgain('expected mass', { kind: 'mass', mass: 7012.35, mass_kind: 'mono' }, ['#sample-mass']);
   // every option's "?" was found
   const unseen = HELP_IDS.filter((x) => !seen.has(x));

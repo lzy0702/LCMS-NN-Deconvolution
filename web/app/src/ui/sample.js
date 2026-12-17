@@ -24,6 +24,7 @@
     {value: 'oligo_composition', zh: '核酸：碱基组成'},
     {value: 'peptide_sequence', zh: '肽段：序列'},
     {value: 'peptide_composition', zh: '肽段：氨基酸组成'},
+    {value: 'protein', zh: '蛋白：多条链（单抗、ADC）'},
     {value: 'mass', zh: '期望质量'}
   ];
   var AA = ['A', 'R', 'N', 'D', 'C', 'E', 'Q', 'G', 'H', 'I', 'L', 'K', 'M', 'F', 'P', 'S', 'T', 'W', 'Y', 'V'];
@@ -52,6 +53,12 @@
   var END_KEYS = END_TYPES.map(function (t) { return t.value; });
   var END_POS = [['five_prime', "5'", '5′'], ['three_prime', "3'", '3′']];
   var BUILTIN_END = {phosphate: {name_zh: '磷酸', net_formula: 'HO3P'}};
+  // the protein kind: the engine's own defaults (chem/glycan_library.py), so that the form sends
+  // only what differs from them
+  var DEFAULT_GLYCAN = 'G0F';
+  var GLYCO_STATES = [['glycosylated', '糖基化（按主糖型计）'], ['pngase', 'PNGase F 脱糖（Asn→Asp）'], ['none', '无糖基']];
+  var PAYLOAD_KINDS = [['formula', '分子式'], ['mass', '质量 (Da)'], ['peptide', '多肽序列'], ['oligo', '核酸序列']];
+  var PAYLOAD_PH = {formula: '例如 C47H62N4O13S', mass: '例如 1023.45', peptide: '例如 GFLG', oligo: '例如 dA dC dG dT'};
   var PREVIEW_MAX = 200;   // residues drawn in the preview; the legend counts them all
   var PREVIEW_HEAD = 100, PREVIEW_TAIL = 20;   // drawn of a longer sequence
 
@@ -70,17 +77,26 @@
   // conjugate and linker groups (lib.conjugate_groups), sent only when a row names one.
   // end_groups: rows {key, name, type, value, mass_kind}
   // (key and an `implied` mass from a pasted table are the page's own); reference_mass '' = none.
+  // chains: rows {key, name, sequence, copies, sites} of a protein target (the page's own key);
+  // glycan_state glycosylated (default) | pngase | none, glycan: the glycan at every site
+  // (DEFAULT_GLYCAN, the engine's own default, is not sent), glycans: the glycoforms listed
+  // beside it (null = the engine's default list). payload_*: an ADC's payload, sent as
+  // `payload` when its value is filled in (PAYLOAD_KINDS: a formula, a mass, or the payload's
+  // own sequence); max_dar '' = the engine's default (8).
   var form = {
     kind: 'formula', name: '', formula: '', sequence: '', backbone: '', composition: {}, comp_other: '', ps_count: '',
     five_prime: 'OH', three_prime: 'OH', n_term: 'H', c_term: 'OH', disulfides: 0, mass: '', mass_kind: 'average',
     synthesis: 'fmoc', protecting_groups: [], transformations: true, sm_groups: [],
     extra_formula: '', tol: '', tolUnit: 'Da',
+    chains: [], glycan_state: 'glycosylated', glycan: 'G0F', glycans: null,
+    payload_kind: 'formula', payload_value: '', payload_mass_kind: 'average', payload_attach: 'cys', max_dar: '',
     linkage_convention: 'star_ps', end_groups: [], conjugates: [], reference_mass: '', reference_mass_kind: 'average'
   };
-  var root = null, out = null, seq = 0, pending = false, egSeq = 0, cjSeq = 0;
+  var root = null, out = null, seq = 0, pending = false, egSeq = 0, cjSeq = 0, chSeq = 0;
   var lib = null, libState = '';          // the engine's residue and end-group library ('' | loading | ok | failed)
   var legendOpen = true;
   var pgOpen = false;                     // the box of further protecting groups, across redraws
+  var glycanOpen = false, payloadOpen = false;   // the protein kind's boxes, across redraws
   // the pasted table: kept while the page is open, not saved
   var paste = {open: false, text: '', res: null, conv: null, detected: null, switched: null, used: -1, busy: false,
                err: null, msg: null, seq: 0, convSel: '', kindSel: ''};
@@ -242,6 +258,28 @@
     var box = U.$('#sample-pg', root);
     if (box && box.parentNode) box.parentNode.replaceChild(pgBox(), box);
   }
+  /** The protein's glycan selector, glycoform box and payload attachment, once the library has
+   *  loaded (its glycans and attachment chemistries replace the fallbacks). */
+  function refreshProteinBoxes() {
+    if (!root || form.kind !== 'protein') return;
+    var sel = U.$('#sample-glycan', root);
+    if (sel && sel.parentNode) sel.parentNode.replaceChild(glycanSelect(), sel);
+    var box = U.$('#sample-glycans', root);
+    if (box && box.parentNode) {
+      var fresh = glycanBox();
+      fresh.open = box.open;
+      box.parentNode.replaceChild(fresh, box);
+    }
+    var at = U.$('#sample-payload-attach', root);
+    if (at) {
+      U.clear(at);
+      ((lib && lib.payload_attachments) || []).forEach(function (x) {
+        at.appendChild(h('option', {value: x.id}, x.name_zh));
+      });
+      at.value = form.payload_attach;
+      if (!at.value && at.options.length) at.value = at.options[0].value;
+    }
+  }
   /** The formula's group box once the library has arrived. */
   function refreshSmGroupBox() {
     if (!root || form.kind !== 'formula') return;
@@ -318,7 +356,7 @@
   // ------------------------------------------------- conjugate and linker groups (conjugates)
   /** The compound classes of the current kind, to pick the conjugate groups it may carry. */
   function conjClasses(kind) {
-    if (kind === 'peptide_sequence' || kind === 'peptide_composition') return ['peptide'];
+    if (kind === 'peptide_sequence' || kind === 'peptide_composition' || kind === 'protein') return ['peptide'];
     if (isOligo(kind)) return ['dna', 'rna', 'ps_dna', 'ps_rna'];
     return [];
   }
@@ -394,6 +432,208 @@
     });
   }
 
+  // ----------------------------------------------------------- protein: chains and payload
+  function addChainRow(name) {
+    var r = {key: 'c' + (++chSeq), name: name || '', sequence: '', copies: '', sites: ''};
+    form.chains.push(r);
+    return r;
+  }
+
+  /** The chains as the engine takes them, or null when no chain has a sequence. */
+  function chainsSpec() {
+    var out = [];
+    form.chains.forEach(function (r) {
+      var seq = String(r.sequence || '').trim();
+      if (!seq) return;
+      var c = {sequence: seq};
+      var name = String(r.name || '').trim();
+      if (name) c.name = name;
+      var copies = Number(r.copies);
+      if (r.copies !== '' && isFinite(copies) && copies > 1) c.copies = Math.round(copies);
+      var sites = Number(r.sites);
+      if (r.sites !== '' && isFinite(sites) && sites > 0) c.glycan_sites = Math.round(sites);
+      out.push(c);
+    });
+    return out.length ? out : null;
+  }
+
+  function chainRowsFromSpec(chains) {
+    if (!Array.isArray(chains)) return form.kind === 'protein' ? form.chains : [];
+    return chains.map(function (c) {
+      var o = typeof c === 'string' ? {sequence: c} : (c || {});
+      return {key: 'c' + (++chSeq), name: o.name === undefined || o.name === null ? '' : String(o.name),
+              sequence: o.sequence === undefined || o.sequence === null ? '' : String(o.sequence),
+              copies: o.copies === undefined || o.copies === null ? '' : String(o.copies),
+              sites: o.glycan_sites === undefined || o.glycan_sites === null ? '' : String(o.glycan_sites)};
+    });
+  }
+
+  /** The ADC payload as the engine takes it, or null when nothing is filled in. */
+  function payloadSpec() {
+    var f = form, v = String(f.payload_value || '').trim();
+    if (!v) return null;
+    var p = {};
+    if (f.payload_kind === 'mass') {
+      var m = Number(v);
+      if (!isFinite(m)) return null;
+      p.mass = m;
+      p.mass_kind = f.payload_mass_kind === 'mono' ? 'mono' : 'average';
+    } else if (f.payload_kind === 'peptide') {
+      p.spec = {kind: 'peptide_sequence', sequence: v};
+    } else if (f.payload_kind === 'oligo') {
+      p.spec = {kind: 'oligo_sequence', sequence: v};
+    } else {
+      p.formula = v.replace(/\s+/g, '');
+    }
+    p.attach = f.payload_attach || 'cys';
+    var n = Number(f.max_dar);
+    if (f.max_dar !== '' && isFinite(n) && n > 0) p.max_dar = Math.round(n);
+    return p;
+  }
+
+  function payloadFromSpec(p) {
+    if (!p || typeof p !== 'object') { form.payload_value = ''; return; }
+    form.payload_attach = p.attach ? String(p.attach) : 'cys';
+    form.max_dar = p.max_dar === undefined || p.max_dar === null ? '' : String(p.max_dar);
+    if (p.formula) { form.payload_kind = 'formula'; form.payload_value = String(p.formula); return; }
+    if (p.mass !== undefined && p.mass !== null && p.mass !== '') {
+      form.payload_kind = 'mass';
+      form.payload_value = String(p.mass);
+      form.payload_mass_kind = p.mass_kind === 'mono' ? 'mono' : 'average';
+      return;
+    }
+    var sub = p.spec;
+    if (sub && typeof sub === 'object' && sub.sequence) {
+      form.payload_kind = String(sub.kind || '').indexOf('oligo') === 0 ? 'oligo' : 'peptide';
+      form.payload_value = String(sub.sequence);
+      return;
+    }
+    form.payload_value = '';
+  }
+
+  /** The glycans the library lists, grouped by class, as the selects and the box show them. */
+  function glycanList() { return (lib && lib.glycans) || []; }
+  function glycanDefaults() {
+    var d = (lib && lib.glycan_defaults) || {};
+    return Array.isArray(d.glycans) && d.glycans.length ? d.glycans
+      : glycanList().filter(function (g) { return g['default']; }).map(function (g) { return g.id; });
+  }
+  /** The glycoforms listed beside the target: the user's choice, else the library's default. */
+  function glycansChosen() { return form.glycans || glycanDefaults(); }
+
+  function chainRow(r) {
+    var id = 'sample-ch-' + r.key;
+    var name = h('input', {type: 'text', id: id + '-name', class: 'ch-name', 'aria-label': '链名称',
+                           placeholder: '名称，如 重链', spellcheck: 'false', autocomplete: 'off'});
+    name.value = r.name;
+    U.onText(name, function () { r.name = name.value; onEditSoon(); }, 0);
+    var copies = h('input', {type: 'number', min: 1, step: 1, id: id + '-copies', class: 'narrow ch-copies',
+                             'aria-label': '份数', placeholder: '1'});
+    copies.value = r.copies;
+    copies.addEventListener('input', function () { r.copies = copies.value; onEditSoon(); });
+    var sites = h('input', {type: 'number', min: 0, step: 1, id: id + '-sites', class: 'narrow ch-sites',
+                            'aria-label': '糖基化位点数', placeholder: '0'});
+    sites.value = r.sites;
+    sites.addEventListener('input', function () { r.sites = sites.value; onEditSoon(); });
+    var seq = h('textarea', {id: id + '-seq', class: 'ch-seq seq-input', rows: 2, spellcheck: 'false',
+                             'aria-label': '链序列 N→C', placeholder: '例如 EVQLVESGGGLVQPGG…'});
+    seq.value = r.sequence;
+    U.onText(seq, function () { r.sequence = seq.value; onEditSoon(); }, 0);
+    var del = h('button', {type: 'button', class: 'link small', id: id + '-del'}, '删除');
+    del.addEventListener('click', function () {
+      form.chains = form.chains.filter(function (x) { return x !== r; });
+      draw();
+      onEdit();
+    });
+    return h('div', {class: 'ch-row', 'data-key': r.key},
+      h('div', {class: 'row'}, h('span', {class: 'lbl muted'}, '名称'), name,
+        h('span', {class: 'lbl muted'}, '份数'), copies,
+        h('span', {class: 'lbl muted'}, '糖基化位点'), sites, del),
+      seq);
+  }
+
+  function glycanSelect() {
+    var sel = h('select', {id: 'sample-glycan', 'aria-label': '主糖型'});
+    var kinds = (lib && lib.glycan_kinds) || [];
+    var list = glycanList();
+    if (!list.length) sel.appendChild(h('option', {value: form.glycan}, form.glycan));
+    kinds.forEach(function (kd) {
+      var own = list.filter(function (g) { return g.kind === kd.id; });
+      if (!own.length) return;
+      var grp = h('optgroup', {label: kd.name_zh});
+      own.forEach(function (g) { grp.appendChild(h('option', {value: g.id}, g.name_zh)); });
+      sel.appendChild(grp);
+    });
+    sel.value = form.glycan;
+    if (!sel.value && list.length) sel.value = list[0].id;
+    sel.addEventListener('change', function () { form.glycan = sel.value; draw(); onEdit(); });
+    return sel;
+  }
+
+  function glycanBox() {
+    var box = h('details', {id: 'sample-glycans', class: 'paste-box'});
+    if (glycanOpen) box.open = true;
+    box.addEventListener('toggle', function () { glycanOpen = box.open; });
+    var chosen = glycansChosen();
+    box.appendChild(h('summary', null, '列出的糖型（' + chosen.length + ' 种）'));
+    var list = glycanList();
+    if (!list.length) {
+      box.appendChild(h('p', {class: 'hint'}, libState === 'failed' ? '糖型库未能载入。' : '正在载入糖型库…'));
+      return box;
+    }
+    box.appendChild(h('p', {class: 'hint'}, '勾选的糖型两两组合后列在「相关形式」中（位点多于 4 个时只列同一糖型的组合）。'));
+    var grid = h('div', {class: 'pg-list'});
+    list.forEach(function (g) {
+      var cb = h('input', {type: 'checkbox', id: 'sample-gl-' + g.id});
+      cb.checked = chosen.indexOf(g.id) >= 0;
+      cb.addEventListener('change', function () {
+        var ids = glycansChosen().filter(function (x) { return x !== g.id; });
+        if (cb.checked) ids = ids.concat([g.id]);
+        form.glycans = ids;
+        draw();
+        onEdit();
+      });
+      grid.appendChild(h('label', {class: 'pg-item'}, cb,
+        h('span', {}, g.name_zh + '（平均 +' + U.fmt(g.average, ',.2f') + ' Da）'),
+        g.note_zh ? h('span', {class: 'hint'}, g.note_zh) : null));
+    });
+    box.appendChild(grid);
+    return box;
+  }
+
+  function payloadBox() {
+    var box = h('details', {id: 'sample-payload', class: 'paste-box'});
+    if (payloadOpen || String(form.payload_value || '').trim()) box.open = true;
+    box.addEventListener('toggle', function () { payloadOpen = box.open; });
+    box.appendChild(h('summary', null, '载荷（抗体偶联药物，ADC）'));
+    var kindSel = select('payload_kind', PAYLOAD_KINDS, {id: 'sample-payload-kind', 'aria-label': '载荷的给出方式'});
+    var value = input('payload_value', {id: 'sample-payload-value', class: 'seq-input',
+                                        'aria-label': '载荷', placeholder: PAYLOAD_PH[form.payload_kind] || '',
+                                        inputmode: form.payload_kind === 'mass' ? 'decimal' : null,
+                                        style: {maxWidth: '22em'}});
+    var row = h('div', {class: 'row'}, h('span', {class: 'lbl muted'}, '载荷'), kindSel, value);
+    if (form.payload_kind === 'mass') {
+      row.appendChild(select('payload_mass_kind', [['average', '平均质量'], ['mono', '单同位素质量']],
+        {id: 'sample-payload-masskind', 'aria-label': '载荷质量类型'}));
+    }
+    box.appendChild(row);
+    var attach = h('select', {id: 'sample-payload-attach', 'aria-label': '连接方式'});
+    ((lib && lib.payload_attachments) || [{id: 'cys', name_zh: '半胱氨酸'}]).forEach(function (at) {
+      attach.appendChild(h('option', {value: at.id}, at.name_zh));
+    });
+    attach.value = form.payload_attach;
+    attach.addEventListener('change', function () { form.payload_attach = attach.value; draw(); onEdit(); });
+    var dar = h('input', {type: 'number', min: 1, step: 1, id: 'sample-maxdar', class: 'narrow',
+                          'aria-label': '最大载荷数', placeholder: '8'});
+    dar.value = form.max_dar;
+    dar.addEventListener('input', function () { form.max_dar = dar.value; onEditSoon(); });
+    box.appendChild(h('div', {class: 'row'}, h('span', {class: 'lbl muted'}, '连接方式'), attach,
+      h('span', {class: 'lbl muted'}, '最大载荷数'), dar,
+      h('span', {class: 'hint'}, '目标分子为未偶联形式（DAR 0），相关形式中列出 DAR 1…n；比对后按峰面积给出平均 DAR。')));
+    box.appendChild(msgBox('payload'));
+    return box;
+  }
+
   function rowsFromSpec(eg) {
     if (!eg || typeof eg !== 'object' || Array.isArray(eg)) return [];
     return Object.keys(eg).map(function (name) {
@@ -442,6 +682,16 @@
         if (!any) return null;
         spec.composition = comp;
       }
+    } else if (f.kind === 'protein') {
+      var chains = chainsSpec();
+      if (!chains) return null;
+      spec.chains = chains;
+      spec.disulfides = Number(f.disulfides) || 0;
+      if (f.glycan_state !== 'glycosylated') spec.glycan_state = f.glycan_state;
+      if (f.glycan && f.glycan !== DEFAULT_GLYCAN) spec.glycan = f.glycan;
+      if (f.glycans && f.glycans.length) spec.glycans = f.glycans.slice();
+      var pl = payloadSpec();
+      if (pl) spec.payload = pl;
     } else if (f.kind === 'mass') {
       if (f.mass === '' || !isFinite(Number(f.mass))) return null;
       spec.mass = Number(f.mass);
@@ -517,6 +767,13 @@
       ? spec.groups.map(function (id) { return String(id); }) : [];
     form.mass = spec.mass === undefined || spec.mass === null ? '' : String(spec.mass);
     form.mass_kind = spec.mass_kind || 'average';
+    form.chains = chainRowsFromSpec(spec.chains);
+    form.glycan_state = GLYCO_STATES.filter(function (o) { return o[0] === spec.glycan_state; }).length
+      ? spec.glycan_state : 'glycosylated';
+    form.glycan = spec.glycan ? String(spec.glycan) : DEFAULT_GLYCAN;
+    form.glycans = Array.isArray(spec.glycans) && spec.glycans.length
+      ? spec.glycans.map(function (g) { return String(g); }) : null;
+    payloadFromSpec(spec.payload);
     form.extra_formula = spec.extra_formula || '';
     form.linkage_convention = String(spec.linkage_convention || '').toLowerCase() === 'star_po' ? 'star_po' : 'star_ps';
     form.end_groups = rowsFromSpec(spec.end_groups);
@@ -572,6 +829,7 @@
     form.transformations = true; form.sm_groups = [];
     END_POS.forEach(function (p) { if (rowByName(form[p[0]])) form[p[0]] = 'OH'; });
     form.end_groups = []; form.conjugates = []; form.reference_mass = '';
+    form.chains = []; form.glycans = null; form.payload_value = '';
   }
 
   /** The engine's last result when it belongs to the form as it is now, else null. */
@@ -762,12 +1020,7 @@
       var termQ = helpBtn('sample:peptide-ends', 'N 端、C 端', {target: [fN, fC]});   // one "?" for both ends
       if (termQ) fC.appendChild(termQ);
       root.appendChild(h('div', {class: 'row'}, fN, fC,
-        field('二硫键', (function () {
-          var d = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ss', class: 'narrow'});
-          d.value = form.disulfides || 0;
-          d.addEventListener('input', function () { form.disulfides = d.value; onEditSoon(); });
-          return d;
-        })(), null, helpBtn('sample:disulfides', '二硫键'))));
+        ssField()));
       loadLibrary();
       var fS = field('合成工艺', select('synthesis', schemeOptions(), {id: 'sample-synthesis'}));
       fS.appendChild(helpBtn('sample:synthesis', '合成工艺'));
@@ -787,6 +1040,37 @@
       AA.forEach(function (L) { g2.appendChild(compInput(L, L, AA3[L])); });
       root.appendChild(h('div', {class: 'field'}, h('span', {class: 'lbl'}, '氨基酸个数', helpBtn('sample:aa-composition', '氨基酸个数', {target: g2})), g2));
       root.appendChild(msgBox('composition'));
+    }
+    if (k === 'protein') {
+      loadLibrary();
+      if (!form.chains.length) addChainRow('');
+      var chAdd = h('button', {type: 'button', class: 'small', id: 'sample-chain-add'}, '添加链');
+      chAdd.addEventListener('click', function () {
+        var r = addChainRow('');
+        draw();
+        focusEl('sample-ch-' + r.key + '-seq');
+        onEdit();
+      });
+      var chField = h('div', {class: 'field ch-field'});
+      chField.appendChild(h('span', {class: 'lbl'}, '链', helpBtn('sample:chains', '链', {target: chField})));
+      chField.appendChild(h('div', {class: 'grow'},
+        h('div', {class: 'eg-list', id: 'sample-chains'}, form.chains.map(function (r) { return chainRow(r); })),
+        h('div', {class: 'row'}, chAdd,
+          h('span', {class: 'hint'}, '每种链一行：序列按 N→C，「份数」= 分子中有几条这样的链，「糖基化位点」= 每条链上的 N-糖基化位点数。完整 IgG：重链 2 份、每份 1 个位点，轻链 2 份。'))));
+      root.appendChild(chField);
+      root.appendChild(msgBox('chains'));
+      var fGs = field('糖基化', select('glycan_state', GLYCO_STATES, {id: 'sample-glycostate', 'aria-label': '糖基化状态'}));
+      var fGm = form.glycan_state === 'glycosylated' ? field('主糖型', glycanSelect()) : null;
+      var glyQ = helpBtn('sample:glycan', '糖基化与主糖型', {target: fGm ? [fGs, fGm] : [fGs]});
+      if (glyQ) (fGm || fGs).appendChild(glyQ);
+      root.appendChild(h('div', {class: 'row'}, ssField(), fGs, fGm));
+      if (form.glycan_state === 'glycosylated') {
+        var gbox = glycanBox();
+        root.appendChild(h('div', {class: 'paste-head'}, gbox,
+          helpBtn('sample:glycan-list', '列出的糖型', {target: gbox})));
+      }
+      var pbox2 = payloadBox();
+      root.appendChild(h('div', {class: 'paste-head'}, pbox2, helpBtn('sample:payload', '载荷（ADC）', {target: pbox2})));
     }
     if (k === 'mass') {
       var m = input('mass', {id: 'sample-mass', type: 'number', step: 'any', placeholder: '例如 7012.35', style: {width: '10em'}});
@@ -855,6 +1139,14 @@
     var el = id && document.getElementById(id);
     if (el) el.focus();
     return !!el;
+  }
+
+  /** The 二硫键 field: the whole molecule's disulfide count (peptides and proteins). */
+  function ssField() {
+    var d = h('input', {type: 'number', min: 0, step: 1, id: 'sample-ss', class: 'narrow'});
+    d.value = form.disulfides || 0;
+    d.addEventListener('input', function () { form.disulfides = d.value; onEditSoon(); });
+    return field('二硫键', d, null, helpBtn('sample:disulfides', '二硫键'));
   }
 
   function compInput(letter, label, title) {
@@ -1065,6 +1357,7 @@
       if (!root) return;
       refreshConjSelects();
       refreshPeptideBoxes();
+      refreshProteinBoxes();
       refreshSmGroupBox();
       if (!isOligo(form.kind)) return;
       refreshEndSelects();
@@ -1243,6 +1536,14 @@
     if (/ps_count|硫代连接数|未用 '\*' 标出硫代位置/.test(t)) return starPo() ? 'linkage' : 'ps';
     if (/连接约定/.test(t)) return 'linkage';
     if (/缀合物/.test(t)) return hasConj(form.kind) ? 'conjugates' : '';
+    // a protein: the payload's own messages under its box, the glycans' among the general ones
+    // (they name no field of the form), everything else (the chains and their residues) under
+    // the chain rows
+    if (form.kind === 'protein') {
+      if (/载荷/.test(t)) return 'payload';
+      if (/糖型|糖基化状态/.test(t)) return '';
+      return 'chains';
+    }
     if (/附加组成/.test(t)) return 'extra';
     if (/碱基组成|组成文字/.test(t)) return 'composition';
     var k = form.kind;
@@ -1853,7 +2154,37 @@
         x.label_zh || '', ' · Δ ', U.fmt(x.delta_da, '+.3f'), ' Da (', U.fmt(x.delta_ppm, '+.1f'), ' ppm) · ',
         x.basis === 'mono' ? '单同位素' : '平均质量');
     })));
+    distributionNotes(box, m);
     schemeGuessNote(box, m);
+  }
+
+  /** The payload (DAR) and glycoform distributions of a protein target's match: the share of each
+      form among the species matched, by peak area, and the average DAR. */
+  function distributionNotes(box, m) {
+    var d = m && m.dar;
+    if (d && d.distribution && d.distribution.length) {
+      box.appendChild(h('h4', null, '载荷分布（DAR）：平均 ' + U.fmt(d.average, ',.2f')));
+      box.appendChild(h('table', {class: 'grid static dist-table', id: 'sample-dar'},
+        h('thead', null, h('tr', null, h('th', {class: 'num'}, '载荷数 n'), h('th', {class: 'num'}, '相对量'), h('th', {class: 'num'}, '占比 %'))),
+        h('tbody', null, d.distribution.map(function (x) {
+          return h('tr', null, h('td', {class: 'num'}, String(x.n)),
+            h('td', {class: 'num'}, U.fmt(x.amount, ',.1f')),
+            h('td', {class: 'num'}, U.fmt(x.percent, ',.1f')));
+        }))));
+      box.appendChild(h('p', {class: 'hint'}, d.basis_zh + '。还原后分别测轻重链时，整体 DAR 为各链平均值之和（IgG：2×轻链 + 2×重链）。'));
+    }
+    var g = m && m.glycoforms;
+    if (g && g.distribution && g.distribution.length) {
+      box.appendChild(h('h4', null, '糖型分布'));
+      box.appendChild(h('table', {class: 'grid static dist-table', id: 'sample-glycodist'},
+        h('thead', null, h('tr', null, h('th', null, '糖型'), h('th', {class: 'num'}, '相对量'), h('th', {class: 'num'}, '占比 %'))),
+        h('tbody', null, g.distribution.map(function (x) {
+          return h('tr', null, h('td', null, x.label),
+            h('td', {class: 'num'}, U.fmt(x.amount, ',.1f')),
+            h('td', {class: 'num'}, U.fmt(x.percent, ',.1f')));
+        }))));
+      box.appendChild(h('p', {class: 'hint'}, g.basis_zh + '。'));
+    }
   }
 
   /** The guessed synthesis scheme (only for a peptide whose scheme was given as unknown). */

@@ -686,8 +686,32 @@ def _sample_section(doc: Document, final: dict) -> None:
                             fmt(m.get("delta_da"), 4), fmt(m.get("delta_ppm"), 1)] for m in ms],
                           widths=[1.8, 2.2, 1.0, 1.4, 1.4, 1.0, 0.9],
                           align=["l", "l", "l", "r", "r", "r", "r"]))
+        _distributions(doc, match)
         for n in match.get("notes_zh") or ():
             doc.add(Para(n, "note"))
+
+
+def _distributions(doc: Document, match: dict) -> None:
+    """The payload (DAR) and glycoform distributions a protein target's match gives: the share of
+    each form among the species matched, and the average DAR."""
+    dar = match.get("dar")
+    if isinstance(dar, dict) and dar.get("distribution"):
+        doc.add(Heading(3, "载荷分布（DAR）"))
+        doc.add(Table(["载荷数（n）", "相对量", "占比 (%)"],
+                      [[str(d.get("n")), fmt(d.get("amount"), 1), fmt(d.get("percent"), 1)]
+                       for d in dar["distribution"]],
+                      widths=[1.6, 1.6, 1.4], align=["r", "r", "r"]))
+        doc.add(Para(f"平均载荷数（DAR）{fmt(dar.get('average'), 2)}；{dar.get('basis_zh') or ''}。"
+                     "还原后分别测定轻重链时，整体 DAR 为各链平均值之和（IgG：2×轻链 + 2×重链）。",
+                     "small"))
+    gly = match.get("glycoforms")
+    if isinstance(gly, dict) and gly.get("distribution"):
+        doc.add(Heading(3, "糖型分布"))
+        doc.add(Table(["糖型", "相对量", "占比 (%)"],
+                      [[str(d.get("label")), fmt(d.get("amount"), 1), fmt(d.get("percent"), 1)]
+                       for d in gly["distribution"]],
+                      widths=[2.4, 1.6, 1.4], align=["l", "r", "r"]))
+        doc.add(Para(f"{gly.get('basis_zh') or ''}。", "small"))
 
 
 def _related_note(r: dict) -> str:

@@ -26,6 +26,7 @@ from typing import Any, Callable
 #: the bundled methods' names in Chinese (the method files' own description is kept beside)
 METHOD_TITLES_ZH = {
     "hilic_glycan": "HILIC 正离子 ESI：释放的聚糖与糖肽",
+    "iprp_neg_long_rna": "离子对 LC（反相或 HILIC）负离子 ESI：长链 RNA（向导 RNA、mRNA 片段，5–50 kDa，电荷 5–60）",
     "iprp_neg_oligo": "离子对反相（TEA/HFIP）负离子 ESI-ToF：寡核苷酸",
     "orbitrap_iprp_neg_oligo": "离子对 LC（反相或 HILIC）负离子 Orbitrap 140k：寡核苷酸及其偶联物",
     "orbitrap_rna_digest_map": "RNA 酶切图谱：离子对 LC 负离子 Orbitrap 140k，固定保留时间窗口",

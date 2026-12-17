@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from lcmsdeconv.chem import glycan_library
 from lcmsdeconv.chem.formula import Formula
 from lcmsdeconv.chem.modifications import MODIFICATIONS
 from lcmsdeconv.chem.target import (
@@ -14,6 +15,7 @@ from lcmsdeconv.chem.target import (
     ISOTOPE_STEP,
     RNA_RESIDUES,
     compute,
+    library,
     match,
     parse_formula,
     related,
@@ -346,7 +348,7 @@ def test_formula_and_kind_errors_in_chinese():
     assert "请输入分子式" in err({"kind": "formula", "formula": ""})
     assert "括号" in err({"kind": "formula", "formula": "Ca(OH2"})
     assert "为负" in err({"kind": "formula", "formula": "C6H-2"})
-    assert "类型" in err({"kind": "protein"})
+    assert "类型" in err({"kind": "virus"})
     assert "类型" in err({})
     assert err("C6H12O6")  # not a mapping
 
@@ -1089,7 +1091,7 @@ def test_library_listing_matches_the_targets():
 
     lib = library()
     ids = [r["id"] for r in lib["residues"] + lib["spacers"]]
-    assert len(ids) == len(set(ids)) == 45 and len(lib["end_groups"]) == 19
+    assert len(ids) == len(set(ids)) == 45 and len(lib["end_groups"]) == 20
     by = {r["id"]: r for r in lib["residues"] + lib["spacers"]}
     assert by["d5mC"]["vendor_codes"] == ["iMe-dC"] and "dMeC" in by["d5mC"]["aliases"]
     assert "MeC" in by["d5mC"]["backbone_aliases"] and "MeC" not in by["d5mC"]["aliases"]
@@ -1413,3 +1415,163 @@ def test_formula_transformation_named_in_the_match():
     m = match(t, species)
     labels = {x["species_id"]: x["label_zh"] for x in m["matches"]}
     assert labels[2].startswith("目标分子 +O")
+
+
+# --------------------------------------------------------------------------------- proteins
+HC = ("EVQLVESGGGLVQPGGSLRLSCAASGFNIKDTYIHWVRQAPGKGLEWVARIYPTNGYTRYADSVKGRFTISADTSKNTAYLQMNS"
+      "LRAEDTAVYYCSRWGGDGFYAMDYWGQGTLVTVSSASTKGPSVFPLAPSSKSTSGGTAALGCLVKDYFPEPVTVSWNSGALTSGV"
+      "HTFPAVLQSSGLYSLSSVVTVPSSSLGTQTYICNVNHKPSNTKVDKKVEPKSCDKTHTCPPCPAPELLGGPSVFLFPPKPKDTLM"
+      "ISRTPEVTCVVVDVSHEDPEVKFNWYVDGVEVHNAKTKPREEQYNSTYRVVSVLTVLHQDWLNGKEYKCKVSNKALPAPIEKTIS"
+      "KAKGQPREPQVYTLPPSRDELTKNQVSLTCLVKGFYPSDIAVEWESNGQPENNYKTTPPVLDSDGSFFLYSKLTVDKSRWQQGNV"
+      "FSCSVMHEALHNHYTQKSLSLSPGK")
+LC = ("DIQMTQSPSSLSASVGDRVTITCRASQDVNTAVAWYQQKPGKAPKLLIYSASFLYSGVPSRFSGSRSGTDFTLTISSLQPEDFAT"
+      "YYCQQHYTTPPTFGQGTKVEIKRTVAAPSVFIFPPSDEQLKSGTASVVCLLNNFYPREAKVQWKVDNALQSGNSQESVTEQDSKD"
+      "STYSLSSTLTLSKADYEKHKVYACEVTHQGLSSPVTKSFNRGEC")
+MAB = {"kind": "protein", "name": "单抗",
+       "chains": [{"name": "重链", "sequence": HC, "copies": 2, "glycan_sites": 1},
+                  {"name": "轻链", "sequence": LC, "copies": 2}],
+       "disulfides": 16}
+
+
+def test_protein_mass_is_the_chains_plus_the_glycans():
+    """An IgG's mass: its four chains, less two H per disulfide, plus one glycan per site."""
+    r = ok(MAB)
+    chains = Formula(peptide_formula(HC)) * 2 + Formula(peptide_formula(LC)) * 2
+    glycans = Formula(glycan_library.formula("G0F")) * 2
+    want = chains - Formula("H2") * 16 + glycans
+    assert r["average_mass"] == pytest.approx(float(want.avg_mass), abs=1e-6)
+    assert r["mono_mass"] == pytest.approx(float(want.mono_mass), abs=1e-6)
+    assert r["details"]["n_chains"] == 4 and r["details"]["glycan_sites"] == 2
+    assert r["details"]["glycan"] == "G0F"
+    assert "2 个糖基化位点" in r["description_zh"]
+    # a reduced, deglycosylated light chain: no glycan, no disulfide
+    one = ok({"kind": "protein", "chains": [{"name": "轻链", "sequence": LC}]})
+    assert one["average_mass"] == pytest.approx(float(Formula(peptide_formula(LC)).avg_mass),
+                                                abs=1e-6)
+
+
+def test_protein_glycoforms_are_the_combinations_of_its_sites():
+    """Two sites give the pairs of glycoforms, and the pairs of equal mass are noted."""
+    r = ok(MAB)
+    glyco = {x["label_zh"]: x for x in r["related"] if x["kind"] == "glycoform"}
+    assert "糖型 G0F/G1F" in glyco and "糖型 G1F/G1F" in glyco
+    assert "糖型 G0F/G0F" not in glyco  # that is the target itself
+    g1 = glyco["糖型 G0F/G1F"]
+    assert g1["delta_average"] == pytest.approx(
+        float((glycan_library.formula("G1F") - glycan_library.formula("G0F")).avg_mass), abs=1e-6)
+    assert g1["glycoform"] == "G0F/G1F"
+    # G0F/G2F and G1F/G1F hold the same sugars: MS1 cannot tell them apart
+    assert "G1F/G1F" in glyco["糖型 G0F/G2F"]["isobaric_zh"]
+    # one site: the plain glycoforms, no pairs
+    one = ok(dict(MAB, chains=[{"name": "重链", "sequence": HC, "glycan_sites": 1}],
+                  disulfides=0))
+    labels = {x["label_zh"] for x in one["related"] if x["kind"] == "glycoform"}
+    assert "糖型 G1F" in labels and "糖型 —" in labels
+
+
+def test_protein_terminal_variants_and_modifications():
+    """The C-terminal Lys and N-terminal pyroGlu variants of the chains, glycation and more."""
+    rel = {x["kind"]: x for x in ok(MAB)["related"]}
+    assert rel["c_term_lys_1"]["delta_average"] == pytest.approx(-128.17, abs=0.02)
+    assert "c_term_lys_2" in rel and "c_term_lys_3" not in rel   # two heavy chains
+    assert rel["pyroglu_E_1"]["delta_average"] == pytest.approx(-18.015, abs=0.01)
+    assert "pyroglu_E_2" in rel and "pyroglu_Q_1" not in rel     # only the heavy chain starts E
+    assert rel["glycation_1"]["delta_average"] == pytest.approx(162.14, abs=0.02)
+    assert rel["deamidation_1"]["delta_average"] == pytest.approx(0.985, abs=0.01)
+    assert rel["oxidation_1"]["delta_average"] == pytest.approx(16.0, abs=0.01)
+    # a chain that does not end in K and does not start with Q/E has neither variant
+    plain = ok({"kind": "protein", "chains": [{"sequence": "ASTKGPSVFPLAP"}]})
+    kinds = {x["kind"] for x in plain["related"]}
+    assert not [k for k in kinds if k.startswith(("c_term_lys", "pyroglu"))]
+
+
+def test_protein_deglycosylation_and_aglycosylation():
+    """PNGase F leaves Asp at every site (+0.98 Da); "none" leaves the sites bare."""
+    bare = ok(dict(MAB, glycan_state="none"))
+    png = ok(dict(MAB, glycan_state="pngase"))
+    assert png["average_mass"] - bare["average_mass"] == pytest.approx(2 * 0.984, abs=0.01)
+    assert not [x for x in png["related"] if x["kind"] == "glycoform"]
+    assert "PNGase" in png["description_zh"]
+    # a site-less target says so and computes without glycans
+    none = compute({"kind": "protein", "chains": [{"sequence": LC}], "glycan_state": "glycosylated"})
+    assert none["ok"] and any("没有给出糖基化位点数" in w for w in none["warnings_zh"])
+
+
+def test_adc_payload_series_and_average_dar():
+    """An ADC lists its payload series, and the matched species give the average DAR."""
+    payload = {"formula": "C47H62N4O13S", "attach": "cys", "max_dar": 8}
+    t = compute(dict(MAB, name="ADC", disulfides=12, payload=payload))
+    assert t["ok"], t["errors_zh"]
+    dar = [x for x in t["related"] if x["kind"] == "dar_2"]
+    assert len(dar) == 1
+    step = float((Formula("C47H62N4O13S") + Formula("H")).avg_mass)
+    assert dar[0]["delta_average"] == pytest.approx(2 * step, abs=1e-6)
+    assert dar[0]["payload_count"] == 2 and dar[0]["glycoform"] == "G0F/G0F"
+    assert any(x["kind"] == "dar_2_glycoform" and x["glycoform"] == "G0F/G1F"
+               for x in t["related"])
+    assert "dar_9" not in {x["kind"] for x in t["related"]}
+    # species at DAR 0, 2, 4, 6, 8 with areas: the weighted average DAR
+    areas = {0: 5.0, 2: 30.0, 4: 40.0, 6: 20.0, 8: 5.0}
+    species = [{"id": i, "name": f"D{n}", "mass": t["average_mass"] + n * step,
+                "mass_type": "average", "mass_average": t["average_mass"] + n * step, "area": a}
+               for i, (n, a) in enumerate(areas.items())]
+    m = match(t, species)
+    assert m["dar"]["average"] == pytest.approx(3.8, abs=1e-6)
+    assert [d["n"] for d in m["dar"]["distribution"]] == [0, 2, 4, 6, 8]
+    assert m["dar"]["distribution"][2]["percent"] == pytest.approx(40.0, abs=1e-6)
+    assert m["dar"]["basis"] == "area"
+    assert any("平均 3.80" in n for n in m["notes_zh"])
+    # the glycoform distribution counts the target itself as the main glycoform
+    assert m["glycoforms"]["distribution"][0]["label"] == "G0F/G0F"
+    assert m["glycoforms"]["distribution"][0]["percent"] == pytest.approx(100.0, abs=1e-6)
+
+
+def test_adc_payload_given_by_its_own_spec_or_mass():
+    """A payload may be a peptide, an oligonucleotide or a mass; a mass gives one mass kind."""
+    base = dict(MAB, disulfides=12)
+    pep = compute(dict(base, payload={"spec": {"kind": "peptide_sequence", "sequence": "GFLG"},
+                                      "attach": "lys", "max_dar": 2}))
+    assert pep["ok"], pep["errors_zh"]
+    one = next(x for x in pep["related"] if x["kind"] == "dar_1")
+    want = float((Formula(peptide_formula("GFLG")) - Formula("H2O")).avg_mass)
+    assert one["delta_average"] == pytest.approx(want, abs=1e-6)
+    by_mass = compute(dict(base, payload={"mass": 1000.0, "mass_kind": "average", "max_dar": 2}))
+    assert by_mass["ok"], by_mass["errors_zh"]
+    m1 = next(x for x in by_mass["related"] if x["kind"] == "dar_1")
+    assert m1["delta_average"] == pytest.approx(1000.0 + 1.008, abs=0.01)
+    assert m1["delta"] is None and m1["mono_mass"] is None and m1["formula"] is None
+    assert any("只给了平均质量" in w for w in by_mass["warnings_zh"])
+    # a payload without any composition, and two ways at once, are errors
+    assert not compute(dict(base, payload={"attach": "cys"}))["ok"]
+    two = compute(dict(base, payload={"formula": "CH4", "mass": 16.0}))
+    assert not two["ok"] and any("只能用一种方式" in e for e in two["errors_zh"])
+
+
+def test_protein_input_errors():
+    """A protein target says what is wrong: no chains, a bad letter, too many disulfides."""
+    assert any("请输入蛋白的链" in e for e in compute({"kind": "protein"})["errors_zh"])
+    bad = compute({"kind": "protein", "chains": [{"name": "甲链", "sequence": "ACDXGK"}]})
+    assert not bad["ok"] and any(e.startswith("甲链：") for e in bad["errors_zh"])
+    ss = compute({"kind": "protein", "chains": [{"sequence": "ACDGK"}], "disulfides": 2})
+    assert not ss["ok"] and any("半胱氨酸" in e for e in ss["errors_zh"])
+    unknown = compute(dict(MAB, glycan="G7F"))
+    assert not unknown["ok"] and any("未知的糖型" in e for e in unknown["errors_zh"])
+    listed = compute(dict(MAB, glycans=["G0F", "Man5", "nope"]))
+    assert listed["ok"] and any("nope" in w for w in listed["warnings_zh"])
+    assert {x["glycoform"] for x in listed["related"] if x["kind"] == "glycoform"} == {
+        "G0F/Man5", "Man5/Man5"}
+
+
+def test_glycan_library_masses():
+    """The glycans' masses are the sums of their monosaccharide residues."""
+    assert glycan_library.masses("G0F")[0] == pytest.approx(1444.5339, abs=1e-3)
+    assert glycan_library.masses("G1F")[0] == pytest.approx(1606.5867, abs=1e-3)
+    assert glycan_library.masses("G2F")[0] == pytest.approx(1768.6395, abs=1e-3)
+    assert glycan_library.masses("Man5")[0] == pytest.approx(1216.4229, abs=1e-3)
+    assert glycan_library.masses("G0F-GlcNAc")[0] == pytest.approx(1241.4545, abs=1e-3)
+    assert glycan_library.masses("none") == (0.0, 0.0)
+    assert glycan_library.combination_label(("G0F", "none")) == "G0F/—"
+    lib = library()
+    ids = [g["id"] for g in lib["glycans"]]
+    assert ids[0] == "G0F" and "Man9" in ids
+    assert [a["id"] for a in lib["payload_attachments"]] == ["cys", "lys", "none"]

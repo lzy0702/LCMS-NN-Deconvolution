@@ -6,6 +6,34 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Antibodies and antibody-drug conjugates: a target of several chains, its glycoforms and the
+  payload (DAR) distribution** (`chem.target`'s new `protein` kind, `chem.glycan_library`). The
+  sample is given as chains (sequence N->C, how many copies of each, how many N-glycosylation
+  sites each carries), a glycosylation state (glycosylated by a main glycoform, PNGase F
+  deglycosylated with Asn->Asp, or no glycan), the glycoforms to list, and one payload - a
+  formula, a mass, or a sample spec of its own, so the payload can be a small molecule, a
+  peptide, an oligonucleotide or another protein - with its attachment (cysteine +H, lysine
+  -H2O, none) and the highest payload count to list. The glycoform library holds 18 entries
+  (G0F, G1F, G2F, G0, G1, G2, the GlcNAc-trimmed pair, Man5-Man9, the mono- and disialylated
+  forms and NeuGc), each a sum of anhydro monosaccharide residues. The related forms hold the
+  glycoform combinations over the sites (unordered, written `G0F/G1F`, equal-mass combinations
+  marked on each other), DAR 1..n and each with the first six glycoforms, C-terminal lysine,
+  N-terminal pyroglutamate, glycation, deamidation and methionine oxidation. After a comparison,
+  the payload (DAR) and glycoform distributions are reported with the average DAR, weighted by
+  the matched species' peak areas (results.json's `match`, the report, the web page's sample
+  panel; a reduced antibody's chains are not added up for the user). An IgG of 148 kDa computes
+  in about 0.2 s with 36 related forms, an ADC on top of it with 92.
+- **A method and a synthetic preset for long RNA** (`iprp_neg_long_rna`,
+  `synth --preset long_rna`): the ion-pairing oligonucleotide method with RNA as the compound
+  class, 5 000-50 000 Da, z 5-60 (a 48 kDa fragment carries up to 60 charges over m/z 800-2500)
+  and a 1 Da linking floor, the average mass primary. The preset renders a 75-100 nt RNA with its
+  n-1, n+1, cyanoethyl, PS->PO and 2'-O-methyl family. On its runs the main species are found to
+  1.0-1.7 ppm, against 5.6-17.2 ppm with the oligonucleotide method, and nothing below 1 % is
+  found at this size (docs/validation.md, "Long RNA").
+- **The 5' cap of an mRNA or guide RNA**: `cap1` (Cap1, m7GpppNm, the net C12H18N5O13P3 including
+  the first nucleotide's 2'-O-methyl) among the nucleic-acid end groups, with its uncapped (ppp,
+  pp), Cap0 (-CH2) and unmethylated-cap impurities, the last marked as having the same mass as
+  Cap0. Cap0, ARCA, ppp, pp and p were already there.
 - **Manual calculations on the web page's spectra, kept with the review** (`web/app/src/manual_core.js`,
   `ui/manual.js`). A 手工计算 panel under the spectrum of the free viewer and of the review: in
   pick mode (the spectrum's 「选峰」 tool or M) a click picks or drops a peak (apex, half-height

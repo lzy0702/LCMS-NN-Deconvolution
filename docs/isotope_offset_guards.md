@@ -212,7 +212,7 @@ is resolved where the mass times the square root of its m/z is under a constant.
 | --- | --- | --- |
 | `rda_iprp_neg_oligo` | time-of-flight, 15 000 | up to about 7.5 kDa |
 | `sec_native` | time-of-flight, 20 000 | up to about 10 kDa |
-| `iprp_neg_oligo`, `rplc_pos_protein`, `polymer_pos`, `hilic_glycan`, `small_molecule_switching` | time-of-flight, 30 000 | up to about 15 kDa |
+| `iprp_neg_oligo`, `iprp_neg_long_rna`, `rplc_pos_protein`, `polymer_pos`, `polymer_nh4_pos`, `hilic_glycan`, `small_molecule_switching` | time-of-flight, 30 000 | up to about 15 kDa |
 | `qtof_rplc_pos_peptide` | time-of-flight, 45 000 | up to about 22.5 kDa |
 | `orbitrap_iprp_neg_oligo` | Orbitrap, 140 000 at m/z 200 | mass x sqrt(m/z) under about 993 000: up to 31 kDa at m/z 1000, 20 kDa at m/z 2500, 16 kDa at m/z 4000 |
 | `orbitrap_topdown` | Orbitrap, 120 000 at m/z 200 | mass x sqrt(m/z) under about 851 000: up to 27 kDa at m/z 1000, 17 kDa at m/z 2500, 13.5 kDa at m/z 4000 |

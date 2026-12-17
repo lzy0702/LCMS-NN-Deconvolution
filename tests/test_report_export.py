@@ -469,6 +469,37 @@ def test_sample_sheet_keeps_the_keys_and_values_of_an_earlier_sample():
     assert rows["mass_kind"][2] == "average" and rows["mass_kind"][3] == "质量类型：平均"
 
 
+def test_adc_dar_and_glycoform_tables():
+    """An ADC sample: the report holds the payload (DAR) and glycoform distributions."""
+    pytest.importorskip("lcmsdeconv.chem.target")
+    from lcmsdeconv.chem.target import compute
+    from lcmsdeconv.chem.target import match as match_target
+    from lcmsdeconv.report.document import build_document
+
+    spec = {"kind": "protein", "name": "ADC",
+            "chains": [{"name": "重链", "sequence": "EVQLVESGGGLVQPGGSLRK", "copies": 2,
+                        "glycan_sites": 1}],
+            "payload": {"formula": "C47H62N4O13S", "attach": "cys", "max_dar": 4}}
+    t = compute(spec)
+    assert t["ok"], t["errors_zh"]
+    step = next(x for x in t["related"] if x["kind"] == "dar_1")["delta_average"]
+    species = [{"id": i, "name": f"DAR {n}", "mass": t["average_mass"] + n * step,
+                "mass_type": "average", "mass_average": t["average_mass"] + n * step,
+                "area": a}
+               for i, (n, a) in enumerate(((0, 10.0), (2, 60.0), (4, 30.0)))]
+    m = match_target(t, species)
+    assert m["dar"]["average"] == pytest.approx(2.4, abs=1e-6)
+    review = make_review()
+    review["sample"] = spec
+    b = make_bundle()
+    fin = final_results(b, review, {"target": t, "match": m})
+    text = build_document(b, review, {"figures": False}, final=fin).text()
+    for s in ("蛋白（多条链）", "重链（20 个残基，2 份，1 个糖基化位点）", "载荷分布（DAR）",
+              "平均载荷数（DAR）2.40", "2×轻链 + 2×重链", "糖型分布", "G0F/G0F",
+              "C47H62N4O13S，半胱氨酸"):
+        assert s in text, s
+
+
 def test_formula_line_of_a_sample_given_by_its_mass():
     from lcmsdeconv.report.document import build_document
 

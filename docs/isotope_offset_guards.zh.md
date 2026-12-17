@@ -115,7 +115,7 @@
 | --- | --- | --- |
 | `rda_iprp_neg_oligo` | 飞行时间，15 000 | 约 7.5 kDa 以下 |
 | `sec_native` | 飞行时间，20 000 | 约 10 kDa 以下 |
-| `iprp_neg_oligo`、`rplc_pos_protein`、`polymer_pos`、`hilic_glycan`、`small_molecule_switching` | 飞行时间，30 000 | 约 15 kDa 以下 |
+| `iprp_neg_oligo`、`iprp_neg_long_rna`、`rplc_pos_protein`、`polymer_pos`、`polymer_nh4_pos`、`hilic_glycan`、`small_molecule_switching` | 飞行时间，30 000 | 约 15 kDa 以下 |
 | `qtof_rplc_pos_peptide` | 飞行时间，45 000 | 约 22.5 kDa 以下 |
 | `orbitrap_iprp_neg_oligo` | Orbitrap，m/z 200 处 140 000 | 质量 x sqrt(m/z) 小于约 993 000：m/z 1000 处至 31 kDa，m/z 2500 处至 20 kDa，m/z 4000 处至 16 kDa |
 | `orbitrap_topdown` | Orbitrap，m/z 200 处 120 000 | 质量 x sqrt(m/z) 小于约 851 000：m/z 1000 处至 27 kDa，m/z 2500 处至 17 kDa，m/z 4000 处至 13.5 kDa |
