@@ -20,6 +20,13 @@ the method sets none.
   synthetic oligonucleotide run is marked too), so nothing is merged, dropped or left out of the
   total: amounts and every other output are as before. The page can show only the candidates or
   hide them, and sets one verdict for every species its filters show (「批量判定…」, with undo).
+- **A method for RNA digest maps** (`orbitrap_rna_digest_map`, new): `orbitrap_iprp_neg_oligo`
+  with RNA as the compound class and fixed retention-time regions (`regions.source: fixed`, 0.5
+  min windows over the whole run or its analysis window; `regions.mass_traces` off). On the 32
+  public RNase 4 and T1 digest maps of PXD033334, one method with fixed regions instead of
+  ion-current regions found more of the published digest products on every run (2358 of 2941
+  against 1873), listing a third more species at a median of 274 s a run against 185 s. Every
+  other method is as before. See "Digest maps: fixed regions" in docs/usage.md.
 - **Results compared on their own page** (the browser's 「结果对比」, a new tab before 「说明」;
   Alt+7 opens it and Alt+8 now opens 「说明」). 「加入结果对比」 on the results page keeps the
   current result's species list (adduct forms and species left out of the table are not kept)

@@ -1049,6 +1049,7 @@ METHOD_TITLES_ZH = {
     "hilic_glycan": "HILIC，正离子 ESI：释放的聚糖与糖肽",
     "iprp_neg_oligo": "离子对反相 LC（TEA/HFIP），负离子 ESI-ToF：寡核苷酸",
     "orbitrap_iprp_neg_oligo": "离子对 LC（反相或 HILIC），负离子 ESI，Orbitrap 140k：寡核苷酸及其偶联物",
+    "orbitrap_rna_digest_map": "RNA 酶切图谱：离子对 LC，负离子 ESI，Orbitrap 140k，固定保留时间窗口",
     "orbitrap_topdown": "Orbitrap 或 FT-ICR：同位素分开的完整蛋白",
     "polymer_pos": "反相或 SEC，正离子 ESI：合成聚合物（PEG 等）",
     "qtof_rplc_pos_peptide": "反相 LC，正离子 ESI，Q-TOF 全轮廓谱：合成多肽及其杂质",

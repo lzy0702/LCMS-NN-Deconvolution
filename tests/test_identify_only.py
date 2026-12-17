@@ -93,7 +93,8 @@ def test_the_unit_is_known_by_its_mass_and_only_the_rda_method_lists_its_states(
         if name != "rda_iprp_neg_oligo":
             other = Method.load(name).deconvolution.adducts
             assert "TPAO" not in other.include
-            assert other.identify_only == (["+TBAO"] if name == "orbitrap_iprp_neg_oligo" else [])
+            tbao = ("orbitrap_iprp_neg_oligo", "orbitrap_rna_digest_map")
+            assert other.identify_only == (["+TBAO"] if name in tbao else [])
 
 
 def test_as_a_region_adduct_the_unit_is_a_column_and_left_out_a_species_of_its_own():

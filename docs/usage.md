@@ -81,6 +81,7 @@ lcmsdeconv process run.mzML -m my_method.yaml -o results/
 | `rplc_pos_protein` | reversed-phase, positive, intact protein or peptide |
 | `qtof_rplc_pos_peptide` | Q-TOF (resolving power about 45 000), reversed-phase, positive, synthetic peptides of 0.5-12 kDa and their synthesis impurities (z 1-8; charges read from the isotope spacing with the neighbour's share, the floor of full-profile spectra taken off: see "Full-profile spectra" below) |
 | `iprp_neg_oligo` | ion-pairing reversed-phase (triethylamine/hexafluoroisopropanol), negative, oligonucleotides |
+| `orbitrap_rna_digest_map` | the RNase digest map of an RNA (mRNA, tRNA, a long guide RNA): `orbitrap_iprp_neg_oligo` with RNA as the compound class and fixed retention-time regions over the whole run (see "Digest maps: fixed regions" below) |
 | `orbitrap_iprp_neg_oligo` | Orbitrap, ion-pairing reversed phase or HILIC, negative, oligonucleotides and conjugates (800-60 000 Da, z 1-40, singly charged species off; a +201.35 Da form (tributylamine N-oxide, `+TBAO`) identified at the run level, `deconvolution.adducts.identify_only`; set it to `[]` for a mobile phase without tributylamine) |
 | `rda_iprp_neg_oligo` | Waters RDa (BioAccord) time-of-flight, resolving power 15 000, lockspray correction on Leu-enkephalin [M-H]-, ion-pairing reversed phase with tripropylamine/HFIP (TPAO adducts, and the forms of a +177.16 Da unit of unknown composition identified at the run level, `deconvolution.adducts.identify_only`; for TEA/HFIP remove TPAO from `deconvolution.adducts.include`, and the unit's states then go unused), negative, oligonucleotides and conjugates |
 | `sec_native` | size exclusion, native electrospray, complexes and aggregates |
@@ -257,7 +258,8 @@ ion alone makes no species there, as singly charged background, or an envelope o
 z = 1, would make one; the gate counts z = 1 as one of a species' charge states only where its
 envelope has no peaks between its isotopologues, while the candidate pick counts every z = 1 vote
 beside another charge state and the fit still covers a voted z = 1 the gate rejected
-(`architecture.md`, section 3). All three set `set_aside_later_elutions: true`: a species at the
+(`architecture.md`, section 3). All three, and `orbitrap_rna_digest_map`, set
+`set_aside_later_elutions: true`: a species at the
 main species' mass, at most a twentieth of it, starting more than 0.2 min after the main species'
 band and the same molecule by its resolved isotopes - its tail past its band and its re-elution when
 the column is washed - is named in the main species' flags instead of being reported, and so are the
@@ -326,6 +328,31 @@ scans either side of its region, beyond the window too. Re-integrating a trace i
 application keeps to the window the result was processed with, and the area-% purity follows the
 purity signal's new peak table. A window that holds no MS scans raises a warning, and so does one
 that holds no scans of a polarity processed, saying where that polarity's scans are.
+
+### Digest maps: fixed regions
+
+`orbitrap_rna_digest_map` is `orbitrap_iprp_neg_oligo` for the RNase digest map of an RNA (an
+mRNA, a tRNA, a long guide RNA) with two changes: RNA as the compound class (`ps_rna` stays a
+candidate for `compound_class: auto`), and `regions.source: fixed`. The run, or its analysis
+window, is cut into windows of `regions.window_min` (0.5 min), and every window is deconvolved
+whatever the ion current shows; a window that holds less than 0.1 % of the strongest window's
+ion current is skipped. `regions.mass_traces` is off, as the windows cover the whole run.
+
+A digest's products elute over the whole gradient, many of them far weaker than the strongest, and
+the regions found on the ion current leave stretches of the run uncovered. On the 32 public RNase 4
+and RNase T1 digest maps of PRIDE PXD033334 (Fluc, Cluc, Epo and BNT162b2-sequence mRNA, Q
+Exactive; Nucleic Acids Res. 2022, doi 10.1093/nar/gkac632), one method with fixed regions instead
+of ion-current regions found more of the published digest products on every run: 2358 of 2941
+against 1873. 589 products were found only with fixed regions and 104 only with ion-current
+regions. For 242 of the 589 the ion-current method reported nothing within half a minute; the
+other 347 lay near species it did report, where the different windows changed what the fit saw (a
+part not yet measured apart). The cost is a third more species listed (15 695 against 11 818) and
+longer processing (a median of 274 s a run against 185 s).
+
+For one oligonucleotide and its impurities, use `orbitrap_iprp_neg_oligo`: with a few
+chromatographic peaks, fixed windows have nothing more to cover and only take longer and list more
+species. For another instrument, set `regions.source: fixed` in a copy of its method (in the
+browser, 「区域来源」 to 「固定宽度的窗口」); fixed regions have not been measured on peptide maps.
 
 ### Background ions left out of the TIC
 
@@ -879,7 +906,8 @@ second changes (outcome `isotope_offset`, with what the rule would have made of 
 the elution test as it came out, not run again on the freed columns).
 
 **Regions from mass traces (`regions.mass_traces`).** On in the bundled oligonucleotide
-methods (`iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`), off elsewhere and
+methods (`iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo`; off in
+`orbitrap_rna_digest_map`, whose fixed regions cover the whole run), off elsewhere and
 in a method that does not name it: on oligonucleotide runs it adds next to nothing that is not
 there, on full-profile peptide runs two thirds of what it adds is unexplained (numbers in
 [changes.md](changes.md)). A region is made where the ion current has
@@ -1235,7 +1263,7 @@ fitted columns' tolerance below 10 kDa, the forms read apart at 8 kDa):
 
 | Method | Class | State: modification (k) |
 | --- | --- | --- |
-| `iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `rda_iprp_neg_oligo` | ps_rna | +2HFIP+K: n+1 (2'-OMe G, PS) (-1) |
+| `iprp_neg_oligo`, `orbitrap_iprp_neg_oligo`, `orbitrap_rna_digest_map`, `rda_iprp_neg_oligo` | ps_rna | +2HFIP+K: n+1 (2'-OMe G, PS) (-1) |
 | `rda_iprp_neg_oligo` (read apart) | ps_rna | +TPAO+177.16: n+1 (2'-OMe U, PS) (0); n+1 (2'-OMe C, PS) lies within it one isotope off too |
 | `rplc_pos_protein`, `orbitrap_topdown`, `sec_native`, `hilic_glycan`, `small_molecule_switching` | peptide | +NH4: oxidation (+1); +K+NH4 (`hilic_glycan` writes +NH4+K): 2x formylation (-1); `small_molecule_switching` no more; the others +2Na: carbamylation (+1); `rplc_pos_protein` and `sec_native` +Na+2NH4: 2x formylation (0); `sec_native` +3Na+NH4: 3x formylation (-1); `hilic_glycan` +K+formate: 2x acetylation (0), +NH4+formate: 2x dioxidation (-1) |
 | `small_molecule_switching` | small_molecule | +NH4: oxidation (+1) |
@@ -1299,7 +1327,7 @@ a stronger species is identified as its form only where the two co-elute; one th
 own stays a species. The states require TPAO: run with TEA/HFIP and TPAO removed from `include`,
 they go unused.
 
-`orbitrap_iprp_neg_oligo` lists `+TBAO`, a form 201.35 Da above a species that co-elutes with
+`orbitrap_iprp_neg_oligo` (and `orbitrap_rna_digest_map`, made from it) lists `+TBAO`, a form 201.35 Da above a species that co-elutes with
 every major species of the public IP-RPLC runs (tributylammonium acetate; `docs/benchmarks.md`).
 Its mass matches tributylamine N-oxide (C12H27NO, the adduct `TBAO`), which nothing but the mass
 supports. It requires nothing, so every run of the method uses it; for a mobile phase without
