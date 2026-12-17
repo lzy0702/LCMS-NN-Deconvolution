@@ -30,7 +30,7 @@ const VIEW = { width: 1366, height: 768 };
 const WIDE = { width: 1600, height: 900 };
 const NARROW = { width: 800, height: 700 };
 const NO_FIXTURE = fixtureSkip('mock_data');
-const TABS = ['process', 'results', 'review', 'viewer', 'heatmap', 'export', 'docs'];
+const TABS = ['process', 'results', 'review', 'viewer', 'heatmap', 'export', 'compare', 'docs'];
 
 function log(...a) { console.log('#', ...a); }
 
@@ -117,6 +117,19 @@ async function toS2(page) {
   const sids = await page.evaluate(() => Object.values(LCMS.store.bundle.species).sort((a, b) => (b.area || 0) - (a.area || 0)).map((s) => s.id));
   await page.evaluate((id) => LCMS.bus.emit('species:select', { species_id: id }), sids[0]);
   return sids;
+}
+
+/** 结果对比 with two results saved (the result shown and a copy of it under another name), so that
+ *  every card of the page is there; once per page. */
+async function twoSets(page) {
+  await page.evaluate(() => {
+    const C = LCMS.ui.compare;
+    if (C.sets().length >= 2) return;
+    if (!C.sets().length) C.addCurrent();
+    const s = JSON.parse(JSON.stringify(C.sets()[0]));
+    s.id = 'copy'; s.key = 'copy'; s.name = 'copy';
+    C.importData({ schema: 'lcmsdeconv.web.compare/1', sets: [s] });
+  });
 }
 
 /** S3: the free viewer after a click at the centre of the chromatogram and one on a spectrum peak. */
@@ -395,7 +408,8 @@ uiTest('every tab in every state: each entry resolved, drawn and listed by its s
 // cards on it together at most 35 %), and inside its own spotlight only when that target is large.
 
 const GEOMETRY_CASES = [
-  ['process', 'S0'], ['export', 'S0'], ['docs', 'S0'], ['heatmap', 'S1'], ['results', 'S2'], ['review', 'S2'], ['viewer', 'S3'],
+  ['process', 'S0'], ['export', 'S0'], ['docs', 'S0'], ['heatmap', 'S1'], ['results', 'S2'], ['review', 'S2'], ['compare', 'S2'],
+  ['viewer', 'S3'],
 ];
 
 async function geometryAt(view, label) {
@@ -407,6 +421,7 @@ async function geometryAt(view, label) {
     if (want === 'S1' && state === 'S0') { await toS1(page); state = 'S1'; }
     if (want === 'S2' && state !== 'S2' && state !== 'S3') { await toS2(page); state = 'S2'; }
     if (want === 'S3' && state !== 'S3') { await toS3(page); state = 'S3'; }
+    if (tab === 'compare') await twoSets(page);
     await showTab(page, tab);
     await openTour(page);
     const rep = await report(page);
@@ -789,6 +804,7 @@ const ENTRY_IDS = {
   viewer: 'bar chrom tools spectrum pin spectrum-y uv pick pins pinstack eicbar eic notes',
   heatmap: 'view marks charge zoom export thresholds range map legend',
   export: 'options files review preview',
+  compare: 'sets settings overview controls table',
   docs: 'search toc article',
 };
 
@@ -809,6 +825,7 @@ const ALLOW = {
   ],
   heatmap: [],
   export: [],
+  compare: [],
   docs: [],
 };
 
@@ -972,6 +989,8 @@ uiTest('coverage: well formed entries, every control in a target, every hint ges
   hints.heatmap = await page.$eval('#pane-heatmap .hm-hint', (el) => el.textContent);
   await toS2(page);
   for (const tab of ['process', 'results', 'review', 'export', 'docs']) await sweep(tab);
+  await twoSets(page);
+  await sweep('compare');
   // the sample editor in each of its states: every control in an entry's target; the overlay over
   // it draws and lists each entry as its state says, the kind's own entries are on the page and
   // the other kinds' wait

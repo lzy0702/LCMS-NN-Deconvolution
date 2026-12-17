@@ -41,12 +41,12 @@
     // ================================================================= every page (top bar)
 
     // shell.js buildTabs(): tab click -> show(); nav keydown ArrowLeft/ArrowRight; document
-    // keydown Alt+Digit1..7 (no typing check, so it also works in text fields). 'nav#tabs': the
+    // keydown Alt+Digit1..8 (no typing check, so it also works in text fields). 'nav#tabs': the
     // documentation's index page has a heading with the id tabs as well
     {page: '*', id: 'top.tabs', order: 900, anchor: 'nav#tabs', pad: 2, mode: 'badge',
      title_zh: '页签',
      lines_zh: ['单击页签 = 切换页面',
-                '<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>7</kbd> = 直接切换（输入时也可用）',
+                '<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>8</kbd> = 直接切换（输入时也可用）',
                 '焦点在页签上时 <kbd>←</kbd> / <kbd>→</kbd> = 切换'],
      doc: 'index#tabs'},
     // shell.js updateSaveState(): empty chip (hidden by .chip:empty) until a run is open; texts
@@ -66,7 +66,7 @@
                 '保存的图片和打印总是浅色'],
      help: 'theme-select'},
     // ui/tour.js: #tour-open toggles; ? and F1 toggle; Esc, 「关闭」 or a click on the dimmed page
-    // closes; Alt+1..7 switch tabs while it is open and the overlay follows
+    // closes; Alt+1..8 switch tabs while it is open and the overlay follows
     {page: '*', id: 'top.tour', order: 920, anchor: '#tour-open', mode: 'badge',
      title_zh: '操作说明',
      lines_zh: ['单击或按 <kbd>?</kbd> / <kbd>F1</kbd> = 打开本页的操作说明',
@@ -864,6 +864,51 @@
      lines_zh: ['「刷新预览」= 按当前审阅更新',
                 '软件数值不变；审阅结论、备注和「计入总量」随审阅更新'],
      doc: 'export#files'},
+
+    // ================================================================= 结果对比 (compare)
+
+    // compare.js setsCard(): #cmp-add (disabled without a result), #cmp-save, #cmp-load
+    // (#file-compare), #cmp-clear (asks); per set .cmp-use, .cmp-name (change), .cmp-ref, .cmp-del
+    {page: 'compare', id: 'compare.sets', order: 10, anchor: '#cmp-add', up: '.card',
+     pre_zh: LOADED,
+     title_zh: '保存的结果',
+     lines_zh: ['「加入当前结果」= 把当前结果存为一组（A、B、C……）',
+                '勾选 = 参与对比；名称可直接改；「参照」= 差值相对于这一组',
+                '「保存对比文件」「载入对比文件…」= 存到文件或读回'],
+     help: 'cmp-sets'},
+    // compare.js settingsCard(): #cmp-settings (the keys that differ) or #cmp-settings-same
+    {page: 'compare', id: 'compare.settings', order: 20, anchor: ['#cmp-settings', '#cmp-settings-same'], up: '.card',
+     pre_zh: '勾选至少两组保存的结果后出现',
+     title_zh: '设置差异',
+     lines_zh: ['列出所选各组取值不同的设置和运行选项',
+                '数值按值比较：3 与 3.0 相同'],
+     help: 'cmp-settings'},
+    // compare.js overviewCard(): #cmp-overview, #cmp-overlap (three sets or more)
+    {page: 'compare', id: 'compare.overview', order: 30, anchor: '#cmp-overview', up: '.card',
+     pre_zh: '勾选至少两组保存的结果后出现',
+     title_zh: '概览',
+     lines_zh: ['各组物种数、各组共有、仅此组有',
+                '三组以上：两两共有的物种数'],
+     help: 'cmp-overview'},
+    // compare.js speciesCard(): .cmp-controls #cmp-ppm #cmp-da #cmp-rt, #cmp-view, #cmp-dpct,
+    // #cmp-dppm (change -> redraw), #cmp-csv (the rows shown)
+    {page: 'compare', id: 'compare.controls', order: 40, anchor: '.cmp-controls',
+     pre_zh: '勾选至少两组保存的结果后出现',
+     title_zh: '对应与显示',
+     lines_zh: ['对应容差 = 何时视为同一物种（ppm、Da、RT）',
+                '显示 = 全部 / 只看有差异的 / 只看不在全部结果中的',
+                '超过阈值的含量差、质量差以红色标出',
+                '「导出 CSV」= 导出当前显示的行'],
+     help: 'cmp-tol'},
+    // compare.js speciesCard() #cmp-table: a cell of the result shown is a button
+    // (species:select, then 审阅)
+    {page: 'compare', id: 'compare.table', order: 50, anchor: '#cmp-table', priority: true, mode: 'badge',
+     pre_zh: '勾选至少两组保存的结果后出现',
+     title_zh: '物种对比',
+     lines_zh: ['每行一个物种，每组一列：含量 % 及相对参照的差值',
+                '「—」= 该组没有；鼠标停在格子上 = 该组中的详情',
+                '单击「当前」结果的含量 = 在「审阅」中打开'],
+     help: 'cmp-table'},
 
     // ================================================================= 说明 (docs)
 

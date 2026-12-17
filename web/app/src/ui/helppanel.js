@@ -27,7 +27,7 @@
  * Keys: Esc in the panel closes it and gives the focus back to the "?" button (shell.js closes it
  * from the page; see there). Other keys pressed in the panel do not reach the page's single-key
  * shortcuts (review J/K, digits, N, T; the 2D map's Space); with Ctrl, Alt or Meta they do
- * (Alt+1..7, Ctrl+S).
+ * (Alt+1..8, Ctrl+S).
  * Bus: help:changed {id, open, docked}. */
 (function () {
   'use strict';

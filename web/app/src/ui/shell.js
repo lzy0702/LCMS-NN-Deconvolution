@@ -22,6 +22,7 @@
     {name: 'viewer', zh: '自由浏览'},
     {name: 'heatmap', zh: '二维图'},
     {name: 'export', zh: '报告与导出'},
+    {name: 'compare', zh: '结果对比'},
     {name: 'docs', zh: '说明'}
   ];
   var shell = LCMS.ui.shell = {current: null, engine: 'idle', tabs: TABS};
@@ -601,7 +602,7 @@
       var m = document.getElementById('mock-flag');
       if (m) { m.hidden = false; }
     }
-    ['settings', 'sample', 'process', 'runchrom', 'filters', 'results', 'exporter', 'docs'].forEach(function (k) {
+    ['settings', 'sample', 'process', 'runchrom', 'filters', 'results', 'exporter', 'compare', 'docs'].forEach(function (k) {
       var mod = LCMS.ui[k];
       if (mod && typeof mod.init === 'function') {
         try { mod.init(); } catch (err) { console.error('init ' + k, err); }

@@ -274,6 +274,12 @@
       basisControl(b),
       sw.version || sw.lcmsdeconv ? h('span', {class: 'muted'}, 'lcmsdeconv ' + (sw.version || sw.lcmsdeconv)) : null,
       b._elapsed_ms ? h('span', {class: 'muted'}, '处理用时 ' + U.fmtTime(b._elapsed_ms)) : null,
+      LCMS.ui.compare ? h('span', {class: 'q-keep'}, (function () {
+        var add = h('button', {type: 'button', class: 'small', id: 'results-add-compare',
+                               title: '把这一结果保存到「结果对比」页，与其他设置处理的结果对比'}, '加入结果对比');
+        add.addEventListener('click', function () { LCMS.ui.compare.addCurrent(); });
+        return add;
+      })(), helpBtn('cmp-add', '加入结果对比')) : null,
       // the column menu and its "?" together at the right end of the row
       h('span', {class: 'colpick-wrap'}, cols, helpBtn('col-picker', '列', {target: cols}))));
     box.appendChild(h('div', {id: 'results-review-match-wrap'}));

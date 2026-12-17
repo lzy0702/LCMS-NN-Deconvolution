@@ -1505,6 +1505,126 @@
       see: ['review#drafts', 'export#review-matching']
     },
 
+    // ------------------------------------------------------------------ 结果对比 (compare.js)
+
+    // compare.js addCurrent(): C.snapshot of S.bundle (species rows without adduct forms), name
+    // defaultName(), key keyOf() (S.resultKey + the overrides); a result saved already or the
+    // 12th set refused with a toast; also 「加入结果对比」 on the 结果 page (results.js drawSummary)
+    'cmp-add': {
+      title_zh: '加入结果对比',
+      what_zh: [
+        '把当前结果存为「结果对比」页的一组（A、B、C……），以便与用其他设置处理的结果对比。保存各物种的名称、质量、极性、保留时间、含量、电荷态、判别级别和人工结论，以及方法的全部设置和本次运行的选项；不保存谱图和原始数据。',
+        '同一结果（同一数据文件、方法、改动的设置、运行选项和软件版本）只保存一次；最多 12 组。不切换页面，提示中说明是哪一组。'
+      ],
+      action: true,
+      when_zh: '改动设置重新处理之前，先保存当前结果；每次处理后各加入一次，即可在「结果对比」页对比多组结果。',
+      doc: 'compare#save',
+      see: ['compare#settings', 'compare#table']
+    },
+
+    // compare.js setsCard(): .cmp-use (st.chosen), .cmp-name (change -> rename), .cmp-ref
+    // (st.ref), .cmp-del (remove, no question); kept in localStorage lcmsdeconv.web.compare
+    'cmp-sets': {
+      title_zh: '保存的结果',
+      what_zh: [
+        '列出保存的各组结果。「对比」勾选的组参与对比（取消勾选只是暂不对比）；「名称」可直接修改；「参照」决定含量差和质量差相对于哪一组计算；「删除」从对比中删除这一组（不询问）。',
+        '保存的结果存在本机浏览器中，关闭页面后仍保留；浏览器存储不可用时页面提示，请保存对比文件。只改变对比的显示，不改变任何结果和审阅。'
+      ],
+      default_zh: '新加入的组参与对比；第一组为参照。',
+      when_zh: '只想对比其中几组时取消勾选其余各组；以某一组（例如方法原设置的结果）为基准看差异时把它设为参照。',
+      doc: 'compare#save',
+      see: ['compare#file', 'compare#table'],
+      type_zh: '列表'
+    },
+
+    // compare.js saveFile() (<run>.compare.json, schema lcmsdeconv.web.compare/1), loadFile ->
+    // importData (sets already here or beyond 12 skipped, said in the toast), 「全部删除」 (asks)
+    'cmp-file': {
+      title_zh: '对比文件',
+      what_zh: [
+        '保存对比文件：把保存的全部结果存为 <运行名>.compare.json（只含保存的物种数据和设置，不含原始数据）。',
+        '载入对比文件…：把文件中的结果加入本页；已在本页的结果和超出 12 组的部分不载入，提示中说明。全部删除：清空本页保存的结果（先询问），已保存的对比文件不受影响。'
+      ],
+      action: true,
+      when_zh: '要在另一台电脑或另一个浏览器中继续对比，或清除浏览器数据之前。',
+      doc: 'compare#file',
+      see: ['compare#save']
+    },
+
+    // compare.js settingsCard(): C.settingsDiff over the chosen sets (lcmsdeconv_version and
+    // description left out); runs of other files said in #cmp-runs-note
+    'cmp-settings': {
+      title_zh: '设置差异',
+      what_zh: '列出所选各组之间取值不同的设置：方法文件中的各项（按键，有中文名的同时给出）、处理前改动的项和本次运行的选项（键以 cli. 开头）。数值按值比较，3 与 3.0 视为相同；软件版本号和方法说明不列出。所选结果来自不同的数据文件时另有提示。只是显示，不改变设置。',
+      default_zh: '列出全部不同的项。',
+      when_zh: '查看各组结果分别用了什么设置，找出造成物种或含量差异的设置。',
+      doc: 'compare#settings',
+      see: ['settings'],
+      type_zh: '表'
+    },
+
+    // compare.js overviewCard(): C.match res.sets {n, shared, only}, res.overlap (more than two sets)
+    'cmp-overview': {
+      title_zh: '概览',
+      what_zh: '每组的物种数、在所选全部各组中都有的物种数和只有这一组有的物种数；选了三组以上时另有两两共有的物种数表（第 i 行第 j 列是第 i 组的物种中在第 j 组也有的个数）。按「物种对比」的对应容差计算。',
+      default_zh: '按当前所选的组和对应容差计算。',
+      when_zh: '先看各组物种的多少和重合程度，再到下面的物种对比中看具体是哪些物种。',
+      doc: 'compare#overview',
+      see: ['compare#matching'],
+      type_zh: '表'
+    },
+
+    // compare.js speciesCard(): #cmp-ppm, #cmp-da, #cmp-rt -> st.opts -> C.match (polarity, a
+    // mass of the same kind within max(da, ppm), apex within rt or inside the other's bounds
+    // ± 0.02 min); kept in localStorage
+    'cmp-tol': {
+      title_zh: '对应容差',
+      what_zh: '决定不同组中的两个物种是否视为同一物种：极性相同，同类型的质量（都有单同位素质量时比较单同位素质量，否则平均质量或同类型的主质量）相差不超过质量容差（ppm）与「至少」（Da）中较宽的一个，保留时间顶点相差不超过 RT 容差或一方的顶点落在另一方的保留时间范围内。只改变对比的显示，不改变结果。',
+      default_zh: '30 ppm，至少 0.05 Da；RT 0.25 min（与审阅记录找回其物种的规则相同）。所填值记在本机浏览器中。',
+      when_zh: '同一物种在两组中因质量或保留时间略有偏移而分成两行时放宽；不同物种被并成一行时收紧。',
+      doc: 'compare#matching',
+      see: ['export#review-matching'],
+      type_zh: '数值',
+      unit: 'ppm、Da、min'
+    },
+
+    // compare.js #cmp-view (all / diff / some), #cmp-dpct, #cmp-dppm -> flags(): .cmp-chg
+    'cmp-view': {
+      title_zh: '显示与差异阈值',
+      what_zh: '「显示」选择物种对比表列出哪些物种：全部物种；只看有差异的（不在全部各组中，或某一组的含量差或质量差达到阈值）；只看不在全部结果中的。「含量差 ≥」（百分点）和「质量差 ≥」（ppm）是差异的阈值，达到阈值的差值在表中以红色粗体标出。只改变显示；「导出 CSV」导出当前显示的行。',
+      default_zh: '全部物种；含量差 ≥ 1 个百分点，质量差 ≥ 10 ppm。所选记在本机浏览器中。',
+      when_zh: '物种很多时只看有差异的物种；关心的变化更小或更大时调整阈值。',
+      doc: 'compare#view',
+      see: ['compare#table'],
+      type_zh: '选项和数值',
+      value_of: 'cmp-view'
+    },
+
+    // compare.js speciesCard() table: groups sorted by polarity and mass; a cell of the result
+    // shown (keyOf) opens the species in 审阅 (species:select)
+    'cmp-table': {
+      title_zh: '物种对比',
+      what_zh: [
+        '每行一个物种（按质量和保留时间对应到各组），每组一列：该组中的含量 %，非参照组下方给出相对参照组的含量差（百分点）和质量差（ppm）；该组没有这个物种时为「—」，不在全部各组中的行以橙色显示。鼠标停在格子上显示该组中的物种编号、质量、保留时间、电荷态、判别级别和人工结论。',
+        '当前显示的结果在表头标「当前」，它的含量可以单击，在「审阅」页打开该物种。'
+      ],
+      default_zh: '按极性和质量排序；质量、RT 和名称取参照组的值。',
+      when_zh: '查看改动设置后哪些物种出现或消失，含量和质量变化了多少。',
+      doc: 'compare#table',
+      see: ['compare#matching', 'compare#view'],
+      type_zh: '表'
+    },
+
+    // compare.js exportCsv(): the rows shown, C.csvRows, UTF-8 with BOM, 12 significant digits
+    'cmp-csv': {
+      title_zh: '导出 CSV',
+      what_zh: '把物种对比表中当前显示的行导出为 <运行名>_结果对比.csv（UTF-8，Excel 可直接打开）：每行一个物种，各组依次给出物种编号、质量、质量差（ppm）、保留时间、含量 % 和含量差（百分点）；该组没有该物种时这几列为空。',
+      action: true,
+      when_zh: '要把对比结果放进报告或用其他软件处理时。',
+      doc: 'compare#csv',
+      see: ['compare#view']
+    },
+
     // ------------------------------------------------------------------ 顶栏 (shell.js, theme.js)
 
     // shell.js buildThemePicker -> LCMS.ui.theme.set (theme.js: 'system' default, stored under

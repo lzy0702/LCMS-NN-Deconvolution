@@ -188,6 +188,7 @@ const OPTIONS = {
     ['#flt-hideRejected', 'flt-hideRejected'],
     ['#flt-insource', 'flt-insource'],
     ['#flt-batch', 'flt-batch'],
+    ['#results-add-compare', 'cmp-add'],
   ],
   review: [
     ['#rl-unreviewed', 'rl-unreviewed'],
@@ -247,6 +248,15 @@ const OPTIONS = {
     ['button[data-kind]', 'export-files'],
     ['#btn-save-review, #btn-load-review, #file-review', 'review-file'],
   ],
+  compare: [
+    ['#cmp-add', 'cmp-add'],
+    ['#cmp-sets input, #cmp-sets button', 'cmp-sets'],
+    ['#cmp-save, #cmp-load, #file-compare, #cmp-clear', 'cmp-file'],
+    ['#cmp-ppm, #cmp-da, #cmp-rt', 'cmp-tol'],
+    ['#cmp-view, #cmp-dpct, #cmp-dppm', 'cmp-view'],
+    ['#cmp-csv', 'cmp-csv'],
+    ['#cmp-table button', 'cmp-table'],
+  ],
   docs: [],
 };
 OPTIONS.review.push(['#review-panel .help-target:has([data-help="review-charge-verdicts"]) button:not(.help-q)', 'review-charge-verdicts']);
@@ -255,7 +265,8 @@ OPTIONS.export.push(['.help-target:has([data-help="review-file"]) button:not(.he
 /** Every help id of the page's options outside the settings rows: the keys LCMS.helpText must
  *  have, and the "?" buttons the sweeps below must find. */
 const HELP_IDS = [
-  'assume-polarity', 'basis-switch', 'col-picker', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-title',
+  'assume-polarity', 'basis-switch', 'cmp-add', 'cmp-csv', 'cmp-file', 'cmp-overview', 'cmp-sets', 'cmp-settings', 'cmp-table',
+  'cmp-tol', 'cmp-view', 'col-picker', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-title',
   'export-files', 'file-alias', 'file-run', 'file-uv', 'flt-batch', 'flt-hideForms', 'flt-hideRejected', 'flt-insource', 'flt-level', 'flt-mass',
   'flt-minPct', 'flt-onlyTarget', 'flt-polarity', 'flt-rt', 'flt-text', 'flt-verdict', 'heatmap:adducts',
   'heatmap:ceiling', 'heatmap:charge', 'heatmap:export', 'heatmap:floor', 'heatmap:hide-excluded', 'heatmap:iscale',
@@ -298,6 +309,7 @@ const ALLOW = {
   viewer: [['.lp-menu *, .lp-note *', 'menus and prompts of a plot, open only after a click']],
   heatmap: [['.hm-menu *', 'menu of the save button, open only after a click']],
   export: [['#exp-refresh', 'plain action']],
+  compare: [],
   docs: [['#pane-docs *', 'the 说明 tab is the documentation']],
 };
 
@@ -347,7 +359,7 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
   const sids = await processRun(page);
   const failures = [];
   const seen = new Set();
-  const tabs = ['process', 'results', 'review', 'viewer', 'heatmap', 'export', 'docs'];
+  const tabs = ['process', 'results', 'review', 'viewer', 'heatmap', 'export', 'compare', 'docs'];
   for (const tab of tabs) {
     await page.evaluate((t) => LCMS.ui.shell.show(t), tab);
     if (tab === 'process') {
@@ -385,6 +397,16 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
     r.helps.forEach((x) => seen.add(x));
     for (const m of r.missing) failures.push(tab + ' (' + what + '): ' + m);
   };
+  // 结果对比 with two results saved (the second a copy under another name): every card and control
+  await page.evaluate(() => {
+    LCMS.ui.compare.addCurrent();
+    const s = JSON.parse(JSON.stringify(LCMS.ui.compare.sets()[0]));
+    s.id = 'copy'; s.key = 'copy'; s.name = 'copy';
+    LCMS.ui.compare.importData({ schema: 'lcmsdeconv.web.compare/1', sets: [s] });
+    LCMS.ui.shell.show('compare');
+  });
+  await page.waitForSelector('#cmp-table button.cmp-open');
+  await sweepAgain('compare', 'two results');
   await page.evaluate(() => { LCMS.ui.shell.show('results'); LCMS.store.setFilters({ polarity: 'negative' }); });
   await page.waitForSelector('#flt-polarity');
   await sweepAgain('results', 'polarity filter');

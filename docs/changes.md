@@ -20,6 +20,21 @@ the method sets none.
   synthetic oligonucleotide run is marked too), so nothing is merged, dropped or left out of the
   total: amounts and every other output are as before. The page can show only the candidates or
   hide them, and sets one verdict for every species its filters show (「批量判定…」, with undo).
+- **Results compared on their own page** (the browser's 「结果对比」, a new tab before 「说明」;
+  Alt+7 opens it and Alt+8 now opens 「说明」). 「加入结果对比」 on the results page keeps the
+  current result's species list (adduct forms and species left out of the table are not kept)
+  with the method's settings and the processing options, up to 12 results in the browser, named
+  A to L; the list can be saved to a file and loaded again on another computer. Any number of the
+  kept results are compared: the settings that differ between them, how many species each has,
+  how many all of them share and how many only it has (with a table of shared species for each
+  pair from three results on), and one row per species matched across the results, by the
+  review's rule (same polarity, same kind of mass within the larger of 30 ppm and 0.05 Da, apex
+  within 0.25 min or inside the other's peak; the closest pair first, each species in one row
+  only, and a row's members all matching each other). Each row gives the mass, retention time and
+  amount in every result, the mass and amount difference against a reference result, and can be
+  limited to species not found in every result or to those whose amount or mass changed by more
+  than a set amount; the rows shown are exported to CSV. Processing and every result file are as
+  before.
 - **A run with an analysis window finds its regions on the whole run's trace**
   (`regions.window_trace`: `run`, the default for every method and left out of a method file while
   it holds; `window` integrates the trace cut to the window, as before). The whole run's TIC (or UV)

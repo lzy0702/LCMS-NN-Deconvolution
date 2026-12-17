@@ -49,7 +49,7 @@
  * Keys (one window capture listener pair, installed at load): closed, only ? (not while typing,
  * composing, repeating, with Ctrl/Alt/Meta or with a modal dialog open) and F1 (also while
  * typing; its browser help is cancelled) open it. Open: with a dialog open nothing is touched;
- * Esc, ? and F1 close; Tab stays inside the overlay; Ctrl/Meta/Alt combinations pass (Alt+1..7
+ * Esc, ? and F1 close; Tab stays inside the overlay; Ctrl/Meta/Alt combinations pass (Alt+1..8
  * switches tabs and the overlay follows to the new tab's guide; Ctrl+S saves) except
  * Ctrl/Cmd+Enter; every other key is kept from the page (no page shortcut fires) while its default
  * action inside the overlay still happens, except the release of a key held since before opening.
@@ -465,7 +465,7 @@
     els.sum = h('span', {class: 'tour-bar-sum'});
     els.desc = h('p', {id: 'tour-desc', class: 'tour-sr'});
     els.live = h('p', {class: 'tour-sr', 'aria-live': 'polite'});
-    els.keys = h('span', {class: 'tour-bar-keys'}, 'Esc 关闭 · Alt+1…7 查看其他页');
+    els.keys = h('span', {class: 'tour-bar-keys'}, 'Esc 关闭 · Alt+1…8 查看其他页');
     els.toggle = h('button', {type: 'button', class: 'small tour-list-toggle', 'aria-expanded': 'false',
                               'aria-controls': 'tour-list', title: '各项的文字说明，也列出当前看不到的项'}, '列表');
     els.toggle.addEventListener('click', function () {
@@ -1855,7 +1855,7 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) {
-      // Ctrl/Cmd+Enter would start processing; other combinations (Alt+1..7, Ctrl+S) go on
+      // Ctrl/Cmd+Enter would start processing; other combinations (Alt+1..8, Ctrl+S) go on
       if (k === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); }
       return;
     }

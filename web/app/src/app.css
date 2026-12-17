@@ -108,15 +108,19 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--line-strong); border-bot
 #run-chip { display: block; flex: 0 1 auto; min-width: 7.5em; max-width: 360px; overflow: hidden;
             text-overflow: ellipsis; white-space: nowrap; text-align: center; }
 #save-state { flex: 0 0 auto; }
-/* narrower windows: the seven tabs, the run chip and 外观 share the bar */
-@media (max-width: 1279px) {
+/* narrower windows: the eight tabs, the run chip and 外观 share the bar */
+@media (max-width: 1365px) {
   .topbar { gap: 10px; }
   .brand > .muted { display: none; }
   .tab { padding-left: 9px; padding-right: 9px; }
   .theme-pick > span { display: none; }
 }
+@media (max-width: 1199px) {
+  .topbar { gap: 8px; }
+  .tab { padding-left: 6px; padding-right: 6px; }
+}
 /* narrower still: the tabs take a row of their own under the name and the chips */
-@media (max-width: 1023px) {
+@media (max-width: 1099px) {
   .topbar { flex-wrap: wrap; height: auto; row-gap: 4px; padding-top: 6px; }
   .tabs { order: 3; flex: 1 0 100%; height: 34px; }
 }
@@ -798,11 +802,12 @@ body.tour-active .toasts { bottom: var(--tour-toast-b, 48px); right: var(--tour-
 @media (prefers-reduced-motion: no-preference) {
   .tour:not([hidden]), .tour-hint { animation: tour-fade 120ms ease-out; }
 }
-/* the button of the top bar (shell.js): between 1024 and 1099 px the tabs share the bar with the
-   run chip and 外观, so the label gives way to a book mark (the name stays in aria-label) */
+/* the button of the top bar (shell.js): between 1100 and 1199 px the eight tabs share the bar
+   with the run chip and 外观 at their narrowest, so the label gives way to a book mark (the name
+   stays in aria-label); below 1100 px the tabs have a row of their own */
 .tour-open-icon { display: none; width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor;
                   stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
-@media (min-width: 1024px) and (max-width: 1099px) {
+@media (min-width: 1100px) and (max-width: 1199px) {
   #tour-open { padding-left: 5px; padding-right: 5px; }
   #tour-open .tour-open-label { display: none; }
   #tour-open .tour-open-icon { display: inline-block; }
@@ -819,3 +824,26 @@ body.tour-active .toasts { bottom: var(--tour-toast-b, 48px); right: var(--tour-
 }
 @media print { .tour, .tour-hint, #tour-open { display: none !important; } }
 /* ---- end of the operation guide overlay ---- */
+
+/* 结果对比 (ui/compare.js) */
+.compare-root { display: flex; flex-direction: column; gap: 12px; }
+.compare-root .card { margin: 0; }
+.compare-root .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+table.cmp-grid { width: auto; min-width: 50%; }
+table.cmp-grid thead th { cursor: default; }
+table.cmp-grid thead th:hover { background: var(--panel); }
+.cmp-label { display: inline-block; min-width: 1.6em; padding: 0 5px; border-radius: 4px; text-align: center; font-weight: 600;
+  background: var(--info-bg); color: var(--info-text); border: 1px solid var(--line); }
+.cmp-sets input.cmp-name { width: 22em; max-width: 100%; }
+.cmp-sets tr.cmp-current td { background: var(--hover); }
+.cmp-settings td { white-space: normal; max-width: 28em; word-break: break-word; }
+.cmp-overview-grid { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.cmp-controls input.cmp-num { width: 5.5em; }
+.cmp-table th.cmp-set { min-width: 8em; }
+.cmp-table .cmp-setname { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: normal; }
+.cmp-table td.cmp-refcol, .cmp-table th.cmp-refcol { background: var(--panel); }
+.cmp-table td.cmp-miss { color: var(--faint); text-align: center; }
+.cmp-table tr.cmp-partial td:nth-child(-n+6) { color: var(--warn-text); }
+.cmp-table .cmp-chg { color: var(--bad-text); font-weight: 600; }
+/* the tables outside a scrolling box keep their heads in place */
+table.cmp-grid:not(.cmp-table) thead th { position: static; }

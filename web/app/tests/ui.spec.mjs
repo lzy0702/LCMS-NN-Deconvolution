@@ -181,7 +181,7 @@ async function saveDownload(page, trigger) {
 uiTest('the page loads without errors, with its tabs, status bar and no outside request', async () => {
   const { page, ctx, errors, outside } = await openPage();
   const tabs = await page.$$eval('#tabs [role=tab]', (els) => els.map((e) => e.textContent));
-  assert.deepEqual(tabs, ['处理', '结果', '审阅', '自由浏览', '二维图', '报告与导出', '说明']);
+  assert.deepEqual(tabs, ['处理', '结果', '审阅', '自由浏览', '二维图', '报告与导出', '结果对比', '说明']);
   await waitReady(page);
   assert.match(await page.textContent('#st-engine'), /就绪/);
   assert.equal(await page.isVisible('#pane-process'), true);
@@ -440,6 +440,113 @@ uiTest('in-source fragment candidates: filter, batch verdict with undo, links to
   await page.waitForFunction((p) => String(LCMS.store.selected) === String(p), parent);
   await page.waitForSelector('#review-judgements button[data-goto="' + cand + '"]');
   assert.equal((await page.textContent('#review-judgements button[data-goto="' + cand + '"]')).trim(), '#' + cand);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+uiTest('结果对比: results saved with different settings, compared, kept, exported and loaded again', async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true, locale: 'zh-CN' });
+  let { page, errors } = await openPage('?mock=1&fast=1', ctx);
+  await processRun(page, 'demo_protein.mzML');
+  const sets = () => page.evaluate(() => LCMS.ui.compare.sets().map((s) => ({ label: s.label, name: s.name, n: s.species.length })));
+  await page.click('#results-add-compare');
+  assert.deepEqual((await sets()).map((s) => s.label), ['A']);
+  await page.waitForFunction(() => /已加入结果对比：A/.test(document.getElementById('toasts').textContent));
+  // the same result again: refused, said
+  await page.click('#results-add-compare');
+  await page.waitForFunction(() => /已在结果对比中（A/.test(document.getElementById('toasts').textContent));
+  assert.equal((await sets()).length, 1);
+  // a setting changed, processed again, saved from the page itself
+  await page.evaluate(() => { LCMS.ui.shell.show('process'); LCMS.ui.settings.set('linking.insource_min_ratio', 3); });
+  await page.waitForFunction(() => !document.getElementById('btn-process').disabled);
+  await page.click('#btn-process');
+  await page.waitForFunction(() => LCMS.ui.shell.current === 'results' && LCMS.store.bundle && LCMS.store.bundle.cli.overrides['linking.insource_min_ratio'] === 3);
+  await page.click('#tab-compare');
+  await page.click('#cmp-add');
+  assert.deepEqual((await sets()).map((s) => s.label), ['A', 'B']);
+  assert.match((await sets())[1].name, /改动 1 项设置/);
+  const row = await page.$$eval('#cmp-settings tbody tr[data-key="linking.insource_min_ratio"] td', (td) => td.map((x) => x.textContent.trim()));
+  assert.equal(row.length, 3);
+  assert.match(row[0], /linking\.insource_min_ratio/);
+  assert.deepEqual(row.slice(1), ['5', '3']);
+  const n = (await sets())[0].n;
+  assert.match(await page.textContent('#cmp-overview-text'), new RegExp('共 ' + n + ' 个物种，其中 ' + n + ' 个在所选 2 组结果中都有'));
+  assert.equal(await page.$('#cmp-overlap'), null, 'the pairs table only with three or more');
+  // a third result: one species fewer, one more, an amount moved by 2.5 points
+  await page.evaluate(() => {
+    const s = JSON.parse(JSON.stringify(LCMS.ui.compare.sets()[0]));
+    s.id = 'third'; s.key = 'third'; s.name = '第三组';
+    s.species.sort((a, b) => b.pct - a.pct);
+    s.species[0].pct += 2.5;
+    s.species.pop();
+    s.species.push({ ...s.species[0], id: 99, mass: 12345.6, mass_average: 12345.6, mass_mono: null, pct: 0.4, name: 'extra' });
+    const r = LCMS.ui.compare.importData({ schema: 'lcmsdeconv.web.compare/1', sets: [s] });
+    if (r.added !== 1) throw new Error('not added');
+  });
+  await page.waitForSelector('#cmp-overlap');
+  assert.deepEqual((await sets()).map((s) => s.label), ['A', 'B', 'C']);
+  const over = await page.$$eval('#cmp-overview tbody tr', (tr) => tr.map((r) => [...r.querySelectorAll('td')].slice(2).map((x) => Number(x.textContent))));
+  assert.deepEqual(over, [[n, n - 1, 0], [n, n - 1, 0], [n, n - 1, 1]]);
+  const count = () => page.$$eval('#cmp-table tbody tr', (r) => r.length);
+  assert.equal(await count(), n + 1);
+  await page.selectOption('#cmp-view', 'some');
+  await page.waitForFunction(() => document.querySelectorAll('#cmp-table tbody tr').length === 2);
+  await page.selectOption('#cmp-view', 'diff');
+  await page.waitForFunction(() => document.querySelectorAll('#cmp-table tbody tr').length === 3);
+  assert.equal(await page.$$eval('#cmp-table .cmp-chg', (x) => x.length), 1, 'the 2.5-point change stands out');
+  await page.fill('#cmp-dpct', '3');
+  await page.press('#cmp-dpct', 'Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#cmp-table tbody tr').length === 2);
+  // the reference: C; B left out of the comparison; A renamed
+  await page.check('#cmp-sets input.cmp-ref[data-id="third"]');
+  await page.waitForFunction(() => /参照/.test(document.querySelector('#cmp-table thead th.cmp-refcol').textContent) &&
+    document.querySelector('#cmp-table thead th.cmp-refcol .cmp-label').textContent === 'C');
+  const bId = await page.evaluate(() => LCMS.ui.compare.sets()[1].id);
+  await page.uncheck('#cmp-sets input.cmp-use[data-id="' + bId + '"]');
+  await page.waitForFunction(() => document.querySelectorAll('#cmp-table thead th.cmp-set').length === 2);
+  const aName = page.locator('#cmp-sets input.cmp-name').first();
+  await aName.fill('方法原设置');
+  await aName.press('Enter');
+  await page.waitForFunction(() => LCMS.ui.compare.sets()[0].name === '方法原设置');
+  // CSV of the rows shown
+  await page.selectOption('#cmp-view', 'all');
+  await page.waitForFunction((k) => document.querySelectorAll('#cmp-table tbody tr').length === k, n + 1);
+  const csv = await saveDownload(page, () => page.click('#cmp-csv'));
+  assert.match(path.basename(csv), /_结果对比\.csv$/);
+  const lines = fs.readFileSync(csv, 'utf8').replace(/^\ufeff/, '').trim().split(/\r\n/);
+  assert.equal(lines.length, n + 2);
+  assert.match(lines[0], /^组,极性,质量 \(Da\),质量类型,RT \(min\),名称,出现于,A 物种编号,/);
+  // the comparison file, the page reloaded (kept in the browser), all deleted, the file loaded
+  const file = await saveDownload(page, () => page.click('#cmp-save'));
+  assert.match(path.basename(file), /\.compare\.json$/);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).sets.length, 3);
+  // a species of the result shown (B, chosen again) opens in 审阅
+  await page.check('#cmp-sets input.cmp-use[data-id="' + bId + '"]');
+  await page.waitForSelector('#cmp-table button.cmp-open');
+  const sid = await page.$eval('#cmp-table button.cmp-open', (b) => b.dataset.sid);
+  await page.click('#cmp-table button.cmp-open');
+  await page.waitForFunction((s) => LCMS.ui.shell.current === 'review' && String(LCMS.store.selected) === s, sid);
+  assert.deepEqual(errors, []);
+  await page.close();
+  ({ page, errors } = await openPage('?mock=1&fast=1#compare', ctx));
+  await page.waitForSelector('#cmp-sets');
+  assert.deepEqual((await sets()).map((s) => s.name), ['方法原设置', (await sets())[1].name, '第三组']);
+  assert.equal(await page.evaluate(() => LCMS.ui.compare.state().ref), 'third');
+  assert.equal(await page.inputValue('#cmp-dpct'), '3');
+  assert.ok(await page.isChecked('#cmp-sets input.cmp-use[data-id="' + bId + '"]'));
+  assert.ok(await page.isDisabled('#cmp-add'), 'no result shown after the reload');
+  await page.click('#cmp-clear');
+  await page.click('#error-dialog button.primary');
+  await page.waitForSelector('#cmp-empty');
+  assert.equal((await sets()).length, 0);
+  await page.setInputFiles('#file-compare', file);
+  await page.waitForFunction(() => LCMS.ui.compare.sets().length === 3);
+  await page.waitForFunction(() => /已载入 3 组结果/.test(document.getElementById('toasts').textContent));
+  // loading it again adds nothing
+  await page.setInputFiles('#file-compare', file);
+  await page.waitForFunction(() => /已载入 0 组结果；3 组已在对比中/.test(document.getElementById('toasts').textContent));
+  await page.click('#cmp-sets button.cmp-del[data-id="third"]');
+  await page.waitForFunction(() => LCMS.ui.compare.sets().length === 2);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -1823,7 +1930,7 @@ uiTest('out of memory, and the restarted engine cannot open the run again: the n
   await ctx.close();
 });
 
-uiTest('the top bar keeps the seven tabs, the run chip and 外观 in view on narrower windows', async () => {
+uiTest('the top bar keeps the eight tabs, the run chip and 外观 in view on narrower windows', async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page, 'demo_protein_with_a_long_file_name.mzML');
   for (const width of [1366, 1280, 1100, 1024, 900]) {
@@ -1838,7 +1945,7 @@ uiTest('the top bar keeps the seven tabs, the run chip and 外观 in view on nar
     assert.equal(m.sw, m.vw, width + ' px: no sideways scroll');
     assert.ok(m.chip >= 85, width + ' px: run chip readable (' + m.chip + ' px)');
     assert.ok(m.theme <= m.vw && m.tabsRight <= m.vw, width + ' px: 外观 and the tabs in view');
-    assert.equal(m.tabs, 7);
+    assert.equal(m.tabs, 8);
   }
   assert.deepEqual(errors, []);
   await ctx.close();
