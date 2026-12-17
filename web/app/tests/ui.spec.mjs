@@ -1154,6 +1154,17 @@ uiTest('sample sequences go to the engine as typed, with PS count and extra form
   await page.fill('#sample-extra', 'C2H4O');
   await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.extra_formula === 'C2H4O');
   await page.waitForFunction(() => /Da/.test(document.getElementById('sample-result').textContent));
+  // a conjugate or linker group: the library's options, the count, and what the engine is told
+  await page.click('#sample-cj-add');
+  await page.waitForFunction(() => document.querySelectorAll('#sample-conjugates select option').length > 2);
+  await page.selectOption('#sample-conjugates select', 'aeea');
+  await page.fill('#sample-conjugates input[type="number"]', '2');
+  await page.waitForFunction(() => LCMS.store.sample && LCMS.store.sample.conjugates
+    && LCMS.store.sample.conjugates.length === 1 && LCMS.store.sample.conjugates[0].count === 2);
+  assert.deepEqual(await page.evaluate(() => LCMS.store.sample.conjugates), [{ id: 'aeea', count: 2 }]);
+  await page.waitForFunction(() => /缀合/.test(document.getElementById('sample-result').textContent));
+  await page.click('#sample-conjugates button');
+  await page.waitForFunction(() => LCMS.store.sample && !LCMS.store.sample.conjugates);
   await page.selectOption('#sample-kind', 'oligo_sequence');
   await page.fill('#sample-sequence', 'acgt-acgt');
   await page.fill('#sample-ps', '3');

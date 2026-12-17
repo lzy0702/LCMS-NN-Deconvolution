@@ -809,7 +809,8 @@ uiTest('contrast of the overlay in the light and the dark theme (e)', async () =
 const ENTRY_IDS = {
   top: 'tabs save theme tour',
   process: 'input runinfo extras run method settings setrow tx sample sample-formula sample-oligo sample-linkage sample-seq ' +
-    'sample-comp sample-endgroups sample-paste sample-peptide sample-mass sample-extra sample-ref sample-tol sample-result sample-match',
+    'sample-comp sample-endgroups sample-paste sample-peptide sample-mass sample-conjugates sample-extra sample-ref sample-tol ' +
+    'sample-result sample-match',
   results: 'summary filters table peaks unmatched stale',
   review: 'list stale nav verdict include states judgements comment notes keys plots tools pin-compare uv eic states-zoom plot-notes',
   viewer: 'bar chrom tools spectrum pin spectrum-y uv pick pins pinstack eicbar eic notes',
@@ -891,12 +892,12 @@ NC dG dMeC dA dT dT dMeC dT dA dA dT dA dG dMeC dA dG dMeC 5162.25
 const SAMPLE_STATES = [
   ['formula, computed', { kind: 'formula', formula: 'C10H13N5O4', reference_mass: 267.24 }, ['#sample-average', '#sample-refcmp'],
     'sample sample-formula sample-extra sample-ref sample-tol sample-result sample-match',
-    'sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-peptide sample-mass'],
+    'sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-peptide sample-mass sample-conjugates'],
   ['nucleic acid sequence with end groups', {
     kind: 'oligo_sequence', sequence: 'dA*dC dG dT dA dC dG dT', backbone: 'dna', five_prime: 'Mod5',
     end_groups: { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, X1: { mass: 100.5, mass_kind: 'mono' } },
   }, ['#sample-seqchips .sq-chip', '#sample-to-starpo', '.eg-bound .eg-row', '#sample-endgroups .eg-row', 'details.sq-legend-box', '.eg-kind'],
-    'sample-oligo sample-linkage sample-seq sample-endgroups sample-paste sample-extra sample-ref sample-result',
+    'sample-oligo sample-linkage sample-seq sample-endgroups sample-paste sample-conjugates sample-extra sample-ref sample-result',
     'sample-formula sample-comp sample-peptide sample-mass'],
   ['an unknown word at the 5′ end', { kind: 'oligo_sequence', sequence: 'GalNAc dG dX dA', backbone: 'dna' },
     ['#sample-seqpreview button.sq-unknown', '.eg-define'], 'sample-seq sample-endgroups', 'sample-comp'],
@@ -905,20 +906,22 @@ const SAMPLE_STATES = [
   ['rows read from a pasted table', 'paste', ['#sample-paste-rows tr.used', '.eg-implied'],
     'sample-seq sample-endgroups sample-paste sample-ref', 'sample-comp sample-peptide'],
   ['nucleic acid composition', { kind: 'oligo_composition', backbone: 'rna', composition: { A: 2, C: 2, G: 2, U: 2, mA: 1 }, ps_count: 3 },
-    ['#sample-bases', '#sample-comp-other'], 'sample-oligo sample-comp sample-result',
+    ['#sample-bases', '#sample-comp-other'], 'sample-oligo sample-comp sample-conjugates sample-result',
     'sample-linkage sample-seq sample-endgroups sample-paste sample-peptide'],
   ['nucleic acid composition with end groups (an end\'s own row and the list)', {
     kind: 'oligo_composition', backbone: 'dna', composition: { A: 2, C: 2, G: 2, T: 2 }, five_prime: 'Mod5',
     end_groups: { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, X1: { mass: 100.5, mass_kind: 'mono' } },
   }, ['#sample-bases', '.eg-bound .eg-row', '#sample-endgroups .eg-row', '#sample-eg-add'],
     'sample-oligo sample-comp sample-endgroups', 'sample-linkage sample-seq sample-paste'],
-  ['peptide sequence', { kind: 'peptide_sequence', sequence: 'GIVEQCCTSICSLYQLENYCN', disulfides: 1, n_term: 'acetyl' },
-    ['#sample-nterm', 'textarea[aria-label="序列 N→C"]'], 'sample-peptide sample-extra sample-ref sample-result',
-    'sample-formula sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-mass'],
+  ['peptide sequence', { kind: 'peptide_sequence', sequence: 'GIVEQCCTSICSLYQLENYCN', disulfides: 1, n_term: 'acetyl',
+    conjugates: [{ id: 'aeea', count: 2 }] },
+  ['#sample-nterm', 'textarea[aria-label="序列 N→C"]', '#sample-conjugates .eg-row'],
+  'sample-peptide sample-conjugates sample-extra sample-ref sample-result',
+  'sample-formula sample-oligo sample-linkage sample-seq sample-comp sample-endgroups sample-paste sample-mass'],
   ['amino acid composition', { kind: 'peptide_composition', composition: { G: 2, A: 1, C: 2 } }, ['#sample-aa'],
     'sample-peptide', 'sample-seq sample-comp'],
   ['expected mass', { kind: 'mass', mass: 7012.35, mass_kind: 'mono' }, ['#sample-mass'], 'sample-mass sample-tol sample-result sample-match',
-    'sample-formula sample-extra sample-ref sample-seq sample-peptide'],
+    'sample-formula sample-extra sample-ref sample-seq sample-peptide sample-conjugates'],
 ];
 
 /** Put the sample editor into one of SAMPLE_STATES (the 处理 tab shown). */

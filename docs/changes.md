@@ -6,6 +6,20 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **A target can name the conjugate or linker group it carries** (`conjugates` in the sample
+  information; `chem.peptide_library.CONJUGATE_GROUPS`, `chem.target`). A peptide or nucleic-acid
+  target now lists the groups conjugated to it, each with a count: the γGlu and AEEA (OEG)
+  spacers, palmitoyl, myristoyl and stearoyl, the C16/C18/C20 diacids, the whole
+  AEEA-AEEA-γGlu-C18-diacid side chain as one unit (a GLP-1-like 31-mer carrying it comes to
+  semaglutide's mass once Aib stands in for the second residue, +14.016 Da in 附加组成), the
+  maleimidocaproyl linker, biotin, FITC and the DOTA/NOTA/DTPA
+  chelators for a peptide, and GalNAc for a nucleic acid. Each adds the group's own composition
+  (the condensed, water-free one) and brings its related products: the unconjugated molecule, one
+  repeat unit short where the count is more than one, and the group's own impurities (a
+  hydrolysed maleimide ring +H2O, a biotin sulfoxide +O, an acetyl left on a GalNAc +C2H2O). The
+  browser has a row per group under the sequence, the library serves the groups
+  (`conjugate_groups`), and the report's sample-information table names them. A formula or an
+  expected mass cannot carry one; a group the library does not know goes in 附加组成 as a formula.
 - **A peptide target lists the products of its synthesis** (`chem.peptide_library`, new;
   `chem.target.related`). A target given by its sequence or its amino-acid composition now carries,
   beside the oxidation and deamidation of before, what its own residues and termini make possible:

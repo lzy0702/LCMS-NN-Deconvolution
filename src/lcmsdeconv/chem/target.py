@@ -24,8 +24,13 @@ Composition rules:
   selenocysteine U, pyrrolysine as Pyl) plus H2O (free acid) or NH3 (C-terminal amide); an
   N-terminal acetyl adds C2H2O, a disulfide removes H2. Sequences are one-letter or three-letter
   codes (:func:`_peptide_sequence_text`); a notation that could be read two ways is an error.
+* ``conjugates`` names the conjugate and linker groups a peptide or nucleic-acid target carries
+  (ids of :data:`lcmsdeconv.chem.peptide_library.CONJUGATE_GROUPS`, each with a ``count``): a
+  fatty-acid or diacid side chain, a γGlu or AEEA spacer, a maleimide linker, a label, a chelator
+  or a GalNAc ligand. Each adds its own (condensed) composition and brings its related products.
 * ``extra_formula`` adds a composition (negative counts allowed) to any composition kind: a
-  conjugate, a protecting group or a modification the sequence notation does not carry.
+  conjugate the library does not know, a protecting group or a modification the sequence notation
+  does not carry.
 * Compositions above :data:`MAX_ATOMS` atoms, :data:`MAX_MASS` Da or an isotope pattern span
   of :data:`MAX_PATTERN_SPAN` are refused, so that no input can stall the computation.
 
@@ -554,6 +559,93 @@ def _extra(spec: Mapping, errors: list[str]) -> Formula | None:
     except TargetError as e:
         errors.extend(f"附加组成（extra_formula）：{m}" for m in e.messages_zh)
         return None
+
+
+#: the conjugate and linker groups a target can name, by id
+_CONJ_BY_ID = {c["id"]: c for c in peptide_library.CONJUGATE_GROUPS}
+#: the compound classes of a target kind, to tell a peptide drug's groups from an oligo's
+_KIND_CLASSES = {"peptide_sequence": ("peptide",), "peptide_composition": ("peptide",),
+                 "oligo_sequence": ("dna", "rna", "ps_dna", "ps_rna"),
+                 "oligo_composition": ("dna", "rna", "ps_dna", "ps_rna")}
+
+
+def _conjugate_ids(kind: str) -> list[str]:
+    """The ids of the conjugate groups a target of this kind may name."""
+    classes = _KIND_CLASSES.get(kind, ())
+    return [c["id"] for c in peptide_library.CONJUGATE_GROUPS
+            if any(x in classes for x in c["classes"])]
+
+
+def _conjugates(spec: Mapping, kind: str, errors: list[str]) -> tuple[Formula, list[dict]]:
+    """The conjugate and linker groups the spec names (``conjugates``: library ids, or
+    ``{id, count}``): what they add to the composition, and what ``details`` records of them."""
+    raw = spec.get("conjugates")
+    if _blank(raw):
+        return Formula(), []
+    if isinstance(raw, (str, Mapping)):
+        raw = [raw]
+    if not isinstance(raw, list):
+        errors.append("缀合物（conjugates）应为一个列表，每项是库中缀合物的 id，或 {id, count}。")
+        return Formula(), []
+    allowed = _conjugate_ids(kind)
+    if not allowed:
+        errors.append(f"{_KIND_ZH.get(kind, kind)}不能指定缀合物（conjugates）："
+                      "只有多肽和核酸类型可以。")
+        return Formula(), []
+    total, out = Formula(), []
+    for item in raw:
+        if _blank(item):
+            continue
+        cid = _text(item.get("id") if isinstance(item, Mapping) else item)
+        entry = _CONJ_BY_ID.get(cid)
+        if entry is None or cid not in allowed:
+            errors.append(f"缀合物 '{_shown(cid)}' 不在库中（该类型可用："
+                          f"{'、'.join(allowed)}）。")
+            continue
+        n = 1
+        if isinstance(item, Mapping) and not _blank(item.get("count")):
+            n = _count(item.get("count"), f"缀合物 {cid} 的个数（count）", errors) or 0
+            if n < 1:
+                errors.append(f"缀合物 {cid} 的个数需要至少为 1。")
+                continue
+        f = parse_formula(entry["delta"], allow_negative=True)
+        total = total + f * n
+        out.append({"id": cid, "name_zh": entry["name_zh"], "name_en": entry["name_en"],
+                    "count": n, "formula": _signed_formula(f),
+                    "mono": float(f.mono_mass), "average": float(f.avg_mass)})
+    return total, out
+
+
+def _conjugate_related(base: Formula, det: Mapping) -> list[dict]:
+    """The products of a target's conjugate groups: the molecule without the whole group (the
+    main related substance of a conjugated drug), one repeat unit short where it carries
+    several, and the group's own typical impurities."""
+    out: list[dict] = []
+    for c in det.get("conjugates") or ():
+        entry = _CONJ_BY_ID.get(c.get("id"))
+        if entry is None:
+            continue
+        f = parse_formula(entry["delta"], allow_negative=True)
+        n = int(c.get("count") or 1)
+        name, en = entry["name_zh"], entry["name_en"]
+        several = f"（{n} 个）" if n > 1 else ""
+        it = _related_item(f"conjugate_missing_{c['id']}", f"未偶联：缺整个{name}{several}",
+                           f"not conjugated ({en})", base, base - f * n)
+        it["basis_zh"] = "偶联不完全，或连接键断裂；缀合物药物的主要相关物质"
+        out.append(it)
+        if n > 1:
+            it = _related_item(f"conjugate_short_{c['id']}", f"少 1 个{name}单元",
+                               f"one {en} unit short", base, base - f)
+            it["basis_zh"] = "多个重复单元的连接臂少接一个单元"
+            out.append(it)
+        for imp in entry.get("items") or ():
+            d = parse_formula(imp["delta"], allow_negative=True)
+            it = _related_item(f"conjugate_imp_{c['id']}_{imp['id']}",
+                               f"{name}：{imp['label_zh']}", f"{en}: {imp['label_en']}",
+                               base, base + d)
+            it["basis_zh"] = imp.get("basis_zh")
+            out.append(it)
+    return out
 
 
 def _apply_extra(f: Formula, extra: Formula | None, errors: list[str]) -> Formula:
@@ -1632,7 +1724,8 @@ def compute(spec: Mapping) -> dict:
     abundance}: isotopologue centroid masses and abundances relative to the most abundant = 1,
     the peaks above :data:`PATTERN_THRESHOLD` of it), ``description_zh`` and ``related``
     (:func:`related`); also ``warnings_zh``, ``kind``, ``name``, ``details`` (the parsed spec:
-    residue counts, linkages, termini) and ``note_zh``. A spec that cannot be computed gives
+    residue counts, linkages, termini, the conjugate groups as ``{id, name_zh, count}``) and
+    ``note_zh``. A spec that cannot be computed gives
     ``ok`` False with the reasons in ``errors_zh`` and None masses; so does a composition larger
     than :data:`MAX_ATOMS` atoms or :data:`MAX_MASS` Da (its isotope pattern would take too
     long). The ``details`` of a failure are empty, except for a nucleic-acid sequence the token
@@ -1694,6 +1787,7 @@ def _compute(spec: Mapping) -> dict:
     if kind == "mass":
         return _compute_mass(spec, name, errors, warnings)
     extra = _extra(spec, errors)
+    conj_f, conj = _conjugates(spec, kind, errors)
     reference = _reference_spec(spec, errors)
     details: dict = {}
     if kind == "formula":
@@ -1716,6 +1810,8 @@ def _compute(spec: Mapping) -> dict:
     mass_only = details.pop("_mass_only", None)
     if not errors:
         f = _apply_extra(f, extra, errors)
+    if not errors and conj:
+        f = f + conj_f
     if not errors and not len(f):
         errors.append("组成为空。")
     if not errors:
@@ -1739,6 +1835,10 @@ def _compute(spec: Mapping) -> dict:
     else:
         out.update(_masses(f))
     out["ok"] = True
+    if conj:
+        details["conjugates"] = conj
+        desc += "，缀合 " + "、".join(c["name_zh"] + (f" ×{c['count']}" if c["count"] > 1 else "")
+                                     for c in conj)
     if extra is not None:
         details["extra_formula"] = _signed_formula(extra)
         desc += f"，另加组成 {_signed_formula(extra)}"
@@ -1833,8 +1933,11 @@ def library() -> dict:
     ``spacers`` (``{id, code, group, base_mod, name_zh, name_en, label_en, formula, mono,
     average, aliases, backbone_aliases, vendor_codes, style_aliases}``), ``end_groups`` (``{id, name_zh, name_en,
     ends, smiles, r_formula, net_formula, net_mono, net_average, aliases, vendor_codes,
-    certainty, impurities}``), ``conjugates`` (the conjugates known by name and their typical
-    impurities: ``{id, name_zh, match, trivalent, impurities}``) and ``styles`` (the optional
+    certainty, impurities}``), ``conjugates`` (the conjugates an oligonucleotide end group is
+    known by name only, with their typical impurities: ``{id, name_zh, match, trivalent,
+    impurities}``), ``conjugate_groups`` (the conjugate and linker groups a target can name in
+    its ``conjugates`` field: ``{id, name_zh, name_en, classes, note_zh, delta_formula,
+    delta_mono, delta_average, impurities}``) and ``styles`` (the optional
     notation styles that can be switched on: none yet). An impurity is ``{id, label_zh,
     label_en, basis_zh, ends, rna_end, dimer, if_trivalent, delta_formula, delta_mono,
     delta_average}`` (the change of the whole product; a dimer's is that of two molecules). ``aliases`` are the forms the sequence reader accepts; ``backbone_aliases`` those
@@ -1870,9 +1973,18 @@ def library() -> dict:
              "trivalent": c.get("trivalent"),
              "impurities": [_impurity_entry(i, Formula()) for i in c["items"]]}
             for c in oligo_library.CONJUGATE_IMPURITIES]
+    groups = []
+    for c in peptide_library.CONJUGATE_GROUPS:
+        d = parse_formula(c["delta"], allow_negative=True)
+        groups.append({"id": c["id"], "name_zh": c["name_zh"], "name_en": c["name_en"],
+                       "classes": list(c["classes"]), "note_zh": c.get("note_zh"),
+                       "delta_formula": _signed_formula(d), "delta_mono": float(d.mono_mass),
+                       "delta_average": float(d.avg_mass),
+                       "impurities": [_impurity_entry(i, Formula())
+                                      for i in c.get("items") or ()]})
     return {"residues": [unit(r) for r in oligo_library.RESIDUES],
             "spacers": [unit(r) for r in oligo_library.SPACERS],
-            "end_groups": ends, "conjugates": conj, "styles": []}
+            "end_groups": ends, "conjugates": conj, "conjugate_groups": groups, "styles": []}
 
 
 def _impurity_entry(imp: Mapping, own: Formula) -> dict:
@@ -2007,7 +2119,7 @@ def _related_items(target: Mapping, _formula: Formula | None,
     else:
         base = Formula(target.get("formula") or det["part_formula"])
     kind = target.get("kind")
-    out: list[dict] = []
+    out: list[dict] = _conjugate_related(base, det)
     if kind in ("oligo_sequence", "oligo_composition"):
         ps = int(det.get("ps_count") or 0)
         for k in (1, 2):
@@ -2061,7 +2173,7 @@ def _related_items(target: Mapping, _formula: Formula | None,
                                                            det.get("three_prime")):
             return _related_ext(out, base, target, egs, _warnings)
     elif kind in ("peptide_sequence", "peptide_composition"):
-        out = _peptide_related(base, det, _warnings)
+        out += _peptide_related(base, det, _warnings)
     return out
 
 

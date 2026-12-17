@@ -60,15 +60,17 @@
   // beyond the four letters ('dMeC 4, mA 2').
   // ps_count '' = not given (a sequence then counts its '*'); extra_formula: a composition added
   // to the formula, oligo or peptide (a conjugate, protecting group or modification; '-' parts
-  // remove atoms), sent only when filled in. end_groups: rows {key, name, type, value, mass_kind}
+  // remove atoms), sent only when filled in. conjugates: rows {key, id, count} of the library's
+  // conjugate and linker groups (lib.conjugate_groups), sent only when a row names one.
+  // end_groups: rows {key, name, type, value, mass_kind}
   // (key and an `implied` mass from a pasted table are the page's own); reference_mass '' = none.
   var form = {
     kind: 'formula', name: '', formula: '', sequence: '', backbone: '', composition: {}, comp_other: '', ps_count: '',
     five_prime: 'OH', three_prime: 'OH', n_term: 'H', c_term: 'OH', disulfides: 0, mass: '', mass_kind: 'average',
     extra_formula: '', tol: '', tolUnit: 'Da',
-    linkage_convention: 'star_ps', end_groups: [], reference_mass: '', reference_mass_kind: 'average'
+    linkage_convention: 'star_ps', end_groups: [], conjugates: [], reference_mass: '', reference_mass_kind: 'average'
   };
-  var root = null, out = null, seq = 0, pending = false, egSeq = 0;
+  var root = null, out = null, seq = 0, pending = false, egSeq = 0, cjSeq = 0;
   var lib = null, libState = '';          // the engine's residue and end-group library ('' | loading | ok | failed)
   var legendOpen = true;
   // the pasted table: kept while the page is open, not saved
@@ -192,6 +194,85 @@
     });
     return any ? o : null;
   }
+  // ------------------------------------------------- conjugate and linker groups (conjugates)
+  /** The compound classes of the current kind, to pick the conjugate groups it may carry. */
+  function conjClasses(kind) {
+    if (kind === 'peptide_sequence' || kind === 'peptide_composition') return ['peptide'];
+    if (isOligo(kind)) return ['dna', 'rna', 'ps_dna', 'ps_rna'];
+    return [];
+  }
+  function hasConj(kind) { return conjClasses(kind).length > 0; }
+  /** The library's conjugate groups this kind may carry (empty while the library is loading). */
+  function libGroups() {
+    var cls = conjClasses(form.kind);
+    return (lib && lib.conjugate_groups || []).filter(function (g) {
+      return (g.classes || []).some(function (c) { return cls.indexOf(c) >= 0; });
+    });
+  }
+  function libGroup(id) {
+    return (lib && lib.conjugate_groups || []).filter(function (g) { return g.id === id; })[0] || null;
+  }
+  /** The conjugates as the engine reads them ([{id, count}]), or null where no row names one. */
+  function conjSpec() {
+    var out = [];
+    form.conjugates.forEach(function (r) {
+      var n = Math.max(1, Math.round(Number(r.count) || 1));
+      if (r.id) out.push({id: r.id, count: n});
+    });
+    return out.length ? out : null;
+  }
+  function conjRowsFromSpec(cj) {
+    // the engine also takes one group on its own ('mc' or {id: 'mc'}), as a spec from a file may
+    if (typeof cj === 'string' || (cj && typeof cj === 'object' && !Array.isArray(cj))) cj = [cj];
+    if (!Array.isArray(cj)) return [];
+    return cj.map(function (c) {
+      var o = c && typeof c === 'object' ? c : {id: c};
+      return {key: 'c' + (++cjSeq), id: String(o.id || ''),
+              count: o.count === undefined || o.count === null ? 1 : Number(o.count) || 1};
+    }).filter(function (r) { return r.id; });
+  }
+  function addConjRow(id) {
+    var r = {key: 'c' + (++cjSeq), id: id || '', count: 1};
+    form.conjugates.push(r);
+    return r;
+  }
+  /** One row: which group, how many of it, and a button that drops the row. */
+  function conjRow(r) {
+    var id = 'sample-cj-' + r.key;
+    var sel = h('select', {id: id, 'aria-label': '缀合物或连接臂', 'data-cj': r.key});
+    fillConjSelect(sel, r);
+    sel.addEventListener('change', function () { r.id = sel.value; draw(); onEdit(); });
+    var n = h('input', {type: 'number', min: 1, step: 1, class: 'narrow', id: id + '-n', 'aria-label': '个数'});
+    n.value = String(r.count);
+    n.addEventListener('input', function () { r.count = n.value === '' ? 1 : Number(n.value); onEditSoon(); });
+    var del = h('button', {type: 'button', class: 'small', 'aria-label': '删除这一行'}, '删除');
+    del.addEventListener('click', function () {
+      form.conjugates = form.conjugates.filter(function (x) { return x !== r; });
+      draw();
+      onEdit();
+    });
+    var g = libGroup(r.id);
+    return h('div', {class: 'eg-row', 'data-cj-row': r.key},
+             h('div', {class: 'row'}, sel, h('span', {class: 'muted'}, '×'), n, del),
+             g ? h('div', {class: 'hint'}, g.delta_formula + '，单同位素 ' + U.fmt(g.delta_mono, ',.4f') + ' Da'
+                            + (g.note_zh ? '；' + g.note_zh : '')) : null);
+  }
+  function fillConjSelect(sel, r) {
+    U.clear(sel);
+    sel.appendChild(h('option', {value: ''}, libGroups().length ? '请选择…' : '（修饰库未载入）'));
+    libGroups().forEach(function (g) { sel.appendChild(h('option', {value: g.id}, g.name_zh)); });
+    if (r.id && !libGroup(r.id)) sel.appendChild(h('option', {value: r.id}, r.id));
+    sel.value = r.id || '';
+  }
+  /** After the library arrived: the rows' options, without rebuilding the form. */
+  function refreshConjSelects() {
+    if (!root) return;
+    form.conjugates.forEach(function (r) {
+      var sel = U.$('select[data-cj="' + r.key + '"]', root);
+      if (sel) fillConjSelect(sel, r);
+    });
+  }
+
   function rowsFromSpec(eg) {
     if (!eg || typeof eg !== 'object' || Array.isArray(eg)) return [];
     return Object.keys(eg).map(function (name) {
@@ -260,6 +341,8 @@
       spec.c_term = f.c_term;
       spec.disulfides = Number(f.disulfides) || 0;
     }
+    var cj = hasConj(f.kind) ? conjSpec() : null;   // the rows of a kind that cannot carry one are kept, not sent
+    if (cj) spec.conjugates = cj;
     if (f.kind !== 'mass' && String(f.extra_formula || '').trim()) spec.extra_formula = String(f.extra_formula).trim();
     if (f.kind !== 'mass') {
       var ref = numberGiven(f.reference_mass);
@@ -304,6 +387,7 @@
     form.extra_formula = spec.extra_formula || '';
     form.linkage_convention = String(spec.linkage_convention || '').toLowerCase() === 'star_po' ? 'star_po' : 'star_ps';
     form.end_groups = rowsFromSpec(spec.end_groups);
+    form.conjugates = conjRowsFromSpec(spec.conjugates);
     form.reference_mass = spec.reference_mass === undefined || spec.reference_mass === null ? '' : String(spec.reference_mass);
     form.reference_mass_kind = spec.reference_mass_kind === 'mono' ? 'mono' : 'average';
     draw();
@@ -336,11 +420,11 @@
   }
   bus.on('process:done', function () {
     whenIdle(function () {
-      if (isOligo(form.kind)) loadLibrary();
+      if (isOligo(form.kind) || hasConj(form.kind)) loadLibrary();
       if (toSpec()) compute();
     });
   });
-  bus.on('boot:ready', function () { if (root && isOligo(form.kind)) loadLibrary(); });
+  bus.on('boot:ready', function () { if (root && (isOligo(form.kind) || hasConj(form.kind))) loadLibrary(); });
   // the result was dropped (input changed): its matches go with it
   bus.on('results:cleared', function () {
     if (!root || !out) return;
@@ -352,7 +436,7 @@
     form.name = ''; form.formula = ''; form.sequence = ''; form.composition = {}; form.comp_other = ''; form.ps_count = '';
     form.mass = ''; form.disulfides = 0; form.extra_formula = '';
     END_POS.forEach(function (p) { if (rowByName(form[p[0]])) form[p[0]] = 'OH'; });
-    form.end_groups = []; form.reference_mass = '';
+    form.end_groups = []; form.conjugates = []; form.reference_mass = '';
   }
 
   /** The engine's last result when it belongs to the form as it is now, else null. */
@@ -563,6 +647,28 @@
       if (massQ) fk.appendChild(massQ);
       root.appendChild(h('div', {class: 'row'}, fm, fk));
       root.appendChild(msgBox('mass'));
+    }
+
+    // conjugate and linker groups (peptide, nucleic acid)
+    if (hasConj(k)) {
+      loadLibrary();
+      var cjAdd = h('button', {type: 'button', class: 'small', id: 'sample-cj-add'}, '添加缀合物/连接臂');
+      cjAdd.addEventListener('click', function () {
+        var r = addConjRow('');
+        draw();
+        var sel = U.$('#sample-cj-' + r.key, root);
+        if (sel) sel.focus();
+        onEdit();
+      });
+      var cjField = h('div', {class: 'field cj-field'});
+      cjField.appendChild(h('span', {class: 'lbl'}, '缀合物/连接臂',
+        helpBtn('sample:conjugates', '缀合物/连接臂', {target: cjField})));
+      cjField.appendChild(h('div', {class: 'grow'},
+        h('div', {class: 'eg-list', id: 'sample-conjugates'}, form.conjugates.map(function (r) { return conjRow(r); })),
+        h('div', {class: 'row'}, cjAdd,
+          h('span', {class: 'hint'}, '可选：脂肪酸支链、AEEA/γ-Glu 间隔臂、马来酰亚胺连接臂、螯合剂、GalNAc 等；计入组成，并列出偶联不完全等相关物质。'))));
+      root.appendChild(cjField);
+      root.appendChild(msgBox('conjugates'));
     }
 
     // extra composition (formula, nucleic acid, peptide)
@@ -807,7 +913,9 @@
     LCMS.api.targetLibrary().then(function (L) {
       lib = L && typeof L === 'object' && Array.isArray(L.end_groups) ? L : null;
       libState = lib ? 'ok' : 'failed';
-      if (!root || !isOligo(form.kind)) return;
+      if (!root) return;
+      refreshConjSelects();
+      if (!isOligo(form.kind)) return;
       refreshEndSelects();
       fillDatalist();
       renderPreview(currentResult());
@@ -983,6 +1091,7 @@
     if (/相关产物|端基都只给出质量|端基定义（end_groups）|端基定义最多/.test(t)) return '';
     if (/ps_count|硫代连接数|未用 '\*' 标出硫代位置/.test(t)) return starPo() ? 'linkage' : 'ps';
     if (/连接约定/.test(t)) return 'linkage';
+    if (/缀合物/.test(t)) return hasConj(form.kind) ? 'conjugates' : '';
     if (/附加组成/.test(t)) return 'extra';
     if (/碱基组成|组成文字/.test(t)) return 'composition';
     var k = form.kind;
@@ -1387,6 +1496,7 @@
       form[p[0]] = 'OH';
     });
     if (String(form.extra_formula || '').trim()) msg.push('附加组成 ' + String(form.extra_formula).trim() + ' 仍加在组成上，表中质量不含它。');
+    if (form.conjugates.length) msg.push('缀合物/连接臂仍加在组成上，表中这一行的质量不一定含它，请核对。');
     if (paste.convSel || paste.detected) {
       var to = paste.convSel ? paste.conv : paste.detected;
       if (form.linkage_convention !== to) msg.push('“* 的含义”已按' + (paste.convSel ? '所选' : '表格') + '改为：' + LINK_ZH[to] + '。');

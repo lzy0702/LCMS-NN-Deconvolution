@@ -449,6 +449,7 @@ SPEC_ZH = {"kind": "类型", "name": "名称", "formula": "分子式", "sequence
            "backbone": "骨架", "composition": "组成", "ps_count": "硫代磷酸酯 (PS) 数",
            "five_prime": "5' 端", "three_prime": "3' 端", "n_term": "N 端", "c_term": "C 端",
            "disulfides": "二硫键数", "mass": "质量 (Da)", "mass_kind": "质量类型",
+           "conjugates": "缀合物/连接臂",
            "extra_formula": "另加组成", "notation": "序列写法", "notation_styles": "写法风格",
            "linkage_convention": "连接约定", "end_groups": "端基定义",
            "reference_mass": "文献质量 (Da)", "reference_mass_kind": "文献质量类型"}
@@ -491,6 +492,20 @@ def _end_group_def_text(name, d) -> str:
     return f"{name}：" + ("，".join(parts) or "—")
 
 
+def _conjugate_text(c) -> str:
+    """One conjugate or linker group of the sample information: ``aeea ×2`` (an id, or an id
+    and a count; the group's Chinese name is in the theoretical value's description)."""
+    if isinstance(c, dict):
+        name = cell_text("", c.get("id"))
+        n = c.get("count")
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            n = 1
+        return f"{name} ×{n}" if n > 1 else name
+    return cell_text("", c)
+
+
 def spec_value_text(key: str, v) -> str:
     """A sample-information value as the documents and the workbook show it: the kind and
     the options in Chinese, a residue composition as ``A3 C2`` (one-letter keys) or
@@ -505,6 +520,8 @@ def spec_value_text(key: str, v) -> str:
         return _SPEC_VALUE_ZH[key].get(v.strip().lower(), v)
     if key == "end_groups" and isinstance(v, dict):
         return "；".join(_end_group_def_text(n, d) for n, d in v.items())
+    if key == "conjugates" and isinstance(v, list):
+        return "、".join(_conjugate_text(c) for c in v) or "—"
     if key == "reference_mass" and isinstance(v, (int, float)) and not isinstance(v, bool) \
             and math.isfinite(v):
         return f"{v:,.4f}".rstrip("0").rstrip(".")

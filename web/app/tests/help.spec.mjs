@@ -155,6 +155,7 @@ const OPTIONS = {
     ['#sample-ps', 'sample:ps'],
     ['#sample-comp-other', 'sample:comp-other'],
     ['.eg-implied', 'sample:eg-implied', '.eg-row'],
+    ['#sample-conjugates :is(input, select, button), #sample-cj-add', 'sample:conjugates', '.cj-field'],
     ['.eg-row :is(input, select, button), #sample-eg-add', 'sample:endgroups', '.eg-bound, .eg-field'],
     ['#sample-paste-convsel, #sample-paste-kind', 'sample:paste-reading', '#sample-paste'],
     ['#sample-paste > summary, #sample-paste-text, #sample-paste-parse, .paste-use, .paste-notes > summary', 'sample:paste', '.paste-head'],
@@ -284,7 +285,7 @@ const HELP_IDS = [
   'review-auto', 'review-charge-verdicts', 'review-comment', 'review-file', 'review-heatmap', 'review-include',
   'review-notes', 'review-verdict', 'review:pin-compare', 'review:states-zoom', 'rl-unreviewed', 'runchrom', 'runchrom-align',
   'runchrom-pairs', 'runchrom-range', 'sample:aa-composition',
-  'sample:backbone', 'sample:comp-other', 'sample:composition', 'sample:disulfides', 'sample:eg-implied', 'sample:endgroups',
+  'sample:backbone', 'sample:comp-other', 'sample:composition', 'sample:conjugates', 'sample:disulfides', 'sample:eg-implied', 'sample:endgroups',
   'sample:ends', 'sample:extra', 'sample:formula', 'sample:kind', 'sample:linkage', 'sample:mass', 'sample:paste',
   'sample:paste-reading', 'sample:peptide-ends', 'sample:peptide-sequence', 'sample:ps', 'sample:refmass', 'sample:sequence',
   'sample:tol', 'set-show-advanced', 'theme-select', 'tpl-basic', 'tpl-columns', 'tpl-editor', 'tpl-placeholders',
@@ -488,8 +489,9 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
     kind: 'oligo_composition', backbone: 'dna', composition: { A: 2, C: 2, G: 2, T: 2 }, five_prime: 'Mod5',
     end_groups: { Mod5: { smiles: '*P(=O)(O)OCCCCCCN' }, X1: { mass: 100.5, mass_kind: 'mono' } },
   }, ['#sample-bases', '.eg-bound .eg-row', '#sample-endgroups .eg-row', '#sample-eg-add']);
-  await sampleAgain('peptide sequence', { kind: 'peptide_sequence', sequence: 'GIVEQCCTSICSLYQLENYCN', disulfides: 1, n_term: 'acetyl' },
-    ['#sample-nterm', 'textarea[aria-label="序列 N→C"]']);
+  await sampleAgain('peptide sequence', { kind: 'peptide_sequence', sequence: 'GIVEQCCTSICSLYQLENYCN', disulfides: 1, n_term: 'acetyl',
+    conjugates: [{ id: 'aeea', count: 2 }] },
+  ['#sample-nterm', 'textarea[aria-label="序列 N→C"]', '#sample-conjugates .eg-row', '#sample-cj-add']);
   await sampleAgain('amino acid composition', { kind: 'peptide_composition', composition: { G: 2, A: 1, C: 2 } }, ['#sample-aa']);
   await sampleAgain('expected mass', { kind: 'mass', mass: 7012.35, mass_kind: 'mono' }, ['#sample-mass']);
   // every option's "?" was found

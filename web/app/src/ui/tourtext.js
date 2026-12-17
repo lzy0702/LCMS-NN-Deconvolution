@@ -326,6 +326,17 @@
      lines_zh: ['中性分子的质量（Da）及其类型：平均或单同位素',
                 '与结果比对时只用这一种质量'],
      help: 'sample:mass'},
+    // draw() peptide and nucleic-acid kinds: field .cj-field 缀合物/连接臂 with #sample-conjugates,
+    // a conjRow() each (库中的缀合物, ×个数, 「删除」) and #sample-cj-add 「添加缀合物/连接臂」 ->
+    // addConjRow(); under each row its net formula, monoisotopic mass and note
+    {page: 'process', id: 'process.sample-conjugates', order: 89.5, anchor: '#sample-root > .cj-field',
+     mode: 'badge',
+     pre_zh: '类型选核酸或肽段后出现',
+     title_zh: '缀合物/连接臂',
+     lines_zh: ['脂肪酸支链、AEEA/γGlu 间隔臂、马来酰亚胺连接臂、螯合剂、GalNAc 等',
+                '每行选一个基团并给出个数，其组成计入目标分子',
+                '相关形式中列出未偶联、少一个单元和该基团自身的常见杂质'],
+     help: 'sample:conjugates'},
     // draw() k !== 'mass': field 附加组成 #sample-extra (hint 缀合物、保护基或序列写法表示不了的
     // 修饰，加到组成上（以 - 开头的部分减去）)
     {page: 'process', id: 'process.sample-extra', order: 90, anchor: '#sample-extra', up: '.field', mode: 'badge',

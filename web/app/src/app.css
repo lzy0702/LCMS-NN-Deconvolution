@@ -410,8 +410,8 @@ table.sq-legend { width: auto; margin-top: 2px; }
 table.sq-legend thead th { position: static; cursor: default; }
 table.sq-legend tr.sq-endrow td { background: var(--panel); }
 /* end-group definitions */
-.eg-field { align-items: flex-start; }
-.eg-field > .lbl { padding-top: 4px; }
+.eg-field, .cj-field { align-items: flex-start; }
+.eg-field > .lbl, .cj-field > .lbl { padding-top: 4px; }
 .eg-list { display: flex; flex-direction: column; gap: 6px; }
 .eg-list:empty { display: none; }
 .eg-list + .row { margin-top: 4px; }

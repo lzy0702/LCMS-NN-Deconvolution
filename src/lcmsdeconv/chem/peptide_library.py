@@ -138,11 +138,13 @@ CONJUGATE_GROUPS: tuple[dict, ...] = (
      "delta": "C10H11NO3", "classes": ("peptide",),
      "note_zh": "抗体/多肽偶联常用的马来酰亚胺连接臂",
      "items": ({"id": "ring_opened", "delta": "H2O", "label_zh": "马来酰亚胺环水解开环（+H2O）",
-                "label_en": "maleimide ring hydrolysed (+H2O)"},)},
+                "label_en": "maleimide ring hydrolysed (+H2O)",
+                "basis_zh": "马来酰亚胺或硫醚琥珀酰亚胺环在水中开环"},)},
     {"id": "biotin", "name_zh": "生物素（酰胺连接）", "name_en": "biotin (amide)",
      "delta": "C10H14N2O2S", "classes": ("peptide",),
      "items": ({"id": "sulfoxide", "delta": "O", "label_zh": "生物素亚砜（+O）",
-                "label_en": "biotin sulfoxide"},)},
+                "label_en": "biotin sulfoxide",
+                "basis_zh": "生物素的硫醚易被氧化"},)},
     {"id": "fitc", "name_zh": "FITC（硫脲连接）", "name_en": "FITC (thiourea)",
      "delta": "C21H11NO5S", "classes": ("peptide",), "note_zh": "荧光标记肽"},
     {"id": "dota", "name_zh": "DOTA（酰胺连接）", "name_en": "DOTA (amide)",
@@ -155,7 +157,8 @@ CONJUGATE_GROUPS: tuple[dict, ...] = (
      "delta": "C8H13NO5", "classes": ("dna", "rna", "ps_dna", "ps_rna"),
      "note_zh": "siRNA 肝靶向配体，常为三价；少一个糖是常见相关物质",
      "items": ({"id": "acetyl_on", "delta": "C2H2O", "label_zh": "多 1 个乙酰基（+C2H2O）",
-                "label_en": "one acetyl group left on"},)},
+                "label_en": "one acetyl group left on",
+                "basis_zh": "糖羟基的 O-乙酰保护未脱尽"},)},
 )
 
 #: one-letter code -> three-letter code, for the labels of the products a sequence makes possible

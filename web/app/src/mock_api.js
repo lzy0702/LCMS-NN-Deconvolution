@@ -298,6 +298,32 @@
     END_LIB[e[0]] = {id: e[0], ends: e[1].split(' '), net_formula: e[2], smiles: e[3], aliases: e[4] ? e[4].split(' ') : [],
                      name_zh: e[5], name_en: '', vendor_codes: [], certainty: 'certain'};
   });
+  // the conjugate and linker groups a peptide or nucleic-acid target can carry
+  // (lcmsdeconv.chem.peptide_library.CONJUGATE_GROUPS; the same ids, formulas and names)
+  var CONJ_LIB = {};
+  [ // id, delta formula, classes, name_zh, note_zh
+    ['gamma_glu', 'C5H7NO3', 'peptide', 'γ-谷氨酸间隔臂（γGlu）', '脂肪酸修饰肽（利拉鲁肽、司美格鲁肽等）连接臂的组成单元'],
+    ['aeea', 'C6H11NO3', 'peptide', 'AEEA（OEG）间隔臂', '8-氨基-3,6-二氧杂辛酸，司美格鲁肽等的连接臂单元（常为两个）'],
+    ['palmitoyl', 'C16H30O', 'peptide', '棕榈酰基（C16 脂肪酸）', '利拉鲁肽型脂肪酸修饰'],
+    ['myristoyl', 'C14H26O', 'peptide', '肉豆蔻酰基（C14 脂肪酸）', '脂肪酸修饰肽'],
+    ['stearoyl', 'C18H34O', 'peptide', '硬脂酰基（C18 脂肪酸）', '脂肪酸修饰肽'],
+    ['diacid_c16', 'C16H28O3', 'peptide', 'C16 二元酸酰基', '白蛋白结合型脂肪二酸修饰'],
+    ['diacid_c18', 'C18H32O3', 'peptide', 'C18 二元酸酰基', '司美格鲁肽型脂肪二酸修饰'],
+    ['diacid_c20', 'C20H36O3', 'peptide', 'C20 二元酸酰基', '替尔泊肽型脂肪二酸修饰'],
+    ['aeea2_gglu_c18', 'C35H61N3O12', 'peptide', 'AEEA-AEEA-γGlu-C18 二元酸支链',
+     '司美格鲁肽型完整支链；缺少整条支链是该类药物的主要相关物质'],
+    ['mc', 'C10H11NO3', 'peptide', '马来酰亚胺己酰基（MC）', '抗体/多肽偶联常用的马来酰亚胺连接臂'],
+    ['biotin', 'C10H14N2O2S', 'peptide', '生物素（酰胺连接）', ''],
+    ['fitc', 'C21H11NO5S', 'peptide', 'FITC（硫脲连接）', '荧光标记肽'],
+    ['dota', 'C16H26N4O7', 'peptide', 'DOTA（酰胺连接）', '放射性核素螯合剂'],
+    ['nota', 'C12H19N3O5', 'peptide', 'NOTA（酰胺连接）', '放射性核素螯合剂'],
+    ['dtpa', 'C14H21N3O9', 'peptide', 'DTPA（酰胺连接）', '放射性核素螯合剂'],
+    ['galnac', 'C8H13NO5', 'dna rna ps_dna ps_rna', 'GalNAc（N-乙酰半乳糖胺）',
+     'siRNA 肝靶向配体，常为三价；少一个糖是常见相关物质']
+  ].forEach(function (c) {
+    CONJ_LIB[c[0]] = {id: c[0], delta: c[1], classes: c[2].split(' '), name_zh: c[3], name_en: '',
+                      note_zh: c[4] || null};
+  });
   var POS_ZH = {five_prime: "5' 端（five_prime）", three_prime: "3' 端（three_prime）"};
   var KIND_ZH = {average: '平均', mono: '单同位素'};
 
@@ -313,6 +339,12 @@
       end_groups: Object.keys(END_LIB).map(function (k) {
         var e = END_LIB[k], net = parseFormula(e.net_formula), mm = masses(net);
         return Object.assign({}, e, {r_formula: formulaText(add(clone(net), {H: 1})), net_mono: mm[0], net_average: mm[1]});
+      }),
+      conjugate_groups: Object.keys(CONJ_LIB).map(function (k) {
+        var c = CONJ_LIB[k], d = parseFormula(c.delta), dm = masses(d);
+        return {id: c.id, name_zh: c.name_zh, name_en: c.name_en, classes: c.classes.slice(),
+                note_zh: c.note_zh, delta_formula: formulaText(d), delta_mono: dm[0],
+                delta_average: dm[1], impurities: []};
       }),
       styles: []
     };
@@ -964,6 +996,34 @@
                 most_abundant_mass: null, pattern: {mass: [], abundance: []},
                 description_zh: '期望' + (isMono ? '单同位素' : '平均') + '质量（无分子式，不计算同位素分布）', related: []};
       } else throw '未知类型：' + spec.kind;
+      if (spec.conjugates !== undefined && spec.conjugates !== null && spec.conjugates !== '') {
+        var cjIn = spec.conjugates;
+        if (typeof cjIn === 'string' || (cjIn && typeof cjIn === 'object' && !Array.isArray(cjIn))) cjIn = [cjIn];
+        if (!Array.isArray(cjIn)) throw '缀合物（conjugates）应为一个列表，每项是库中缀合物的 id，或 {id, count}。';
+        var cjCls = /^peptide_/.test(spec.kind) ? ['peptide'] : ['dna', 'rna', 'ps_dna', 'ps_rna'];
+        if (spec.kind === 'formula') throw '分子式不能指定缀合物（conjugates）：只有多肽和核酸类型可以。';
+        cjIn.forEach(function (c) {
+          var o = c && typeof c === 'object' ? c : {id: c};
+          var g = CONJ_LIB[String(o.id || '')];
+          if (!g || !g.classes.some(function (x) { return cjCls.indexOf(x) >= 0; })) {
+            throw "缀合物 '" + String(o.id || '') + "' 不在库中（该类型可用："
+              + Object.keys(CONJ_LIB).filter(function (k) {
+                return CONJ_LIB[k].classes.some(function (x) { return cjCls.indexOf(x) >= 0; });
+              }).join('、') + '）。';
+          }
+          var cn = o.count === undefined || o.count === null ? 1 : Number(o.count);
+          if (!isFinite(cn) || cn !== Math.round(cn)) throw '缀合物 ' + g.id + ' 的个数（count）须是整数。';
+          if (cn < 1) throw '缀合物 ' + g.id + ' 的个数需要至少为 1。';
+          add(comp, parseFormula(g.delta), cn);
+          (details.conjugates || (details.conjugates = [])).push({id: g.id, name_zh: g.name_zh, count: cn});
+          related.push({label_zh: '缺 ' + g.name_zh + (cn > 1 ? ' ×' + cn : '') + '（未偶联）',
+                        delta: -masses(parseFormula(g.delta))[0] * cn,
+                        delta_average: -masses(parseFormula(g.delta))[1] * cn});
+        });
+        if (details.conjugates) desc += '，缀合 ' + details.conjugates.map(function (c) {
+          return c.name_zh + (c.count > 1 ? ' ×' + c.count : '');
+        }).join('、');
+      }
       if (spec.extra_formula) {
         add(comp, extraFormula(spec.extra_formula));
         if (Object.keys(comp).some(function (e) { return comp[e] < 0; })) throw '加上附加组成后有元素的原子数为负：请检查附加组成。';

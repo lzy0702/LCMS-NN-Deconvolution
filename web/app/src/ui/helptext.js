@@ -599,6 +599,23 @@
       range_zh: '大于 0，不超过 10,000,000'
     },
 
+    // sample.js draw() #sample-conjugates (peptide and nucleic-acid kinds), conjSpec() ([{id,
+    // count}]); target.py _conjugates (the library's ids, by compound class), _conjugate_related
+    // (not conjugated, one unit short, each group's own impurity); library() conjugate_groups
+    'sample:conjugates': {
+      title_zh: '缀合物/连接臂',
+      what_zh: [
+        '人工合成药用分子上偶联的基团：脂肪酸或脂肪二酸支链、γGlu 与 AEEA（OEG）间隔臂、司美格鲁肽型完整支链、马来酰亚胺己酰基（MC）等连接臂、生物素与 FITC 标记、DOTA/NOTA/DTPA 螯合剂（多肽），以及 GalNAc 配体（核酸）。',
+        '每行选一个基团并给出个数（例如 AEEA ×2），其组成按缩合（失水后）的净增量计入目标分子，理论值的说明中注明「缀合 …」。',
+        '相关形式中会列出偶联不完全（缺整个基团）、少一个重复单元（个数大于 1 时），以及该基团自身的常见杂质，例如马来酰亚胺环水解开环（+H2O）、生物素亚砜（+O）、GalNAc 上乙酰基未脱尽（+C2H2O）。'
+      ],
+      default_zh: '空（不带缀合物）。',
+      when_zh: '目标是脂肪酸修饰肽、偶联肽、标记肽或 GalNAc-siRNA 等带连接臂的合成分子时。库中没有的基团用「附加组成」直接写分子式。',
+      doc: 'sample#conjugates',
+      see: ['sample#extra'],
+      type_zh: '选项、个数'
+    },
+
     // sample.js draw() #sample-extra (every kind but mass), toSpec() (trimmed, sent when filled);
     // target.py _extra (parse_formula with negative parts), _apply_extra (a negative count or an
     // empty formula is an error), related() from the formula with it

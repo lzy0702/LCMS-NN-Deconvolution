@@ -523,6 +523,55 @@ def test_related_peptide_truncations_and_composition():
     assert "（" not in dict((x["kind"], x) for x in c["related"])["deletion_D"]["label_zh"]
 
 
+def test_conjugate_groups_on_a_peptide():
+    """A fatty-acid side chain built from the library's groups, as semaglutide carries it."""
+    seq = ("HAEGTFTSDVSSYLEGQAAKEFIAWLVRGRG")      # a GLP-1-like backbone (Aib written as Ala)
+    plain = ok({"kind": "peptide_sequence", "sequence": seq})
+    r = ok({"kind": "peptide_sequence", "sequence": seq,
+            "conjugates": [{"id": "aeea", "count": 2}, "gamma_glu", "diacid_c18"]})
+    # the groups are condensed onto the peptide: the net change is their formulas, added once each
+    delta = sum(Formula(f).mono_mass * n for f, n in
+                (("C6H11NO3", 2), ("C5H7NO3", 1), ("C18H32O3", 1)))
+    assert r["mono_mass"] == pytest.approx(plain["mono_mass"] + delta, abs=1e-3)
+    # the whole AEEA-AEEA-gamma-Glu-C18 side chain is one group as well, and weighs the same
+    whole = ok({"kind": "peptide_sequence", "sequence": seq,
+                "conjugates": ["aeea2_gglu_c18"]})
+    assert whole["mono_mass"] == pytest.approx(r["mono_mass"], abs=1e-3)
+    assert [c["id"] for c in whole["details"]["conjugates"]] == ["aeea2_gglu_c18"]
+    assert "缀合" in r["description_zh"] and "AEEA" in r["description_zh"]
+    rel = {x["kind"]: x for x in r["related"]}
+    # not conjugated at all, and one spacer short of the two
+    assert rel["conjugate_missing_aeea"]["delta"] == pytest.approx(-2 * Formula("C6H11NO3").mono_mass, abs=1e-3)
+    assert rel["conjugate_short_aeea"]["delta"] == pytest.approx(-Formula("C6H11NO3").mono_mass, abs=1e-3)
+    assert "偶联" in rel["conjugate_missing_diacid_c18"]["basis_zh"]
+    assert "conjugate_short_gamma_glu" not in rel        # only one of it, so nothing to be short of
+    # a group's own impurity: the maleimide ring hydrolyses
+    mc = ok({"kind": "peptide_sequence", "sequence": "ACDE", "conjugates": ["mc"]})
+    imp = {x["kind"]: x for x in mc["related"]}["conjugate_imp_mc_ring_opened"]
+    assert imp["delta"] == pytest.approx(Formula("H2O").mono_mass, abs=1e-3)
+
+
+def test_conjugate_groups_on_a_nucleic_acid_and_their_errors():
+    r = ok({"kind": "oligo_sequence", "sequence": "A*C*G*T", "conjugates": [{"id": "galnac", "count": 3}]})
+    plain = ok({"kind": "oligo_sequence", "sequence": "A*C*G*T"})
+    assert r["mono_mass"] == pytest.approx(plain["mono_mass"] + 3 * Formula("C8H13NO5").mono_mass, abs=1e-3)
+    rel = {x["kind"]: x for x in r["related"]}
+    assert rel["conjugate_short_galnac"]["delta"] == pytest.approx(-Formula("C8H13NO5").mono_mass, abs=1e-3)
+    assert rel["conjugate_imp_galnac_acetyl_on"]["delta"] == pytest.approx(Formula("C2H2O").mono_mass, abs=1e-3)
+    # a group of the wrong compound class, an unknown one, a bad count and the wrong kind
+    assert "不在库中" in err({"kind": "oligo_sequence", "sequence": "ACGT", "conjugates": ["dota"]})
+    assert "galnac" in err({"kind": "oligo_sequence", "sequence": "ACGT", "conjugates": ["dota"]})
+    assert "不在库中" in err({"kind": "peptide_sequence", "sequence": "ACDE", "conjugates": ["galnac"]})
+    assert "个数" in err({"kind": "peptide_sequence", "sequence": "ACDE",
+                         "conjugates": [{"id": "mc", "count": 0}]})
+    assert "只有多肽和核酸" in err({"kind": "formula", "formula": "C6H12O6", "conjugates": ["mc"]})
+    assert "列表" in err({"kind": "peptide_sequence", "sequence": "ACDE", "conjugates": 3})
+    # one group may be named on its own, without a list
+    assert ok({"kind": "peptide_sequence", "sequence": "ACDE", "conjugates": "mc"})["mono_mass"] \
+        == pytest.approx(ok({"kind": "peptide_sequence", "sequence": "ACDE",
+                             "conjugates": [{"id": "mc", "count": 1}]})["mono_mass"], abs=1e-6)
+
+
 # ----------------------------------------------------------------------------- match
 def _sp(i, mono=None, avg=None, mass_type="average", name=""):
     mass = mono if mass_type == "mono" else avg
@@ -1221,3 +1270,14 @@ def test_library_lists_the_impurities():
     assert ends["thiol_c6"]["impurities"][-1]["dimer"]
     assert [c["id"] for c in lib["conjugates"]] == ["galnac", "maleimide"]
     assert all(e["impurities"] == [] for e in lib["end_groups"] if e["id"] in ("dmt", "fam6"))
+    # the conjugate and linker groups a target can name, by compound class
+    groups = {g["id"]: g for g in lib["conjugate_groups"]}
+    assert groups["aeea"]["classes"] == ["peptide"]
+    assert groups["aeea"]["delta_formula"] == "C6H11NO3"
+    assert groups["aeea"]["delta_mono"] == pytest.approx(145.0739, abs=1e-3)
+    assert groups["galnac"]["classes"] == ["dna", "rna", "ps_dna", "ps_rna"]
+    assert [i["id"] for i in groups["mc"]["impurities"]] == ["ring_opened"]
+    assert groups["mc"]["impurities"][0]["delta_formula"] == "H2O"
+    for g in lib["conjugate_groups"]:
+        assert g["name_zh"] and g["name_en"] and g["classes"]
+        assert g["delta_mono"] > 0 and g["delta_average"] > 0
