@@ -822,7 +822,8 @@ def export(kind: str, bundle: dict, review: dict | None = None,
     reviewed, needing attention and the 20 largest; "all"; "none"; or a list of species ids),
     ``max_species_pages``, ``figures`` (False: no figures in Word and PDF),
     ``include_method_yaml``, ``versions`` (a mapping shown in the version section), ``target``,
-    ``match``, ``tol_da``, ``tol_ppm``, ``dpi``."""
+    ``match``, ``tol_da``, ``tol_ppm``, ``dpi``, ``template`` (a report template for docx, pdf and
+    html: :mod:`lcmsdeconv.report.template`)."""
     options = dict(options or {})
     stem = run_stem(bundle)
     if kind != "review_json":

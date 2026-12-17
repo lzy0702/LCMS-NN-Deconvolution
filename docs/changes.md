@@ -42,6 +42,19 @@ the method sets none.
   limited to species not found in every result or to those whose amount or mass changed by more
   than a set amount; the rows shown are exported to CSV. Processing and every result file are as
   before.
+- **Report templates** (`lcmsdeconv.report.template`, new; the browser's 「报告模板」 on the
+  报告与导出 page). A template (JSON, `lcmsdeconv.report-template/1`) sets what the Word, PDF and
+  HTML reports hold and how: the title, a page header and footer, which rows the title block
+  shows and rows of its own after them, text after the title block and at the end, which of the
+  nine sections are written, in what order, under what heading and with what numbering (一、,
+  1. or none), the species table's columns and their order, and a signature table (编制, 审核,
+  批准…). Texts take placeholders such as `{运行}`, `{物种数}` or `{报告日期}`; one the program does
+  not know is written as typed and named. The browser keeps templates of its own, edits them
+  with a preview of the report's outline, saves them to `<name>.report-template.json` and reads
+  them back; in Python the template is the `template` option of
+  `lcmsdeconv.report.final.export`. Without a template (or with the built-in 默认模板) the report
+  is the one written before, block for block; the export page's title box is now empty by
+  default and shows the template's title. Values, the CSV, Excel and JSON files are unchanged.
 - **A run with an analysis window finds its regions on the whole run's trace**
   (`regions.window_trace`: `run`, the default for every method and left out of a method file while
   it holds; `window` integrates the trace cut to the window, as before). The whole run's TIC (or UV)

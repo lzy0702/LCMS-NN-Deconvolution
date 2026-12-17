@@ -247,6 +247,15 @@ const OPTIONS = {
     ['#exp-figures', 'exp-figures'],
     ['button[data-kind]', 'export-files'],
     ['#btn-save-review, #btn-load-review, #file-review', 'review-file'],
+    ['#tpl-select, #tpl-edit, #tpl-new, #tpl-dup, #tpl-del, #tpl-import, #tpl-export, #file-template', 'exp-template'],
+    // the report template editor, in the page's place while it is open
+    ['#tpl-save, #tpl-cancel, #tpl-reset', 'tpl-editor'],
+    ['#tpl-name, #tpl-title, #tpl-header, #tpl-footer', 'tpl-basic'],
+    ['.tpl-field, #tpl-info input, #tpl-info button, #tpl-info-add', 'tpl-titleblock'],
+    ['#tpl-intro, #tpl-closing, #tpl-signatures', 'tpl-text'],
+    ['#tpl-numbering, #tpl-sections input, #tpl-sections button', 'tpl-sections'],
+    ['#tpl-columns input, #tpl-columns button', 'tpl-columns'],
+    ['.tpl-ph', 'tpl-placeholders'],
   ],
   compare: [
     ['#cmp-add', 'cmp-add'],
@@ -266,7 +275,7 @@ OPTIONS.export.push(['.help-target:has([data-help="review-file"]) button:not(.he
  *  have, and the "?" buttons the sweeps below must find. */
 const HELP_IDS = [
   'assume-polarity', 'basis-switch', 'cmp-add', 'cmp-csv', 'cmp-file', 'cmp-overview', 'cmp-sets', 'cmp-settings', 'cmp-table',
-  'cmp-tol', 'cmp-view', 'col-picker', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-title',
+  'cmp-tol', 'cmp-view', 'col-picker', 'exp-analyst', 'exp-figures', 'exp-species', 'exp-template', 'exp-title',
   'export-files', 'file-alias', 'file-run', 'file-uv', 'flt-batch', 'flt-hideForms', 'flt-hideRejected', 'flt-insource', 'flt-level', 'flt-mass',
   'flt-minPct', 'flt-onlyTarget', 'flt-polarity', 'flt-rt', 'flt-text', 'flt-verdict', 'heatmap:adducts',
   'heatmap:ceiling', 'heatmap:charge', 'heatmap:export', 'heatmap:floor', 'heatmap:hide-excluded', 'heatmap:iscale',
@@ -278,7 +287,8 @@ const HELP_IDS = [
   'sample:backbone', 'sample:comp-other', 'sample:composition', 'sample:disulfides', 'sample:eg-implied', 'sample:endgroups',
   'sample:ends', 'sample:extra', 'sample:formula', 'sample:kind', 'sample:linkage', 'sample:mass', 'sample:paste',
   'sample:paste-reading', 'sample:peptide-ends', 'sample:peptide-sequence', 'sample:ps', 'sample:refmass', 'sample:sequence',
-  'sample:tol', 'set-show-advanced', 'theme-select', 'viewer:background', 'viewer:eic', 'viewer:pin', 'viewer:pin-link', 'viewer:pins',
+  'sample:tol', 'set-show-advanced', 'theme-select', 'tpl-basic', 'tpl-columns', 'tpl-editor', 'tpl-placeholders',
+  'tpl-sections', 'tpl-text', 'tpl-titleblock', 'viewer:background', 'viewer:eic', 'viewer:pin', 'viewer:pin-link', 'viewer:pins',
   'viewer:peak-labels', 'viewer:pins-export', 'viewer:polarity', 'viewer:species-overlay', 'viewer:spectrum-y', 'viewer:tic-exclude-peak',
   'viewer:traces',
 ];
@@ -407,6 +417,12 @@ uiTest('every option shown has its "?" and every explanation is complete (a)', a
   });
   await page.waitForSelector('#cmp-table button.cmp-open');
   await sweepAgain('compare', 'two results');
+  // the report template editor in the export page's place, with a row of its own in the title block
+  await page.evaluate(() => { LCMS.ui.shell.show('export'); LCMS.ui.reportTemplate.openEditor(null, '新模板'); });
+  await page.click('#tpl-info-add');
+  await page.waitForSelector('#tpl-info .tpl-info-label');
+  await sweepAgain('export', 'the template editor');
+  await page.evaluate(() => LCMS.ui.reportTemplate.closeEditor(true));
   await page.evaluate(() => { LCMS.ui.shell.show('results'); LCMS.store.setFilters({ polarity: 'negative' }); });
   await page.waitForSelector('#flt-polarity');
   await sweepAgain('results', 'polarity filter');

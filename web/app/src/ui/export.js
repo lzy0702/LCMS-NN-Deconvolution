@@ -8,14 +8,17 @@
   var U = LCMS.ui.util, bus = LCMS.bus, S = LCMS.store, h = U.h;
   var OPT_KEY = 'lcmsdeconv.web.export';
 
-  var opts = {title: 'LC-MS 去卷积结果与审阅报告', analyst: '', species: 'default', figures: true};
+  // title: '' takes the report template's title (LCMS.ui.reportTemplate.title())
+  var opts = {title: '', analyst: '', species: 'default', figures: true};
+  var OLD_DEFAULT_TITLE = 'LC-MS 去卷积结果与审阅报告';
   var SPECIES_SEL = ['default', 'all', 'confirmed', 'included', 'none'];
   (function () {
     var raw = U.storage.get(OPT_KEY);
     if (!raw) return;
     try {
       var o = JSON.parse(raw);
-      if (o.title) opts.title = String(o.title);
+      // the old built-in title was stored as typed: it now comes from the template
+      if (o.title && o.title !== OLD_DEFAULT_TITLE) opts.title = String(o.title);
       if (SPECIES_SEL.indexOf(o.species) >= 0) opts.species = o.species;
       if (typeof o.figures === 'boolean') opts.figures = o.figures;
     } catch (err) { /* ignore */ }
@@ -38,8 +41,11 @@
     saveReview: saveReview,
     loadReviewFile: loadReviewFile,
     exportKind: exportKind,
-    refresh: function () { return preview(); }
+    refresh: function () { return preview(); },
+    /** The last final-results summary (counts, purity, basis…): the template editor's preview. */
+    lastSummary: function () { return last && last.summary; }
   };
+  var TPL = LCMS.ui.reportTemplate || null;
 
   /** Options for the final results and the documents. species_pages: "default" (reviewed, needing
    *  attention and the 20 largest), "all", "none" or a list of species ids. */
@@ -54,6 +60,8 @@
     var o = {title: opts.title, reviewer: opts.analyst || S.review.reviewer || '', species_pages: pages,
              species_selection: opts.species, figures: !!opts.figures};
     if (S.basis) o.basis = S.basis;
+    var tpl = TPL && TPL.current();
+    if (tpl) o.template = tpl;
     var tol = S.sampleTolerance && S.sampleTolerance();
     if (tol) Object.assign(o, tol);
     if (S.match) o.match = S.match;
@@ -152,6 +160,11 @@
       return save(f.bytes, f.filename, f.mime).then(function (r) {
         if (wasCancelled(r)) return null;
         if (msg) msg.appendChild(h('div', {class: 'notice ok'}, '已导出「' + f.filename + '」（' + sizeText(f.bytes.length || f.bytes.size || 0) + '，' + U.fmt((Date.now() - t0) / 1000, '.1f') + ' 秒）'));
+        var unk = (kind === 'docx' || kind === 'pdf') && TPL ? TPL.unknownPlaceholders(opts.title) : [];
+        if (msg && unk.length) {
+          msg.appendChild(h('div', {class: 'notice warn', id: 'export-tpl-unknown'}, '报告中有未知的占位符，按原文写出：' +
+            unk.map(function (u) { return '{' + u + '}'; }).join('、') + '。请检查报告模板或报告标题。'));
+        }
         LCMS.ui.shell.toast('已导出：' + f.filename, 'ok');
         return f.filename;
       });
@@ -234,6 +247,7 @@
 
   function drawPreview(res) {
     var box = document.getElementById('export-preview');
+    if (!box) return;   // the template editor holds the page: drawn when it closes
     U.clear(box);
     if (!res) return;
     var sum = res.summary || {};
@@ -310,7 +324,13 @@
   function draw() {
     if (!root) return;
     U.clear(root);
-    var title = h('input', {type: 'text', id: 'exp-title', style: {width: '100%'}});
+    if (TPL && TPL.editing()) {   // the template editor takes the page while it is open
+      titleEd = analystEd = null;
+      root.appendChild(TPL.editor());
+      return;
+    }
+    var title = h('input', {type: 'text', id: 'exp-title', style: {width: '100%'},
+                            placeholder: TPL ? TPL.title() : OLD_DEFAULT_TITLE});
     title.value = opts.title;
     titleEd = U.onText(title, function () { opts.title = title.value; keepOptions(); }, 300);
     var analyst = h('input', {type: 'text', id: 'exp-analyst', placeholder: '姓名或缩写', style: {width: '12em'}});
@@ -340,6 +360,7 @@
           h('label', {class: 'switch'}, figs, h('span', {class: 'track'}), '在 Word / PDF 报告中包含图'),
           helpBtn('exp-figures', '在 Word / PDF 报告中包含图'))),
         h('div', {id: 'export-unreviewed'})),
+      TPL ? TPL.card() : null,
       h('section', {class: 'card help-target'}, headRow(h('h2', null, '导出文件'), helpBtn('export-files', '导出文件')),
         h('div', {class: 'export-buttons', id: 'export-buttons'}, EXPORTS.map(function (x) {
           var b = h('button', {type: 'button', class: x.primary ? 'primary' : '', id: 'exp-' + x.kind, dataset: {kind: x.kind}}, x.zh, h('span', {class: 'sub'}, x.sub));
@@ -417,6 +438,12 @@
 
   function init() {
     root = document.getElementById('export-root');
+    if (TPL) TPL.onChange(function () {
+      if (titleEd) titleEd.flush();   // text still being typed is kept before the page is drawn again
+      if (analystEd) analystEd.flush();
+      draw();
+      if (!TPL.editing() && last) drawPreview(last);
+    });
     draw();
     bus.on('process:done', function () { draw(); previewSoon(); });
     bus.on('run:opened', draw);
@@ -432,6 +459,10 @@
       previewSoon();
     });
     bus.on('target:match', previewSoon);
+    bus.on('template:changed', function () {
+      var t = document.getElementById('exp-title');
+      if (t && TPL) t.placeholder = TPL.title();
+    });
     bus.on('tab:show', function (p) {
       if (p && p.name === 'export') {
         var a = document.getElementById('exp-analyst');

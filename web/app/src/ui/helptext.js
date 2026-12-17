@@ -1427,14 +1427,19 @@
 
     // ------------------------------------------------------------------ 报告与导出 (export.js)
 
-    // export.js #exp-title -> opts.title (OPT_KEY) -> currentOptions title; report/document.py
-    // build_document: options title or DEFAULT_TITLE
+    // export.js #exp-title -> opts.title (OPT_KEY; the old stored default becomes '') ->
+    // currentOptions title; report/document.py build_document: options title, else the
+    // template's title, else DEFAULT_TITLE; template.fill replaces the placeholders
     'exp-title': {
       title_zh: '报告标题（Word / PDF）',
-      what_zh: 'Word 和 PDF 报告的标题（报告的第一行）。只用于网页版生成的报告；方法设置中的「报告标题」（report.title）是另一项，目前不被任何报告读取。所填标题记在本机浏览器中。',
-      default_zh: '「LC-MS 去卷积结果与审阅报告」；留空时也用这一标题。',
-      when_zh: '导出报告前改成样品或项目的名称。',
+      what_zh: [
+        'Word 和 PDF 报告的标题（报告的第一行）。可以写占位符，如「{运行} 去卷积报告」，导出时换成本次结果的值（见「报告模板」的说明）。',
+        '留空时用所选报告模板的标题（框中灰色的文字）。只用于网页版生成的报告；方法设置中的「报告标题」（report.title）是另一项，目前不被任何报告读取。所填标题记在本机浏览器中。'
+      ],
+      default_zh: '空：用报告模板的标题；默认模板的标题是「LC-MS 去卷积结果与审阅报告」。',
+      when_zh: '只为这一次导出改标题时填写；每份报告都要用的标题写在报告模板中。',
       doc: 'export#word-pdf',
+      see: ['export#template-placeholders'],
       type_zh: '文本'
     },
 
@@ -1475,6 +1480,24 @@
       type_zh: '开关'
     },
 
+    // reporttpl.js card(): #tpl-select (select -> st.current, localStorage
+    // lcmsdeconv.web.report-templates), #tpl-edit / #tpl-new (openEditor), #tpl-dup, #tpl-del
+    // (asks first), #tpl-import (T.normalize, a taken name gets a number), #tpl-export
+    // (<name>.report-template.json); export.js currentOptions template -> report/template.py
+    'exp-template': {
+      title_zh: '报告模板',
+      what_zh: [
+        '报告模板决定 Word 和 PDF 报告的写法：标题、页眉页脚、标题区列出的项目和附加信息、开头和结尾的文字、包含哪些章节及其顺序、标题和编号、物种表的列、签名栏。不改变任何数值，也不影响 CSV、Excel 和 JSON 文件。',
+        '在列表中选择导出报告所用的模板；「默认模板（内置）」与没有模板时的报告相同，不能修改。编辑…：修改所选模板（选默认模板时从它的内容新建）；新建…：从默认模板的内容新建；复制：复制所选模板；删除：删除所选模板（先询问）。',
+        '模板保存在本机浏览器中。导出…把所选模板存为 <名称>.report-template.json，可在其他电脑上用导入…读入，或在 Python 中使用；读入时无法识别的内容不采用，并列出。'
+      ],
+      default_zh: '默认模板（内置）。',
+      when_zh: '报告需要符合实验室或项目的固定格式时建立一个模板，之后每次导出时选择它。',
+      doc: 'export#template',
+      see: ['export#template-file', 'export#template-python'],
+      value_of: 'tpl-select'
+    },
+
     // export.js EXPORTS / exportKind -> LCMS.api.exportFile(kind, {review, options});
     // buttons disabled without a result
     'export-files': {
@@ -1503,6 +1526,109 @@
       when_zh: '审阅告一段落时保存；之后要继续审阅或在另一台电脑上导出时载入。',
       doc: 'export#review-file',
       see: ['review#drafts', 'export#review-matching']
+    },
+
+    // ------------------------------------------------------------------ 报告模板编辑器 (reporttpl.js)
+
+    // reporttpl.js editor(): takes the export page's place (export.js draw); #tpl-save
+    // (save(): name required, not 默认模板, unique, at least one column; selects the template),
+    // #tpl-cancel (asks when changed), #tpl-reset (asks; the default content, the name kept)
+    'tpl-editor': {
+      title_zh: '报告模板编辑器',
+      what_zh: [
+        '编辑报告模板时，编辑器占据「报告与导出」页。左侧是模板的各部分，右侧是占位符和预览：预览按模板列出报告的结构（标题、标题区、章节及其编号、物种表的列、签名栏），处理完成后占位符换成本次结果的值，之前显示占位符的名称。',
+        '保存模板：保存并选为导出报告所用的模板；名称不能为空、不能与其他模板或「默认模板」相同，物种表至少要有一列。取消：不保存，有修改时先询问。恢复默认内容：把各部分恢复为默认模板的内容，名称不变（先询问）。'
+      ],
+      action: true,
+      when_zh: '从「报告模板」中的「编辑…」或「新建…」打开。',
+      doc: 'export#template-editor',
+      see: ['export#template']
+    },
+
+    // reporttpl.js editor() #tpl-g-basic: #tpl-name, #tpl-title, #tpl-header, #tpl-footer;
+    // report/template.py fill(); docx_writer _header / footer, pdf_writer page header / footer
+    'tpl-basic': {
+      title_zh: '名称、标题与页眉页脚',
+      what_zh: [
+        '模板名称：在列表中显示，也是导出文件名的一部分。报告标题：报告的第一行；「报告与导出」页的标题框不空时用那里的标题。',
+        '页眉：每页顶部左侧的一行小字，留空则没有页眉。页脚：每页底部，后接「第 N 页」；留空则只有页码。默认页脚是「{运行} · lcmsdeconv 报告」。四项都可以写占位符。'
+      ],
+      default_zh: '标题「LC-MS 去卷积结果与审阅报告」，没有页眉，页脚「{运行} · lcmsdeconv 报告」。',
+      when_zh: '报告需要固定的标题、文件编号或单位名称时。',
+      doc: 'export#template-editor',
+      see: ['export#template-placeholders'],
+      type_zh: '文本'
+    },
+
+    // reporttpl.js editor() #tpl-g-titleblock: .tpl-field (title_fields, canonical order),
+    // #tpl-info (info rows, at most 20); report/document.py title block KeyValue
+    'tpl-titleblock': {
+      title_zh: '标题区',
+      what_zh: [
+        '标题下的信息表。勾选要显示的项目：运行、文件、文件指纹 (SHA-256)、方法、软件、主要计量基准、审阅人、审阅状态、审阅更新时间、报告生成时间；按这一固定顺序列出。全不勾选且没有附加信息时没有信息表。',
+        '附加信息：在这些项目之后再列的行，如批号、样品编号、委托单位；「内容」可以写占位符。最多 20 行；项目和内容都为空的行不写入。'
+      ],
+      default_zh: '全部项目，没有附加信息。',
+      when_zh: '报告需要列出实验室自己的项目（批号、委托方等）或省去某些项目时。',
+      doc: 'export#template-editor',
+      type_zh: '勾选与表格'
+    },
+
+    // reporttpl.js editor() #tpl-g-text: #tpl-intro, #tpl-closing, #tpl-signatures (split on
+    // 、,，;； and new lines); report/document.py intro after the title block, closing and the
+    // signature table (职责 / 签名 / 日期) after the sections
+    'tpl-text': {
+      title_zh: '开头、结尾与签名栏',
+      what_zh: [
+        '开头文字写在标题区之后、第一节之前；结尾文字写在全部章节之后。空一行分段，单个换行在段内换行；可以写占位符。',
+        '签名栏：职责的名称，用顿号或逗号分隔，如「编制、审核、批准」，最多 6 项。结尾文字之后是一张「职责｜签名｜日期」表，每个职责一行，签名和日期留空供手写；留空则没有签名栏。'
+      ],
+      default_zh: '没有开头和结尾文字，没有签名栏。',
+      when_zh: '报告需要说明目的、结论声明或审批签名时。',
+      doc: 'export#template-editor',
+      type_zh: '文本'
+    },
+
+    // reporttpl.js sectionList(): .tpl-sec-on (include), .tpl-sec-head (heading, '' = the
+    // default), ↑↓; #tpl-numbering chinese / arabic / none; report/template.py section_number
+    'tpl-sections': {
+      title_zh: '章节',
+      what_zh: [
+        '报告的九个章节：样品信息与理论值、结果概要、色谱图与峰表、物种结果（最终）、审阅结论与备注、软件判别意见（逐物种）、逐物种详情、人工标注、处理方法与版本。勾选的章节按列表的顺序写入；↑↓ 调整顺序。',
+        '标题：留空时用默认标题，可以写占位符。编号：一、二、三、，1. 2. 3.，或不编号；按写入的章节依次编号。正文中提到审阅结论一节时，按它的实际编号和标题写出；省去这一节时不再提到它。',
+        '勾选的章节总会写出：没有内容时写一句说明（如「未填写样品信息」）。「逐物种详情」的物种由「逐物种页」选择。不需要的章节取消勾选。'
+      ],
+      default_zh: '全部章节，按上述顺序，中文编号。',
+      when_zh: '报告只需要部分内容，或章节需要按本单位的格式排列和命名时。',
+      doc: 'export#template-editor',
+      type_zh: '列表'
+    },
+
+    // reporttpl.js columnList(): .tpl-col-on, ↑↓ -> species_columns; report/document.py
+    // _species_table builds the cells by column id (target only with a sample match)
+    'tpl-columns': {
+      title_zh: '物种表的列',
+      what_zh: [
+        '「物种结果（最终）」一节中物种表的列及其顺序：编号、物种、质量 (Da)、RT (min)、面积（表头注明计量基准）、软件 %、最终 %、电荷态、判别、审阅结论、计入总量、样品比对、备注。至少要有一列。',
+        '「样品比对」只在填写了样品信息并比对过时显示。不显示「备注」时，表下的说明不再提到备注。只影响 Word 和 PDF 报告；CSV 和 Excel 的列不变。'
+      ],
+      default_zh: '全部列；没有样品比对时不显示「样品比对」。',
+      when_zh: '表格太宽或只需要部分数值时。',
+      doc: 'export#template-editor',
+      type_zh: '列表'
+    },
+
+    // reporttpl.js editor() #tpl-ph: .tpl-ph buttons insert {名称} at the caret of the last
+    // focused text field; report/template.py PLACEHOLDERS / fill / placeholder_values
+    'tpl-placeholders': {
+      title_zh: '占位符',
+      what_zh: [
+        '占位符是写在大括号中的名称，如 {运行}、{物种数}、{审阅人}，导出报告时换成本次结果的值。可以用于报告标题、页眉、页脚、附加信息的内容、开头和结尾文字。先单击要写入的文字框，再单击占位符按钮插入到光标处；鼠标停在按钮上显示它的含义。',
+        '要写出大括号本身，写 {{ 或 }}。未知的名称按原文写出，编辑器和导出的报告都会提示。'
+      ],
+      action: true,
+      when_zh: '标题、页眉页脚或文字需要随每次结果变化时。',
+      doc: 'export#template-placeholders'
     },
 
     // ------------------------------------------------------------------ 结果对比 (compare.js)

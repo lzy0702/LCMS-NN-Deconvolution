@@ -179,6 +179,7 @@ Chromium saves a download with a Chinese name as `download`), with Playwright's 
     node web/app/tests/bgsub_core.test.mjs       # background subtraction, plain Node
     node web/app/tests/spectrum_core.test.mjs    # species spectrum, plain Node, compared with the Python side
     node web/app/tests/compare_core.test.mjs     # result comparison: settings, matching, table, plain Node
+    node web/app/tests/report_template_core.test.mjs  # report templates, plain Node, compared with the Python side
     node --test web/app/tests/fixtures.test.mjs  # when the generated test data are made again
 
 The plots harness (`tests/plots_harness.html?mode=review|viewer|unit`) draws a synthetic run made

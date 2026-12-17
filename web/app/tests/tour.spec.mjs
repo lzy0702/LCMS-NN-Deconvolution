@@ -368,11 +368,22 @@ uiTest('every tab in every state: each entry resolved, drawn and listed by its s
       if (e.state === 'pending' && !e.pre_zh) failures.push('S0 ' + tab + ': ' + e.id + ' has no prerequisite');
     }
   }
+  // the report template editor's entries come in only while it is open, in the place of the page's
+  const tplEd = (id) => id.startsWith('export.tpl-');
   for (const tab of ['export', 'docs']) {
     for (const e of s0[tab].entries.filter((x) => !top(x.id))) {
-      if (!RENDERED.includes(e.state)) failures.push('S0 ' + tab + ': ' + e.id + ' is ' + e.state);
+      const want = tplEd(e.id) ? ['absent'] : RENDERED;
+      if (!want.includes(e.state)) failures.push('S0 ' + tab + ': ' + e.id + ' is ' + e.state);
     }
   }
+  await page.evaluate(() => { LCMS.ui.shell.show('export'); LCMS.ui.reportTemplate.openEditor(null, '新模板'); });
+  await page.waitForSelector('#tpl-editor');
+  const s0e = await sweep('S0 template editor', ['export']);
+  for (const e of s0e.export.entries.filter((x) => !top(x.id))) {
+    const want = tplEd(e.id) ? RENDERED : ['absent'];
+    if (!want.includes(e.state)) failures.push('S0 template editor: ' + e.id + ' is ' + e.state);
+  }
+  await page.evaluate(() => LCMS.ui.reportTemplate.closeEditor(true));
 
   // S1: a run opened
   await toS1(page);
@@ -803,7 +814,7 @@ const ENTRY_IDS = {
   review: 'list stale nav verdict include states judgements comment notes keys plots tools pin-compare uv eic states-zoom plot-notes',
   viewer: 'bar chrom tools spectrum pin spectrum-y uv pick pins pinstack eicbar eic notes',
   heatmap: 'view marks charge zoom export thresholds range map legend',
-  export: 'options files review preview',
+  export: 'options files template review preview tpl-actions tpl-form tpl-ph tpl-preview',
   compare: 'sets settings overview controls table',
   docs: 'search toc article',
 };
@@ -989,6 +1000,11 @@ uiTest('coverage: well formed entries, every control in a target, every hint ges
   hints.heatmap = await page.$eval('#pane-heatmap .hm-hint', (el) => el.textContent);
   await toS2(page);
   for (const tab of ['process', 'results', 'review', 'export', 'docs']) await sweep(tab);
+  // the report template editor in the export page's place, with a row of its own in the title block
+  await page.evaluate(() => { LCMS.ui.shell.show('export'); LCMS.ui.reportTemplate.openEditor(null, '新模板'); });
+  await page.click('#tpl-info-add');
+  await sweep('export');
+  await page.evaluate(() => LCMS.ui.reportTemplate.closeEditor(true));
   await twoSets(page);
   await sweep('compare');
   // the sample editor in each of its states: every control in an entry's target; the overlay over

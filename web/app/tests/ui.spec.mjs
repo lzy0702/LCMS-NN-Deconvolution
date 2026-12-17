@@ -921,6 +921,140 @@ uiTest('reports and exports: preview and every download', async () => {
   await ctx.close();
 });
 
+uiTest('report templates: a new one edited, saved, chosen for the reports, saved to a file, read back, deleted; kept over a reload', async () => {
+  const { page, ctx, errors } = await openPage();
+  await page.evaluate(() => localStorage.removeItem('lcmsdeconv.web.report-templates'));
+  await processRun(page, 'demo_oligo.mzML');
+  await page.click('#tab-export');
+  await page.waitForSelector('#tpl-card');
+  // the built-in template: nothing to delete, the title box empty with the template's title shown
+  assert.equal(await page.inputValue('#tpl-select'), '');
+  assert.equal(await page.isDisabled('#tpl-del'), true);
+  assert.equal(await page.inputValue('#exp-title'), '');
+  assert.equal(await page.getAttribute('#exp-title', 'placeholder'), 'LC-MS 去卷积结果与审阅报告');
+  assert.equal(await page.evaluate(() => 'template' in LCMS.ui.exporter.options()), false);
+
+  // a new template: the editor takes the page's place
+  await page.click('#tpl-new');
+  await page.waitForSelector('#tpl-editor');
+  assert.equal(await page.$('.export-grid'), null);
+  assert.equal(await page.inputValue('#tpl-name'), '新模板');
+  await page.fill('#tpl-name', '实验室报告');
+  await page.fill('#tpl-title', '{运行} 报告');
+  // a placeholder goes in at the caret of the field last clicked
+  await page.click('#tpl-footer');
+  await page.press('#tpl-footer', 'End');
+  await page.click('.tpl-ph[data-name="报告日期"]');
+  assert.equal(await page.inputValue('#tpl-footer'), '{运行} · lcmsdeconv 报告{报告日期}');
+  await page.click('#tpl-info-add');
+  await page.fill('#tpl-info .tpl-info-label', '批号');
+  await page.fill('#tpl-info .tpl-info-value', '123456');
+  await page.fill('#tpl-signatures', '编制、审核');
+  await page.selectOption('#tpl-numbering', 'arabic');
+  await page.click('#tpl-sections li[data-id="review"] .tpl-sec-up');
+  await page.uncheck('#tpl-sections li[data-id="notes"] .tpl-sec-on');
+  await page.fill('#tpl-sections li[data-id="summary"] .tpl-sec-head', '概要');
+  await page.uncheck('#tpl-columns li[data-id="comment"] .tpl-col-on');
+  await page.click('#tpl-columns li[data-id="verdict"] .tpl-col-up');
+  // the preview follows: the title filled, the sections numbered in their new order
+  await page.waitForFunction(() => /4\. 审阅结论与备注/.test(document.getElementById('tpl-preview').textContent));
+  const pv = await page.textContent('#tpl-preview');
+  assert.match(pv, /demo_oligo 报告/);
+  assert.match(pv, /1\. 样品信息与理论值2\. 概要3\. 色谱图与峰表4\. 审阅结论与备注5\. 物种结果（最终）/);
+  assert.doesNotMatch(pv, /人工标注/);
+  assert.match(pv, /批号123456/);
+  assert.match(pv, /编制/);
+  assert.equal(await page.textContent('#tpl-warn'), '');
+  // a name taken by the built-in template is refused
+  await page.fill('#tpl-name', '默认模板');
+  await page.click('#tpl-save');
+  assert.match(await page.textContent('#tpl-err'), /内置模板的名称/);
+  await page.fill('#tpl-name', '实验室报告');
+  await page.click('#tpl-save');
+  await page.waitForSelector('#tpl-card');
+  assert.equal(await page.$('#tpl-editor'), null);
+  assert.equal(await page.inputValue('#tpl-select'), '实验室报告');
+  assert.equal(await page.getAttribute('#exp-title', 'placeholder'), '{运行} 报告');
+
+  // the template goes with the report options
+  const tpl = await page.evaluate(() => LCMS.ui.exporter.options().template);
+  assert.equal(tpl.schema, 'lcmsdeconv.report-template/1');
+  assert.equal(tpl.name, '实验室报告');
+  assert.equal(tpl.numbering, 'arabic');
+  assert.deepEqual(tpl.sections.map((x) => x.id + (x.include ? '' : '-')),
+    ['sample', 'summary', 'chromatograms', 'review', 'species', 'judgements', 'species_pages', 'notes-', 'method']);
+  assert.equal(tpl.sections[1].heading, '概要');
+  assert.deepEqual(tpl.species_columns, ['id', 'name', 'mass', 'rt', 'area', 'percent_software', 'percent_final', 'charges',
+    'verdict', 'judgement', 'include', 'target']);
+  assert.deepEqual(tpl.info, [{ label: '批号', value: '123456' }]);
+  assert.deepEqual(tpl.signatures, ['编制', '审核']);
+  assert.equal(tpl.footer_text, '{运行} · lcmsdeconv 报告{报告日期}');
+  // a Word report asked with it; an unknown placeholder in the title is pointed out afterwards
+  await page.evaluate(() => {
+    const api = LCMS.api, f = api.exportFile;
+    window.__exported = [];
+    api.exportFile = (kind, args) => { window.__exported.push([kind, args.options]); return f.call(api, kind, args); };
+  });
+  await page.fill('#exp-title', '{运形} 报告');
+  await saveDownload(page, () => page.click('#exp-docx'));
+  await page.waitForSelector('#export-tpl-unknown');
+  assert.match(await page.textContent('#export-tpl-unknown'), /\{运形\}/);
+  const sent = await page.evaluate(() => window.__exported);
+  assert.equal(sent[0][0], 'docx');
+  assert.equal(sent[0][1].template.name, '实验室报告');
+  assert.equal(sent[0][1].title, '{运形} 报告');
+  await page.fill('#exp-title', '');
+
+  // saved to a file and read back: the name taken, it gets a number
+  const file = await saveDownload(page, () => page.click('#tpl-export'));
+  assert.equal(path.basename(file), '实验室报告.report-template.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(saved, tpl);
+  await page.setInputFiles('#file-template', file);
+  await page.waitForFunction(() => document.getElementById('tpl-select').value === '实验室报告（2）');
+  assert.match(await page.textContent('#tpl-msg'), /已导入报告模板「实验室报告（2）」（已有同名模板，改名）/);
+  // a file of another kind is refused and said so
+  await page.setInputFiles('#file-template', { name: 'other.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ schema: 'something-else/1', name: 'x' })) });
+  await page.waitForFunction(() => /不是报告模板/.test(document.getElementById('tpl-msg').textContent));
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.reportTemplate.names()), ['实验室报告', '实验室报告（2）']);
+  // unknown keys are read without them, and listed
+  await page.setInputFiles('#file-template', { name: 'mine.report-template.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ title: 'T', colour: 'red', numbering: 'roman' })) });
+  await page.waitForFunction(() => document.getElementById('tpl-select').value === 'mine');
+  const msg = await page.textContent('#tpl-msg');
+  assert.match(msg, /'colour'/);
+  assert.match(msg, /'roman'/);
+
+  // editing an existing one: a change asks before it is dropped
+  await page.click('#tpl-edit');
+  await page.waitForSelector('#tpl-editor');
+  assert.match(await page.textContent('#tpl-editor h2'), /编辑报告模板「mine」/);
+  await page.fill('#tpl-header', 'QC');
+  await page.click('#tpl-cancel');
+  await page.click('#error-dialog button:not(.primary)');   // 继续编辑
+  assert.ok(await page.$('#tpl-editor'));
+  await page.click('#tpl-cancel');
+  await page.click('#error-dialog button.primary');         // 放弃
+  await page.waitForSelector('#tpl-card');
+  assert.equal(await page.evaluate(() => LCMS.ui.reportTemplate.current().header_text), '');
+  // deleted (asked first): the reports go back to the built-in template
+  await page.click('#tpl-del');
+  await page.click('#error-dialog button.primary');
+  await page.waitForFunction(() => document.getElementById('tpl-select').value === '');
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.reportTemplate.names()), ['实验室报告', '实验室报告（2）']);
+  await page.selectOption('#tpl-select', '实验室报告');
+  // kept over a reload, with the one chosen
+  await page.reload();
+  await page.waitForFunction(() => window.LCMS && LCMS.ui && LCMS.ui.reportTemplate);
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.reportTemplate.names()), ['实验室报告', '实验室报告（2）']);
+  assert.equal(await page.evaluate(() => LCMS.ui.reportTemplate.current().name), '实验室报告');
+  assert.equal(await page.evaluate(() => LCMS.ui.exporter.options().template.numbering), 'arabic');
+  await page.evaluate(() => localStorage.removeItem('lcmsdeconv.web.report-templates'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('review keys leave focused buttons and the plot menus alone', async () => {
   const { page, ctx, errors } = await openPage();
   await processRun(page);

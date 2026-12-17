@@ -31,6 +31,7 @@ from .final import (
     species_of,
     spectrum_source_zh,
 )
+from .template import SECTIONS, SPECIES_COLUMNS
 
 DEFAULT_TITLE = "LC-MS 去卷积结果与审阅报告"
 LEVEL_ZH = {"info": "提示", "warn": "需关注", "problem": "问题"}
@@ -105,7 +106,7 @@ class Document:
 
     def text(self) -> str:
         """Every text of the document (for checks: fonts, search)."""
-        out = [self.title]
+        out = [self.title, str(self.meta.get("header") or ""), str(self.meta.get("footer") or "")]
         for b in self.blocks:
             if isinstance(b, (Heading, Para)):
                 out.append(b.text)
@@ -187,48 +188,146 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
     """The report of ``bundle`` under ``review`` (see the module's docstring). ``final``: the
     final results already computed (:func:`lcmsdeconv.report.final.final_results`).
     ``options``: ``title``, ``reviewer``, ``now``, ``species_pages``, ``max_species_pages``,
-    ``top_n``, ``figures`` (default True), ``include_method_yaml``, ``versions``, ``dpi``."""
+    ``top_n``, ``figures`` (default True), ``include_method_yaml``, ``versions``, ``dpi``, and
+    ``template``: a report template (:mod:`lcmsdeconv.report.template`; none: the default one).
+    What the template left out, and the placeholders it does not know, are in the document's
+    ``meta["template_warnings"]``."""
+    from .template import TITLE_FIELDS, check_template, fill, paragraphs, section_number
+
     options = dict(options or {})
     review = review or {}
     final = final or final_results(bundle, review, options)
+    tpl, tpl_warn = check_template(options.get("template"))
     s = final["summary"]
     run = bundle.get("run") or {}
     software = bundle.get("software") or {}
-    title = options.get("title") or DEFAULT_TITLE
+    rj = _results_json(bundle)
+    values = placeholder_values(bundle, final, rj)
+    unknown: set = set()
+    title = fill(options.get("title") or tpl["title"] or DEFAULT_TITLE, values, unknown)
+    values["标题"] = title
+
+    def text(t: str) -> str:
+        return fill(t, values, unknown)
+
+    # the sections shown, in order, with their numbered headings
+    shown = [sec for sec in tpl["sections"] if sec["include"]]
+    headings = {sec["id"]: section_number(i, tpl["numbering"])
+                + (sec["heading"] and text(sec["heading"]) or SECTION_HEADINGS[sec["id"]])
+                for i, sec in enumerate(shown)}
+    review_at = next((i for i, sec in enumerate(shown) if sec["id"] == "review"), None)
+    review_ref = ""
+    if review_at is not None:  # how the other sections name the review section
+        if tpl["numbering"] == "chinese":
+            review_ref = f"第{section_number(review_at, 'chinese')[:-1]}节"
+        elif tpl["numbering"] == "arabic":
+            review_ref = f"第 {review_at + 1} 节"
+        else:
+            review_ref = f"「{headings['review']}」一节"
     doc = Document(title=title, meta={
         "run": run.get("name") or "", "method": (bundle.get("method") or {}).get("name") or "",
         "version": software.get("lcmsdeconv") or "", "generated_at": s["generated_at"],
-        "reviewer": s["reviewer"]})
+        "reviewer": s["reviewer"], "header": text(tpl["header_text"]),
+        "footer": text(tpl["footer_text"]), "template": tpl["name"]})
     figures = options.get("figures", True)
     dpi = options.get("dpi")
-    rj = _results_json(bundle)
 
     # ---- title block
     status = (f"已审 {s['n_reviewed']} / 共 {s['n_species']}；未审 "
               f"{s['n_species'] - s['n_reviewed']}（其中需关注 "
               f"{s['n_needs_attention'] - s['n_needs_attention_reviewed']}）")
     if s.get("n_unmatched"):
-        status += f"；另有 {s['n_unmatched']} 项审阅结论或标注未能对应到本次结果中的物种（见第五节）"
-    doc.add(Heading(0, title), KeyValue([
-        ("运行", run.get("name") or "—"),
-        ("文件", run.get("file") or "—"),
-        ("文件指纹 (SHA-256)", _fingerprint(run.get("fingerprint")
-                                          or (review.get("run") or {}).get("fingerprint"))),
-        ("方法", (bundle.get("method") or {}).get("name") or "—"),
-        ("软件", f"lcmsdeconv {software.get('lcmsdeconv') or ''}".strip()),
-        ("主要计量基准", s["basis_zh"]),
-        ("审阅人", s["reviewer"] or "—"),
-        ("审阅状态", status),
-        ("审阅更新时间", s["review_updated_at"] or "—"),
-        ("报告生成时间", s["generated_at"]),
-    ]))
+        status += (f"；另有 {s['n_unmatched']} 项审阅结论或标注未能对应到本次结果中的物种"
+                   + (f"（见{review_ref}）" if review_ref else ""))
+    rows = {
+        "run": run.get("name") or "—",
+        "file": run.get("file") or "—",
+        "fingerprint": _fingerprint(run.get("fingerprint")
+                                    or (review.get("run") or {}).get("fingerprint")),
+        "method": (bundle.get("method") or {}).get("name") or "—",
+        "software": f"lcmsdeconv {software.get('lcmsdeconv') or ''}".strip(),
+        "basis": s["basis_zh"],
+        "reviewer": s["reviewer"] or "—",
+        "status": status,
+        "review_updated": s["review_updated_at"] or "—",
+        "generated": s["generated_at"],
+    }
+    kv = [(label, rows[k]) for k, label in TITLE_FIELDS if k in tpl["title_fields"]]
+    kv += [(text(r["label"]), text(r["value"])) for r in tpl["info"]]
+    doc.add(Heading(0, title), KeyValue(kv) if kv else None)
+    for p in paragraphs(text(tpl["intro"])):
+        doc.add(Para(p, "body"))
 
-    # ---- 1 sample information
-    doc.add(Heading(1, "一、样品信息与理论值"))
-    _sample_section(doc, final)
+    ctx = {"bundle": bundle, "review": review, "final": final, "options": options, "rj": rj,
+           "figures": figures, "dpi": dpi, "columns": tpl["species_columns"],
+           "review_heading": headings.get("review"), "software": software, "run": run}
+    for sec in shown:
+        _SECTION_WRITERS[sec["id"]](doc, headings[sec["id"]], ctx)
 
-    # ---- 2 summary
-    doc.add(Heading(1, "二、结果概要"))
+    for p in paragraphs(text(tpl["closing"])):
+        doc.add(Para(p, "body"))
+    if tpl["signatures"]:
+        doc.add(Table(["职责", "签名", "日期"], [[text(r), "", ""] for r in tpl["signatures"]],
+                      widths=[1.4, 3.0, 2.0], repeat_header=False, font_size=9.0))
+    doc.add(Para("本报告由 lcmsdeconv 生成。软件原始数值未作改动；「最终 %」为按审阅结果重算的派生值。",
+                 "small"))
+    doc.add(Para("Generated by lcmsdeconv. The software's values are unchanged; percent_final is "
+                 "derived from the review.", "en"))
+    doc.meta["template_warnings"] = tpl_warn + [
+        f"模板中的占位符 {{{u}}} 未知，按原文写出。" for u in sorted(unknown)]
+    return doc
+
+
+#: the sections' default headings
+SECTION_HEADINGS = dict(SECTIONS)
+
+
+def placeholder_values(bundle: dict, final: dict, rj: dict | None = None) -> dict:
+    """The values of a template's placeholders (:data:`lcmsdeconv.report.template.PLACEHOLDERS`
+    but 标题) for this report."""
+    rj = _results_json(bundle) if rj is None else rj
+    s = final["summary"]
+    run = bundle.get("run") or {}
+    counts = s.get("counts_zh") or {}
+    pur = rj.get("purity") or {}
+    ms = (pur.get("ms") or {}).get("main_percent")
+    uv = [r for r in pur.get("rows") or () if r.get("is_main")]
+    po = rj.get("potency") or {}
+    gen = str(s.get("generated_at") or "")
+    return {
+        "运行": run.get("name") or "",
+        "文件": run.get("file") or "",
+        "方法": (bundle.get("method") or {}).get("name") or "",
+        "软件版本": (bundle.get("software") or {}).get("lcmsdeconv") or "",
+        "审阅人": s.get("reviewer") or "",
+        "报告日期": gen[:10],
+        "报告时间": gen[:19].replace("T", " "),
+        "审阅更新时间": str(s.get("review_updated_at") or "")[:19].replace("T", " "),
+        "物种数": s["n_species"],
+        "已审数": s["n_reviewed"],
+        "未审数": s["n_species"] - s["n_reviewed"],
+        "确认数": counts.get(VERDICT_ZH["confirmed"], 0),
+        "否决数": counts.get(VERDICT_ZH["rejected"], 0),
+        "存疑数": counts.get(VERDICT_ZH["uncertain"], 0),
+        "计入数": s["n_included"],
+        "计量基准": s["basis_zh"],
+        "MS纯度": f"{fmt(ms, 3)} %" if ms is not None else "",
+        "UV纯度": f"{fmt(uv[0].get('area_pct'), 3)} %" if uv else "",
+        "含量": (f"{fmt(po.get('amount'), 4)} {po.get('unit') or ''}".strip()
+               if po.get("amount") is not None else ""),
+        "分析窗口": _x_text(run.get("rt_window")) + " min" if run.get("rt_window") else "",
+    }
+
+
+# ------------------------------------------------------------------ sections
+def _sec_sample(doc: Document, heading: str, ctx: dict) -> None:
+    doc.add(Heading(1, heading))
+    _sample_section(doc, ctx["final"])
+
+
+def _sec_summary(doc: Document, heading: str, ctx: dict) -> None:
+    bundle, s, rj, run = ctx["bundle"], ctx["final"]["summary"], ctx["rj"], ctx["run"]
+    doc.add(Heading(1, heading))
     doc.add(Table(["审阅结论", *[VERDICT_ZH[v] for v in VERDICT_ORDER], "合计"],
                   [["物种数", *[str(s["counts_zh"][VERDICT_ZH[v]]) for v in VERDICT_ORDER],
                     str(s["n_species"])]], align=["l"] + ["r"] * 5))
@@ -269,9 +368,11 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
                 doc.add(Para(zh[i], "warn"))
             doc.add(Para(str(w), "en"))
 
-    # ---- 3 chromatograms and peak tables
-    doc.add(Heading(1, "三、色谱图与峰表"))
-    if figures:
+
+def _sec_chromatograms(doc: Document, heading: str, ctx: dict) -> None:
+    bundle = ctx["bundle"]
+    doc.add(Heading(1, heading))
+    if ctx["figures"]:
         from .figures import overview_figure, overview_traces, render
 
         traces = overview_traces(bundle)
@@ -279,14 +380,17 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
                                         for c in traces)) or "色谱图"
         uv_note = ("；UV 按检测器原始时间绘制，与 UV 峰表一致"
                    if any(c.get("kind") == "uv" for c in traces) else "")
-        fig = overview_figure(bundle, review)
-        doc.add(Figure(render(fig, "png", dpi), f"图：{names} 总览（阴影为峰表中的积分峰，"
-                                                f"橙色为人工标注{uv_note}）"))
+        fig = overview_figure(bundle, ctx["review"])
+        doc.add(Figure(render(fig, "png", ctx["dpi"]), f"图：{names} 总览（阴影为峰表中的积分峰，"
+                                                       f"橙色为人工标注{uv_note}）"))
     for t in bundle.get("peak_tables") or ():
         _peak_table(doc, t)
 
-    # ---- 4 final species table
-    doc.add(Heading(1, "四、物种结果（最终）"))
+
+def _sec_species(doc: Document, heading: str, ctx: dict) -> None:
+    bundle, final = ctx["bundle"], ctx["final"]
+    s = final["summary"]
+    doc.add(Heading(1, heading))
     doc.add(Para(f"主要计量基准：{s['basis_zh']}。{PERCENT_RULE_ZH}", "body"))
     doc.add(Para(PERCENT_RULE_EN, "en"))
     rows = final["rows"]
@@ -298,7 +402,8 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
             in_single = NO_SECOND_FLAG in _flags(r)
         (single_rows if in_single else main_rows).append(r)
     single = [r for r in single_rows if r["row_kind"] == "species"]
-    doc.add(_species_table(bundle, final, main_rows))
+    cols, ref = ctx["columns"], ctx["review_heading"]
+    doc.add(_species_table(bundle, final, main_rows, cols, ref))
     if single:
         doc.add(Heading(3, "仅一个确认电荷态的物种（另列）"))
         pct = sum(r.get("percent_software") or 0.0 for r in single)
@@ -308,10 +413,13 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
         doc.add(Para(f"{len(single)} species have fewer than two charge states confirmed as "
                      f"their own (flag {NO_SECOND_FLAG}); listed apart for review and counted "
                      "unless the review excludes them.", "en"))
-        doc.add(_species_table(bundle, final, single_rows))
+        doc.add(_species_table(bundle, final, single_rows, cols, ref))
 
-    # ---- 5 review verdicts and comments
-    doc.add(Heading(1, "五、审阅结论与备注"))
+
+def _sec_review(doc: Document, heading: str, ctx: dict) -> None:
+    final = ctx["final"]
+    s, rows = final["summary"], final["rows"]
+    doc.add(Heading(1, heading))
     decided = [r for r in rows if r["row_kind"] == "species"
                and (r["verdict"] is not None or r["comment"] or r["include_source"] == "review"
                     or r["charge_verdicts"])]
@@ -333,10 +441,12 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
     if s.get("unmatched_zh"):
         doc.add(Para(s["unmatched_zh"], "warn"))
 
-    # ---- 6 judgement notes per species
-    doc.add(Heading(1, "六、软件判别意见（逐物种）"))
+
+def _sec_judgements(doc: Document, heading: str, ctx: dict) -> None:
+    bundle = ctx["bundle"]
+    doc.add(Heading(1, heading))
     any_j = False
-    for r in rows:
+    for r in ctx["final"]["rows"]:
         if r["row_kind"] != "species":
             continue
         sp = species_of(bundle, r["species_id"])
@@ -353,20 +463,24 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
     if not any_j:
         doc.add(Para("软件没有给出逐物种的判别意见。", "note"))
 
-    # ---- 7 per-species pages
+
+def _sec_species_pages(doc: Document, heading: str, ctx: dict) -> None:
+    bundle, review, final, options = ctx["bundle"], ctx["review"], ctx["final"], ctx["options"]
     ids = select_species(bundle, final, review, options)
-    doc.add(PageBreak(), Heading(1, "七、逐物种详情"))
+    doc.add(PageBreak(), Heading(1, heading))
     sel = options.get("species_pages", "default")
     doc.add(Para(f"本节包括 {len(ids)} 个物种"
                  + ("（已审、需关注及面积最大的前 20 个）" if sel in (None, "default") else "")
                  + "。", "small"))
-    by_id = {str(r["species_id"]): r for r in rows if r["row_kind"] == "species"}
+    by_id = {str(r["species_id"]): r for r in final["rows"] if r["row_kind"] == "species"}
     for i, sid in enumerate(ids):
-        _species_page(doc, bundle, review, final, by_id[str(sid)], figures, dpi, first=i == 0)
+        _species_page(doc, bundle, review, final, by_id[str(sid)], ctx["figures"], ctx["dpi"],
+                      first=i == 0)
 
-    # ---- 8 notes
-    doc.add(PageBreak(), Heading(1, "八、人工标注"))
-    notes = list(review.get("notes") or [])
+
+def _sec_notes(doc: Document, heading: str, ctx: dict) -> None:
+    doc.add(PageBreak(), Heading(1, heading))
+    notes = list(ctx["review"].get("notes") or [])
     if notes:
         doc.add(Table(["范围", "物种", "图", "位置", "内容", "时间"],
                       [["自由浏览" if n.get("scope") == "viewer" else "物种",
@@ -379,8 +493,10 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
     else:
         doc.add(Para("没有人工标注。", "note"))
 
-    # ---- 9 method and versions
-    doc.add(Heading(1, "九、处理方法与版本"))
+
+def _sec_method(doc: Document, heading: str, ctx: dict) -> None:
+    bundle, software, run, options = ctx["bundle"], ctx["software"], ctx["run"], ctx["options"]
+    doc.add(Heading(1, heading))
     vkv = [("lcmsdeconv", str(software.get("lcmsdeconv") or "—")),
            ("方法", (bundle.get("method") or {}).get("name") or "—"),
            ("方法文件写入版本", str(software.get("method_written_by") or "—"))]
@@ -413,11 +529,12 @@ def build_document(bundle: dict, review: dict | None = None, options: dict | Non
         doc.add(Heading(3, "方法文件 (YAML)"))
         for line in str(bundle["method"]["yaml"]).splitlines():
             doc.add(Para(line or " ", "code"))
-    doc.add(Para("本报告由 lcmsdeconv 生成。软件原始数值未作改动；「最终 %」为按审阅结果重算的派生值。",
-                 "small"))
-    doc.add(Para("Generated by lcmsdeconv. The software's values are unchanged; percent_final is "
-                 "derived from the review.", "en"))
-    return doc
+
+
+_SECTION_WRITERS = {
+    "sample": _sec_sample, "summary": _sec_summary, "chromatograms": _sec_chromatograms,
+    "species": _sec_species, "review": _sec_review, "judgements": _sec_judgements,
+    "species_pages": _sec_species_pages, "notes": _sec_notes, "method": _sec_method}
 
 
 def _fingerprint(fp) -> str:
@@ -525,46 +642,54 @@ def _peak_table(doc: Document, t: dict) -> None:
                   row_styles=["main" if r.get("is_main") else "" for r in rows]))
 
 
-def _species_table(bundle: dict, final: dict, rows: list[dict]) -> Table:
+def _species_table(bundle: dict, final: dict, rows: list[dict],
+                   columns: list[str] | None = None, review_heading: str | None = "五、审阅结论与备注"
+                   ) -> Table:
+    """The species table of ``rows`` with the template's ``columns`` (default: every one); the
+    sample comparison only where the sample information gave something to compare with.
+    ``review_heading``: the heading the note on shortened comments names (None: the report has
+    no review section)."""
     target = final.get("match") is not None
-    cols = ["编号", "物种", "质量 (Da)", "RT (min)", f"面积（{_short_basis(final)}）",
-            "软件 %", PERCENT_FINAL_LABEL, "电荷态", "判别", "审阅结论", "计入总量", "备注"]
-    widths = [0.55, 1.5, 1.15, 0.75, 1.15, 0.8, 1.05, 0.8, 0.95, 0.75, 0.7, 1.6]
-    if target:
-        cols.insert(-1, "样品比对")
-        widths.insert(-1, 1.0)
+    spec = {k: (h, w, a) for k, h, w, a in SPECIES_COLUMNS}
+    spec["area"] = (f"面积（{_short_basis(final)}）", *spec["area"][1:])
+    spec["percent_final"] = (PERCENT_FINAL_LABEL, *spec["percent_final"][1:])
+    keys = [k for k in (columns or [k for k, *_ in SPECIES_COLUMNS]) if k != "target" or target]
     out, styles = [], []
     for r in rows:
         form = r["row_kind"] == "form"
         sp = species_of(bundle, r["species_id"]) if not form else {}
-        line = ["" if form else str(r["species_id"]),
-                ("└ " + _name(r).strip()) if form else _name(r),
-                fmt(r.get("mass"), 2),
-                fmt(r.get("rt"), 3),
-                fmt(r.get("area_all_forms") if form else r.get("area_basis"), 0),
-                fmt(r.get("percent_merged") if form else r.get("percent_software"), 3),
-                "" if form else (fmt(r["percent_final"], 3) if r["percent_final"] is not None
-                                 else "不计入"),
-                "" if form else str(r.get("charges") or "—"),
-                "" if form else _judgement_cell(sp),
-                "" if form else r["verdict_zh"],
-                "" if form else r["include_in_total_zh"],
-                (r.get("annotation") or "") if form else _short(r["comment"] or "")]
-        if target:
-            m = "" if form else (r.get("target_match") or "")
+        m = ""
+        if target and not form:
+            m = r.get("target_match") or ""
             if m and r.get("target_delta_da") is not None:
                 m += f"（{float(r['target_delta_da']):+.2f} Da）"
-            line.insert(-1, m)
-        out.append(line)
+        cell = {
+            "id": "" if form else str(r["species_id"]),
+            "name": ("└ " + _name(r).strip()) if form else _name(r),
+            "mass": fmt(r.get("mass"), 2),
+            "rt": fmt(r.get("rt"), 3),
+            "area": fmt(r.get("area_all_forms") if form else r.get("area_basis"), 0),
+            "percent_software": fmt(r.get("percent_merged") if form
+                                    else r.get("percent_software"), 3),
+            "percent_final": "" if form else (fmt(r["percent_final"], 3)
+                                              if r["percent_final"] is not None else "不计入"),
+            "charges": "" if form else str(r.get("charges") or "—"),
+            "judgement": "" if form else _judgement_cell(sp),
+            "verdict": "" if form else r["verdict_zh"],
+            "include": "" if form else r["include_in_total_zh"],
+            "target": m,
+            "comment": (r.get("annotation") or "") if form else _short(r["comment"] or ""),
+        }
+        out.append([cell[k] for k in keys])
         styles.append("form" if form else "rejected" if r["verdict"] == "rejected"
                       else "muted" if not r["include_in_total"] else
                       "main" if "main component" in str(r.get("annotation") or "") else "")
-    align = ["r", "l", "r", "r", "r", "r", "r", "l", "l", "l", "l", "l"]
-    if target:
-        align.insert(-1, "l")
-    notes = ["删除线：审阅否决；灰色：不计入总量；└ 开头的行为加合物形式子行（不单独计入）。"
-             f"备注超过 {COMMENT_IN_TABLE} 字时此表只列开头，全文见「五、审阅结论与备注」。"]
-    return Table(cols, out, widths=widths, row_styles=styles, align=align, notes=notes,
+    note = "删除线：审阅否决；灰色：不计入总量；└ 开头的行为加合物形式子行（不单独计入）。"
+    if "comment" in keys:
+        note += (f"备注超过 {COMMENT_IN_TABLE} 字时此表只列开头"
+                 + (f"，全文见「{review_heading}」。" if review_heading else "。"))
+    return Table([spec[k][0] for k in keys], out, widths=[spec[k][1] for k in keys],
+                 row_styles=styles, align=[spec[k][2] for k in keys], notes=[note],
                  font_size=7.5)
 
 
@@ -702,13 +827,15 @@ def render_html(doc: Document) -> str:
     e = escape
     out = ["<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
            f"<title>{e(doc.title)}</title><style>{_CSS}</style></head><body>"]
+    if doc.meta.get("header"):
+        out.append(f"<p class=\"small\">{e(doc.meta['header'])}</p>")
     for b in doc.blocks:
         if isinstance(b, Heading):
             lv = min(4, b.level + 1)
             out.append(f"<h{lv}>{e(b.text)}</h{lv}>")
         elif isinstance(b, Para):
             out.append(f"<p class=\"{e(b.style)}\">{'· ' if b.style == 'bullet' else ''}"
-                       f"{e(b.text)}</p>")
+                       f"{e(b.text).replace(chr(10), '<br>')}</p>")
         elif isinstance(b, KeyValue):
             out.append("<table class=\"kv\">" + "".join(
                 f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in b.rows) + "</table>")
@@ -730,5 +857,7 @@ def render_html(doc: Document) -> str:
                        f"<figcaption>{e(b.caption)}</figcaption></figure>")
         elif isinstance(b, PageBreak):
             out.append("<hr class=\"pb\">")
+    if doc.meta.get("footer"):
+        out.append(f"<p class=\"small\">{e(doc.meta['footer'])}</p>")
     out.append("</body></html>")
     return "\n".join(out)

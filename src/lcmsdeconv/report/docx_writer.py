@@ -75,7 +75,7 @@ def _footer(document, text: str) -> None:
     from docx.shared import Pt
 
     p = document.sections[0].footer.paragraphs[0]
-    run = p.add_run(xml_text(text) + "  第 ")
+    run = p.add_run((xml_text(text) + "  第 ") if text else "第 ")
     run.font.size = Pt(8)
     fld = OxmlElement("w:fldSimple")
     fld.set(qn("w:instr"), "PAGE")
@@ -87,6 +87,14 @@ def _footer(document, text: str) -> None:
     p._p.append(fld)
     tail = p.add_run(" 页")
     tail.font.size = Pt(8)
+
+
+def _header(document, text: str) -> None:
+    from docx.shared import Pt, RGBColor
+
+    run = document.sections[0].header.paragraphs[0].add_run(xml_text(text))
+    run.font.size = Pt(8)
+    run.font.color.rgb = RGBColor(*GREY)
 
 
 def _repeat_header(row) -> None:
@@ -242,7 +250,9 @@ def write_docx(doc: Document) -> bytes:
     d.core_properties.title = xml_text(doc.title)
     d.core_properties.author = "lcmsdeconv"
     d.core_properties.comments = xml_text(f"lcmsdeconv {doc.meta.get('version') or ''}".strip())
-    _footer(d, f"{doc.meta.get('run') or ''} · lcmsdeconv 报告")
+    _footer(d, doc.meta.get("footer", f"{doc.meta.get('run') or ''} · lcmsdeconv 报告"))
+    if doc.meta.get("header"):
+        _header(d, doc.meta["header"])
     blocks = doc.blocks
     for i, b in enumerate(blocks):
         if isinstance(b, Heading):

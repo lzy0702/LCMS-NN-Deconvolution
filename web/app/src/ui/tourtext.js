@@ -37,6 +37,13 @@
       return !!(v && typeof v.addPin === 'function') || has(ctx, sel);
     };
   }
+  /** The report template editor (ui/reporttpl.js) takes the export page's place while it is open:
+   *  the page's own entries leave the overlay then, and the editor's come in. */
+  function editingTemplate() {
+    var t = LCMS.ui && LCMS.ui.reportTemplate;
+    return !!(t && typeof t.editing === 'function' && t.editing());
+  }
+  function notEditingTemplate() { return !editingTemplate(); }
   var entries = [
     // ================================================================= every page (top bar)
 
@@ -833,7 +840,7 @@
 
     // export.js draw() card 报告选项: #exp-title, #exp-analyst, #exp-species 逐物种页 (选择),
     // #exp-figures 「在 Word / PDF 报告中包含图」
-    {page: 'export', id: 'export.options', order: 10, anchor: '#exp-title', up: '.card',
+    {page: 'export', id: 'export.options', order: 10, feature: notEditingTemplate, anchor: '#exp-title', up: '.card',
      title_zh: '报告选项',
      lines_zh: ['填写报告标题和分析人员',
                 '逐物种页 = 选择哪些物种单独成页',
@@ -841,7 +848,7 @@
      help: 'exp-title'},
     // export.js #export-buttons: EXPORTS (最终结果 CSV, Excel, Word, PDF, JSON, results.json,
     // species.csv), disabled without a result; hint on the plots' own 「保存图片」「导出数据」
-    {page: 'export', id: 'export.files', order: 20, anchor: '#export-buttons', priority: true,
+    {page: 'export', id: 'export.files', order: 20, feature: notEditingTemplate, anchor: '#export-buttons', priority: true,
      title_zh: '导出文件',
      lines_zh: ['单击按钮 = 导出该文件（处理完成后可用）',
                 'Word、PDF 报告；CSV、Excel 表格；JSON 等',
@@ -850,7 +857,7 @@
     // export.js reviewCard(): #btn-save-review (Ctrl+S), #btn-load-review (asks when there are
     // verdicts or notes), 「新建空白审阅」 (asks: 清除当前运行的全部结论和标注（样品信息保留）);
     // hint 本机草稿 n 份 with 「全部清除」 (asks; saved review files stay)
-    {page: 'export', id: 'export.review', order: 30, anchor: '#btn-save-review', up: '.card',
+    {page: 'export', id: 'export.review', order: 30, feature: notEditingTemplate, anchor: '#btn-save-review', up: '.card',
      title_zh: '审阅文件',
      lines_zh: ['「保存审阅文件」或 <kbd>Ctrl</kbd>+<kbd>S</kbd> = 保存',
                 '「载入审阅文件…」= 读回保存的审阅（已有结论时先询问）',
@@ -859,11 +866,57 @@
      help: 'review-file'},
     // export.js preview card: #exp-refresh 「刷新预览」, hint 「软件数值不变；审阅结论、备注和
     // 「计入总量」随审阅更新。」
-    {page: 'export', id: 'export.preview', order: 40, anchor: '#export-preview', up: '.card',
+    {page: 'export', id: 'export.preview', order: 40, feature: notEditingTemplate, anchor: '#export-preview', up: '.card',
      title_zh: '最终结果预览',
      lines_zh: ['「刷新预览」= 按当前审阅更新',
                 '软件数值不变；审阅结论、备注和「计入总量」随审阅更新'],
      doc: 'export#files'},
+    // reporttpl.js card(): #tpl-select (select), #tpl-edit / #tpl-new (openEditor), #tpl-dup,
+    // #tpl-del (asks first), #tpl-import (#file-template), #tpl-export
+    {page: 'export', id: 'export.template', order: 25, anchor: '#tpl-card', feature: notEditingTemplate,
+     title_zh: '报告模板',
+     lines_zh: ['选择 Word / PDF 报告所用的模板',
+                '「编辑…」「新建…」= 打开模板编辑器',
+                '复制；删除（先询问）',
+                '「导入…」「导出…」= 读入或保存模板文件'],
+     help: 'exp-template'},
+
+    // ---- the template editor (reporttpl.js editor(), drawn by export.js draw() in the page's place)
+
+    // reporttpl.js editor(): #tpl-save (save(): checks the name and the columns, selects the
+    // template), #tpl-cancel (asks when changed), #tpl-reset (asks)
+    {page: 'export', id: 'export.tpl-actions', order: 50, anchor: '.tpl-actions', feature: editingTemplate,
+     title_zh: '保存或取消',
+     lines_zh: ['「保存模板」= 保存并选为报告所用的模板',
+                '「取消」= 不保存（有修改时先询问）',
+                '「恢复默认内容」= 恢复为默认模板的内容（先询问）'],
+     help: 'tpl-editor'},
+    // reporttpl.js editor() .tpl-form: text fields (textInput), .tpl-field checkboxes, #tpl-info
+    // (#tpl-info-add, .tpl-info-del), #tpl-numbering, #tpl-sections and #tpl-columns (checkbox,
+    // heading, .tpl-sec-up / -down, .tpl-col-up / -down)
+    {page: 'export', id: 'export.tpl-form', order: 60, anchor: '.tpl-form', priority: true, feature: editingTemplate,
+     title_zh: '模板的内容',
+     lines_zh: ['勾选 = 写入报告（项目、章节）或显示（列）',
+                '↑ / ↓ = 调整章节和列的顺序',
+                '章节标题留空 = 用默认标题',
+                '附加信息：「添加一行」「删除」'],
+     help: 'tpl-sections'},
+    // reporttpl.js editor() #tpl-ph: .tpl-ph mousedown keeps the focus, click ->
+    // insertPlaceholder() at the caret of the last focused text field; title = what it holds
+    {page: 'export', id: 'export.tpl-ph', order: 70, anchor: '#tpl-g-ph', feature: editingTemplate,
+     title_zh: '占位符',
+     lines_zh: ['先单击文字框，再单击占位符 = 插入到光标处',
+                '鼠标停在占位符上 = 显示它的含义',
+                '导出报告时换成本次结果的值'],
+     help: 'tpl-placeholders'},
+    // reporttpl.js drawPreview(): T.outline of the template being edited, redrawn 150 ms after a
+    // change; before processing the values are 〔名称〕; #tpl-warn lists unknown placeholders
+    {page: 'export', id: 'export.tpl-preview', order: 80, anchor: '#tpl-g-preview', feature: editingTemplate,
+     title_zh: '预览',
+     lines_zh: ['随修改更新：标题、标题区、章节及编号、物种表的列、签名栏',
+                '处理之前显示占位符的名称',
+                '未知的占位符在上方提示'],
+     help: 'tpl-editor'},
 
     // ================================================================= 结果对比 (compare)
 

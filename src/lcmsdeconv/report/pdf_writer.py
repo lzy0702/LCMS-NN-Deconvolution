@@ -239,12 +239,15 @@ def write_pdf(doc: Document, font=None) -> bytes:
 
     name = reportlab_font(font)
     story = story_of(doc, name)
-    footer = f"{doc.meta.get('run') or ''} · lcmsdeconv 报告"
+    footer = doc.meta.get("footer", f"{doc.meta.get('run') or ''} · lcmsdeconv 报告")
+    header = doc.meta.get("header") or ""
 
     def on_page(canvas, d):
         canvas.saveState()
         canvas.setFont(name, 7.5)
         canvas.setFillColor(colors.HexColor("#868e96"))
+        if header:
+            canvas.drawString(MARGIN, PAGE_H - 10 * MM, header)
         canvas.drawString(MARGIN, 10 * MM, footer)
         canvas.drawRightString(PAGE_W - MARGIN, 10 * MM, f"第 {d.page} 页")
         canvas.restoreState()
