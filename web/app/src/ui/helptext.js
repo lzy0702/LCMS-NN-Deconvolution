@@ -602,6 +602,39 @@
     // sample.js draw() #sample-conjugates (peptide and nucleic-acid kinds), conjSpec() ([{id,
     // count}]); target.py _conjugates (the library's ids, by compound class), _conjugate_related
     // (not conjugated, one unit short, each group's own impurity); library() conjugate_groups
+    // sample.js draw() #sample-synthesis (peptide kinds), schemeHint(); target.py _peptide
+    // (synthesis: fmoc | boc | unknown), _peptide_protecting_groups (which groups are listed),
+    // _peptide_side_reactions (a reaction only one scheme makes), match() _scheme_guess
+    'sample:synthesis': {
+      title_zh: '合成工艺',
+      what_zh: [
+        '固相合成所用的保护基体系。它只决定「相关产物」里列出哪一套保护基残留与哪些工艺特有的副产物，不改变目标分子本身的组成与质量。',
+        'Fmoc/tBu：哌啶脱 Fmoc、TFA 裂解，列出 tBu、Trt、Pbf、Fmoc 等残留，以及天冬酰亚胺的哌啶加成物、二苯并富烯加成等哌啶相关副产物。',
+        'Boc/Bzl：TFA 脱 Boc、HF 裂解，列出 Bzl、2-Cl-Z、2-Br-Z、Tos、OcHex、4-MeBzl、For、Bom 等残留。',
+        '未知（由杂质推测）：两套都列出，比对结果后按命中了哪一套的特有产物给出工艺推测，并在比对结果下方说明依据；两套都能产生的产物（例如 +100.05 的 Boc、与 Bom 同质量的 Mob）不计入依据。推测只基于质量，必要时需二级质谱或与已知工艺的样品对照确认。'
+      ],
+      default_zh: 'Fmoc/tBu（肽类药物的主流工艺）。',
+      when_zh: '样品来自 Boc/Bzl 工艺，或来源不明、希望由杂质特征反推工艺时改选。',
+      doc: 'sample#peptide',
+      see: ['sample#protecting-groups'],
+      type_zh: '选项'
+    },
+
+    // sample.js draw() #sample-pg (peptide kinds), optionalGroups(), pgBox(); target.py _peptide
+    // (protecting_groups: ids), peptide_library.protecting_groups(scheme, extra)
+    'sample:protecting-groups': {
+      title_zh: '其它保护基',
+      what_zh: [
+        '工艺中用到、但不在所选工艺默认列表里的保护基：正交保护（Mtt、Mmt、ivDde、Dde、Alloc、OAll，用于支链修饰或在树脂上成环）、Cys 的 StBu/Mob、主链酰胺保护（Hmb、Dmb）、假脯氨酸，以及较早的 Arg 保护基（Pmc、Mtr）等。',
+        '勾选后，该保护基未脱尽的产物按它所保护的残基列入「相关产物」；未勾选的不列出，以免给出工艺里根本没有的质量。'
+      ],
+      default_zh: '不勾选（只列出所选工艺的默认保护基）。',
+      when_zh: '已知合成中使用了正交保护或主链保护，或怀疑某个质量差来自这类基团时。',
+      doc: 'sample#protecting-groups',
+      see: ['sample#extra'],
+      type_zh: '多选'
+    },
+
     'sample:conjugates': {
       title_zh: '缀合物/连接臂',
       what_zh: [

@@ -19,20 +19,34 @@ chemically possible for the residues the target holds.
 
 from __future__ import annotations
 
+#: The synthesis schemes a peptide target can be given (``synthesis`` in the spec). "unknown" is
+#: for a sample whose origin is not known: both schemes' groups are then listed and the scheme
+#: is guessed from which of them the run matches (:func:`lcmsdeconv.chem.target.match`).
+SYNTHESIS_SCHEMES: tuple[dict, ...] = (
+    {"id": "fmoc", "name_zh": "Fmoc/tBu", "name_en": "Fmoc/tBu", "default": True,
+     "note_zh": "固相合成的主流路线，哌啶脱 Fmoc、TFA 裂解与脱支链保护，肽类药物多用此工艺"},
+    {"id": "boc", "name_zh": "Boc/Bzl", "name_en": "Boc/Bzl",
+     "note_zh": "TFA 脱 Boc、HF 裂解与脱苄型保护，多见于早期工艺、难合成序列与部分硫酯片段"},
+    {"id": "unknown", "name_zh": "未知（由杂质推测）", "name_en": "unknown (inferred)",
+     "note_zh": "来源不明的样品：同时列出两种工艺的保护基与特征副产物，再按命中情况推测工艺"},
+)
+
 #: Side-chain and terminal protecting groups, by the synthesis scheme that uses them. ``delta``
 #: is the group left on one site (the protected form less the free form); ``residues`` the
 #: one-letter codes it protects; ``n_term`` whether it also sits on the N-terminal a-amine;
-#: ``scheme`` "fmoc" (Fmoc/tBu, the default of peptide-drug manufacture), "boc" (Boc/Bzl) or
-#: "any"; ``default`` whether a target lists it without being told the group was used (an
-#: orthogonal group such as Mtt or Mmt is used only for a selective modification, so it is kept
-#: out of the default list but still names a mass difference).
+#: ``backbone`` whether it sits on a backbone amide instead of a side chain; ``scheme`` "fmoc"
+#: (Fmoc/tBu, the default of peptide-drug manufacture), "boc" (Boc/Bzl) or "any"; ``default``
+#: whether a target lists it without being told the group was used (an orthogonal group such as
+#: Mtt or Mmt is used only for a selective modification, so it is kept out of the default list
+#: but can be asked for by id, and still names a mass difference).
 PROTECTING_GROUPS: tuple[dict, ...] = (
     {"id": "tbu", "name_zh": "叔丁基（tBu / OtBu）", "name_en": "tBu / OtBu", "delta": "C4H8",
      "residues": "STYDE", "n_term": False, "scheme": "fmoc", "default": True,
      "basis_zh": "Fmoc/tBu 路线中 Ser/Thr/Tyr 的羟基、Asp/Glu 的羧基以叔丁基保护，TFA 裂解不完全时残留"},
     {"id": "boc", "name_zh": "叔丁氧羰基（Boc）", "name_en": "Boc", "delta": "C5H8O2",
-     "residues": "KW", "n_term": False, "scheme": "fmoc", "default": True,
-     "basis_zh": "Fmoc/tBu 路线中 Lys 的 ε-氨基、Trp 的吲哚氮以 Boc 保护，裂解不完全时残留"},
+     "residues": "KW", "n_term": True, "scheme": "any", "default": True,
+     "basis_zh": "Lys 的 ε-氨基与 Trp 的吲哚氮（Fmoc/tBu 路线）或最后一轮的 N 端（Boc/Bzl 路线）"
+                 "以 Boc 保护，脱除不完全时残留；两种工艺都可能出现，不作为工艺判据"},
     {"id": "trt", "name_zh": "三苯甲基（Trt）", "name_en": "Trt (trityl)", "delta": "C19H14",
      "residues": "NQCH", "n_term": False, "scheme": "fmoc", "default": True,
      "basis_zh": "Asn/Gln 的酰胺、Cys 的巯基、His 的咪唑以三苯甲基保护，裂解不完全时残留"},
@@ -54,13 +68,87 @@ PROTECTING_GROUPS: tuple[dict, ...] = (
     {"id": "ivdde", "name_zh": "ivDde", "name_en": "ivDde", "delta": "C13H18O2",
      "residues": "K", "n_term": False, "scheme": "fmoc", "default": False,
      "basis_zh": "Lys 支链修饰（脂肪酸、连接臂）常用 ivDde 保护，肼解不完全时残留"},
+    {"id": "dde", "name_zh": "Dde", "name_en": "Dde", "delta": "C10H12O2",
+     "residues": "K", "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "ivDde 的同类基团（Lys 支链的临时保护），肼解不完全时残留"},
+    {"id": "alloc", "name_zh": "烯丙氧羰基（Alloc）", "name_en": "Alloc", "delta": "C4H4O2",
+     "residues": "K", "n_term": True, "scheme": "fmoc", "default": False,
+     "basis_zh": "需要在树脂上成环或支链修饰时用 Alloc 保护，钯催化脱除不完全时残留"},
+    {"id": "oall", "name_zh": "烯丙酯（OAll）", "name_en": "OAll", "delta": "C3H4",
+     "residues": "DE", "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "环肽的酰胺化位点常用烯丙酯保护羧基，钯催化脱除不完全时残留"},
+    {"id": "stbu", "name_zh": "叔丁硫基（StBu）", "name_en": "StBu", "delta": "C4H8S",
+     "residues": "C", "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "Cys 的二硫型保护基，还原（膦或硫醇）不完全时残留"},
+    {"id": "mob", "name_zh": "4-甲氧基苄基（Mob）", "name_en": "Mob", "delta": "C8H8O",
+     "residues": "C", "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "Cys 的酸稳定保护基，强酸脱除不完全时残留（与 Boc 路线 His 的 Bom 同质量）"},
+    {"id": "hmb", "name_zh": "Hmb（主链酰胺保护）", "name_en": "Hmb", "delta": "C8H8O2",
+     "residues": "", "backbone": True, "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "难合成序列用 Hmb 保护主链酰胺以抑制聚集，TFA 脱除不完全时残留"},
+    {"id": "dmb", "name_zh": "Dmb（主链酰胺保护）", "name_en": "Dmb", "delta": "C9H10O2",
+     "residues": "", "backbone": True, "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "与 Hmb 同类的主链酰胺保护基（常以 Dmb-Gly 二肽引入），TFA 脱除不完全时残留"},
+    {"id": "psi_pro", "name_zh": "假脯氨酸（ΨMe,Me 噁唑烷）", "name_en": "pseudoproline",
+     "delta": "C3H4", "residues": "ST", "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "Ser/Thr 的假脯氨酸二肽用于抑制聚集，TFA 开环不完全时残留（与烯丙酯同质量）"},
+    {"id": "pmc", "name_zh": "Pmc（五甲基色满磺酰）", "name_en": "Pmc", "delta": "C14H18O3S",
+     "residues": "R", "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "Pbf 之前的 Arg 保护基，早期工艺中仍有使用，脱除不完全时残留"},
+    {"id": "mtr", "name_zh": "Mtr（甲氧基三甲基苯磺酰）", "name_en": "Mtr",
+     "delta": "C10H12O3S", "residues": "R", "n_term": False, "scheme": "fmoc", "default": False,
+     "basis_zh": "更早的 Arg 保护基，脱除很慢，残留比 Pbf 更常见"},
     {"id": "bzl", "name_zh": "苄基（Bzl / OBzl）", "name_en": "Bzl / OBzl", "delta": "C7H6",
      "residues": "STYDEC", "n_term": False, "scheme": "boc", "default": True,
      "basis_zh": "Boc/Bzl 路线的支链保护基，HF 裂解不完全时残留"},
     {"id": "cbz", "name_zh": "苄氧羰基（Z / Cbz）", "name_en": "Z (Cbz)", "delta": "C8H6O2",
      "residues": "K", "n_term": True, "scheme": "boc", "default": True,
      "basis_zh": "Boc/Bzl 路线中 Lys 的 ε-氨基保护基，裂解不完全时残留"},
+    {"id": "cl_z", "name_zh": "2-氯苄氧羰基（2-Cl-Z）", "name_en": "2-Cl-Z",
+     "delta": "C8H5ClO2", "residues": "K", "n_term": False, "scheme": "boc", "default": True,
+     "basis_zh": "Boc/Bzl 路线中 Lys 的标准保护基（比 Z 更耐 TFA），HF 裂解不完全时残留"},
+    {"id": "br_z", "name_zh": "2-溴苄氧羰基（2-Br-Z）", "name_en": "2-Br-Z",
+     "delta": "C8H5BrO2", "residues": "Y", "n_term": False, "scheme": "boc", "default": True,
+     "basis_zh": "Boc/Bzl 路线中 Tyr 酚羟基的标准保护基，HF 裂解不完全时残留"},
+    {"id": "tos", "name_zh": "对甲苯磺酰（Tos）", "name_en": "Tos", "delta": "C7H6O2S",
+     "residues": "RH", "n_term": False, "scheme": "boc", "default": True,
+     "basis_zh": "Boc/Bzl 路线中 Arg 胍基（或 His 咪唑）的保护基，HF 脱除不完全时残留"},
+    {"id": "ochex", "name_zh": "环己酯（OcHex）", "name_en": "OcHex", "delta": "C6H10",
+     "residues": "D", "n_term": False, "scheme": "boc", "default": True,
+     "basis_zh": "Boc/Bzl 路线中 Asp 的羧基保护基（抑制天冬酰亚胺），HF 裂解不完全时残留"},
+    {"id": "mebzl", "name_zh": "4-甲基苄基（4-MeBzl）", "name_en": "4-MeBzl", "delta": "C8H8",
+     "residues": "C", "n_term": False, "scheme": "boc", "default": True,
+     "basis_zh": "Boc/Bzl 路线中 Cys 巯基的标准保护基，HF 裂解不完全时残留"},
+    {"id": "formyl", "name_zh": "甲酰基（For）", "name_en": "For (formyl)", "delta": "CO",
+     "residues": "W", "n_term": False, "scheme": "boc", "default": True,
+     "basis_zh": "Boc/Bzl 路线中 Trp 吲哚氮以甲酰基保护，碱性处理脱除不完全时残留"},
+    {"id": "bom", "name_zh": "苄氧甲基（Bom）", "name_en": "Bom", "delta": "C8H8O",
+     "residues": "H", "n_term": False, "scheme": "boc", "default": True,
+     "basis_zh": "Boc/Bzl 路线中 His 咪唑的保护基，HF 裂解不完全时残留（与 Mob 同质量）"},
+    {"id": "dnp", "name_zh": "2,4-二硝基苯基（Dnp）", "name_en": "Dnp", "delta": "C6H2N2O4",
+     "residues": "H", "n_term": False, "scheme": "boc", "default": False,
+     "basis_zh": "His 咪唑的保护基，硫酚脱除不完全时残留"},
+    {"id": "mts", "name_zh": "均三甲苯磺酰（Mts）", "name_en": "Mts", "delta": "C9H10O2S",
+     "residues": "R", "n_term": False, "scheme": "boc", "default": False,
+     "basis_zh": "Tos 之外的 Arg 保护基，HF 脱除不完全时残留"},
+    {"id": "xan", "name_zh": "呫吨基（Xan）", "name_en": "Xan", "delta": "C13H8O",
+     "residues": "NQ", "n_term": False, "scheme": "boc", "default": False,
+     "basis_zh": "Asn/Gln 酰胺的保护基（抑制脱水成腈），HF 裂解不完全时残留"},
 )
+
+#: ``id`` -> the scheme's Chinese short name, for labelling a product with the scheme it belongs
+#: to when the scheme is not known.
+SCHEME_NAMES: dict[str, str] = {s["id"]: s["name_zh"] for s in SYNTHESIS_SCHEMES}
+
+
+def protecting_groups(scheme: str = "fmoc", extra: tuple[str, ...] = ()) -> list[dict]:
+    """The protecting groups a target lists for a synthesis scheme: the scheme's default groups
+    (both schemes' where ``scheme`` is "unknown") plus the groups named by id in ``extra``,
+    whatever scheme they belong to. Each is a row of :data:`PROTECTING_GROUPS`."""
+    ids = set(extra)
+    want = ("fmoc", "boc") if scheme == "unknown" else (scheme,)
+    return [pg for pg in PROTECTING_GROUPS
+            if pg["id"] in ids or (pg.get("default") and pg["scheme"] in (*want, "any"))]
 
 #: Side reactions and degradation products a sequence makes possible. ``requires`` says when one
 #: applies: ``residues`` (any of these one-letter codes is present), ``first`` / ``last`` (the
@@ -68,14 +156,25 @@ PROTECTING_GROUPS: tuple[dict, ...] = (
 #: this), ``free_thiol`` (a cysteine that no disulfide uses), ``basic`` (an arginine, lysine,
 #: histidine or a free N-terminal amine). ``dimer`` marks a product of two molecules (2M, then
 #: the delta). ``adduct`` marks what is not a covalent change of the molecule but travels with
-#: it (a counter-ion), so that a report can tell the two apart.
+#: it (a counter-ion), so that a report can tell the two apart. ``scheme`` names the synthesis
+#: scheme a reaction belongs to where only one of them makes it (the piperidine of an Fmoc
+#: deprotection); without it the reaction is possible in either scheme.
 SIDE_REACTIONS: tuple[dict, ...] = (
     {"id": "aspartimide", "synthesis": True, "label_zh": "天冬酰亚胺（−H2O，Asp 的环化）",
      "label_en": "aspartimide (-H2O)", "delta": "-H2O", "requires": {"residues": "D"},
      "basis_zh": "Asp 在哌啶脱保护中环化成天冬酰亚胺，Asp-Gly、Asp-Ser 等序列尤其容易"},
-    {"id": "piperidide", "synthesis": True, "label_zh": "哌啶加成物（+67.0786，天冬酰亚胺开环）",
+    {"id": "piperidide", "synthesis": True, "scheme": "fmoc",
+     "label_zh": "哌啶加成物（+67.0786，天冬酰亚胺开环）",
      "label_en": "aspartimide piperidide", "delta": "C5H9N-O", "requires": {"residues": "D"},
      "basis_zh": "天冬酰亚胺被哌啶开环，是 Fmoc 合成中 Asp 序列的典型杂质"},
+    {"id": "dbf_adduct", "synthesis": True, "scheme": "fmoc",
+     "label_zh": "二苯并富烯加成（+178.0783）", "label_en": "dibenzofulvene adduct",
+     "delta": "C14H10", "requires": {"basic": True},
+     "basis_zh": "脱 Fmoc 产生的二苯并富烯未被哌啶完全捕获，加成到游离氨基或巯基上"},
+    {"id": "pip_ala", "synthesis": True, "scheme": "fmoc",
+     "label_zh": "C 端 Cys 变成 3-(1-哌啶基)丙氨酸（+51.1014）",
+     "label_en": "C-terminal Cys to 3-(1-piperidinyl)alanine", "delta": "C5H9N-S",
+     "requires": {"last": "C"}, "basis_zh": "C 端 Cys 在哌啶中经 β-消除后再被哌啶加成（树脂上的已知副反应）"},
     {"id": "pyroglu_q", "label_zh": "N 端焦谷氨酸（−NH3，由 N 端 Gln 生成）",
      "label_en": "N-terminal pyro-Glu from Gln (-NH3)", "delta": "-NH3",
      "requires": {"first": "Q", "n_term": "H"},

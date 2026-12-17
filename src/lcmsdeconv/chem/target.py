@@ -24,6 +24,11 @@ Composition rules:
   selenocysteine U, pyrrolysine as Pyl) plus H2O (free acid) or NH3 (C-terminal amide); an
   N-terminal acetyl adds C2H2O, a disulfide removes H2. Sequences are one-letter or three-letter
   codes (:func:`_peptide_sequence_text`); a notation that could be read two ways is an error.
+  ``synthesis`` names the protecting-group scheme the synthesis used ("fmoc", the default,
+  "boc", or "unknown" for a sample whose origin is not known, which lists both schemes and lets
+  :func:`match` guess from what the run holds); ``protecting_groups`` adds groups by id
+  (:data:`lcmsdeconv.chem.peptide_library.PROTECTING_GROUPS`) beyond the scheme's own, for an
+  orthogonal group a particular process uses.
 * ``conjugates`` names the conjugate and linker groups a peptide or nucleic-acid target carries
   (ids of :data:`lcmsdeconv.chem.peptide_library.CONJUGATE_GROUPS`, each with a ``count``): a
   fatty-acid or diacid side chain, a γGlu or AEEA spacer, a maleimide linker, a label, a chelator
@@ -1704,18 +1709,60 @@ def _peptide(spec: Mapping, errors: list[str], warnings: list[str]) -> tuple[For
     n_cys = counts.get("C", 0)
     if ss and 2 * ss > n_cys:
         errors.append(f"二硫键数（{ss}）需要 {2 * ss} 个半胱氨酸（C），组成中只有 {n_cys} 个。")
+    scheme = _synthesis_scheme(spec.get("synthesis"), errors)
+    extra_pg = _extra_protecting_groups(spec.get("protecting_groups"), errors)
     if errors:
         return Formula(), {}, ""
     f = peptide_composition_formula(counts, n_term, c_term, ss)
     n = sum(counts.values())
     details = {"n_residues": n, "n_term": n_term, "c_term": c_term, "disulfides": ss,
-               "composition": {k: counts[k] for k in sorted(counts)}}
+               "composition": {k: counts[k] for k in sorted(counts)}, "synthesis": scheme,
+               "protecting_groups": list(extra_pg)}
     if kind == "peptide_sequence":
         details["sequence"] = "".join(residues)
     src = "序列给定" if kind == "peptide_sequence" else "按氨基酸组成"
     desc = (f"多肽，{n} 个残基（{src}），{_N_TERM_ZH[n_term]}，{_C_TERM_ZH[c_term]}，"
             f"二硫键 {ss} 个")
+    if scheme != "fmoc":  # the default scheme is not worth a word; another choice is
+        desc += f"，合成工艺 {peptide_library.SCHEME_NAMES[scheme]}"
     return f, details, desc
+
+
+def _synthesis_scheme(value, errors: list[str]) -> str:
+    """The protecting-group scheme a peptide spec names (``synthesis``), "fmoc" by default."""
+    if value in (None, ""):
+        return "fmoc"
+    v = str(value).strip().lower()
+    if v in peptide_library.SCHEME_NAMES:
+        return v
+    choices = "、".join(s["id"] for s in peptide_library.SYNTHESIS_SCHEMES)
+    errors.append(f"合成工艺（synthesis）'{value}' 无法识别，可选：{choices}"
+                  "（分别为 Fmoc/tBu、Boc/Bzl、来源不明由杂质推测）。")
+    return "fmoc"
+
+
+def _extra_protecting_groups(value, errors: list[str]) -> tuple[str, ...]:
+    """The protecting groups a peptide spec asks for by id beyond the scheme's own."""
+    if value in (None, "", ()):
+        return ()
+    if isinstance(value, str):
+        value = [value]
+    try:
+        items = [str(v).strip().lower() for v in value]
+    except TypeError:
+        errors.append("保护基（protecting_groups）需要是一组保护基 id。")
+        return ()
+    known = {pg["id"] for pg in peptide_library.PROTECTING_GROUPS}
+    out: list[str] = []
+    for v in items:
+        if not v:
+            continue
+        if v not in known:
+            errors.append(f"保护基（protecting_groups）'{v}' 不在保护基表中，"
+                          f"可选：{'、'.join(sorted(known))}。")
+        elif v not in out:
+            out.append(v)
+    return tuple(out)
 
 
 def compute(spec: Mapping) -> dict:
@@ -1937,8 +1984,13 @@ def library() -> dict:
     known by name only, with their typical impurities: ``{id, name_zh, match, trivalent,
     impurities}``), ``conjugate_groups`` (the conjugate and linker groups a target can name in
     its ``conjugates`` field: ``{id, name_zh, name_en, classes, note_zh, delta_formula,
-    delta_mono, delta_average, impurities}``) and ``styles`` (the optional
-    notation styles that can be switched on: none yet). An impurity is ``{id, label_zh,
+    delta_mono, delta_average, impurities}``), ``synthesis_schemes`` (the peptide synthesis
+    schemes a target can name in its ``synthesis`` field: ``{id, name_zh, name_en, note_zh,
+    default}``), ``protecting_groups`` (the peptide protecting groups, those a scheme lists by
+    itself and those a target can ask for by id in ``protecting_groups``: ``{id, name_zh,
+    name_en, scheme, residues, n_term, backbone, default, basis_zh, delta_formula, delta_mono,
+    delta_average}``) and ``styles`` (the optional notation styles that can be switched on:
+    none yet). An impurity is ``{id, label_zh,
     label_en, basis_zh, ends, rna_end, dimer, if_trivalent, delta_formula, delta_mono,
     delta_average}`` (the change of the whole product; a dimer's is that of two molecules). ``aliases`` are the forms the sequence reader accepts; ``backbone_aliases`` those
     that mean this residue only on its backbone (``A``, ``MeC``); ``vendor_codes`` are written
@@ -1982,9 +2034,22 @@ def library() -> dict:
                        "delta_average": float(d.avg_mass),
                        "impurities": [_impurity_entry(i, Formula())
                                       for i in c.get("items") or ()]})
+    schemes = [{"id": s["id"], "name_zh": s["name_zh"], "name_en": s["name_en"],
+                "note_zh": s.get("note_zh"), "default": bool(s.get("default"))}
+               for s in peptide_library.SYNTHESIS_SCHEMES]
+    pgs = []
+    for pg in peptide_library.PROTECTING_GROUPS:
+        d = parse_formula(pg["delta"], allow_negative=True)
+        pgs.append({"id": pg["id"], "name_zh": pg["name_zh"], "name_en": pg["name_en"],
+                    "scheme": pg["scheme"], "residues": pg["residues"],
+                    "n_term": bool(pg.get("n_term")), "backbone": bool(pg.get("backbone")),
+                    "default": bool(pg.get("default")), "basis_zh": pg.get("basis_zh"),
+                    "delta_formula": _signed_formula(d), "delta_mono": float(d.mono_mass),
+                    "delta_average": float(d.avg_mass)})
     return {"residues": [unit(r) for r in oligo_library.RESIDUES],
             "spacers": [unit(r) for r in oligo_library.SPACERS],
-            "end_groups": ends, "conjugates": conj, "conjugate_groups": groups, "styles": []}
+            "end_groups": ends, "conjugates": conj, "conjugate_groups": groups,
+            "synthesis_schemes": schemes, "protecting_groups": pgs, "styles": []}
 
 
 def _impurity_entry(imp: Mapping, own: Formula) -> dict:
@@ -2077,8 +2142,10 @@ def related(target: Mapping, _formula: Formula | None = None,
       could have made: one residue of each kind missing (des-X, with the positions it could sit
       at where the sequence is known) or one too many (+X), the truncation sequences of the
       first three residues at either end (and the acetyl-capped ones), and each protecting
-      group of the Fmoc/tBu scheme left on a residue the target holds
-      (:data:`lcmsdeconv.chem.peptide_library.PROTECTING_GROUPS`);
+      group of the synthesis scheme (``synthesis``: Fmoc/tBu by default, Boc/Bzl, or both where
+      the scheme is not known) left on a residue the target holds
+      (:data:`lcmsdeconv.chem.peptide_library.PROTECTING_GROUPS`), with the groups
+      ``protecting_groups`` names by id;
     * oligonucleotides with an end group other than phosphate (from the library or defined in
       the spec): the product that lost it (5'-OH or 3'-OH);
     * the typical impurities of the end groups (``oligo_library.END_GROUP_IMPURITIES``: an
@@ -2199,6 +2266,8 @@ def _peptide_related(base: Formula, det: Mapping, warnings: list[str] | None) ->
     ss = int(det.get("disulfides") or 0)
     n_term = det.get("n_term") or "H"
     c_term = det.get("c_term") or "OH"
+    scheme = det.get("synthesis") or "fmoc"
+    extra_pg = tuple(det.get("protecting_groups") or ())
     out: list[dict] = []
     if comp.get("M"):
         out.append(_related_item("oxidation", "氧化 +O（Met）", "oxidation", base,
@@ -2210,10 +2279,10 @@ def _peptide_related(base: Formula, det: Mapping, warnings: list[str] | None) ->
                                  "deamidation", base, base + _DEAMIDATION))
         out[-1]["basis_zh"] = "Asn（尤其 Asn-Gly）与 Gln 的酰胺水解，常伴随 Asp/isoAsp 异构体"
     synth = 0 < n <= MAX_SYNTH_RESIDUES
-    out += _peptide_side_reactions(base, comp, seq, n_term, c_term, ss, synth)
+    out += _peptide_side_reactions(base, comp, seq, n_term, c_term, ss, synth, scheme)
     if synth:
         out += _peptide_sequence_errors(base, comp, seq, ss, n_term, warnings)
-        out += _peptide_protecting_groups(base, comp, n_term)
+        out += _peptide_protecting_groups(base, comp, n, n_term, scheme, extra_pg)
     if len(out) > MAX_PEPTIDE_RELATED:
         if warnings is not None:
             warnings.append(f"相关产物过多（{len(out)} 个），只列出前 {MAX_PEPTIDE_RELATED} 个。")
@@ -2222,15 +2291,19 @@ def _peptide_related(base: Formula, det: Mapping, warnings: list[str] | None) ->
 
 
 def _peptide_side_reactions(base: Formula, comp: Mapping, seq: str, n_term: str, c_term: str,
-                            ss: int, synth: bool) -> list[dict]:
+                            ss: int, synth: bool, scheme: str = "fmoc") -> list[dict]:
     """The side reactions and degradation products the target's residues and termini allow
-    (:data:`lcmsdeconv.chem.peptide_library.SIDE_REACTIONS`)."""
+    (:data:`lcmsdeconv.chem.peptide_library.SIDE_REACTIONS`). A reaction only one synthesis
+    scheme makes is listed for that scheme (and, where the scheme is not known, for both, tagged
+    with ``scheme`` so that :func:`match` can read it as evidence of one)."""
     free_thiol = comp.get("C", 0) > 2 * ss
     basic = n_term == "H" or any(comp.get(c) for c in peptide_library.BASIC_RESIDUES)
     out = []
     for sr in peptide_library.SIDE_REACTIONS:
         req = sr.get("requires") or {}
         if sr.get("synthesis") and not synth:
+            continue
+        if sr.get("scheme") and scheme not in (sr["scheme"], "unknown"):
             continue
         if req.get("residues") and not any(comp.get(c) for c in req["residues"]):
             continue
@@ -2250,8 +2323,13 @@ def _peptide_side_reactions(base: Formula, comp: Mapping, seq: str, n_term: str,
             continue
         d = parse_formula(sr["delta"], allow_negative=True)
         f = (base * 2 if sr.get("dimer") else base) + d
-        it = _related_item(f"side_{sr['id']}", sr["label_zh"], sr["label_en"], base, f)
+        label_zh = sr["label_zh"]
+        if sr.get("scheme") and scheme == "unknown":
+            label_zh += f"〔{peptide_library.SCHEME_NAMES[sr['scheme']]} 工艺〕"
+        it = _related_item(f"side_{sr['id']}", label_zh, sr["label_en"], base, f)
         it["basis_zh"] = sr.get("basis_zh")
+        if sr.get("scheme"):
+            it["scheme"] = sr["scheme"]
         out.append(it)
     return out
 
@@ -2317,24 +2395,33 @@ def _peptide_sequence_errors(base: Formula, comp: Mapping, seq: str, ss: int,
     return out
 
 
-def _peptide_protecting_groups(base: Formula, comp: Mapping, n_term: str,
-                               scheme: str = "fmoc") -> list[dict]:
+def _peptide_protecting_groups(base: Formula, comp: Mapping, n_residues: int, n_term: str,
+                               scheme: str = "fmoc",
+                               extra: tuple[str, ...] = ()) -> list[dict]:
     """The protecting groups the target's residues carry during synthesis, one left on
-    (:data:`lcmsdeconv.chem.peptide_library.PROTECTING_GROUPS`)."""
+    (:func:`lcmsdeconv.chem.peptide_library.protecting_groups`): the scheme's own groups, or
+    both schemes' where the scheme is not known, plus the groups ``extra`` names by id. Each
+    product carries the ``scheme`` its group belongs to, and - where the scheme is not known -
+    says so in its label, so that a report (and :func:`match`) can tell the two apart."""
     out = []
-    for pg in peptide_library.PROTECTING_GROUPS:
-        if not pg.get("default") or pg["scheme"] not in (scheme, "any"):
-            continue
+    for pg in peptide_library.protecting_groups(scheme, extra):
         sites = [c for c in pg["residues"] if comp.get(c)]
         on_n_term = bool(pg.get("n_term")) and n_term == "H"
-        if not sites and not on_n_term:
+        # a backbone amide protecting group needs no particular residue, only a peptide bond
+        on_backbone = bool(pg.get("backbone")) and n_residues >= 2
+        if not sites and not on_n_term and not on_backbone:
             continue
         where = "、".join(x for x in (peptide_library.residue_names("".join(sites)) if sites
-                                     else "", "N 端" if on_n_term else "") if x)
+                                     else "", "N 端" if on_n_term else "",
+                                     "主链酰胺" if on_backbone else "") if x)
+        label_zh = f"{pg['name_zh']}未脱尽（{where}）"
+        if scheme == "unknown" and pg["scheme"] != "any":
+            label_zh += f"〔{peptide_library.SCHEME_NAMES[pg['scheme']]} 工艺〕"
         f = base + parse_formula(pg["delta"], allow_negative=True)
-        it = _related_item(f"protecting_{pg['id']}", f"{pg['name_zh']}未脱尽（{where}）",
+        it = _related_item(f"protecting_{pg['id']}", label_zh,
                            f"{pg['name_en']} not removed", base, f)
         it["basis_zh"] = pg.get("basis_zh")
+        it["scheme"] = pg["scheme"]
         out.append(it)
     return out
 
@@ -2611,6 +2698,10 @@ def match(target_result: Mapping, species, tol_da: float | None = None,
     ``alternatives`` (the same fields but the species', for the other references within
     tolerance); the target's matches first, closest first. ``best`` is the species id of the
     closest of the species listed under the target itself (by ppm), or None.
+
+    A peptide target whose synthesis scheme is not known (``synthesis`` "unknown") also gets
+    ``scheme_guess`` (:func:`_scheme_guess`): which scheme the matched impurities point to and
+    the products that say so; its note is added to ``notes_zh``.
     """
     notes: list[str] = []
     tol_da = _tol_value(tol_da, "tol_da", notes)
@@ -2690,7 +2781,82 @@ def match(target_result: Mapping, species, tol_da: float | None = None,
     if skipped:
         notes.append(f"{skipped} 个物种没有可比的质量类型（例如目标只给了单同位素质量，"
                      "而该物种只有平均质量），未比对。")
+    guess = _scheme_guess(tgt, matches)
+    if guess is not None:
+        out["scheme_guess"] = guess
+        notes.append(guess["note_zh"])
     return out
+
+
+#: at most this many matched products are named per scheme in the guess's note
+MAX_SCHEME_EVIDENCE = 3
+
+
+def _scheme_guess(tgt: Mapping, matches: list[dict]) -> dict | None:
+    """Which synthesis scheme the matched impurities point to, for a peptide target whose
+    scheme is not known (``synthesis`` "unknown"); None for every other target.
+
+    Only the products one scheme alone makes count as evidence: a protecting group of that
+    scheme left on, or a side reaction only its chemistry allows. A species that fits products
+    of both schemes equally well (the same mass, as Mob and Bom have) is evidence of neither and
+    is listed under ``ambiguous``. Returns ``{scheme, scheme_zh, evidence, ambiguous, note_zh}``:
+    ``scheme`` is the id of the scheme with the most evidence, or None where there is none or
+    both have as much; ``evidence`` maps each scheme id to the labels of its matched products.
+    The guess rests on masses alone, so it is a hint for the person reading the report."""
+    det = tgt.get("details") or {}
+    if (det.get("synthesis") or "") != "unknown":
+        return None
+    related = tgt.get("related") or []
+
+    def scheme_of(idx) -> str | None:
+        if idx is None or not isinstance(idx, int) or not 0 <= idx < len(related):
+            return None
+        r = related[idx]
+        return r.get("scheme") if isinstance(r, Mapping) else None
+
+    evidence: dict[str, list[str]] = {s["id"]: [] for s in peptide_library.SYNTHESIS_SCHEMES
+                                      if s["id"] != "unknown"}
+    ambiguous: list[str] = []
+    for m in matches:
+        s = scheme_of(m.get("related_index"))
+        if s is None or s not in evidence:
+            continue
+        others = {scheme_of(a.get("related_index")) for a in m.get("alternatives") or []}
+        others = {o for o in others if o in evidence}
+        if others - {s}:  # another scheme's product has the same mass: tells them apart no more
+            ambiguous.append(m.get("label_zh") or "")
+            continue
+        evidence[s].append(m.get("label_zh") or "")
+    ranked = sorted(evidence.items(), key=lambda kv: -len(kv[1]))
+    best = ranked[0][0] if ranked and ranked[0][1] else None
+    if best is not None and len(ranked) > 1 and len(ranked[1][1]) == len(ranked[0][1]):
+        best = None
+    names = peptide_library.SCHEME_NAMES
+
+    def listing(ids) -> str:
+        # the scheme is named once, so the label's own scheme tag is dropped from the note
+        out = []
+        for i in ids:
+            labels = [re.sub(r"〔[^〕]*〕", "", x) for x in evidence[i][:MAX_SCHEME_EVIDENCE]]
+            more = (f"等 {len(evidence[i])} 个" if len(evidence[i]) > MAX_SCHEME_EVIDENCE else "")
+            if labels:
+                out.append(f"{names[i]}：{'、'.join(labels)}{more}")
+        return "；".join(out)
+
+    hit = [i for i, labels in evidence.items() if labels]
+    if best is not None:
+        note = (f"合成工艺推测为 {names[best]}：命中了该工艺特有的杂质（{listing([best])}）"
+                + ("；另一工艺的特征杂质也有命中（" + listing([i for i in hit if i != best]) + "）"
+                   if len(hit) > 1 else "")
+                + "。推测只基于质量，必要时需二级质谱或与已知工艺样品对照确认。")
+    elif hit:
+        note = (f"两种工艺的特征杂质命中数相同（{listing(hit)}），无法判断合成工艺。")
+    else:
+        note = "未命中任何工艺特有的保护基或副产物，无法判断合成工艺。"
+    if ambiguous:
+        note += f"（{len(ambiguous)} 个物种同时符合两种工艺的产物，未计入依据。）"
+    return {"scheme": best, "scheme_zh": names[best] if best else None, "evidence": evidence,
+            "ambiguous": ambiguous, "note_zh": note}
 
 
 def _closeness(h: Mapping) -> float:

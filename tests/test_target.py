@@ -506,6 +506,82 @@ def test_related_peptide_synthesis_impurities():
     assert [x["kind"] for x in big["related"]] == ["oxidation"]
 
 
+def test_peptide_synthesis_schemes():
+    """Which protecting groups and scheme-specific side products a scheme lists."""
+    seq = {"kind": "peptide_sequence", "sequence": "DRVYIHPFC"}
+    # the default is Fmoc/tBu: its groups and its piperidine chemistry, and no Boc/Bzl group
+    f = {x["kind"]: x for x in ok(seq)["related"]}
+    assert f["protecting_tbu"]["scheme"] == "fmoc" and "protecting_bzl" not in f
+    assert "side_piperidide" in f and "side_dbf_adduct" in f
+    assert "〔" not in f["protecting_tbu"]["label_zh"]  # one scheme: no need to name it
+    # Boc/Bzl lists its own groups; the piperidine products belong to the other scheme
+    b = {x["kind"]: x for x in ok(dict(seq, synthesis="boc"))["related"]}
+    assert b["protecting_bzl"]["delta"] == pytest.approx(90.0470, abs=1e-3)
+    assert b["protecting_tos"]["scheme"] == "boc" and "protecting_tbu" not in b
+    assert "protecting_cl_z" not in b  # no lysine, so no 2-Cl-Z
+    assert "side_piperidide" not in b and "side_dbf_adduct" not in b
+    assert b["protecting_boc"]["scheme"] == "any"  # the N-terminal Boc: either scheme
+    assert "合成工艺 Boc/Bzl" in ok(dict(seq, synthesis="boc"))["description_zh"]
+    # an unknown scheme lists both, each product saying which scheme it belongs to
+    u = {x["kind"]: x for x in ok(dict(seq, synthesis="unknown"))["related"]}
+    assert "protecting_tbu" in u and "protecting_bzl" in u and "side_piperidide" in u
+    assert "〔Fmoc/tBu 工艺〕" in u["protecting_tbu"]["label_zh"]
+    assert "〔Boc/Bzl 工艺〕" in u["protecting_bzl"]["label_zh"]
+    assert "〔" not in u["protecting_acm"]["label_zh"]  # "any": it belongs to neither
+    # a group asked for by id is listed beside the scheme's own, on the residues it protects
+    e = {x["kind"]: x for x in ok(dict(seq, protecting_groups=["mtt", "hmb"]))["related"]}
+    assert e["protecting_hmb"]["delta"] == pytest.approx(136.0524, abs=1e-3)
+    assert "主链酰胺" in e["protecting_hmb"]["label_zh"]
+    assert "protecting_mtt" not in e  # no lysine: the group has no site here
+    k = {x["kind"]: x for x in ok({"kind": "peptide_composition", "composition": {"K": 2},
+                                   "protecting_groups": ["mtt"]})["related"]}
+    assert k["protecting_mtt"]["delta"] == pytest.approx(256.1252, abs=1e-3)
+    assert "无法识别" in err(dict(seq, synthesis="fmoc/tbu"))
+    assert "不在保护基表中" in err(dict(seq, protecting_groups=["mtt", "nope"]))
+
+
+def test_match_guesses_the_synthesis_scheme():
+    """A peptide of unknown origin: which scheme the matched impurities point to."""
+    spec = {"kind": "peptide_sequence", "sequence": "DRVYIHPFC", "synthesis": "unknown"}
+    r = ok(spec)
+    m0 = r["mono_mass"]
+
+    def guess(*deltas):
+        species = [{"id": i + 1, "mass": m0 + d, "mass_type": "mono", "mass_mono": m0 + d,
+                    "mass_average": None} for i, d in enumerate((0.0, *deltas))]
+        out = match(r, species)
+        g = out["scheme_guess"]
+        assert g["note_zh"] in out["notes_zh"]
+        return g
+
+    # a tert-butyl and a Pbf left on: the Fmoc/tBu scheme
+    g = guess(56.0626, 252.0820)
+    assert g["scheme"] == "fmoc" and len(g["evidence"]["fmoc"]) == 2
+    assert g["evidence"]["boc"] == [] and g["ambiguous"] == []
+    assert "Fmoc/tBu" in g["note_zh"] and "二级质谱" in g["note_zh"]
+    # a benzyl and a 2-Cl-Z: the Boc/Bzl scheme
+    g = guess(90.0470, 167.9978)
+    assert g["scheme"] == "boc" and g["scheme_zh"] == "Boc/Bzl"
+    # one of each: no conclusion
+    g = guess(56.0626, 90.0470)
+    assert g["scheme"] is None and "无法判断" in g["note_zh"]
+    # a residual Boc fits either scheme, and nothing else points to one
+    g = guess(100.0524)
+    assert g["scheme"] is None and "未命中" in g["note_zh"]
+    # Mob (Cys, Fmoc) and Bom (His, Boc) weigh the same: evidence of neither
+    both = ok(dict(spec, protecting_groups=["mob"]))
+    m0 = both["mono_mass"]
+    r = both
+    g = guess(120.0575)
+    assert g["scheme"] is None and len(g["ambiguous"]) == 1
+    assert "同时符合两种工艺" in g["note_zh"]
+    # a target whose scheme is known gets no guess at all
+    known = ok({"kind": "peptide_sequence", "sequence": "DRVYIHPFC"})
+    assert "scheme_guess" not in match(known, [{"id": 1, "mass": known["mono_mass"],
+                                               "mass_type": "mono",
+                                               "mass_mono": known["mono_mass"]}])
+
+
 def test_related_peptide_truncations_and_composition():
     r = ok({"kind": "peptide_sequence", "sequence": "DRVYIHPF"})
     rel = {x["kind"]: x for x in r["related"]}
@@ -1280,4 +1356,21 @@ def test_library_lists_the_impurities():
     assert groups["mc"]["impurities"][0]["delta_formula"] == "H2O"
     for g in lib["conjugate_groups"]:
         assert g["name_zh"] and g["name_en"] and g["classes"]
+        assert g["delta_mono"] > 0 and g["delta_average"] > 0
+    # the peptide synthesis schemes and the protecting groups a target can ask for by id
+    schemes = {s["id"]: s for s in lib["synthesis_schemes"]}
+    assert [s["id"] for s in lib["synthesis_schemes"]] == ["fmoc", "boc", "unknown"]
+    assert schemes["fmoc"]["default"] and not schemes["boc"]["default"]
+    assert all(s["name_zh"] and s["note_zh"] for s in lib["synthesis_schemes"])
+    pgs = {g["id"]: g for g in lib["protecting_groups"]}
+    assert pgs["pbf"]["scheme"] == "fmoc" and pgs["pbf"]["residues"] == "R"
+    assert pgs["pbf"]["delta_formula"] == "C13H16O3S"
+    assert pgs["pbf"]["delta_mono"] == pytest.approx(252.0820, abs=1e-3)
+    assert pgs["fmoc"]["n_term"] and not pgs["fmoc"]["residues"]
+    assert pgs["hmb"]["backbone"] and not pgs["hmb"]["default"]
+    assert pgs["mob"]["delta_mono"] == pytest.approx(pgs["bom"]["delta_mono"], abs=1e-6)
+    for g in lib["protecting_groups"]:
+        assert g["name_zh"] and g["name_en"] and g["basis_zh"]
+        assert g["scheme"] in ("fmoc", "boc", "any")
+        assert g["residues"] or g["n_term"] or g["backbone"]
         assert g["delta_mono"] > 0 and g["delta_average"] > 0

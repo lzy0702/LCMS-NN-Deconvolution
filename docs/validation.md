@@ -156,6 +156,29 @@ cleanup then drops the true mass as that reading's dimer. Real peptides of this 
 fewer charges, and the synth command's peptide preset (resin-made peptides, charged by their basic
 sites) does not show it; a method whose charge range is narrower than the sample's will.
 
+## Where each method can read a monoisotopic mass
+
+A monoisotopic mass is read only where the isotope spacing of a charge state (1.00336 / z) spans
+at least `deconvolution.mono_min_spacing_fwhm` peak widths of the method's instrument model
+(`deconv.mono.resolved_charges`). On a flat time-of-flight model that makes a mass limit, the same
+for every charge state; on an Orbitrap model, whose resolving power falls with m/z, the limit
+depends on the charge states a mass is seen at. Sweeping each shipped method over 0.5-80 kDa with
+its own charge range gives the mass up to which at least one charge state qualifies:
+
+| Method | Analyser, R at m/z 1000 | Threshold | Mass range of the method | Monoisotopic up to |
+| --- | --- | --- | --- | --- |
+| `qtof_rplc_pos_peptide` | TOF, 45 000 | 2.0 | 500 - 12 000 | 22.5 kDa |
+| `rplc_pos_protein` | TOF, 30 000 | 2.0 | 2 000 - 200 000 | 15.0 kDa |
+| `iprp_neg_oligo` | TOF, 30 000 | 2.0 | 1 000 - 60 000 | 15.0 kDa |
+| `rda_iprp_neg_oligo` | TOF, 15 000 | 1.5 | 1 000 - 60 000 | 10.0 kDa |
+| `orbitrap_topdown` | Orbitrap, 53 666 | 2.0 | 1 000 - 100 000 | 35.0 kDa |
+
+So the peptide method covers its whole mass range with monoisotopic masses, and the protein,
+oligonucleotide and top-down methods cover the lower part of theirs and report average masses
+above it, which is what the reports state per species. The RDa method's threshold is 1.5 rather
+than 2.0 because that instrument's resolving power is flat and low; at 2.0 it would stop at
+7.5 kDa.
+
 ## Known limitations
 
 - No model is loaded by default; the deterministic comb estimator is used until one is trained

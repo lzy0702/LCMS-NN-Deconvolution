@@ -409,6 +409,12 @@ button.sq-unknown:hover:not(:disabled) { background: var(--bad-bg); text-decorat
 table.sq-legend { width: auto; margin-top: 2px; }
 table.sq-legend thead th { position: static; cursor: default; }
 table.sq-legend tr.sq-endrow td { background: var(--panel); }
+/* the peptide's other protecting groups (a tick per group, in a closed box) */
+.pg-box { margin: 2px 0 4px; }
+.pg-box > summary { cursor: pointer; color: var(--muted); }
+.pg-box > p.hint { margin: 3px 0; }
+.pg-list { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.pg-item { display: flex; align-items: center; gap: 4px; flex: 0 1 16em; }
 /* end-group definitions */
 .eg-field, .cj-field { align-items: flex-start; }
 .eg-field > .lbl, .cj-field > .lbl { padding-top: 4px; }

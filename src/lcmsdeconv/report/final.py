@@ -35,6 +35,8 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 
+from ..chem import peptide_library
+
 SCHEMA = "lcmsdeconv.web.final/1"
 REVIEW_SCHEMA = "lcmsdeconv.web.review/1"
 
@@ -449,7 +451,8 @@ SPEC_ZH = {"kind": "类型", "name": "名称", "formula": "分子式", "sequence
            "backbone": "骨架", "composition": "组成", "ps_count": "硫代磷酸酯 (PS) 数",
            "five_prime": "5' 端", "three_prime": "3' 端", "n_term": "N 端", "c_term": "C 端",
            "disulfides": "二硫键数", "mass": "质量 (Da)", "mass_kind": "质量类型",
-           "conjugates": "缀合物/连接臂",
+           "conjugates": "缀合物/连接臂", "synthesis": "合成工艺",
+           "protecting_groups": "其它保护基",
            "extra_formula": "另加组成", "notation": "序列写法", "notation_styles": "写法风格",
            "linkage_convention": "连接约定", "end_groups": "端基定义",
            "reference_mass": "文献质量 (Da)", "reference_mass_kind": "文献质量类型"}
@@ -464,6 +467,10 @@ _SPEC_VALUE_ZH = {
                   "monoisotopic": "单同位素"},
 }
 _SPEC_VALUE_ZH["reference_mass_kind"] = _SPEC_VALUE_ZH["mass_kind"]
+_SPEC_VALUE_ZH["synthesis"] = {s["id"]: s["name_zh"]
+                               for s in peptide_library.SYNTHESIS_SCHEMES}
+#: a protecting group's id as the sample-information table names it
+_PROTECTING_ZH = {pg["id"]: pg["name_zh"] for pg in peptide_library.PROTECTING_GROUPS}
 _END_DEF_ZH = (("smiles", "SMILES"), ("r_formula", "R 的分子式"), ("net_formula", "净增组成"),
                ("name", "库中端基"), ("mass", "质量"))
 
@@ -522,6 +529,8 @@ def spec_value_text(key: str, v) -> str:
         return "；".join(_end_group_def_text(n, d) for n, d in v.items())
     if key == "conjugates" and isinstance(v, list):
         return "、".join(_conjugate_text(c) for c in v) or "—"
+    if key == "protecting_groups" and isinstance(v, (list, tuple)):
+        return "、".join(_PROTECTING_ZH.get(str(g), str(g)) for g in v) or "—"
     if key == "reference_mass" and isinstance(v, (int, float)) and not isinstance(v, bool) \
             and math.isfinite(v):
         return f"{v:,.4f}".rstrip("0").rstrip(".")

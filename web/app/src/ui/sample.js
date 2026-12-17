@@ -58,6 +58,9 @@
   // backbone '' = not given: a sequence goes without it (the engine reads the backbone from the
   // notation), a composition counts as DNA; comp_other: residue codes and counts of a composition
   // beyond the four letters ('dMeC 4, mA 2').
+  // synthesis: the peptide's protecting-group scheme ('fmoc' default, 'boc', 'unknown' = guess it
+  // from the impurities found); protecting_groups: ids of further groups a process uses, beyond
+  // the scheme's own (lib.protecting_groups). Both are sent for peptide kinds only.
   // ps_count '' = not given (a sequence then counts its '*'); extra_formula: a composition added
   // to the formula, oligo or peptide (a conjugate, protecting group or modification; '-' parts
   // remove atoms), sent only when filled in. conjugates: rows {key, id, count} of the library's
@@ -67,12 +70,14 @@
   var form = {
     kind: 'formula', name: '', formula: '', sequence: '', backbone: '', composition: {}, comp_other: '', ps_count: '',
     five_prime: 'OH', three_prime: 'OH', n_term: 'H', c_term: 'OH', disulfides: 0, mass: '', mass_kind: 'average',
+    synthesis: 'fmoc', protecting_groups: [],
     extra_formula: '', tol: '', tolUnit: 'Da',
     linkage_convention: 'star_ps', end_groups: [], conjugates: [], reference_mass: '', reference_mass_kind: 'average'
   };
   var root = null, out = null, seq = 0, pending = false, egSeq = 0, cjSeq = 0;
   var lib = null, libState = '';          // the engine's residue and end-group library ('' | loading | ok | failed)
   var legendOpen = true;
+  var pgOpen = false;                     // the box of further protecting groups, across redraws
   // the pasted table: kept while the page is open, not saved
   var paste = {open: false, text: '', res: null, conv: null, detected: null, switched: null, used: -1, busy: false,
                err: null, msg: null, seq: 0, convSel: '', kindSel: ''};
@@ -194,6 +199,81 @@
     });
     return any ? o : null;
   }
+  // ------------------------------------------- the synthesis scheme and its protecting groups
+  // the three schemes the engine takes, as a fallback while the library is loading
+  var SCHEMES = [['fmoc', 'Fmoc/tBu（默认）'], ['boc', 'Boc/Bzl'], ['unknown', '未知（由杂质推测）']];
+  /** The scheme options of the selector: the library's names where it has loaded. */
+  function schemeOptions() {
+    var got = (lib && lib.synthesis_schemes || []);
+    if (!got.length) return SCHEMES;
+    return got.map(function (s) {
+      return [s.id, s.name_zh + (s.default ? '（默认）' : '')];
+    });
+  }
+  function schemeHint() {
+    var got = (lib && lib.synthesis_schemes || []).filter(function (s) { return s.id === form.synthesis; })[0];
+    if (got && got.note_zh) return got.note_zh + '。';
+    return form.synthesis === 'unknown'
+      ? '同时列出两种工艺的保护基与特征副产物，比对后按命中情况推测工艺。'
+      : '决定「相关产物」里列出哪一套保护基残留。';
+  }
+  /** The protecting groups the scheme does not list by itself, for a process that uses one. */
+  function optionalGroups() {
+    var want = form.synthesis === 'unknown' ? ['fmoc', 'boc'] : [form.synthesis];
+    return (lib && lib.protecting_groups || []).filter(function (g) {
+      return !(g.default && (want.indexOf(g.scheme) >= 0 || g.scheme === 'any'));
+    });
+  }
+  /** The scheme selector, its hint and the protecting-group box, redrawn once the library has
+   *  loaded (its names and groups replace the fallbacks). */
+  function refreshPeptideBoxes() {
+    if (!root || !(form.kind === 'peptide_sequence' || form.kind === 'peptide_composition')) return;
+    var sel = U.$('#sample-synthesis', root);
+    if (sel) {
+      U.clear(sel);
+      schemeOptions().forEach(function (o) { sel.appendChild(h('option', {value: o[0]}, o[1])); });
+      sel.value = form.synthesis;
+    }
+    var hint = U.$('#sample-synthesis-hint', root);
+    if (hint) U.append(U.clear(hint), schemeHint());
+    var box = U.$('#sample-pg', root);
+    if (box && box.parentNode) box.parentNode.replaceChild(pgBox(), box);
+  }
+  /** A tick per optional protecting group (ids in form.protecting_groups), in a closed box. */
+  function pgBox() {
+    var groups = optionalGroups();
+    var box = h('details', {class: 'pg-box', id: 'sample-pg'});
+    box.open = pgOpen;   // a tick redraws the form: the box stays as the reader left it
+    box.addEventListener('toggle', function () { pgOpen = box.open; });
+    var picked = (form.protecting_groups || []).length;
+    box.appendChild(h('summary', {}, '其它保护基' + (picked ? '（已选 ' + picked + ' 个）' : ''),
+      helpBtn('sample:protecting-groups', '其它保护基', {target: box, instance: 'list'})));
+    if (!groups.length) {
+      box.appendChild(h('p', {class: 'hint'}, lib ? '该工艺的保护基都已默认列出。' : '保护基列表加载中…'));
+      return box;
+    }
+    box.appendChild(h('p', {class: 'hint'}, '工艺中用到、但不属于默认列表的保护基（正交保护、较早的工艺）。勾选后，它未脱尽的产物也会列入「相关产物」。'));
+    var list = h('div', {class: 'pg-list'});
+    groups.forEach(function (g) {
+      var on = (form.protecting_groups || []).indexOf(g.id) >= 0;
+      var cb = h('input', {type: 'checkbox', id: 'sample-pg-' + g.id});
+      cb.checked = on;
+      cb.addEventListener('change', function () {
+        var ids = (form.protecting_groups || []).filter(function (x) { return x !== g.id; });
+        if (cb.checked) ids.push(g.id);
+        form.protecting_groups = ids;
+        draw();
+        onEdit();
+      });
+      var sites = (g.residues || '').split('').map(function (c) { return AA3[c] || c; }).join('/');
+      var where = [g.backbone ? '主链酰胺' : sites, g.n_term ? 'N 端' : ''].filter(Boolean).join('、');
+      list.appendChild(h('label', {class: 'pg-item', title: g.basis_zh || ''}, cb,
+        h('span', {}, g.name_zh + '（' + where + '，+' + U.fmt(g.delta_mono, '.4f') + ' Da）')));
+    });
+    box.appendChild(list);
+    return box;
+  }
+
   // ------------------------------------------------- conjugate and linker groups (conjugates)
   /** The compound classes of the current kind, to pick the conjugate groups it may carry. */
   function conjClasses(kind) {
@@ -340,6 +420,9 @@
       spec.n_term = f.n_term;
       spec.c_term = f.c_term;
       spec.disulfides = Number(f.disulfides) || 0;
+      if (f.synthesis && f.synthesis !== 'fmoc') spec.synthesis = f.synthesis;   // 'fmoc' is the engine's default
+      var pgs = (f.protecting_groups || []).filter(function (id) { return !!id; });
+      if (pgs.length) spec.protecting_groups = pgs.slice();
     }
     var cj = hasConj(f.kind) ? conjSpec() : null;   // the rows of a kind that cannot carry one are kept, not sent
     if (cj) spec.conjugates = cj;
@@ -382,6 +465,9 @@
     form.n_term = spec.n_term || 'H';
     form.c_term = spec.c_term || 'OH';
     form.disulfides = spec.disulfides || 0;
+    form.synthesis = spec.synthesis === 'boc' || spec.synthesis === 'unknown' ? spec.synthesis : 'fmoc';
+    form.protecting_groups = Array.isArray(spec.protecting_groups)
+      ? spec.protecting_groups.map(function (id) { return String(id); }) : [];
     form.mass = spec.mass === undefined || spec.mass === null ? '' : String(spec.mass);
     form.mass_kind = spec.mass_kind || 'average';
     form.extra_formula = spec.extra_formula || '';
@@ -435,6 +521,7 @@
   function resetForm() {
     form.name = ''; form.formula = ''; form.sequence = ''; form.composition = {}; form.comp_other = ''; form.ps_count = '';
     form.mass = ''; form.disulfides = 0; form.extra_formula = '';
+    form.synthesis = 'fmoc'; form.protecting_groups = [];
     END_POS.forEach(function (p) { if (rowByName(form[p[0]])) form[p[0]] = 'OH'; });
     form.end_groups = []; form.conjugates = []; form.reference_mass = '';
   }
@@ -625,6 +712,12 @@
           d.addEventListener('input', function () { form.disulfides = d.value; onEditSoon(); });
           return d;
         })(), null, helpBtn('sample:disulfides', '二硫键'))));
+      loadLibrary();
+      var fS = field('合成工艺', select('synthesis', schemeOptions(), {id: 'sample-synthesis'}));
+      fS.appendChild(helpBtn('sample:synthesis', '合成工艺'));
+      root.appendChild(h('div', {class: 'row'}, fS,
+        h('span', {class: 'hint', id: 'sample-synthesis-hint'}, schemeHint())));
+      root.appendChild(pgBox());
     }
     if (k === 'peptide_sequence') {
       var pt = seqBox({id: 'sample-sequence', class: 'seq-input', rows: 2, 'aria-label': '序列 N→C', placeholder: '例如 GIVEQCCTSICSLYQLENYCN、H-Asp-Arg-Val-OH 或 Ac-DRVYIHPF-NH2'});
@@ -915,6 +1008,7 @@
       libState = lib ? 'ok' : 'failed';
       if (!root) return;
       refreshConjSelects();
+      refreshPeptideBoxes();
       if (!isOligo(form.kind)) return;
       refreshEndSelects();
       fillDatalist();
@@ -1686,6 +1780,7 @@
     var list = m.matches || [];
     if (!list.length) {
       box.appendChild(h('p', {class: 'notice info'}, '结果中没有与理论值相符的物种（在所设容差内）。'));
+      schemeGuessNote(box, m);
       return;
     }
     box.appendChild(h('h4', null, '与结果比对：' + list.length + ' 个相符'));
@@ -1701,5 +1796,13 @@
         x.label_zh || '', ' · Δ ', U.fmt(x.delta_da, '+.3f'), ' Da (', U.fmt(x.delta_ppm, '+.1f'), ' ppm) · ',
         x.basis === 'mono' ? '单同位素' : '平均质量');
     })));
+    schemeGuessNote(box, m);
+  }
+
+  /** The guessed synthesis scheme (only for a peptide whose scheme was given as unknown). */
+  function schemeGuessNote(box, m) {
+    var g = m && m.scheme_guess;
+    if (!g || !g.note_zh) return;
+    box.appendChild(h('div', {class: 'notice info', id: 'sample-scheme-guess'}, g.note_zh));
   }
 })();

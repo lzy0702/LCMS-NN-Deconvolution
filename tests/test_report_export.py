@@ -428,6 +428,8 @@ def test_sample_with_modified_residues_and_end_groups():
     assert spec_value_text("linkage_convention", "star_po").startswith("'*' = 磷酸二酯（PO）")
     assert spec_value_text("composition", {"dMeC": 4, "dA": 3}) == "dMeC 4, dA 3"
     assert spec_value_text("composition", {"A": 3, "C": 2}) == "A3 C2"
+    assert spec_value_text("synthesis", "boc") == "Boc/Bzl"
+    assert spec_value_text("protecting_groups", ["mob"]) == "4-甲氧基苄基（Mob）"
     ends = spec_value_text("end_groups", OLIGO_SAMPLE["end_groups"])
     assert ends == "GalNAc：质量 +1631.73 Da（平均）；Amino6：SMILES *P(=O)(O)OCCCCCCN"
     review = make_review()

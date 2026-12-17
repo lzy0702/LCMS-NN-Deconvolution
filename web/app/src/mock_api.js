@@ -324,6 +324,47 @@
     CONJ_LIB[c[0]] = {id: c[0], delta: c[1], classes: c[2].split(' '), name_zh: c[3], name_en: '',
                       note_zh: c[4] || null};
   });
+  // the peptide synthesis schemes and protecting groups (lcmsdeconv.chem.peptide_library:
+  // SYNTHESIS_SCHEMES, PROTECTING_GROUPS; the same ids, deltas and names)
+  var SCHEME_LIB = [
+    ['fmoc', 'Fmoc/tBu', 1, '固相合成的主流路线，哌啶脱 Fmoc、TFA 裂解与脱支链保护，肽类药物多用此工艺'],
+    ['boc', 'Boc/Bzl', 0, 'TFA 脱 Boc、HF 裂解与脱苄型保护，多见于早期工艺、难合成序列与部分硫酯片段'],
+    ['unknown', '未知（由杂质推测）', 0, '来源不明的样品：同时列出两种工艺的保护基与特征副产物，再按命中情况推测工艺']
+  ];
+  var PG_LIB = [
+    // id, delta, residues, scheme, default, n_term, backbone, name_zh
+    ['tbu', 'C4H8', 'STYDE', 'fmoc', 1, 0, 0, '叔丁基（tBu / OtBu）'],
+    ['boc', 'C5H8O2', 'KW', 'any', 1, 1, 0, '叔丁氧羰基（Boc）'],
+    ['trt', 'C19H14', 'NQCH', 'fmoc', 1, 0, 0, '三苯甲基（Trt）'],
+    ['pbf', 'C13H16O3S', 'R', 'fmoc', 1, 0, 0, 'Pbf（五甲基二氢苯并呋喃磺酰）'],
+    ['fmoc', 'C15H10O2', '', 'fmoc', 1, 1, 0, 'Fmoc（芴甲氧羰基）'],
+    ['acm', 'C3H5NO', 'C', 'any', 1, 0, 0, '乙酰氨基甲基（Acm）'],
+    ['mtt', 'C20H16', 'K', 'fmoc', 0, 0, 0, '4-甲基三苯甲基（Mtt）'],
+    ['mmt', 'C20H16O', 'KC', 'fmoc', 0, 0, 0, '4-甲氧基三苯甲基（Mmt）'],
+    ['ivdde', 'C13H18O2', 'K', 'fmoc', 0, 0, 0, 'ivDde'],
+    ['dde', 'C10H12O2', 'K', 'fmoc', 0, 0, 0, 'Dde'],
+    ['alloc', 'C4H4O2', 'K', 'fmoc', 0, 1, 0, '烯丙氧羰基（Alloc）'],
+    ['oall', 'C3H4', 'DE', 'fmoc', 0, 0, 0, '烯丙酯（OAll）'],
+    ['stbu', 'C4H8S', 'C', 'fmoc', 0, 0, 0, '叔丁硫基（StBu）'],
+    ['mob', 'C8H8O', 'C', 'fmoc', 0, 0, 0, '4-甲氧基苄基（Mob）'],
+    ['hmb', 'C8H8O2', '', 'fmoc', 0, 0, 1, 'Hmb（主链酰胺保护）'],
+    ['dmb', 'C9H10O2', '', 'fmoc', 0, 0, 1, 'Dmb（主链酰胺保护）'],
+    ['psi_pro', 'C3H4', 'ST', 'fmoc', 0, 0, 0, '假脯氨酸（ΨMe,Me 噁唑烷）'],
+    ['pmc', 'C14H18O3S', 'R', 'fmoc', 0, 0, 0, 'Pmc（五甲基色满磺酰）'],
+    ['mtr', 'C10H12O3S', 'R', 'fmoc', 0, 0, 0, 'Mtr（甲氧基三甲基苯磺酰）'],
+    ['bzl', 'C7H6', 'STYDEC', 'boc', 1, 0, 0, '苄基（Bzl / OBzl）'],
+    ['cbz', 'C8H6O2', 'K', 'boc', 1, 1, 0, '苄氧羰基（Z / Cbz）'],
+    ['cl_z', 'C8H5ClO2', 'K', 'boc', 1, 0, 0, '2-氯苄氧羰基（2-Cl-Z）'],
+    ['br_z', 'C8H5BrO2', 'Y', 'boc', 1, 0, 0, '2-溴苄氧羰基（2-Br-Z）'],
+    ['tos', 'C7H6O2S', 'RH', 'boc', 1, 0, 0, '对甲苯磺酰（Tos）'],
+    ['ochex', 'C6H10', 'D', 'boc', 1, 0, 0, '环己酯（OcHex）'],
+    ['mebzl', 'C8H8', 'C', 'boc', 1, 0, 0, '4-甲基苄基（4-MeBzl）'],
+    ['formyl', 'CO', 'W', 'boc', 1, 0, 0, '甲酰基（For）'],
+    ['bom', 'C8H8O', 'H', 'boc', 1, 0, 0, '苄氧甲基（Bom）'],
+    ['dnp', 'C6H2N2O4', 'H', 'boc', 0, 0, 0, '2,4-二硝基苯基（Dnp）'],
+    ['mts', 'C9H10O2S', 'R', 'boc', 0, 0, 0, '均三甲苯磺酰（Mts）'],
+    ['xan', 'C13H8O', 'NQ', 'boc', 0, 0, 0, '呫吨基（Xan）']
+  ];
   var POS_ZH = {five_prime: "5' 端（five_prime）", three_prime: "3' 端（three_prime）"};
   var KIND_ZH = {average: '平均', mono: '单同位素'};
 
@@ -345,6 +386,15 @@
         return {id: c.id, name_zh: c.name_zh, name_en: c.name_en, classes: c.classes.slice(),
                 note_zh: c.note_zh, delta_formula: formulaText(d), delta_mono: dm[0],
                 delta_average: dm[1], impurities: []};
+      }),
+      synthesis_schemes: SCHEME_LIB.map(function (s) {
+        return {id: s[0], name_zh: s[1], name_en: s[1], default: !!s[2], note_zh: s[3]};
+      }),
+      protecting_groups: PG_LIB.map(function (g) {
+        var d = parseFormula(g[1]), dm = masses(d);
+        return {id: g[0], name_zh: g[7], name_en: g[0], scheme: g[3], residues: g[2],
+                n_term: !!g[5], backbone: !!g[6], default: !!g[4], basis_zh: null,
+                delta_formula: formulaText(d), delta_mono: dm[0], delta_average: dm[1]};
       }),
       styles: []
     };

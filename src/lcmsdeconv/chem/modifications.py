@@ -140,7 +140,10 @@ MODIFICATIONS: list[Modification] = [
 # the Fmoc/tBu scheme's own groups, which peptide-drug manufacture uses: the Boc/Bzl groups and
 # the orthogonal ones (Mtt, Mmt, ivDde, used only for a selective side-chain modification) would
 # widen the table - and with it the chance of a wrong name and of an adduct state that a
-# modification could also explain - for chemistries few products are made with.
+# modification could also explain - for chemistries few products are made with. This table names
+# a difference of two masses for every run; where a sample is known to come from another scheme,
+# or from a process that uses an orthogonal group, the target lists those groups' products
+# instead (target.py: the spec's `synthesis` and `protecting_groups`).
 MODIFICATIONS += [_m(f"+{pg['name_en']} (not removed)", pg["delta"], ("peptide",),
                      "protecting group left on (solid-phase synthesis)")
                   for pg in peptide_library.PROTECTING_GROUPS

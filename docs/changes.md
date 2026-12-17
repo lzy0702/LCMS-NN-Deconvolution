@@ -6,6 +6,24 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **A peptide target names the synthesis scheme its protecting groups come from, and an unknown
+  one is guessed from the impurities found** (`chem.peptide_library`, `chem.target`). The spec's
+  `synthesis` takes "fmoc" (Fmoc/tBu, the default, as before), "boc" (Boc/Bzl) or "unknown", and
+  `protecting_groups` adds groups by id beyond the scheme's own. The table now holds the Boc/Bzl
+  groups (Bzl, Z, 2-Cl-Z, 2-Br-Z, Tos, OcHex, 4-MeBzl, For, Bom, and Dnp, Mts, Xan by id) and the
+  orthogonal and aggregation-breaking groups of Fmoc chemistry (Dde, Alloc, OAll, StBu, Mob, Hmb,
+  Dmb, pseudoproline, Pmc, Mtr, beside Mtt, Mmt and ivDde), each with the residues it protects and
+  a computed delta; residual Boc now also covers the N terminus and counts as either scheme's. Two
+  side reactions of the piperidine chemistry were added for the Fmoc scheme (a dibenzofulvene
+  adduct +178.0783, a C-terminal Cys turned into 3-(1-piperidinyl)alanine +51.1014) and the
+  aspartimide piperidide is listed for that scheme only. With "unknown" both schemes are listed,
+  each product saying which it belongs to, and `match()` returns `scheme_guess`: the scheme whose
+  own products the run matched, the products that say so, and the ones that fit both schemes
+  equally (a residual Boc; Mob and Bom, which weigh the same) and are therefore evidence of
+  neither. The guess rests on masses alone and says so, and no conclusion is given when both
+  schemes match as much. The page gains a 合成工艺 selector and a box of further groups, the
+  library listing gains `synthesis_schemes` and `protecting_groups`, and reports print the guess
+  with the other notes of the comparison.
 - **An experimental estimate of the false species in a run** (`features.fdr`, new;
   `deconvolution.decoy_fdr`, off by default). The run is processed a second time with every
   reported species' mass excluded (`DeconvParams.exclude_masses`: no candidate or component on an
@@ -878,6 +896,13 @@ the method sets none.
   its own are read as one row each; a footnote saying
   what `*` marks and a header naming the mass kind are reported as hints, and a row with one
   undefined end-group name gets the net mass the table implies for it).
+- **Where each method can read a monoisotopic mass is now measured and documented**
+  (validation.md; no code change). Sweeping each shipped method over 0.5-80 kDa with its own
+  charge range and threshold gives the mass up to which at least one charge state resolves its
+  isotopes: 22.5 kDa for the peptide method (so its whole 0.5-12 kDa range), 15.0 kDa for the
+  protein and the two 30 000-resolution oligonucleotide methods, 10.0 kDa for the RDa method at
+  its threshold of 1.5 peak widths (7.5 kDa at 2.0, which is why it keeps 1.5) and 35.0 kDa for
+  the Orbitrap top-down method.
 
 ## Changes in 0.1.3
 
