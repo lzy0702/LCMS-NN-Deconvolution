@@ -5,15 +5,22 @@ Convention: the neutral mass M refers to the fully protonated/deprotonated speci
 NH4-H) and neutral adducts (amines, acids, solvents). Multiply-charged polymer ions carried by
 z sodium ions are therefore represented as the z-fold Na-H adduct state of a proton-charged
 ion, which keeps a single m/z convention: m/z = (M + delta + z * polarity * m_p) / z.
+
+A method can name another charge carrier (``deconvolution.charge_carrier``): an ammonium,
+sodium, potassium or lithium ion in place of the proton in positive mode, a chloride, formate or
+acetate ion in place of the lost proton in negative mode. The carrier is then the m/z offset
+(m/z = M / z + carrier), so ions carried by z NH4+ ions read the neutral mass at every charge
+(:func:`carrier_mass`, :func:`use_carrier`).
 """
 
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import combinations_with_replacement
 
-from .elements import PROTON_MASS
+from .elements import ELECTRON_MASS, PROTON_MASS
 from .formula import Formula
 
 
@@ -241,9 +248,77 @@ def label_counts(label: str) -> list[tuple[str, int]]:
     return out
 
 
-def carrier_mass(polarity: int) -> float:
-    """Signed mass of the charge carrier: +proton for positive, -proton for negative."""
-    return PROTON_MASS if polarity >= 0 else -PROTON_MASS
+#: the charge carriers a method may name (``deconvolution.charge_carrier``): the polarity each
+#: applies to (0: both) and the formula of the ion (its mass less an electron for a cation, plus
+#: one for an anion). "H" is the proton, or the proton lost in negative mode
+CARRIER_IONS: dict[str, tuple[int, str]] = {
+    "H": (0, "H"),
+    "NH4": (1, "NH4"),
+    "Na": (1, "Na"),
+    "K": (1, "K"),
+    "Li": (1, "Li"),
+    "Cl": (-1, "Cl"),
+    "formate": (-1, "CHO2"),
+    "acetate": (-1, "C2H3O2"),
+}
+#: how the outputs name each carrier
+CARRIER_ZH: dict[str, str] = {
+    "H": "H+（负离子模式为失去 H+）", "NH4": "NH4+", "Na": "Na+", "K": "K+", "Li": "Li+",
+    "Cl": "Cl−", "formate": "HCOO−", "acetate": "CH3COO−",
+}
+#: the carrier in use for each polarity (:func:`use_carrier`)
+_ACTIVE: dict[int, str] = {1: "H", -1: "H"}
+
+
+def carrier_names() -> list[str]:
+    return list(CARRIER_IONS)
+
+
+def carrier_polarity(name: str) -> int:
+    """The polarity a carrier applies to (0 for "H": both)."""
+    return CARRIER_IONS[name][0]
+
+
+def _carrier_ion_mass(name: str) -> float:
+    pol, formula = CARRIER_IONS[name]
+    m = Formula(formula).mono_mass
+    return float(m - ELECTRON_MASS if pol > 0 else m + ELECTRON_MASS)
+
+
+def active_carrier(polarity: int) -> str:
+    """The carrier in use for ``polarity``'s scans."""
+    return _ACTIVE[1 if polarity >= 0 else -1]
+
+
+def carrier_mass(polarity: int, carrier: str | None = None) -> float:
+    """Signed m/z offset of the charge carrier, m/z = M / z + carrier: +proton for positive,
+    -proton for negative, unless a carrier is in use for the polarity (:func:`use_carrier`) or
+    named in ``carrier``: then that ion's mass (NH4+ 18.0338; Cl- 34.9694). A carrier of the
+    other polarity leaves the proton."""
+    sign = 1 if polarity >= 0 else -1
+    name = carrier if carrier else _ACTIVE[sign]
+    if name == "H" or name not in CARRIER_IONS or CARRIER_IONS[name][0] != sign:
+        return PROTON_MASS * sign
+    return _carrier_ion_mass(name)
+
+
+@contextmanager
+def use_carrier(name: str | None):
+    """Use ``name`` as the charge carrier of its polarity's scans inside the block ("H" or None:
+    the proton for both). Unknown names raise ValueError."""
+    name = name or "H"
+    if name not in CARRIER_IONS:
+        raise ValueError(f"unknown charge carrier {name!r}: one of {', '.join(CARRIER_IONS)}")
+    before = dict(_ACTIVE)
+    pol = CARRIER_IONS[name][0]
+    _ACTIVE.update({1: "H", -1: "H"})
+    if pol:
+        _ACTIVE[pol] = name
+    try:
+        yield
+    finally:
+        _ACTIVE.clear()
+        _ACTIVE.update(before)
 
 
 def mz_from_mass(mass: float, z: int, polarity: int = 1, adduct_mass: float = 0.0) -> float:
@@ -281,6 +356,10 @@ class AdductLibrary:
             if a is None:
                 a = _formula_adduct(n)
             if polarity and a.polarity and a.polarity != polarity:
+                continue
+            # under another positive carrier (NH4+, Na+) a cation-for-proton exchange is no
+            # adduct of the carried ion: ions carried by other cations are species of their own
+            if (a.category == "cation" and polarity >= 0 and _ACTIVE[1] != "H"):
                 continue
             # one with the mass of an adduct already listed is that adduct (a formula "NH3" is
             # NH4, "C6H15N" is TEA): two columns of one mass would trade intensity

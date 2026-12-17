@@ -6,6 +6,33 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Oligomer series of a polymer are found among the species, with their end groups and
+  distributions** (`features.polymer`, `chem.polymer_library`, the method's `polymer` settings).
+  The species are grouped by the remainder of their average masses modulo a repeat unit, and
+  ladders of consecutive chain lengths are kept and compared at n = 0 with the end groups of the
+  polymer named: PEG (diol, mPEG, dimethyl ether, stearates, cyclic), PPG, poloxamer, povidone
+  (end group measured, not listed), PLA, PLGA, PCL, polysorbate 20 and 80 (POE sorbitan,
+  isosorbide, sorbitol and free POE with their fatty acid esters), maltodextrin, hydroxyethyl
+  starch, the hydroxypropyl, sulfobutyl ether and methyl cyclodextrins (substituents counted on
+  the cyclodextrin core), PDMS and poly(A) tails; or units and end groups written in. Each series
+  gets its chain-length distribution, Mn, Mw, dispersity, average chain lengths and its retention
+  slope; a two-unit polymer (poloxamer, PLGA, hydroxyethyl starch) is read species by species as
+  unit counts, with its mean composition. With no polymer named, a scan of the common units
+  (EO, PO, VP, LA, GA, CL, Glc, DMS) below 20 kDa reports excipients and contaminations
+  (`RUN_POLYMER_SCAN`). results.json's `polymer`, judgements `RUN_POLYMER`,
+  `RUN_POLYMER_END_UNKNOWN` and `POLYMER_MEMBER`, a table and a distribution and Kendrick mass
+  defect figure in the report, a panel on the web page's results. An oligomer beside a stronger
+  co-eluting oligomer is no longer an in-source fragment candidate. `scripts/polymer_series_check.py`
+  measures it on synthetic runs (docs/validation.md, "Polymer series").
+- **The ion that carries the charges can be other than a proton** (`deconvolution.charge_carrier`:
+  H, NH4, Na, K, Li; Cl, formate, acetate). Polyethers in an ammonium buffer are [M+zNH4]z+: read
+  with protons, each charge state gives another mass (z x 17.03 Da off) and the species split or
+  vanish. With a carrier named, m/z = M/z + the carrier ion's mass for that polarity, the cation
+  adducts are no longer fitted under a cation carrier, and each species records its carrier
+  (`charge_carrier`, written where it is not H); the review page and the heat map draw its ions
+  with it. A new bundled method, `polymer_nh4_pos`, sets NH4; both polymer methods fit up to 150
+  components per scan (`quantify_max_components`), for broad distributions of dozens of
+  oligomers.
 - **A co-eluting form one dalton heavier is read off a species' isotope pattern**
   (`deconv.mono.plus1_blend`). A deamidated form (+0.984 Da), a C-terminal acid beside its amide
   or a deaminated cytidine puts its isotope peaks 0.02 Da from the parent's, which no method

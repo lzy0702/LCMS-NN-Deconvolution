@@ -617,6 +617,53 @@ def species_spectrum_figure(bundle: dict, species_id, review: dict | None = None
 
 
 # ------------------------------------------------------------------ dispatch
+def polymer_figure(block: dict, max_series: int = 6):
+    """The polymer series (results.json ``polymer``): each series' chain-length distribution
+    (its signal by n, or by k where its end group is unknown; with its ion forms counted in where
+    they were), and the Kendrick mass defect of every species on the first unit's scale, the
+    series' members coloured as their series."""
+    with _style():
+        series = [s for s in block.get("series") or [] if s.get("form_of") is None][:max_series]
+        fig = _figure(6.5)
+        ax1, ax2 = fig.subplots(1, 2, gridspec_kw={"width_ratios": [1.3, 1.0], "wspace": 0.3})
+        colour = {}
+        if not series:
+            _empty(ax1)
+        for i, s in enumerate(series):
+            c = _COLORS[i % len(_COLORS)]
+            colour[s.get("id")] = c
+            wf = s.get("with_forms") or {}
+            rows = wf.get("members") or s.get("members") or []
+            x = [r.get("n") if r.get("n") is not None else r.get("k", 0) for r in rows]
+            if s.get("units") and rows and rows[0].get("composition") is not None:
+                x = [r.get("n") for r in rows]
+            y = np.array([r.get("amount") or 0.0 for r in rows], float)
+            tot = float(y.sum()) or 1.0
+            eg = (s.get("end_group") or {}).get("id") or "?"
+            ax1.plot(x, 100.0 * y / tot, "o-", color=c, ms=2.5, lw=0.9,
+                     label=f"{s.get('id')} {s.get('unit')} {eg}")
+        ax1.set_xlabel("聚合度 n")
+        ax1.set_ylabel("信号 %（系列内）")
+        if series:
+            _legend(ax1, "系列")
+        for s in block.get("series") or []:  # a series' ion forms in its colour
+            if s.get("form_of") in colour:
+                colour[s.get("id")] = colour[s["form_of"]]
+        kmd = block.get("kmd") or {}
+        pts = kmd.get("points") or []
+        if pts:
+            arr = np.array([[p[1], p[2], p[3]] for p in pts], float)
+            own = [p[4] for p in pts]
+            size = 4 + 30 * np.sqrt(arr[:, 2] / max(float(arr[:, 2].max()), 1e-12))
+            cols = [colour.get(o, _ALL_IONS) for o in own]
+            ax2.scatter(arr[:, 0], arr[:, 1], s=size, c=cols, linewidths=0)
+            ax2.set_xlabel("质量 (Da)")
+            ax2.set_ylabel(f"Kendrick 质量亏损（{kmd.get('unit')}）")
+        else:
+            _empty(ax2)
+        return fig
+
+
 FIGURES = ("overview", "eic", "spectrum")
 
 

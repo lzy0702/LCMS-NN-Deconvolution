@@ -310,6 +310,8 @@
     }
     var cov = coveragePanel(b);
     if (cov) box.appendChild(cov);
+    var poly = polymerPanel(b);
+    if (poly) box.appendChild(poly);
     var wz = b.warnings_zh || [], we = b.warnings || [];
     var nw = Math.max(wz.length, we.length);
     if (nw) {
@@ -405,6 +407,61 @@
         regTable, sigTable));
     det.open = U.storage.get(COV_KEY) === '1';
     det.addEventListener('toggle', function () { U.storage.set(COV_KEY, det.open ? '1' : '0'); });
+    return det;
+  }
+
+  // -------------------------------------------------------------- 聚合物系列
+  var POLY_KEY = 'lcmsdeconv.web.polymer-open';
+
+  /** 聚合物系列: the oligomer series found among the species (bundle.polymer,
+   *  features.polymer): one row each with its unit, end group, chain lengths, Mn, Mw,
+   *  dispersity and share of the signal; a member's id selects it. Display only. */
+  function polymerPanel(b) {
+    var p = b.polymer;
+    if (!p || !p.series || !p.series.length) return null;
+    var f = function (v, spec) { return v === null || v === undefined ? '—' : U.fmt(v, spec); };
+    var head = p.scan ? '未指定聚合物，扫描常见单元' : (p.polymer_zh || '聚合物');
+    var main = p.series.filter(function (s) { return s.form_of === null || s.form_of === undefined; });
+    var sum = h('summary', null, '聚合物系列 ',
+      h('strong', {class: p.scan ? 'm-warn' : ''}, String(main.length)),
+      h('span', {class: 'muted small'}, '　' + head + (main[0] && main[0].mn ? ' · 最强系列 Mn ' + f(main[0].mn, ',.1f') + '，分散度 ' + f(main[0].dispersity, '.3f') : '')));
+    var rows = p.series.map(function (s) {
+      var eg = s.end_group || {};
+      var n = s.n_min !== undefined && s.n_min !== null ? s.n_min + '–' + s.n_max : (s.n_lengths || 0) + ' 个';
+      var note = [];
+      if (s.ion_form_zh) note.push(s.ion_form_zh + (s.form_of !== null && s.form_of !== undefined ? '（系列 ' + s.form_of + ' 的离子形式）' : ''));
+      if (s.mean_composition) note.push('平均组成 ' + s.mean_composition.map(function (c) { return U.fmt(c, '.1f'); }).join(' : '));
+      if (!s.end_group) note.push('端基未知：余数 ' + f(s.end_mass_mod_unit, '.3f') + ' Da');
+      if (s.with_forms) note.push('含离子形式 Mn ' + f(s.with_forms.mn, ',.1f'));
+      var first = (s.members && s.members[0] && s.members[0].species) ? s.members[0].species[0] : null;
+      var idCell = first === null ? String(s.id) : (function () {
+        var a = h('button', {type: 'button', class: 'link', title: '选中该系列最轻的成员', dataset: {sid: String(first)}}, String(s.id));
+        a.addEventListener('click', function (ev) { ev.preventDefault(); select(first); });
+        return a;
+      })();
+      return h('tr', null,
+        h('td', {class: 'num'}, idCell),
+        h('td', null, s.unit || '—'),
+        h('td', null, eg.name_zh || '—'),
+        h('td', {class: 'num'}, n),
+        h('td', {class: 'num'}, f(s.mn, ',.1f')),
+        h('td', {class: 'num'}, f(s.mw, ',.1f')),
+        h('td', {class: 'num'}, f(s.dispersity, '.3f')),
+        h('td', {class: 'num'}, f(s.share_pct, '.1f')),
+        h('td', null, note.join('；') || '—'));
+    });
+    var table = h('table', {class: 'grid poly-series', id: 'polymer-series'},
+      h('thead', null, h('tr', null, h('th', {class: 'num'}, '系列'), h('th', null, '单元'), h('th', null, '端基'),
+        h('th', {class: 'num'}, '聚合度'), h('th', {class: 'num', title: '数均分子量，按质谱信号加权'}, 'Mn'),
+        h('th', {class: 'num', title: '重均分子量，按质谱信号加权'}, 'Mw'), h('th', {class: 'num'}, '分散度'),
+        h('th', {class: 'num', title: '占全部物种信号的比例'}, '占信号 %'), h('th', null, '备注'))),
+      h('tbody', null, rows));
+    var det = h('details', {class: 'polymer', id: 'results-polymer'}, sum,
+      h('div', {class: 'poly-body'},
+        h('div', {class: 'muted small'}, '只读取物种，不改变任何物种或含量。Mn、Mw 按质谱信号加权，适合批间比较，不等于 SEC 或光散射的结果。' + (p.note_zh ? p.note_zh : '')),
+        table));
+    det.open = U.storage.get(POLY_KEY) === '1';
+    det.addEventListener('toggle', function () { U.storage.set(POLY_KEY, det.open ? '1' : '0'); });
     return det;
   }
 

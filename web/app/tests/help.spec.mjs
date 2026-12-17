@@ -316,6 +316,7 @@ const ALLOW = {
   results: [
     ['#flt-reset', 'plain action'],
     ['#run-judgements summary, details.warnings > summary, #peak-tables summary, #results-coverage > summary', 'disclosures of lists'],
+    ['#results-polymer > summary, #results-polymer button.link', 'the polymer series list (shown only where series were found) and its row links'],
     ['#species-table *', 'rows of the result table'],
   ],
   review: [

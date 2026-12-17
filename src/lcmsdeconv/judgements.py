@@ -156,6 +156,11 @@ CODES: dict[str, dict[str, Any]] = {
                  "example": {"of": 2, "form": "[2M+H]+", "ppm": 1.2}},
     "SM_ADDUCT_ION": {"scope": "species", "level": "info", "source": "small_molecule",
                       "example": {"of": 8, "form": "[M+NH4]+", "ppm": 0.3}},
+    # --- oligomer series of a polymer among the species (features/polymer.py); read only
+    "POLYMER_MEMBER": {"scope": "species", "level": "info", "source": "polymer",
+                       "example": {"series": 0, "unit": "EO", "end": "HO–/–H（两端羟基）",
+                                   "end_id": "HO/H", "n": 23, "form": "", "form_zh": "",
+                                   "composition": None, "units": None}},
     # --- a co-eluting form one dalton heavier in the isotope pattern (deconv/mono.py)
     "ISOTOPE_PLUS1": {"scope": "species", "level": "warn", "source": "isotope_blends",
                       "example": {"share": 0.12, "se": 0.02, "decision": "mono",
@@ -251,6 +256,28 @@ CODES: dict[str, dict[str, Any]] = {
                            "example": {"n_species": 6, "n_with_candidates": 5, "n_dimers": 1,
                                        "n_adduct_ions": 1, "n_members": 3,
                                        "suggested": [{"element": "B", "ids": [4]}]}},
+    "RUN_POLYMER": {"scope": "run", "level": "info", "source": "polymer",
+                    "example": {"polymer_zh": "聚乙二醇（PEG、聚氧乙烯）", "n_series": 2,
+                                "items": [{"id": 0, "unit": "EO", "end": "HO–/–H（两端羟基）",
+                                           "end_id": "HO/H", "n_min": 8, "n_max": 36,
+                                           "mn": 898.4, "mw": 940.4, "dispersity": 1.047,
+                                           "share": 64.1, "form_of": None,
+                                           "composition": None},
+                                          {"id": 1, "unit": "EO",
+                                           "end": "CH3O–/–H（甲氧基聚乙二醇，mPEG）",
+                                           "end_id": "MeO/H", "n_min": 7, "n_max": 27,
+                                           "mn": 654.3, "mw": 686.7, "dispersity": 1.050,
+                                           "share": 24.5, "form_of": None,
+                                           "composition": None}]}},
+    "RUN_POLYMER_SCAN": {"scope": "run", "level": "warn", "source": "polymer",
+                         "example": {"n_series": 1,
+                                     "items": [{"id": 0, "unit": "EO", "polymer_zh": "聚乙二醇",
+                                                "end": "HO–/–H（两端羟基）", "end_id": "HO/H",
+                                                "n_min": 5, "n_max": 14, "mn": 450.3,
+                                                "share": 3.2}]}},
+    "RUN_POLYMER_END_UNKNOWN": {"scope": "run", "level": "info", "source": "polymer",
+                                "example": {"items": [{"id": 2, "unit": "VP", "end_mod": 45.03,
+                                                       "n_lengths": 12, "mn": 2311.6}]}},
     "RUN_MS2": {"scope": "run", "level": "info", "source": "ms2",
                 "example": {"n_scans": 118, "n_linked": 96, "n_species": 12, "n_unlinked": 20,
                             "n_without_precursor": 2, "activations": "HCD 116、ETD 2"}},
@@ -825,6 +852,7 @@ def species_judgements(species, result=None) -> list[dict[str, Any]]:
         out += _edge_judgements(d, res)
         out += _insource_judgements(sid, res)
         out += _small_molecule_judgements(sid, res)
+        out += _polymer_judgements(sid, res)
         for rec in res.get("isotope_blends") or []:
             if rec.get("id") == sid:
                 out.append(make("ISOTOPE_PLUS1", {
@@ -897,6 +925,68 @@ def _small_molecule_judgements(sid, res: _Result) -> list[dict]:
                 out.append(make(code, {"of": rel.get("id"), "form": rel.get("form"),
                                        "ppm": rel.get("ppm")}))
     return out
+
+
+def _polymer_item(s: dict) -> dict:
+    eg = s.get("end_group") or {}
+    return {"id": s.get("id"), "unit": s.get("unit"), "end": eg.get("name_zh"),
+            "end_id": eg.get("formula") if eg.get("polymer") is None else eg.get("id"),
+            "n_min": s.get("n_min"), "n_max": s.get("n_max"), "mn": s.get("mn"),
+            "mw": s.get("mw"), "dispersity": s.get("dispersity"), "share": s.get("share_pct"),
+            "form_of": s.get("form_of"), "composition": s.get("mean_composition")}
+
+
+def _polymer_run_judgements(res: _Result) -> list[dict]:
+    """The polymer series found (results.json ``polymer``): those of the polymer named, or
+    those the scan of the common units found (a warning: an excipient or a contamination), and
+    the series whose end group matches none."""
+    block = res.get("polymer")
+    if not isinstance(block, dict) or not block.get("series"):
+        return []
+    series = block["series"]
+    known = [s for s in series if s.get("end_group")]
+    out = []
+    if block.get("scan"):
+        from .chem.polymer_library import POLYMERS
+
+        items = []
+        for s in known[:5]:
+            pid = (s.get("end_group") or {}).get("polymer")
+            items.append({k: v for k, v in _polymer_item(s).items()
+                          if k in ("id", "unit", "end", "end_id", "n_min", "n_max", "mn",
+                                   "share")}
+                         | {"polymer_zh": POLYMERS[pid].name_zh if pid in POLYMERS else ""})
+        if items:
+            out.append(make("RUN_POLYMER_SCAN", {"n_series": len(known), "items": items}))
+    elif known:
+        out.append(make("RUN_POLYMER", {"polymer_zh": block.get("polymer_zh") or "",
+                                        "n_series": len(known),
+                                        "items": [_polymer_item(s) for s in known[:6]]}))
+    unknown = [s for s in series if not s.get("end_group")]
+    if unknown:
+        out.append(make("RUN_POLYMER_END_UNKNOWN", {"items": [
+            {"id": s.get("id"), "unit": s.get("unit"), "end_mod": s.get("end_mass_mod_unit"),
+             "n_lengths": s.get("n_lengths"), "mn": s.get("mn")} for s in unknown[:6]]}))
+    return out
+
+
+def _polymer_judgements(sid, res: _Result) -> list[dict]:
+    """The species as an oligomer of a polymer series (results.json ``polymer``)."""
+    block = res.get("polymer")
+    if not isinstance(block, dict):
+        return []
+    for s in block.get("series") or []:
+        for r in s.get("members") or []:
+            if sid not in (r.get("species") or []):
+                continue
+            eg = s.get("end_group") or {}
+            return [make("POLYMER_MEMBER", {
+                "series": s.get("id"), "unit": s.get("unit"), "end": eg.get("name_zh"),
+                "end_id": eg.get("formula") if eg.get("polymer") is None else eg.get("id"),
+                "n": r.get("n"), "form": s.get("ion_form") or "",
+                "form_zh": s.get("ion_form_zh") or "", "composition": r.get("composition"),
+                "units": s.get("units")})]
+    return []
 
 
 def _kept_out_reasons(d: dict, res: _Result) -> dict[tuple[str, str], dict]:
@@ -1196,6 +1286,7 @@ def run_judgements(result) -> list[dict[str, Any]]:
             "n_adduct_ions": len(sm.get("adduct_ions") or []),
             "n_members": len(sm.get("cluster_members") or {}),
             "suggested": [{"element": el, "ids": list(ids)} for el, ids in sugg.items()]}))
+    out += _polymer_run_judgements(res)
     m2 = res.get("ms2")
     if m2 and m2.get("n_scans"):
         out.append(make("RUN_MS2", {
@@ -1374,6 +1465,15 @@ def render_en(code: str, p: dict) -> str:
                                            "which the formula search leaves out",
         "SM_CLUSTER_MEMBER": lambda: f"read in the isotope cluster of species {p.get('of')} "
                                      "(a heavier isotopologue of it?)",
+        "POLYMER_MEMBER": lambda: (
+            f"oligomer of polymer series {p.get('series')} ({p.get('unit')}"
+            + (f", end group {p.get('end_id')}" if p.get("end_id") else ", end group unknown")
+            + ")"
+            + (f": n = {p.get('n')}" if p.get("n") is not None else "")
+            + (": " + " + ".join(f"{c} {u}" for c, u in zip(p.get("composition") or [],
+                                                             p.get("units") or []))
+               if p.get("composition") else "")
+            + (f"; one charge carried by {p.get('form')}" if p.get("form") else "")),
         "SM_DIMER": lambda: f"{p.get('form')} dimer of species {p.get('of')} "
                             f"({_num(p.get('ppm'), 1)} ppm): an ESI cluster ion",
         "ISOTOPE_PLUS1": lambda: f"about {_num(_hundred(p.get('share')), 0)} % "
@@ -1458,6 +1558,29 @@ def render_en(code: str, p: dict) -> str:
             f"{_num(i.get('mass'))} Da (m/z {_num(i.get('mz'), 3)}, z {i.get('z')}) at "
             f"{_num(i.get('rt'))} min, {_num(i.get('pct'), 1)} % of its region"
             for i in p.get("items") or []),
+        "RUN_POLYMER": lambda: f"{p.get('n_series')} polymer series: " + "; ".join(
+            f"series {i.get('id')} {i.get('unit')} {i.get('end_id')}"
+            + (f" n {i.get('n_min')}-{i.get('n_max')}" if i.get("n_min") is not None else "")
+            + f", Mn {_num(i.get('mn'), 1)}, Mw {_num(i.get('mw'), 1)}, "
+            f"PDI {_num(i.get('dispersity'), 3)}, {_num(i.get('share'), 1)} % of the signal"
+            + (f" (an ion form of series {i.get('form_of')})"
+               if i.get("form_of") is not None else "")
+            for i in p.get("items") or [])
+        + ("; a copolymer has many compositions per chain length whose peaks overlap, and only "
+           "the more abundant ones are resolved: Mn and Mw are those of the compositions "
+           "resolved, biased to the middle of the distribution (3-9 % low or high on synthetic "
+           "runs)" if any(i.get("composition") for i in p.get("items") or []) else ""),
+        "RUN_POLYMER_SCAN": lambda: (
+            f"{p.get('n_series')} oligomer series of a common polymer unit found without one "
+            "being named (an excipient or a contamination): " + "; ".join(
+                f"{i.get('unit')} {i.get('end_id')} n {i.get('n_min')}-{i.get('n_max')}, "
+                f"Mn {_num(i.get('mn'), 1)}, {_num(i.get('share'), 1)} % of the signal"
+                for i in p.get("items") or [])),
+        "RUN_POLYMER_END_UNKNOWN": lambda: (
+            "polymer series whose end group matches none listed: " + "; ".join(
+                f"series {i.get('id')} ({i.get('unit')}, {i.get('n_lengths')} lengths), end "
+                f"mass {_num(i.get('end_mod'), 3)} Da modulo the unit"
+                for i in p.get("items") or [])),
         "RUN_SMALL_MOLECULE": lambda: f"small molecules: formulas proposed for "
                                       f"{p.get('n_with_candidates')} of {p.get('n_species')} "
                                       f"isotope clusters; {p.get('n_dimers')} dimers and "

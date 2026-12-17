@@ -634,7 +634,15 @@
       }
       return out;
     }
-    function carrier() { return PROTON * (S.polarity === -1 ? -1 : 1); }
+    // the method's charge carrier where it applies to the polarity shown (m/z = M / z + it)
+    function carrier() {
+      var sign = S.polarity === -1 ? -1 : 1;
+      var c = yamlWord(methodYaml(), "charge_carrier");
+      var mass = { NH4: 18.03382555, Na: 22.9892207, K: 38.96315791, Li: 7.01545486,
+                   Cl: 34.96940126, formate: 44.99820285, acetate: 59.01385292 }[c];
+      var cpol = { NH4: 1, Na: 1, K: 1, Li: 1, Cl: -1, formate: -1, acetate: -1 }[c];
+      return mass != null && cpol === sign ? mass : PROTON * sign;
+    }
     function rtRange() {
       var r = runInfo();
       var rr = r && r.rt_range;

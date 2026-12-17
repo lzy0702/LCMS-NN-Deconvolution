@@ -26,7 +26,9 @@ says), ``chromatograms``
 :func:`lcmsdeconv.views.display_uv_delay`), ``lock_mass``, ``files`` (native outputs as text)
 and ``timings``; ``spectrum_coverage`` (how much of each region's spectrum the reported species
 explain and the strongest signals left, :mod:`lcmsdeconv.features.coverage`) only where it was
-measured; and ``tic_exclude`` (:func:`tic_exclude_info`) only where the method lists
+measured; ``polymer`` (the oligomer series of a polymer among the species,
+:mod:`lcmsdeconv.features.polymer`) only where series were found; and ``tic_exclude``
+(:func:`tic_exclude_info`) only where the method lists
 ions to leave out of the TIC (``regions.tic_exclude``), with a ``tic_excluded:<polarity>``
 trace for each polarity the list leaves something out of: with the list empty the bundle has
 no such key and no excluded trace, as before the setting existed.
@@ -379,6 +381,9 @@ def _species_entry(sp, row: dict | None, view: dict | None, judgements: list[dic
         "adducts": {k: v * total for k, v in fractions.items()},
         "adduct_fractions": fractions,
         "adduct_form_of": sp.adduct_form_of, "adduct_form": sp.adduct_form,
+        # the ion that carried its charges, where it is not the proton (its m/z: M / z + ion)
+        **({"charge_carrier": sp.charge_carrier}
+           if getattr(sp, "charge_carrier", "H") not in (None, "", "H") else {}),
         "judgements": judgements, "view": view})
 
 
@@ -579,4 +584,7 @@ def build_bundle(result, run, run_info: dict | None = None, method_yaml: str | N
     coverage = getattr(result, "spectrum_coverage", None)
     if coverage is not None:  # only where it was measured (deconvolution.coverage)
         bundle["spectrum_coverage"] = plain(coverage)
+    polymer = getattr(result, "polymer", None)
+    if polymer is not None:  # only where series were found (features/polymer.py)
+        bundle["polymer"] = plain(polymer)
     return bundle

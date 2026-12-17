@@ -187,6 +187,10 @@ CODE_LABEL_ZH = {
     "RUN_UNREPORTED_SIGNALS": "未解释信号：无对应物种的质量",
     "RUN_MS2": "二级谱与组分的关联",
     "RUN_SMALL_MOLECULE": "小分子的分子式候选与标记",
+    "RUN_POLYMER": "聚合物系列与分子量分布",
+    "RUN_POLYMER_SCAN": "发现常见聚合物的寡聚物系列",
+    "RUN_POLYMER_END_UNKNOWN": "端基未知的聚合物系列",
+    "POLYMER_MEMBER": "聚合物寡聚物",
     "SM_FORMULA": "分子式候选",
     "SM_NO_FORMULA": "没有分子式候选",
     "SM_ELEMENT_NOT_SEARCHED": "同位素分布提示的元素未被搜索",
@@ -712,6 +716,57 @@ def _small_molecule(p) -> str:
     return text + "小分子的质谱响应随结构变化很大，含量以 UV 为准。"
 
 
+def _polymer_series_text(i: dict) -> str:
+    text = f"系列 {i.get('id', '-')}（{i.get('unit', '-')}，{i.get('end') or '端基未知'}）"
+    if i.get("n_min") is not None:
+        text += f" n {i['n_min']}–{i.get('n_max', '-')}"
+    if i.get("composition"):
+        text += "，平均组成 " + " : ".join(_f(c, 1) for c in i["composition"])
+    text += f"，Mn {_f(i.get('mn'), 1)}"
+    if i.get("mw") is not None:
+        text += f"、Mw {_f(i.get('mw'), 1)}、分散度 {_f(i.get('dispersity'), 3)}"
+    text += f"，占信号 {_f(i.get('share'), 1)} %"
+    if i.get("form_of") is not None:
+        text += f"（系列 {i['form_of']} 的其它离子形式）"
+    return text
+
+
+def _polymer(p) -> str:
+    return (f"{p.get('polymer_zh') or '聚合物'}：找到 {p.get('n_series', '-')} 个系列。"
+            + "；".join(_polymer_series_text(i) for i in p.get("items") or []) + "。"
+            "分子量按质谱信号加权，电喷雾对不同链长的响应不同，适合批间比较，不等于 SEC 或光散射的结果。"
+            + ("共聚物同一聚合度有许多组成，谱峰相互重叠，只解析出丰度较高的组成，分布两端常缺失："
+               "Mn、Mw 只按解析出的组成计算，偏向分布中部（合成数据上 Mn 偏差 3–9%）。"
+               if any(i.get("composition") for i in p.get("items") or []) else ""))
+
+
+def _polymer_scan(p) -> str:
+    return (f"未指定聚合物，但在物种中找到 {p.get('n_series', '-')} 个常见聚合物单元的寡聚物系列"
+            "（辅料，或 PEG、PPG、硅油等污染）："
+            + "；".join(f"{i.get('polymer_zh') or i.get('unit', '-')}（{i.get('end') or '-'}）"
+                       f" n {i.get('n_min', '-')}–{i.get('n_max', '-')}，Mn {_f(i.get('mn'), 1)}，"
+                       f"占信号 {_f(i.get('share'), 1)} %" for i in p.get("items") or [])
+            + "。如为样品所含的辅料，请在聚合物设置中指定；如为污染，请检查溶剂、容器和进样系统。")
+
+
+def _polymer_end_unknown(p) -> str:
+    return ("以下聚合物系列的端基与所列端基都不相符，给出 n = 0 处质量对单元质量的余数："
+            + "；".join(f"系列 {i.get('id', '-')}（{i.get('unit', '-')}，{i.get('n_lengths', '-')} 个聚合度）"
+                       f"余数 {_f(i.get('end_mod'), 3)} Da" for i in p.get("items") or [])
+            + "。可在「其它端基」中写入候选端基的分子式后重新处理。")
+
+
+def _polymer_member(p) -> str:
+    text = f"是聚合物系列 {p.get('series', '-')}（{p.get('unit', '-')}，{p.get('end') or '端基未知'}）的寡聚物"
+    if p.get("composition"):
+        text += "：" + " + ".join(f"{c} {u}" for c, u in zip(p["composition"], p.get("units") or []))
+    elif p.get("n") is not None:
+        text += f"，n = {p['n']}"
+    if p.get("form_zh"):
+        text += f"；{p['form_zh']}"
+    return text + "。"
+
+
 def _decoy_fdr(p) -> str:
     est = p.get("fdr_estimate")
     pct = _f(100 * est, 0) if isinstance(est, (int, float)) else "-"
@@ -872,6 +927,10 @@ _RENDER: dict[str, Any] = {
     "RUN_UNREPORTED_SIGNALS": _unreported_signals,
     "RUN_MS2": _ms2,
     "RUN_SMALL_MOLECULE": _small_molecule,
+    "RUN_POLYMER": _polymer,
+    "RUN_POLYMER_SCAN": _polymer_scan,
+    "RUN_POLYMER_END_UNKNOWN": _polymer_end_unknown,
+    "POLYMER_MEMBER": _polymer_member,
     "SM_FORMULA": _sm_formula,
     "SM_NO_FORMULA": _sm_no_formula,
     "SM_ELEMENT_NOT_SEARCHED": lambda p: (
@@ -1190,6 +1249,7 @@ METHOD_TITLES_ZH = {
     "orbitrap_rna_digest_map": "RNA 酶切图谱：离子对 LC，负离子 ESI，Orbitrap 140k，固定保留时间窗口",
     "orbitrap_topdown": "Orbitrap 或 FT-ICR：同位素分开的完整蛋白",
     "polymer_pos": "反相或 SEC，正离子 ESI：合成聚合物（PEG 等）",
+    "polymer_nh4_pos": "反相或 SEC，正离子 ESI，铵盐流动相：以 NH4+ 携带电荷的聚合物（PEG、泊洛沙姆、聚山梨酯）",
     "qtof_rplc_pos_peptide": "反相 LC，正离子 ESI，Q-TOF 全轮廓谱：合成多肽及其杂质",
     "rda_iprp_neg_oligo": "离子对反相 LC（三丙胺/HFIP），负离子 ESI，Waters RDa ToF（锁定喷雾）：寡核苷酸",
     "rplc_pos_protein": "反相 LC，正离子 ESI-ToF：完整蛋白或多肽",

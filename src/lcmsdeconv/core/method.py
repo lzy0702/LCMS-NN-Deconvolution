@@ -171,6 +171,15 @@ class DeconvSettings:
     #: On a time-of-flight instrument this is a mass limit, 1.00336 R / k: resolving power
     #: 15 000 reads to 7.5 kDa at 2.0 and to 10 kDa at 1.5 (``--mono-min-spacing-fwhm``)
     mono_min_spacing_fwhm: float = 2.0
+    #: the ion that carries each charge (:data:`lcmsdeconv.chem.adducts.CARRIER_IONS`): H (the
+    #: proton; in negative mode the proton lost), or in positive mode NH4, Na, K or Li, in
+    #: negative mode Cl, formate or acetate. Ions carried by z ammonium ions, [M+zNH4]z+, read
+    #: the neutral mass M at every charge only where NH4 is named: a polymer or polysorbate in
+    #: an ammonium buffer. A carrier of one polarity leaves the other's scans protonated; under
+    #: a positive carrier other than H the cation adducts (Na, K, NH4, Li, Ca, Fe) are not
+    #: fitted as adducts: ions carried by another cation are species of their own, which the
+    #: polymer series analysis names as forms of their series
+    charge_carrier: str = "H"
     adducts: AdductSettings = field(default_factory=AdductSettings)
     min_relative_abundance: float = 1e-4
     snr_threshold: float = 3.0
@@ -561,6 +570,43 @@ class SmallMoleculeSettings:
 
 
 @dataclass
+class PolymerSettings:
+    """Oligomer series of a polymer among the species: their units, end groups, chain-length
+    distributions and average masses (:mod:`lcmsdeconv.features.polymer`). Every result is read
+    from the species and changes none of them."""
+
+    #: the polymer the sample holds, by id or name (peg, ppg, poloxamer, pvp, pla, plga, pcl,
+    #: polysorbate20, polysorbate80, maltodextrin, hes, hp_beta_cd, hp_gamma_cd, sbe_beta_cd,
+    #: me_beta_cd, pdms, poly_a; :data:`lcmsdeconv.chem.polymer_library.POLYMERS`): its units
+    #: and end groups are those looked for. None: none named
+    polymer: str | None = None
+    #: repeat units looked for, by id (EO, PO, VP, LA, GA, CL, Glc, DMS, ...) or formula, separated
+    #: by spaces or commas: one for a homopolymer, two for a copolymer; in place of the polymer's
+    units: str = ""
+    #: end groups to compare the series with besides the polymer's, by formula (CH4O) or mass in
+    #: Da, separated by spaces or commas
+    end_groups: str = ""
+    #: with no polymer or units named, look for series of the common units (EO, PO, VP, LA, GA,
+    #: CL, Glc, DMS) all the same: a polymer excipient or a contamination (PEG, PPG, silicone)
+    scan: bool = True
+    #: the fewest chain lengths a series of a named polymer has
+    min_members: int = 4
+    #: the fewest chain lengths a series the scan finds has
+    scan_min_members: int = 5
+    #: the chain lengths a series may skip and stay one series
+    max_gap: int = 2
+    #: how far a species' average mass may lie from its series' (Da, or ppm of the mass where
+    #: that is more)
+    mass_tolerance_da: float = 0.05
+    mass_tolerance_ppm: float = 30.0
+    #: how far the monoisotopic masses may lie from an end group's series (ppm; 0.01 Da at least)
+    mono_tolerance_ppm: float = 10.0
+    #: count the series read with one charge carried by another ion (a proton in place of an
+    #: ammonium ion) into the distribution of their series
+    merge_ion_forms: bool = True
+
+
+@dataclass
 class CalibrationSettings:
     mode: str = "none"  # none | external | response_factor
     levels: list[list[float]] = field(default_factory=list)  # [[amount, area], ...]
@@ -641,6 +687,48 @@ def mass_type_check(value: Any) -> str:
         raise ValueError(f"deconvolution.mass_type must be average, mono or auto, written so "
                          f"(lower case), not {value!r}")
     return value
+
+
+def charge_carrier_check(value: Any) -> str:
+    """``deconvolution.charge_carrier`` checked: one of the carriers
+    (:data:`lcmsdeconv.chem.adducts.CARRIER_IONS`), written so. Raises ValueError otherwise."""
+    from ..chem.adducts import CARRIER_IONS
+
+    if not isinstance(value, str) or value not in CARRIER_IONS:
+        raise ValueError(f"deconvolution.charge_carrier must be one of "
+                         f"{', '.join(CARRIER_IONS)}, written so, not {value!r}")
+    return value
+
+
+def split_words(text: Any) -> list[str]:
+    """A setting's list written as text: its words, separated by spaces or commas."""
+    return [w for w in str(text or "").replace(",", " ").split() if w]
+
+
+def polymer_settings_check(p: PolymerSettings) -> None:
+    """The ``polymer`` settings checked: a polymer that :mod:`lcmsdeconv.chem.polymer_library`
+    knows (or none), at most two units, each a unit id or a formula, end groups each a formula or
+    a mass. Raises ValueError otherwise."""
+    from ..chem import polymer_library as PL
+
+    if p.polymer and PL.polymer(p.polymer) is None:
+        raise ValueError(f"polymer.polymer must be one of {', '.join(PL.POLYMERS)} (or empty), "
+                         f"not {p.polymer!r}")
+    units = split_words(p.units)
+    if len(units) > 2:
+        raise ValueError(f"polymer.units names one unit or two, not {len(units)}")
+    for u in units:
+        try:
+            f = PL.unit_formula(u)
+        except (ValueError, KeyError) as exc:
+            raise ValueError(f"polymer.units: {u!r} is neither a unit nor a formula") from exc
+        if not f.mono_mass > 1.0:
+            raise ValueError(f"polymer.units: {u!r} has no mass")
+    for e in split_words(p.end_groups):
+        try:
+            PL.end_group(e)
+        except (ValueError, KeyError) as exc:
+            raise ValueError(f"polymer.end_groups: {e!r} is neither a formula nor a mass") from exc
 
 
 def mono_spacing_setting(value: Any) -> float:
@@ -881,6 +969,7 @@ class Method:
     linking: LinkSettings = field(default_factory=LinkSettings)
     ms2: Ms2Settings = field(default_factory=Ms2Settings)
     small_molecule: SmallMoleculeSettings = field(default_factory=SmallMoleculeSettings)
+    polymer: PolymerSettings = field(default_factory=PolymerSettings)
     integration: dict[str, IntegrationSettings] = field(
         default_factory=lambda: {
             "tic": IntegrationSettings(slope_sensitivity=0.0, peak_width=0.1),
@@ -921,6 +1010,8 @@ class Method:
         if m.written_by is not None:
             mass_type_check(m.deconvolution.mass_type)
             keyword_settings_check(m)
+            charge_carrier_check(m.deconvolution.charge_carrier)
+            polymer_settings_check(m.polymer)
         m.load_warnings = [] if m.written_by is not None else migration_warnings(m, d or {})
         return m
 
@@ -1152,6 +1243,7 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
             "linking": LinkSettings,
             "ms2": Ms2Settings,
             "small_molecule": SmallMoleculeSettings,
+            "polymer": PolymerSettings,
             "quant": QuantSettings,
             "saturation": SaturationSettings,
             "report": ReportSettings,

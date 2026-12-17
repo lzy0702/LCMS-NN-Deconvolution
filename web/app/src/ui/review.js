@@ -25,6 +25,15 @@
   LCMS.ui = LCMS.ui || {};
 
   var PROTON = 1.00727646688;
+  // the ions a method may name as the charge carrier (deconvolution.charge_carrier), their masses
+  // and the polarity each applies to: m/z = M / z + the carrier's (signed) mass
+  var CARRIER_MASS = { NH4: 18.03382555, Na: 22.9892207, K: 38.96315791, Li: 7.01545486,
+                       Cl: 34.96940126, formate: 44.99820285, acetate: 59.01385292 };
+  var CARRIER_POL = { NH4: 1, Na: 1, K: 1, Li: 1, Cl: -1, formate: -1, acetate: -1 };
+  function carrierOf(sp) {
+    var sign = pol(sp.polarity) < 0 ? -1 : 1, c = sp.charge_carrier;
+    return c && CARRIER_POL[c] === sign ? CARRIER_MASS[c] : sign * PROTON;
+  }
   var SYNC = "review-rt";
   var RT_PLOTS = { tic: 1, bpc: 1, uv: 1, eic: 1, deconv: 1 };
 
@@ -143,12 +152,12 @@
     var m = target.mono_mass != null ? target.mono_mass : target.average_mass;
     if (m == null || !isFinite(m) || !view.spectrum) return null;
     var kindZh = target.mono_mass != null ? "单同位素质量" : "平均质量";
-    var sign = pol(sp.polarity) < 0 ? -1 : 1;
+    var carrier = carrierOf(sp);
     var mz = view.spectrum.mz || [], y = view.spectrum.y || [];
     var bars = [];
     (view.states || []).forEach(function (s) {
       if (s.status !== "listed" || s.mz_lo == null || s.mz_hi == null) return;
-      var z = Math.abs(s.z), x = (m + sign * z * PROTON) / z;
+      var z = Math.abs(s.z), x = m / z + carrier;
       var w = s.mz_hi - s.mz_lo;
       if (x < s.mz_lo - 0.5 * w || x > s.mz_hi + 0.5 * w) return;
       var apex = 0;
@@ -181,7 +190,7 @@
     var gap = massGap(sp, target);
     if (gap.far) return null;
     var shift = Math.abs(gap.d) > 3 ? gap.d : 0;
-    var sign = pol(sp.polarity) < 0 ? -1 : 1;
+    var carrier = carrierOf(sp);
     var mz = view.spectrum.mz || [], y = view.spectrum.y || [];
     var bars = [];
     (view.states || []).forEach(function (s) {
@@ -193,7 +202,7 @@
       if (!(apex > 0)) return;
       var scale = apex / maxAb;
       keep.forEach(function (j) {
-        bars.push({ x: (pat.mass[j] + shift + sign * z * PROTON) / z, y: ab[j] * scale, z: z });
+        bars.push({ x: (pat.mass[j] + shift) / z + carrier, y: ab[j] * scale, z: z });
       });
     });
     if (!bars.length) return null;

@@ -191,6 +191,11 @@ class ProcessResult:
     #: :func:`lcmsdeconv.features.small_molecule.record`); None where the run holds no
     #: small-molecule species or the setting is off. Hints only: no amount changes
     small_molecule: dict | None = None
+    #: the oligomer series of a polymer among the species (``polymer``,
+    #: :func:`lcmsdeconv.features.polymer.analyze`): each series' unit, end group, chain-length
+    #: distribution and average masses, and the Kendrick mass defect plot's points; None where
+    #: no polymer was named and the scan found none, and then left out of the summary
+    polymer: dict | None = None
     #: the species whose isotope pattern shows a co-eluting form one dalton heavier (a deamidated
     #: form, a C-terminal acid beside its amide, a deaminated cytidine), with that form's share of
     #: the species as the pattern reads (:func:`lcmsdeconv.deconv.mono.plus1_rows`); None where
@@ -243,6 +248,7 @@ class ProcessResult:
             {"ms2": self.ms2} if self.ms2 is not None else {}) | (
             {"small_molecule": self.small_molecule}
             if self.small_molecule is not None else {}) | (
+            {"polymer": self.polymer} if self.polymer is not None else {}) | (
             {"isotope_blends": self.isotope_blends} if self.isotope_blends else {}) | {
             # the stages after processing (a figure-reading model, then an analyst): not yet made
             "review": review_status(),
@@ -800,7 +806,44 @@ def process_run(
     ``quant.uv_purity_scope`` sample or ms, the UV purity is read three ways
     (:func:`lcmsdeconv.quant.purity.uv_scope`), with the UV-to-MS delay of
     :func:`uv_delay_setting`.
+
+    The method's ``deconvolution.charge_carrier`` (default H, the proton) is the ion that carries
+    each charge throughout (:func:`lcmsdeconv.chem.adducts.use_carrier`); every species records
+    the carrier of its polarity (``Species.charge_carrier``).
     """
+    from .chem.adducts import CARRIER_IONS, use_carrier
+
+    method = method or Method()
+    carrier = getattr(method.deconvolution, "charge_carrier", "H") or "H"
+    # a file written before 0.1.3 is loaded unchecked: an unknown carrier is read as H
+    unknown = carrier if carrier not in CARRIER_IONS else None
+    with use_carrier("H" if unknown else carrier):
+        result = _process_run(run, method, predictor, model_path, progress, trace, aliases,
+                              provenance, assume_polarity, merge_adduct_forms,
+                              split_isobaric_forms, uv_blank, exclude_masses)
+    if unknown:
+        result.warnings.append(
+            f"deconvolution.charge_carrier {unknown!r} is not one of "
+            f"{', '.join(CARRIER_IONS)}: read as H (the proton)")
+    return result
+
+
+def _process_run(
+    run: Run,
+    method: Method,
+    predictor: ChargePredictor | None,
+    model_path: str | None,
+    progress,
+    trace: list | None,
+    aliases,
+    provenance: bool,
+    assume_polarity: str | None,
+    merge_adduct_forms: bool | None,
+    split_isobaric_forms: bool | None,
+    uv_blank,
+    exclude_masses: tuple,
+) -> ProcessResult:
+    """:func:`process_run` with the method's charge carrier in use."""
     method = method or Method()
     # the blank as given, before aliasing (a path names the file as it is)
     blank = (None if uv_blank is False else uv_blank if uv_blank is not None
@@ -1267,6 +1310,19 @@ def process_run(
     if hint:
         result.warnings.append(hint)
 
+    # the ion that carried each species' charges; then the oligomer series of a polymer among
+    # the species (read from them; no species changes)
+    from .chem.adducts import active_carrier
+
+    for s in result.species:
+        s.charge_carrier = active_carrier(s.polarity)
+    pm = getattr(method, "polymer", None)
+    if result.species and pm is not None:
+        result.polymer = _polymer_record(result.species, pm, result.warnings)
+        if result.polymer is not None:
+            result.timings["polymer_s"] = result.polymer.pop("seconds", 0.0)
+            _drop_oligomer_insource(result)
+
     # saturation
     peaks_for_sat = []
     for key, tab in result.peak_tables.items():
@@ -1312,6 +1368,41 @@ def process_run(
     return result
 
 
+def _drop_oligomer_insource(result) -> None:
+    """In-source fragment candidates that are an oligomer of a polymer series beside a stronger
+    co-eluting oligomer (both series members): a polymer's chains co-elute by the dozen, and the
+    shorter ones are the sample's, not fragments. They leave the candidates; their count is
+    ``insource_candidates.polymer_oligomers``."""
+    block = result.insource_candidates
+    if not isinstance(block, dict) or not block.get("candidates"):
+        return
+    members = {sid for s in (result.polymer or {}).get("series") or []
+               for r in s.get("members") or [] for sid in r.get("species") or []}
+    keep = [c for c in block["candidates"]
+            if not (c.get("id") in members and c.get("parent") in members)]
+    if len(keep) < len(block["candidates"]):
+        block["polymer_oligomers"] = len(block["candidates"]) - len(keep)
+        block["candidates"] = keep
+
+
+def _polymer_record(species, settings, warnings: list) -> dict | None:
+    """The polymer series record (:func:`lcmsdeconv.features.polymer.analyze`) under the
+    method's ``polymer`` settings; settings it cannot read give a warning and no record."""
+    from .core.method import polymer_settings_check
+    from .features.polymer import analyze
+
+    try:
+        polymer_settings_check(settings)
+    except ValueError as e:
+        warnings.append(f"polymer settings: {e}; no polymer series were read")
+        return None
+    t0 = time.perf_counter()
+    out = analyze(species, settings)
+    if out is not None:
+        out["seconds"] = time.perf_counter() - t0
+    return out
+
+
 def _small_molecule_record(species, view, instrument, sm) -> dict:
     """The small-molecule record (:func:`lcmsdeconv.features.small_molecule.record`) under the
     method's ``small_molecule`` settings; settings it cannot read give a record with a warning
@@ -1354,6 +1445,8 @@ def _decoy_fdr(run: Run, method: Method, predictor, species, assume_polarity,
     decoy_method.linking.insource_candidates = False
     if getattr(decoy_method, "small_molecule", None) is not None:
         decoy_method.small_molecule.formula_search = False
+    if getattr(decoy_method, "polymer", None) is not None:
+        decoy_method.polymer = type(decoy_method.polymer)(scan=False)
     if getattr(decoy_method, "ms2", None) is not None:
         decoy_method.ms2.read = False
     masses = excluded_masses(species)

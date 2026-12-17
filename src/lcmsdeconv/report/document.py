@@ -368,6 +368,7 @@ def _sec_summary(doc: Document, heading: str, ctx: dict) -> None:
             text += f"，其中无对应物种 {cov['n_unreported']} 条"
         kv.append(("谱图解释率", text))
     doc.add(KeyValue(kv))
+    _polymer_tables(doc, rj, ctx)
     rjs = bundle.get("run_judgements") or []
     if rjs:
         doc.add(Heading(3, "整次运行的判别意见"))
@@ -384,6 +385,41 @@ def _sec_summary(doc: Document, heading: str, ctx: dict) -> None:
             if i < len(zh) and zh[i]:
                 doc.add(Para(zh[i], "warn"))
             doc.add(Para(str(w), "en"))
+
+
+def _polymer_tables(doc: Document, rj: dict, ctx: dict) -> None:
+    """The polymer series of results.json's ``polymer``: one row each, and the distribution
+    and Kendrick mass defect figure."""
+    block = rj.get("polymer")
+    if not isinstance(block, dict) or not block.get("series"):
+        return
+    doc.add(Heading(3, "聚合物系列" + (f"：{block['polymer_zh']}" if block.get("polymer_zh")
+                                     else "（未指定聚合物，扫描常见单元）")))
+    rows = []
+    for s in block["series"]:
+        eg = s.get("end_group") or {}
+        n = (f"{s['n_min']}–{s['n_max']}" if s.get("n_min") is not None
+             else f"{s.get('n_lengths')} 个")
+        note = []
+        if s.get("ion_form_zh"):
+            note.append(s["ion_form_zh"] + (f"（系列 {s['form_of']} 的离子形式）"
+                                             if s.get("form_of") is not None else ""))
+        if s.get("mean_composition"):
+            note.append("平均组成 " + " : ".join(fmt(c, 1) for c in s["mean_composition"]))
+        if not eg:
+            note.append(f"端基未知：余数 {fmt(s.get('end_mass_mod_unit'), 3)} Da")
+        rows.append([str(s.get("id")), str(s.get("unit") or ""), eg.get("name_zh") or "—", n,
+                     fmt(s.get("mn"), 1), fmt(s.get("mw"), 1), fmt(s.get("dispersity"), 3),
+                     fmt(s.get("share_pct"), 1), "；".join(note) or "—"])
+    doc.add(Table(["系列", "单元", "端基", "聚合度", "Mn", "Mw", "分散度", "占信号 %", "备注"],
+                  rows, align=["r", "l", "l", "l", "r", "r", "r", "r", "l"]))
+    doc.add(Para("Mn、Mw 按质谱信号加权：电喷雾对不同链长的响应不同，适合批间比较，不等于 SEC 或光散射的结果。",
+                 "small"))
+    if ctx.get("figures"):
+        from .figures import polymer_figure, render
+
+        doc.add(Figure(render(polymer_figure(block), "png", ctx.get("dpi")),
+                       "图：聚合物系列的聚合度分布（左，含其它离子形式）与 Kendrick 质量亏损（右，按系列着色）"))
 
 
 def _sec_chromatograms(doc: Document, heading: str, ctx: dict) -> None:

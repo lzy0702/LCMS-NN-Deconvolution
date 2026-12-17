@@ -631,7 +631,11 @@ NOT_ALIASED = {"instrument.shape", "instrument.saturation_kind", "acquisition.po
                "acquisition.uv_blank",
                # element symbols and counts, never a name
                "small_molecule.elements", "small_molecule.extra_elements",
-               "small_molecule.element_limits"}
+               "small_molecule.element_limits",
+               # a carrier ion's code (H, NH4, Cl), never a name
+               "deconvolution.charge_carrier",
+               # a polymer's id, unit codes and formulas, end-group formulas and masses
+               "polymer.units", "polymer.end_groups"}
 
 
 def _texts(value, path=""):

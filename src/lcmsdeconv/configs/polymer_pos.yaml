@@ -67,6 +67,9 @@ deconvolution:
   suppress_multimers: true
   grid_step: 2.0e-05
   max_components: 200
+  # the per-scan fit holds this many components: a polymer region holds one species per chain
+  # length and ion form, dozens of them (the default 20 drops all but the strongest)
+  quantify_max_components: 150
   quantify_frames: true
 regions:
   source: tic

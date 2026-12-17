@@ -473,6 +473,10 @@ class Species:
     #: the split's record where ``isobaric_with`` is set: the form's amount before and after the
     #: split (``form_amount_before``, ``form_amount_after``) and the test that split it
     isobaric_record: dict = field(default_factory=dict, repr=False)
+    #: the ion that carried its charges (``deconvolution.charge_carrier`` for its polarity; H,
+    #: the proton, unless the method names another): its ions' m/z are M / z plus that ion's
+    #: mass (:func:`lcmsdeconv.chem.adducts.carrier_mass`). Written where it is not H
+    charge_carrier: str = "H"
 
     @property
     def total_intensity(self) -> float:
@@ -597,6 +601,8 @@ class Species:
             # only where it applies: outputs without a split are as before
             **({"isobaric_with": self.isobaric_with_dict()} if self.isobaric_with is not None
                else {}),
+            **({"charge_carrier": self.charge_carrier}
+               if self.charge_carrier and self.charge_carrier != "H" else {}),
         }
 
     def isobaric_with_dict(self) -> dict | None:

@@ -30,6 +30,7 @@ METHOD_TITLES_ZH = {
     "orbitrap_iprp_neg_oligo": "离子对 LC（反相或 HILIC）负离子 Orbitrap 140k：寡核苷酸及其偶联物",
     "orbitrap_rna_digest_map": "RNA 酶切图谱：离子对 LC 负离子 Orbitrap 140k，固定保留时间窗口",
     "orbitrap_topdown": "Orbitrap 或 FT-ICR：同位素分辨的完整蛋白",
+    "polymer_nh4_pos": "反相或 SEC 正离子 ESI，铵盐流动相：以 NH4+ 携带电荷的聚合物（PEG、泊洛沙姆、聚山梨酯）",
     "polymer_pos": "反相或 SEC 正离子 ESI：合成聚合物（PEG 等）",
     "qtof_rplc_pos_peptide": "反相 LC 正离子 Q-TOF（全谱 profile）：合成多肽及其杂质",
     "rda_iprp_neg_oligo": "离子对反相（三丙胺/HFIP）负离子 Waters RDa ToF（锁定质量）：寡核苷酸及其偶联物",

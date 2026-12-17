@@ -234,6 +234,44 @@ above it, which is what the reports state per species. The RDa method's threshol
 than 2.0 because that instrument's resolving power is flat and low; at 2.0 it would stop at
 7.5 kDa.
 
+## Polymer series
+
+`polymer` (`features.polymer`) reads oligomer series from the species list: ladders of the repeat
+unit's mass, the end group read from the remainder, then each series' chain-length distribution,
+Mn, Mw and dispersity, signal-weighted. `scripts/polymer_series_check.py` renders synthetic runs
+of oligomers (`synth.polymer`: isotope envelopes of each oligomer at the charges and carriers
+given, a retention-time drift per unit) and processes them with the bundled method, the polymer
+named (none for the scan), three seeds each:
+
+```
+python scripts/polymer_series_check.py --cases peg_nh4,peg_h,ps80_nh4,poloxamer,plga,ppg_scan --seeds 1-3
+```
+
+| setting | series | found | Mn error mean / max | Mw error mean / max | chain lengths read (true) |
+| --- | --- | --- | --- | --- | --- |
+| PEG + mPEG, NH4+ carried (polymer_nh4_pos) | PEG | 3/3 | 0.02 / 0.04 % | 0.05 / 0.09 % | 8-35 (6-37) |
+|  | mPEG | 3/3 | 0.90 / 0.92 % | 0.46 / 0.47 % | 7-27 (4-27) |
+| PEG, protonated (polymer_pos) | PEG | 3/3 | 0.03 / 0.07 % | 0.07 / 0.14 % | 15-49 (13-50) |
+| polysorbate 80, NH4+ carried | POE sorbitan | 3/3 | 0.02 / 0.02 % | 0.17 / 0.19 % | 8-37 (6-37) |
+|  | POE sorbitan monooleate | 3/3 | 0.57 / 0.57 % | 0.83 / 0.83 % | 10-34 (7-36) |
+|  | POE isosorbide monooleate | 3/3 | 0.19 / 0.44 % | 0.28 / 0.31 % | 8-35 (8-35) |
+| poloxamer EO/PO, NH4+ carried | poloxamer | 3/3 | 3.06 / 3.80 % | 5.28 / 5.99 % | 11-22 (4-31) |
+| PLGA LA/GA, protonated | PLGA | 3/3 | 8.51 / 8.54 % | 11.73 / 11.74 % | 11-20 (4-31) |
+| PPG, NH4+ carried, polymer not named (scan) | PPG | 3/3 | 2.09 / 2.23 % | 0.68 / 0.88 % | 7-25 (2-25) |
+
+Every NH4+-carried series also had its ions carrying one charge by H+, Na+ or K+ read as ion
+forms of it (three per run), not as series of their own. The copolymers' mean compositions were
+within 0.35 (poloxamer) and 0.79 (PLGA) units of the truth. The homopolymers' errors come from
+the weakest chain lengths at both ends; the copolymers' from the deconvolution itself: a
+copolymer has dozens of compositions per chain length whose isotope envelopes overlap every
+2 Da or so, and the species list holds only the more abundant of them (29 of 306 oligomers of a
+PLGA run, none above 1.4 kDa), so the distribution read is the middle of the true one. The
+judgement says so where a series is a copolymer.
+
+The scan was checked against false series on the other synthetic presets (protein, peptide,
+oligonucleotide, mixture and small molecule, two seeds each, processed with their default
+methods): none reported a polymer series.
+
 ## Known limitations
 
 - No model is loaded by default; the deterministic comb estimator is used until one is trained
@@ -266,6 +304,10 @@ than 2.0 because that instrument's resolving power is flat and low; at 2.0 it wo
   modest resolving power. Such species are flagged rather than silently merged.
 - Adduct fractions become uncertain when the adduct spacing is below about 0.7 peak widths, which
   happens for sodium on a monoclonal antibody at a resolving power of 10 000.
+- A copolymer's oligomer series (PLGA, poloxamer) is read from the species the deconvolution
+  resolves, which in a dense copolymer spectrum are its more abundant compositions only; its Mn
+  and Mw lean to the middle of the distribution (3-9 % off on synthetic runs, see "Polymer
+  series"). A fit of the known compositions to the spectrum would read the whole distribution.
 - Thermo `.raw` files are read directly (optional `opentfraw` dependency); other vendor formats
   must be converted to mzML or mzMLb first.
 - Under ion-pairing HILIC with triethylammonium acetate, oligonucleotide impurities may carry one

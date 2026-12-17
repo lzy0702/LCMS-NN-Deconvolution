@@ -54,6 +54,7 @@ GROUPS: list[tuple[str, str, str]] = [
     ("isobaric", "同量物种", "isobaric"),
     ("ms2", "二级谱", "ms2"),
     ("small_molecule", "小分子", "small-molecule"),
+    ("polymer", "聚合物", "polymer"),
     ("integration.uv", "积分 · UV", "integration"),
     ("integration.tic", "积分 · TIC", "integration"),
     ("integration.deic", "积分 · 反卷积 EIC", "integration"),
@@ -75,6 +76,7 @@ SECTIONS: list[tuple[str, type]] = [
     ("linking", M.LinkSettings),
     ("ms2", M.Ms2Settings),
     ("small_molecule", M.SmallMoleculeSettings),
+    ("polymer", M.PolymerSettings),
     ("quant", M.QuantSettings),
     ("quant.calibration", M.CalibrationSettings),
     ("saturation", M.SaturationSettings),
@@ -222,6 +224,15 @@ _s("deconvolution.mono_min_spacing_fwhm", "读单同位素质量所需的同位�
    "同位素间距（1.00336/z）至少为该电荷 m/z 处峰宽（FWHM）的多少倍才读单同位素质量。2.0 时每个齿的"
    "窗口含其峰的 98 %。ToF 上这相当于质量上限 1.00336 R / k：分辨率 15000 时 2.0 读到 7.5 kDa。",
    unit="× 峰宽", min=0.0, advanced=True, doc="mass-type")
+_s("deconvolution.charge_carrier", "电荷载体",
+   "每个电荷由什么离子携带。默认 H（正离子模式为质子，负离子模式为失去质子）。聚合物、聚山梨酯等在"
+   "铵盐流动相中以 [M+zNH4]z+ 出现时选 NH4，每个电荷态才读出同一个中性质量；Na、K、Li 同理。"
+   "负离子模式可选 Cl、甲酸根、乙酸根。只作用于该载体所属极性的扫描。正离子选了 H 以外的载体时，"
+   "Na、K 等阳离子不再作为加合物拟合：由其它阳离子携带的离子作为单独的物种列出，聚合物系列分析"
+   "会把它们标为同一系列的其它离子形式。",
+   choices=_c(("H", "H+（质子）"), ("NH4", "NH4+"), ("Na", "Na+"), ("K", "K+"), ("Li", "Li+"),
+              ("Cl", "Cl−（负离子）"), ("formate", "HCOO−（负离子）"),
+              ("acetate", "CH3COO−（负离子）")), doc="charge-carrier")
 _s("deconvolution.min_relative_abundance", "最小相对丰度",
    "相对最强物种的丰度下限，低于此的组分不报告。", min=0.0, advanced=True, doc="deconvolution")
 _s("deconvolution.snr_threshold", "信噪比阈值",
@@ -616,6 +627,47 @@ _s("small_molecule.dimer_check", "标记二聚体和加合离子",
 _s("small_molecule.dimer_rt_tolerance_min", "二聚体与单体的保留时间容差",
    "二聚体（或加合离子）与其单体的峰顶最多相差多少分钟。", unit="min", min=0.0, advanced=True,
    doc="small-molecule")
+
+# --- polymers
+def _polymer_choices() -> list[dict]:
+    from .chem.polymer_library import POLYMERS
+
+    return _c((None, "未指定")) + _c(*[(p.id, p.name_zh) for p in POLYMERS.values()])
+
+
+_s("polymer.polymer", "聚合物",
+   "样品所含的聚合物（辅料或高分子原料）：按它的重复单元找寡聚物系列，按它的端基读出每个系列，给出聚合度分布、"
+   "数均与重均分子量和分散度（结果中的 polymer）。只读取组分，不改变任何组分或含量。",
+   choices=_polymer_choices(), doc="polymer")
+_s("polymer.units", "重复单元",
+   "代替所选聚合物的单元：单元代号（EO、PO、VP、LA、GA、CL、Glc、DMS、HP、HE、Me、SBE、rA、VAc）"
+   "或分子式，用空格或逗号分隔；一个为均聚物，两个为共聚物或取代链（如 EO PO）。", doc="polymer")
+_s("polymer.end_groups", "其它端基",
+   "除聚合物自带的端基外，还要比对的端基：分子式（CH4O）或质量（Da），用空格或逗号分隔；"
+   "可写减号表示缺少的部分（H2O-HPO3）。", doc="polymer")
+_s("polymer.scan", "未指定时扫描常见单元",
+   "未指定聚合物或单元时，仍在 20 kDa 以下的组分中寻找常见单元（EO、PO、VP、LA、GA、CL、Glc、DMS）的"
+   "寡聚物系列：辅料、或 PEG、PPG、硅油等污染。找到时在结果中列出并给出提示。", doc="polymer")
+_s("polymer.min_members", "系列的最少聚合度个数",
+   "指定聚合物时，一个系列至少要有多少个不同的聚合度。", min=2, advanced=True, doc="polymer")
+_s("polymer.scan_min_members", "扫描到的系列的最少聚合度个数",
+   "扫描常见单元时，一个系列至少要有多少个不同的聚合度（比指定时更严，以免偶然的等间距组分）。", min=2,
+   advanced=True, doc="polymer")
+_s("polymer.max_gap", "系列中可缺的聚合度",
+   "系列中相邻两个聚合度之间最多可以缺几个（信号弱、未检出的寡聚物）；缺得更多则分成两个系列。", min=0,
+   advanced=True, doc="polymer")
+_s("polymer.mass_tolerance_da", "系列的质量容差（Da）",
+   "组分的平均质量与其系列的偏差上限（取此值与下一项按质量折算的较大者）。", unit="Da", min=0.0,
+   advanced=True, doc="polymer")
+_s("polymer.mass_tolerance_ppm", "系列的质量容差（ppm）",
+   "同上，按质量的百万分比；质量大时起作用。", unit="ppm", min=0.0, advanced=True, doc="polymer")
+_s("polymer.mono_tolerance_ppm", "端基比对的单同位素容差",
+   "组分有单同位素质量时，端基还要在此容差内与之相符（至少 0.01 Da）。", unit="ppm", min=0.0,
+   advanced=True, doc="polymer")
+_s("polymer.merge_ion_forms", "合并其它离子携带的形式",
+   "以铵离子等为电荷载体时，一个电荷由质子、Na+ 或 K+ 携带的离子读出的质量偏离一个固定值，"
+   "单独成为一个系列；开启时把它标为所属系列的离子形式，并把它按聚合度计入该系列的分布（with_forms）。",
+   doc="polymer")
 
 # --- quant
 _s("quant.purity_signal", "纯度所用信号",
@@ -1269,6 +1321,32 @@ def check_content(key: str, value, errors: list) -> None:
         _check_levels(key, value, errors)
     elif key == TIC_EXCLUDE_KEY:
         _check_tic_exclude(key, value, errors)
+    elif key in ("polymer.units", "polymer.end_groups"):
+        _check_polymer_words(key, value, errors)
+
+
+def _check_polymer_words(key: str, value, errors: list) -> None:
+    """``polymer.units`` (at most two, each a unit id or a formula) and ``polymer.end_groups``
+    (each a formula or a mass)."""
+    from .chem import polymer_library as PL
+
+    words = M.split_words(value)
+    if key == "polymer.units" and len(words) > 2:
+        errors.append(_err(key, f"最多两个单元，收到 {len(words)} 个",
+                           f"one unit or two, not {len(words)}"))
+    for w in words:
+        try:
+            if key == "polymer.units":
+                ok = PL.unit_formula(w).mono_mass > 1.0
+            else:
+                PL.end_group(w)
+                ok = True
+        except (ValueError, KeyError):
+            ok = False
+        if not ok:
+            what = "单元代号或分子式" if key == "polymer.units" else "分子式或质量"
+            errors.append(_err(key, f"{w!r} 不是{what}", f"{w!r} is not a unit or formula"
+                               if key == "polymer.units" else f"{w!r} is not a formula or mass"))
 
 
 def _follow_kind(base: dict, overrides: dict) -> None:

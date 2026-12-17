@@ -86,9 +86,26 @@ lcmsdeconv process run.mzML -m my_method.yaml -o results/
 | `rda_iprp_neg_oligo` | Waters RDa (BioAccord) time-of-flight, resolving power 15 000, lockspray correction on Leu-enkephalin [M-H]-, ion-pairing reversed phase with tripropylamine/HFIP (TPAO adducts, and the forms of a +177.16 Da unit of unknown composition identified at the run level, `deconvolution.adducts.identify_only`; for TEA/HFIP remove TPAO from `deconvolution.adducts.include`, and the unit's states then go unused), negative, oligonucleotides and conjugates |
 | `sec_native` | size exclusion, native electrospray, complexes and aggregates |
 | `hilic_glycan` | HILIC, positive, released glycans |
-| `polymer_pos` | synthetic polymers |
+| `polymer_pos` | synthetic polymers, charges carried by protons; name the polymer in `polymer.polymer` (below) |
+| `polymer_nh4_pos` | polymers in an ammonium buffer, every charge carried by NH4+ (`deconvolution.charge_carrier: NH4`): PEG, poloxamer, polysorbate |
 | `small_molecule_switching` | small molecules with polarity switching |
 | `orbitrap_topdown` | Orbitrap or FT-ICR, isotopically resolved |
+
+With either polymer method, name the polymer to read its oligomer series, end groups, Mn, Mw
+and dispersity (results.json's `polymer`; a table and figure in the report):
+
+```yaml
+polymer:
+  polymer: peg             # peg, ppg, poloxamer, pvp, pla, plga, pcl, polysorbate20,
+                           # polysorbate80, maltodextrin, hes, hp_beta_cd, hp_gamma_cd,
+                           # sbe_beta_cd, me_beta_cd, pdms, poly_a; null: none named
+  units: ""                # or units by code or formula, one or two ("EO PO")
+  end_groups: ""           # more end groups to compare, by formula or mass ("CH4O 57.07")
+  scan: true               # with none named, look for the common units anyway
+```
+
+Any method scans for the common units (EO, PO, VP, LA, GA, CL, Glc, DMS) while no polymer is
+named, and a series found is reported as a possible excipient or contamination.
 
 A method file written by lcmsdeconv 0.1.3 or later starts with the version that wrote it,
 `lcmsdeconv_version: 0.1.3` (`Method.to_yaml` writes it; every bundled method carries it), and

@@ -235,7 +235,8 @@ def _half_window(mass: float) -> float:
     return float(half(mass))
 
 
-def state_window(mass: float, z: int, polarity: int) -> tuple[float, float, float]:
+def state_window(mass: float, z: int, polarity: int,
+                 carrier: str | None = None) -> tuple[float, float, float]:
     """The m/z window of a species of (average) ``mass`` at charge ``z``: its centre ``mass / z
     + carrier`` and its ends, half a width of ``_half_window(mass) / z`` either side, the window
     the isotope-peak test of charge states reads the state in
@@ -243,7 +244,7 @@ def state_window(mass: float, z: int, polarity: int) -> tuple[float, float, floa
     from .chem.adducts import carrier_mass
 
     z = int(z)
-    centre = float(mass) / z + carrier_mass(polarity)
+    centre = float(mass) / z + carrier_mass(polarity, carrier)
     half = _half_window(float(mass)) / z
     return centre, centre - half, centre + half
 
@@ -445,7 +446,7 @@ def _comb(species, states: list[dict]) -> list[dict]:
         rel = pat.normalized("max")
     except (KeyError, ValueError, TypeError):
         pass
-    carrier = carrier_mass(species.polarity)
+    carrier = carrier_mass(species.polarity, getattr(species, "charge_carrier", None))
     out = []
     for st in states:
         z = st["z"]
@@ -466,7 +467,8 @@ def _states(species) -> list[dict]:
     total = sum(v for v in species.charges.values() if v > 0)
     out = []
     for z in sorted(int(k) for k, v in species.charges.items() if v > 0):
-        centre, lo, hi = state_window(mass, z, species.polarity)
+        centre, lo, hi = state_window(mass, z, species.polarity,
+                                      getattr(species, "charge_carrier", None))
         rec = tested.get(z, tested.get(str(z))) or {}
         out.append({"z": z, "mz": centre, "mz_lo": lo, "mz_hi": hi,
                     "status": "listed" if z in listed else "unconfirmed",
