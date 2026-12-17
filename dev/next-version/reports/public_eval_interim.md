@@ -48,6 +48,9 @@ Three readings of the same raw files:
   rows; the stricter count, without that estimate, is given too.
   The software's own scorer keeps the harness settings of each set (5-10 ppm, RT margin
   0.3-1.0 min, isotope-offset matches allowed).
+  *Correction (added with the full report):* the software counts in the results table below
+  therefore include isotope-offset matches, 0-3 rows per run, which the analyst's counts do
+  not; see "Correction to the interim report" in `public_eval_full.md`.
 * The analyst's tables, the timing log and the scoring scripts used here are in
   `public_eval/` beside this report. The harness truth tables themselves are built from the
   public deposits listed in `dev/next-version/public_oligonucleotide_data.md` and are not

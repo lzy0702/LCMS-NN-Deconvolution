@@ -1,6 +1,6 @@
 # Public-data evaluation: analyst tables and scoring scripts
 
-Material behind `../public_eval_interim.md` (and the full report that follows it).
+Material behind `../public_eval_interim.md` and `../public_eval_full.md`.
 
 `smi/` - the simulated manual interpretation (SMI), one table per read file:
 
@@ -28,6 +28,9 @@ Material behind `../public_eval_interim.md` (and the full report that follows it
 * `pepscore.py` with `peptide_truth.json` - a crude peptide run against its sequence's synthesis
   by-products, with a decoy estimate of chance matches; `smi2res.py` turns an analyst peptide
   table into input for it, `sw_only.py` classifies the software species the analyst lacks.
+* `pep_all.py` - runs `pepscore.py` over a directory of peptide results and writes one table
+  row per run with the job's wall clock and peak memory from the batch logs; `pep_summary.py`
+  aggregates that table by peptide family (the numbers of the full report's peptide section).
 
 The harness truth CSVs and their scorer are built from the public deposits listed in
 `dev/next-version/public_oligonucleotide_data.md`; they are not in the repository.
