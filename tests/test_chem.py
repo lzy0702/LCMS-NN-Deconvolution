@@ -76,6 +76,24 @@ def test_modification_annotation():
     assert any("PS" in h.name for h in hits2)
 
 
+def test_modification_synthesis_groups():
+    """The protecting groups, residue deletions and conjugate groups of a synthetic drug."""
+    assert any("Pbf" in h.name for h in annotate_delta(252.0820, "peptide"))
+    assert any("tBu" in h.name for h in annotate_delta(56.0626, "peptide"))
+    assert any(h.name == "deletion (Gly)" for h in annotate_delta(-57.0215, "peptide"))
+    assert any(h.name == "insertion (Leu/Ile)" for h in annotate_delta(113.0841, "peptide"))
+    assert any("piperidide" in h.name for h in annotate_delta(67.0786, "peptide"))
+    assert any("C18 diacid side chain" in h.name for h in annotate_delta(715.4255, "peptide"))
+    assert any("not conjugated" in h.name for h in annotate_delta(-715.4255, "peptide"))
+    assert any("TBDMS" in h.name for h in annotate_delta(114.0865, "rna"))
+    # a peptide protecting group is not offered for an oligonucleotide, and the other way round
+    assert not any("Pbf" in h.name for h in annotate_delta(252.0820, "ps_rna"))
+    assert not any("TBDMS" in h.name for h in annotate_delta(114.0865, "peptide"))
+    # the ligand of an oligonucleotide is not in the table: at that mass its delta also fits an
+    # adduct state of the ion-pairing methods, and the sample information lists it instead
+    assert not any("GalNAc" in h.name for h in annotate_delta(-203.0794, "ps_rna"))
+
+
 def test_all_classes_constructible():
     for name in class_names():
         f = get_class(name).average_formula(3000)

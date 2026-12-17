@@ -6,6 +6,55 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **A peptide target lists the products of its synthesis** (`chem.peptide_library`, new;
+  `chem.target.related`). A target given by its sequence or its amino-acid composition now carries,
+  beside the oxidation and deamidation of before, what its own residues and termini make possible:
+  one residue of each kind missing (des-X, with the positions in the sequence it could sit at) or
+  one too many, the truncation sequences of the first three residues at either end and the
+  acetyl-capped ones, each protecting group of the Fmoc/tBu scheme left on a residue the target
+  holds (tBu, Boc, Trt, Pbf, Acm, an N-terminal Fmoc; the masses are computed from the groups'
+  structures, so Pbf is +252.0820 Da, not a remembered 252.09), the aspartimide of an Asp residue
+  and its piperidide, pyro-Glu from an N-terminal Gln or Glu, Trp to kynurenine, the
+  beta-elimination of a Cys, a reduced or dimerised disulfide, the hydrolysis of a C-terminal
+  amide, and a TFA adduct. Each says why it is expected. A target of more than 100 residues is
+  taken for a recombinant protein: only the degradation products are listed, not the by-products
+  of a solid-phase synthesis. Deletion products that would open a disulfide are left out, with a
+  warning. The products of a 30-residue peptide number about 50; the report and the spreadsheet
+  carry the reason beside each.
+- **A capped failure sequence is listed for an oligonucleotide** (`chem.target.related`). A
+  nucleic acid grows 3' to 5', so a chain whose coupling failed is capped at the 5'-OH it stopped
+  at: the n-1 product of a sequence whose 5' end is a free OH now comes with its 5'-O-acetyl
+  (+42.011 Da) beside it. A 5' phosphate, cap or other end group is added after the synthesis, so
+  an n-1 that keeps one was not a capped failure sequence and no acetyl is listed. The
+  modifications table also knows the protecting groups an RNA synthesis leaves on a 2'-OH (TBDMS
+  +114.087, TOM +186.144 Da), a levulinyl, and the capping acetyl.
+- **Related products that MS1 cannot tell apart say so** (`isobaric_zh`, every kind of target).
+  Where two related products, or a product and the target itself, have the same mass (within
+  0.5 mDa) or one within 50 mDa of it, each names the others and says that a monoisotopic mass
+  cannot separate them (des-Leu and des-Ile; deamidation and the hydrolysis of a C-terminal amide,
+  both +0.984 Da; the aspartimide of an Asp and pyro-Glu from an N-terminal Glu, both -18.011 Da).
+  The browser shows the note under the product's name, the report and the spreadsheet in the
+  reason column.
+- **The modifications table knows the groups of synthetic drug molecules**
+  (`chem.modifications.MODIFICATIONS`, 99 entries before, 180 now). A difference of two
+  deconvolved masses can now be named as a peptide protecting group of the Fmoc/tBu scheme, a
+  deletion or insertion sequence (one residue of each formula, Leu and Ile named together), an
+  aspartimide piperidide, Trp to kynurenine, a dehydroalanine, a TFA adduct, a protecting group
+  an RNA synthesis left on a 2'-OH (TBDMS, TOM), the acetyl of a capped failure sequence, or one
+  of the conjugate and linker groups of a peptide drug, present or missing: the gamma-Glu and
+  AEEA spacers, a C14-C18 acyl or a C16-C20 diacid, the whole AEEA-AEEA-gamma-Glu-C18 diacid
+  side chain (+715.4255 Da), maleimidocaproyl, biotin, FITC, DOTA, NOTA and DTPA.
+
+  What a bigger table costs is a wider adduct-form guard: an adduct state a modification could
+  also explain is left out of the merged amount (`features.annotate.ambiguous_states`). Of the
+  bundled methods, the peptide ones gain `+K+NH4` (a tBu left on), `+K+2NH4` (an Acm),
+  `+Na+2K` and `+K+acetate` (a Val inserted) and `+Na+formate` (an aspartimide piperidide), and
+  `sec_native` a few more three- and four-ion states; the amounts of a peptide run that fits
+  one of those states can therefore differ from before. The nucleic-acid methods are untouched:
+  the ligands of an oligonucleotide (GalNAc) and a levulinyl group were deliberately left out of
+  the table, because at the mass of an oligonucleotide their deltas also fit an adduct state of
+  the ion-pairing methods, and a conjugate is listed from the sample information instead, which
+  says whether the molecule carries one at all.
 - **Candidate in-source fragments are marked, never dropped** (`linking.insource_candidates`, on
   in every method; `insource_min_ratio` 5, `insource_rt_tol` 0.05 min, `insource_min_r` 0.7). A
   species of the same polarity whose apex lies within the tolerance of a species at least 5 times

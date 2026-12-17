@@ -350,7 +350,8 @@ def _sample_sheet(wb, taken: set, final: dict) -> None:
                      f"Δ（平均）{r.get('delta_average')}")
             rows.append(["相关产物（计算值，仅供比对）", r.get("label_zh") or "",
                          f"{delta}  单同位素 {r.get('mono_mass')}  平均 "
-                         f"{r.get('average_mass')}"])
+                         f"{r.get('average_mass')}",
+                         "；".join(x for x in (r.get("basis_zh"), r.get("isobaric_zh")) if x)])
     for m in (match or {}).get("matches") or ():
         d, ppm = m.get("delta_da"), m.get("delta_ppm")
         rows.append(["比对", f"#{m.get('species_id')} {m.get('species_name') or ''}",

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..synth.compounds import AA_FORMULA
+from . import peptide_library
 from .elements import PROTON_MASS  # noqa: F401  (re-exported for convenience)
 from .formula import Formula
 
@@ -97,6 +99,12 @@ MODIFICATIONS: list[Modification] = [
     _m("+isobutyryl", "C4H6O", ("dna", "rna", "ps_dna", "ps_rna")),
     _m("+benzoyl", "C7H4O", ("dna", "rna", "ps_dna", "ps_rna")),
     _m("+DMT", "C21H18O2", ("dna", "rna", "ps_dna", "ps_rna")),
+    _m("+TBDMS (2'-OH protecting group)", "C6H14Si", ("rna", "ps_rna"),
+       "tert-butyldimethylsilyl left on a 2'-OH"),
+    _m("+TOM (2'-OH protecting group)", "C10H22OSi", ("rna", "ps_rna"),
+       "(triisopropylsilyl)oxymethyl left on a 2'-OH"),
+    _m("+acetyl (capped failure sequence)", "C2H2O", ("dna", "rna", "ps_dna", "ps_rna"),
+       "the 5'-OH of a chain that stopped growing was capped with an acetyl"),
     _m("5'-phosphate", "HPO3", ("dna", "rna", "ps_dna", "ps_rna")),
     # a residue lost: the nucleoside monophosphate less water
     _m("n-1 (dA)", "-C10H12N5O5P", ("dna", "ps_dna")),
@@ -119,8 +127,51 @@ MODIFICATIONS: list[Modification] = [
        "NH2 -> OH on a nucleobase"),
     _m("+PEG unit", "C2H4O", ("peg", "any")),
     _m("-PEG unit", "-C2H4O", ("peg", "any")),
+    # side reactions of a peptide synthesis (see peptide_library.SIDE_REACTIONS)
+    _m("aspartimide piperidide", "C5H9N-O", ("peptide",),
+       "piperidine opens the aspartimide of an Asp residue"),
+    _m("Trp -> kynurenine", "O-C", ("peptide",)),
+    _m("dehydroalanine (-H2S)", "-H2S", ("peptide",), "Cys beta-elimination"),
+    _m("TFA adduct", "C2HF3O2", ("peptide", "small_molecule"),
+       "trifluoroacetate from the synthesis or the mobile phase (not covalent)"),
     _m("dimer", 0.0, ("any",), "M x 2 (handled by ratio, not delta)"),
 ]
+# the protecting groups of a peptide synthesis, one left on a side chain or the N terminus. Only
+# the Fmoc/tBu scheme's own groups, which peptide-drug manufacture uses: the Boc/Bzl groups and
+# the orthogonal ones (Mtt, Mmt, ivDde, used only for a selective side-chain modification) would
+# widen the table - and with it the chance of a wrong name and of an adduct state that a
+# modification could also explain - for chemistries few products are made with.
+MODIFICATIONS += [_m(f"+{pg['name_en']} (not removed)", pg["delta"], ("peptide",),
+                     "protecting group left on (solid-phase synthesis)")
+                  for pg in peptide_library.PROTECTING_GROUPS
+                  if pg.get("default") and pg["scheme"] in ("fmoc", "any")]
+# a peptide one residue short (a deletion sequence) or one residue long (an insertion
+# sequence); residues of the same formula (Leu and Ile) are named together, once
+_AA_BY_FORMULA: dict[str, list[str]] = {}
+for _code, _f in AA_FORMULA.items():
+    _AA_BY_FORMULA.setdefault(_f, []).append(peptide_library.residue_name(_code))
+MODIFICATIONS += [_m(f"deletion ({'/'.join(names)})", "-" + f, ("peptide",),
+                     "one residue missing (deletion sequence)")
+                  for f, names in _AA_BY_FORMULA.items()]
+MODIFICATIONS += [_m(f"insertion ({'/'.join(names)})", f, ("peptide",),
+                     "one residue too many (insertion sequence)")
+                  for f, names in _AA_BY_FORMULA.items()]
+# the conjugate and linker groups of a peptide drug, present or missing. Not the ligands of an
+# oligonucleotide (GalNAc): at the mass of an oligonucleotide a 203.08 Da difference also fits an
+# adduct state of the ion-pairing methods, and an oligonucleotide carries its ligand only where
+# the sample information says so, which lists the conjugate's impurities on its own
+# (oligo_library.CONJUGATE_IMPURITIES).
+for _cj in peptide_library.CONJUGATE_GROUPS:
+    if "peptide" not in _cj["classes"]:
+        continue
+    MODIFICATIONS.append(_m(f"+{_cj['name_en']}", _cj["delta"], tuple(_cj["classes"]),
+                            _cj.get("note_zh", "")))
+    MODIFICATIONS.append(_m(f"-{_cj['name_en']} (not conjugated)", "-" + _cj["delta"],
+                            tuple(_cj["classes"]), "the conjugate group is missing"))
+# a conjugate's own impurities (its "items", e.g. a hydrolysed maleimide ring) are NOT added
+# here: their deltas are small and common (+H2O, +C2H2O), so naming a difference of two masses
+# after a linker the molecule may not even carry would mislead. They are listed as the related
+# products of a target that says it carries that conjugate.
 # a phosphorothioate residue weighs S - O more than its phosphodiester
 _S_O = Formula("S").mono_mass - Formula("O").mono_mass
 _S_O_AVG = Formula("S").avg_mass - Formula("O").avg_mass

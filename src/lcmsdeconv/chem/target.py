@@ -42,7 +42,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 
 from ..synth.compounds import AA_FORMULA
-from . import oligo_library, oligo_tokens, smiles
+from . import oligo_library, oligo_tokens, peptide_library, smiles
 from .elements import ISOTOPES, lightest_mass
 from .formula import Formula
 from .isotopes import isotope_pattern
@@ -1954,8 +1954,19 @@ def related(target: Mapping, _formula: Formula | None = None,
 
     * oligonucleotides with phosphorothioate linkages: one and two PS -> PO (S replaced by O);
     * oligonucleotides given by sequence: the products lacking the 5'-terminal or the 3'-terminal
-      nucleotide (same end groups; the lost linkage's PS is counted where the sequence marks it);
+      nucleotide (same end groups; the lost linkage's PS is counted where the sequence marks it),
+      and, where the 5' end is a free OH, the 5'-O-acetyl of a failure sequence that was capped;
     * peptides with Met: +O (oxidation); with Asn or Gln: deamidation (+O -NH, +0.984 Da);
+      the side reactions and degradation products the residues and termini allow (aspartimide
+      and its piperidide on Asp, pyro-Glu on an N-terminal Gln or Glu, Trp -> kynurenine,
+      dehydroalanine, the hydrolysis of a C-terminal amide, the disulfide dimer of a free thiol,
+      a TFA adduct, :data:`lcmsdeconv.chem.peptide_library.SIDE_REACTIONS`);
+    * peptides of at most :data:`MAX_SYNTH_RESIDUES` residues, which a solid-phase synthesis
+      could have made: one residue of each kind missing (des-X, with the positions it could sit
+      at where the sequence is known) or one too many (+X), the truncation sequences of the
+      first three residues at either end (and the acetyl-capped ones), and each protecting
+      group of the Fmoc/tBu scheme left on a residue the target holds
+      (:data:`lcmsdeconv.chem.peptide_library.PROTECTING_GROUPS`);
     * oligonucleotides with an end group other than phosphate (from the library or defined in
       the spec): the product that lost it (5'-OH or 3'-OH);
     * the typical impurities of the end groups (``oligo_library.END_GROUP_IMPURITIES``: an
@@ -1970,10 +1981,16 @@ def related(target: Mapping, _formula: Formula | None = None,
     ``delta`` and ``delta_average`` where the end group stays (it cancels out). A product whose
     composition would hold a negative count is left out (noted in ``_warnings``).
 
+    Each product carries ``basis_zh`` (why it is expected) where one is known, and
+    ``isobaric_zh`` where another product or the target itself has the same mass or one within
+    :data:`ISOBARIC_NEAR_DA` of it: MS1 cannot tell those apart, so the note says so and names
+    them (:func:`_mark_isobaric`).
+
     Formula and mass targets have none."""
     items = _related_items(target, _formula, _warnings)
     for it in items:
         it.pop("_f", None)
+    _mark_isobaric(items, target)
     return items
 
 
@@ -2030,19 +2047,233 @@ def _related_items(target: Mapping, _formula: Formula | None,
                     f"n_minus_1_{end}p", f"{end}' 端少一个核苷酸（缺 {rn}"
                     + ("，含一个 PS 连接" if lost_ps else "") + "）",
                     f"n-1 ({rn}), {end}' end", base, f))
+        # a failure sequence is capped at the 5'-OH it stopped at (only then: an end group of its
+        # own would have been added after the synthesis, so an n-1 that keeps it was not capped)
+        if not egs.get("five_prime") and (det.get("five_prime") or "OH") == "OH":
+            for it in [x for x in out if x["kind"] == "n_minus_1_5p"]:
+                capped = _related_item("n_minus_1_5p_capped",
+                                       it["label_zh"] + "，且 5'-OH 已乙酰封端（Ac-）",
+                                       it["label_en"] + ", 5'-O-acetyl capped", base,
+                                       it["_f"] + _ACETYL)
+                capped["basis_zh"] = "合成中偶联失败后封端（capping），失败序列的 5'-OH 带乙酰基"
+                out.append(capped)
         if egs or isinstance(res, list) or "phosphate" in (det.get("five_prime"),
                                                            det.get("three_prime")):
             return _related_ext(out, base, target, egs, _warnings)
     elif kind in ("peptide_sequence", "peptide_composition"):
-        comp = det.get("composition") or {}
-        if comp.get("M"):
-            out.append(_related_item("oxidation", "氧化 +O（Met）", "oxidation", base,
-                                     base + _OXIDATION))
-        if comp.get("N") or comp.get("Q"):
-            which = "/".join(x for x, k in (("Asn", "N"), ("Gln", "Q")) if comp.get(k))
-            out.append(_related_item("deamidation", f"脱酰胺 +0.984 Da（{which}）",
-                                     "deamidation", base, base + _DEAMIDATION))
+        out = _peptide_related(base, det, _warnings)
     return out
+
+
+# ------------------------------------------------------------------------- peptide impurities
+#: synthesis-related products are listed for a peptide of at most this many residues: beyond it
+#: a target is likely a recombinant protein, where the by-products of solid-phase synthesis do
+#: not apply
+MAX_SYNTH_RESIDUES = 100
+#: most related products listed for one peptide target (the rest are left out with a warning)
+MAX_PEPTIDE_RELATED = 150
+#: residues whose deletion is listed with its positions in the sequence, at most
+MAX_POSITIONS_SHOWN = 8
+
+
+def _peptide_related(base: Formula, det: Mapping, warnings: list[str] | None) -> list[dict]:
+    """The products expected beside a peptide target: its chemical modifications, the side
+    reactions and protecting groups its residues make possible, and - for a peptide short
+    enough to have been made by solid-phase synthesis - the deletion, insertion and truncation
+    sequences of that synthesis. A sequence target names the positions a deletion may sit at."""
+    comp = det.get("composition") or {}
+    seq = str(det.get("sequence") or "")
+    n = int(det.get("n_residues") or 0)
+    ss = int(det.get("disulfides") or 0)
+    n_term = det.get("n_term") or "H"
+    c_term = det.get("c_term") or "OH"
+    out: list[dict] = []
+    if comp.get("M"):
+        out.append(_related_item("oxidation", "氧化 +O（Met）", "oxidation", base,
+                                 base + _OXIDATION))
+        out[-1]["basis_zh"] = "甲硫氨酸的硫醚易氧化成亚砜"
+    if comp.get("N") or comp.get("Q"):
+        which = "/".join(x for x, k in (("Asn", "N"), ("Gln", "Q")) if comp.get(k))
+        out.append(_related_item("deamidation", f"脱酰胺 +0.984 Da（{which}）",
+                                 "deamidation", base, base + _DEAMIDATION))
+        out[-1]["basis_zh"] = "Asn（尤其 Asn-Gly）与 Gln 的酰胺水解，常伴随 Asp/isoAsp 异构体"
+    synth = 0 < n <= MAX_SYNTH_RESIDUES
+    out += _peptide_side_reactions(base, comp, seq, n_term, c_term, ss, synth)
+    if synth:
+        out += _peptide_sequence_errors(base, comp, seq, ss, n_term, warnings)
+        out += _peptide_protecting_groups(base, comp, n_term)
+    if len(out) > MAX_PEPTIDE_RELATED:
+        if warnings is not None:
+            warnings.append(f"相关产物过多（{len(out)} 个），只列出前 {MAX_PEPTIDE_RELATED} 个。")
+        out = out[:MAX_PEPTIDE_RELATED]
+    return out
+
+
+def _peptide_side_reactions(base: Formula, comp: Mapping, seq: str, n_term: str, c_term: str,
+                            ss: int, synth: bool) -> list[dict]:
+    """The side reactions and degradation products the target's residues and termini allow
+    (:data:`lcmsdeconv.chem.peptide_library.SIDE_REACTIONS`)."""
+    free_thiol = comp.get("C", 0) > 2 * ss
+    basic = n_term == "H" or any(comp.get(c) for c in peptide_library.BASIC_RESIDUES)
+    out = []
+    for sr in peptide_library.SIDE_REACTIONS:
+        req = sr.get("requires") or {}
+        if sr.get("synthesis") and not synth:
+            continue
+        if req.get("residues") and not any(comp.get(c) for c in req["residues"]):
+            continue
+        if req.get("first") and (not seq or seq[0] not in req["first"]):
+            continue
+        if req.get("last") and (not seq or seq[-1] not in req["last"]):
+            continue
+        if req.get("n_term") and n_term != req["n_term"]:
+            continue
+        if req.get("c_term") and c_term != req["c_term"]:
+            continue
+        if req.get("free_thiol") and not free_thiol:
+            continue
+        if req.get("disulfides") and not ss:
+            continue
+        if req.get("basic") and not basic:
+            continue
+        d = parse_formula(sr["delta"], allow_negative=True)
+        f = (base * 2 if sr.get("dimer") else base) + d
+        it = _related_item(f"side_{sr['id']}", sr["label_zh"], sr["label_en"], base, f)
+        it["basis_zh"] = sr.get("basis_zh")
+        out.append(it)
+    return out
+
+
+def _peptide_sequence_errors(base: Formula, comp: Mapping, seq: str, ss: int,
+                             n_term: str, warnings: list[str] | None) -> list[dict]:
+    """The sequences a solid-phase synthesis leaves beside the target: one residue missing
+    (des-X) or one too many (+X), and the chains that stopped growing (truncation sequences,
+    capped with an acetyl where the synthesis caps)."""
+    out: list[dict] = []
+    skipped_cys = False
+    for code in sorted(c for c in comp if comp.get(c) and c in PEPTIDE_RESIDUES):
+        r = Formula(PEPTIDE_RESIDUES[code])
+        name = peptide_library.residue_name(code)
+        if code == "C" and ss:
+            skipped_cys = True  # the partner cysteine's disulfide would open: not a simple loss
+        else:
+            where = ""
+            if seq:
+                pos = [i + 1 for i, c in enumerate(seq) if c == code]
+                shown = "、".join(str(p) for p in pos[:MAX_POSITIONS_SHOWN])
+                where = f"（可能位置 {shown}{'…' if len(pos) > MAX_POSITIONS_SHOWN else ''}）"
+            it = _related_item(f"deletion_{code}", f"缺 1 个 {name}{where}",
+                               f"deletion (-{name})", base, base - r)
+            it["basis_zh"] = "偶联不完全产生的缺失序列（des-" + name + "）"
+            out.append(it)
+        it = _related_item(f"insertion_{code}", f"多 1 个 {name}", f"insertion (+{name})",
+                           base, base + r)
+        it["basis_zh"] = "同一残基重复偶联产生的插入序列"
+        out.append(it)
+    if skipped_cys and warnings is not None:
+        warnings.append("目标含二硫键，缺 1 个 Cys 的产物未列出：其组成取决于剩下的巯基是否仍成键。")
+    if not seq:
+        return out
+    for k in (1, 2, 3):
+        # the length of the sequence as it was read, which is the residue count unless a letter
+        # of it is no residue the software knows (then the products of that end are left out)
+        if len(seq) - k < 2:
+            break
+        for end, lost in (("n", seq[:k]), ("c", seq[len(seq) - k:])):
+            if len(lost) != k or any(c not in PEPTIDE_RESIDUES for c in lost):
+                continue
+            if ss and "C" in lost:
+                continue
+            f = base
+            for c in lost:
+                f = f - Formula(PEPTIDE_RESIDUES[c])
+            names = "-".join(peptide_library.residue_name(c) for c in lost)
+            side = "N" if end == "n" else "C"
+            basis = "链延长不完全留下的截短序列（未封端）"
+            if end == "n" and k == 2 and n_term == "H":
+                basis += "；也可能来自二酮哌嗪（DKP）脱去的前两个残基"
+            it = _related_item(f"truncation_{end}_{k}", f"{side} 端缺 {k} 个残基（{names}）",
+                               f"{side}-terminal truncation (-{names})", base, f)
+            it["basis_zh"] = basis
+            out.append(it)
+            if end == "n" and n_term == "H":
+                it = _related_item(f"truncation_n_ac_{k}", f"N 端缺 {k} 个残基且乙酰封端（Ac-）",
+                                   f"capped N-terminal truncation (-{names}, +Ac)", base,
+                                   f + _ACETYL)
+                it["basis_zh"] = "偶联后封端（capping）的截短序列，N 端为乙酰基"
+                out.append(it)
+    return out
+
+
+def _peptide_protecting_groups(base: Formula, comp: Mapping, n_term: str,
+                               scheme: str = "fmoc") -> list[dict]:
+    """The protecting groups the target's residues carry during synthesis, one left on
+    (:data:`lcmsdeconv.chem.peptide_library.PROTECTING_GROUPS`)."""
+    out = []
+    for pg in peptide_library.PROTECTING_GROUPS:
+        if not pg.get("default") or pg["scheme"] not in (scheme, "any"):
+            continue
+        sites = [c for c in pg["residues"] if comp.get(c)]
+        on_n_term = bool(pg.get("n_term")) and n_term == "H"
+        if not sites and not on_n_term:
+            continue
+        where = "、".join(x for x in (peptide_library.residue_names("".join(sites)) if sites
+                                     else "", "N 端" if on_n_term else "") if x)
+        f = base + parse_formula(pg["delta"], allow_negative=True)
+        it = _related_item(f"protecting_{pg['id']}", f"{pg['name_zh']}未脱尽（{where}）",
+                           f"{pg['name_en']} not removed", base, f)
+        it["basis_zh"] = pg.get("basis_zh")
+        out.append(it)
+    return out
+
+
+# ------------------------------------------------------------------------------ isobaric notes
+#: related products whose masses differ by less than this (Da) cannot be told apart by MS1
+ISOBARIC_SAME_DA = 5e-4
+#: ... and by less than this are close enough to be confused at the usual match tolerances
+ISOBARIC_NEAR_DA = 0.05
+#: at most this many names are listed in one isobaric note
+MAX_ISOBARIC_SHOWN = 3
+
+
+def _iso_mass(item: Mapping) -> tuple[float | None, str]:
+    """The mass two related products are compared on: the monoisotopic one where it is known."""
+    m = item.get("mono_mass")
+    if m is not None:
+        return float(m), "mono"
+    m = item.get("average_mass")
+    return (float(m), "average") if m is not None else (None, "mono")
+
+
+def _mark_isobaric(items: list[dict], target: Mapping) -> None:
+    """Note on each related product the others it cannot be told apart from (``isobaric_zh``):
+    the same mass (MS1 cannot separate them at all) or a mass close enough to fall within the
+    usual match tolerance. The target itself counts as one of them."""
+    refs = [("目标分子", *_iso_mass(target))]
+    refs += [(it.get("label_zh") or "", *_iso_mass(it)) for it in items]
+    for i, it in enumerate(items):
+        m, kind = _iso_mass(it)
+        if m is None:
+            continue
+        same: list[str] = []
+        near: list[tuple[float, str]] = []
+        for j, (label, om, okind) in enumerate(refs):
+            if j == i + 1 or om is None or okind != kind:
+                continue
+            d = abs(m - om)
+            if d <= ISOBARIC_SAME_DA:
+                same.append(label)
+            elif d <= ISOBARIC_NEAR_DA:
+                near.append((d, label))
+        notes = []
+        if same:
+            shown = "、".join(f"「{x}」" for x in same[:MAX_ISOBARIC_SHOWN])
+            more = "等" if len(same) > MAX_ISOBARIC_SHOWN else ""
+            notes.append(f"与{shown}{more}质量相同，MS1 无法区分（需二级质谱或色谱分离）")
+        for d, label in sorted(near)[:MAX_ISOBARIC_SHOWN]:
+            notes.append(f"与「{label}」质量接近（相差 {d * 1000:.1f} mDa，{d / m * 1e6:.1f} ppm）")
+        if notes:
+            it["isobaric_zh"] = "；".join(notes)
 
 
 def _net_formula(group: Mapping) -> Formula:

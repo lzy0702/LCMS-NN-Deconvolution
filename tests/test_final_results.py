@@ -298,7 +298,9 @@ def test_target_match_columns():
     assert _row(fin, 4)["target_match"] == "目标分子"
     assert abs(_row(fin, 4)["target_delta_ppm"]) < 5
     assert "脱酰胺" in _row(fin, 2)["target_match"]
-    assert _row(fin, 7)["target_match"] == ""
+    # the sequence has a Lys, so the species 128.09 Da light is its deletion sequence
+    assert "缺 1 个 Lys" in _row(fin, 7)["target_match"]
+    assert _row(fin, 9)["target_match"] == ""  # +15.99 Da with no Met: nothing matches it
     assert {c["key"] for c in fin["final_columns"]} >= {"target_match", "target_delta_da"}
     assert fin["match"]["best"] == 4
 

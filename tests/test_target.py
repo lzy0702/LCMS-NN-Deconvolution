@@ -423,7 +423,8 @@ def test_extra_formula():
 def test_related_oligo():
     r = ok({"kind": "oligo_sequence", "sequence": "G*A*C*TT"})
     rel = {x["kind"]: x for x in r["related"]}
-    assert set(rel) == {"ps_to_po_1", "ps_to_po_2", "n_minus_1_5p", "n_minus_1_3p"}
+    assert set(rel) == {"ps_to_po_1", "ps_to_po_2", "n_minus_1_5p", "n_minus_1_3p",
+                        "n_minus_1_5p_capped"}
     assert rel["ps_to_po_1"]["delta"] == pytest.approx(-S_FOR_O_MONO, abs=1e-4)
     assert rel["ps_to_po_2"]["delta"] == pytest.approx(-2 * S_FOR_O_MONO, abs=1e-4)
     assert rel["ps_to_po_1"]["delta_average"] == pytest.approx(-16.0654, abs=1e-3)
@@ -442,13 +443,14 @@ def test_related_oligo():
     assert [x["kind"] for x in one["related"]] == ["ps_to_po_1"]
     # no PS: n-1 only
     po = ok({"kind": "oligo_sequence", "sequence": "ACGT"})
-    assert [x["kind"] for x in po["related"]] == ["n_minus_1_5p", "n_minus_1_3p"]
+    assert [x["kind"] for x in po["related"]] == ["n_minus_1_5p", "n_minus_1_3p",
+                                                  "n_minus_1_5p_capped"]
     # PS positions unknown (ps_count alone, partial): the n-1 products are left out
     part = ok({"kind": "oligo_sequence", "sequence": "ACGT", "ps_count": 1})
     assert [x["kind"] for x in part["related"]] == ["ps_to_po_1"] and part["warnings_zh"]
     full = ok({"kind": "oligo_sequence", "sequence": "ACGT", "ps_count": 3})
-    assert full["related"][-1]["formula"] == ok({"kind": "oligo_sequence",
-                                                 "sequence": "A*C*G"})["formula"]
+    n1_3p = next(x for x in full["related"] if x["kind"] == "n_minus_1_3p")
+    assert n1_3p["formula"] == ok({"kind": "oligo_sequence", "sequence": "A*C*G"})["formula"]
 
 
 def test_related_peptide_and_others():
@@ -456,11 +458,69 @@ def test_related_peptide_and_others():
     rel = {x["kind"]: x for x in r["related"]}
     assert rel["oxidation"]["delta"] == pytest.approx(15.99491, abs=1e-4)
     assert rel["deamidation"]["delta"] == pytest.approx(0.98402, abs=1e-4)
-    assert ok({"kind": "peptide_sequence", "sequence": "GGG"})["related"] == []
-    assert [x["kind"] for x in ok({"kind": "peptide_sequence", "sequence": "GQG"})[
-        "related"]] == ["deamidation"]
+    # no residue to modify, but a short peptide still carries the products of its synthesis
+    kinds = [x["kind"] for x in ok({"kind": "peptide_sequence", "sequence": "GGG"})["related"]]
+    assert "deletion_G" in kinds and "insertion_G" in kinds
+    assert not [k for k in kinds if k.startswith(("oxidation", "deamidation"))]
+    assert ok({"kind": "peptide_sequence", "sequence": "GQG"})["related"][0]["kind"] \
+        == "deamidation"
     assert related(compute({"kind": "formula", "formula": "C6H12O6"})) == []
     assert related({"ok": False}) == []
+
+
+def test_related_oligo_capped_failure_sequence():
+    rel = {x["kind"]: x for x in ok({"kind": "oligo_sequence", "sequence": "A*C*G*T"})["related"]}
+    capped, n1 = rel["n_minus_1_5p_capped"], rel["n_minus_1_5p"]
+    assert capped["delta"] - n1["delta"] == pytest.approx(42.0106, abs=1e-3)
+    assert "乙酰封端" in capped["label_zh"]
+    # an end group is added after the synthesis: an n-1 that keeps it was not capped
+    with_p = ok({"kind": "oligo_sequence", "sequence": "A*C*G*T", "five_prime": "phosphate"})
+    assert "n_minus_1_5p_capped" not in {x["kind"] for x in with_p["related"]}
+
+
+def test_related_peptide_synthesis_impurities():
+    r = ok({"kind": "peptide_sequence", "sequence": "CYIQNCPLG-NH2", "disulfides": 1})
+    rel = {x["kind"]: x for x in r["related"]}
+    # the protecting groups of the residues the peptide holds, and no others
+    assert rel["protecting_trt"]["delta"] == pytest.approx(242.1096, abs=1e-3)
+    assert rel["protecting_tbu"]["delta"] == pytest.approx(56.0626, abs=1e-3)
+    assert rel["protecting_acm"]["delta"] == pytest.approx(71.0371, abs=1e-3)
+    assert "protecting_pbf" not in rel  # no arginine, so no Pbf
+    assert "protecting_mtt" not in rel  # an orthogonal group is not listed by default
+    # a deletion names the positions the missing residue could sit at
+    assert rel["deletion_G"]["delta"] == pytest.approx(-57.0215, abs=1e-3)
+    assert "可能位置 9" in rel["deletion_G"]["label_zh"]
+    assert rel["insertion_G"]["delta"] == pytest.approx(57.0215, abs=1e-3)
+    # +0.984 Da twice over: the deamidation of Asn/Gln and the hydrolysis of the C-terminal amide
+    assert "无法区分" in rel["deamidation"]["isobaric_zh"]
+    assert "无法区分" in rel["side_amide_hydrolysis"]["isobaric_zh"]
+    # Leu and Ile weigh the same
+    assert "Ile" in rel["deletion_L"]["isobaric_zh"]
+    # the disulfide keeps des-Cys out (the partner's thiol would be free), with a warning
+    assert "deletion_C" not in rel and any("Cys" in w for w in r["warnings_zh"])
+    assert rel["side_disulfide_reduced"]["delta"] == pytest.approx(2.0157, abs=1e-3)
+    assert "truncation_n_1" not in rel  # the first residue is the cysteine
+    assert rel["truncation_c_2"]["label_zh"].endswith("（Leu-Gly）")
+    # a protein-sized target is not a solid-phase synthesis: only its degradation products
+    big = ok({"kind": "peptide_sequence", "sequence": "G" * 120 + "M"})
+    assert [x["kind"] for x in big["related"]] == ["oxidation"]
+
+
+def test_related_peptide_truncations_and_composition():
+    r = ok({"kind": "peptide_sequence", "sequence": "DRVYIHPF"})
+    rel = {x["kind"]: x for x in r["related"]}
+    assert rel["truncation_n_1"]["delta"] == pytest.approx(-115.0269, abs=1e-3)
+    assert rel["truncation_n_ac_1"]["delta"] == pytest.approx(-115.0269 + 42.0106, abs=1e-3)
+    assert "DKP" in rel["truncation_n_2"]["basis_zh"] or "二酮哌嗪" in rel["truncation_n_2"]["basis_zh"]
+    assert rel["side_aspartimide"]["delta"] == pytest.approx(-18.0106, abs=1e-3)
+    assert rel["side_piperidide"]["delta"] == pytest.approx(67.0786, abs=1e-3)
+    assert rel["protecting_pbf"]["delta"] == pytest.approx(252.0820, abs=1e-3)
+    # a composition target has no positions and no truncations, but the same chemistry
+    c = ok({"kind": "peptide_composition", "composition": {"D": 1, "R": 1, "V": 1}})
+    kinds = [x["kind"] for x in c["related"]]
+    assert "side_aspartimide" in kinds and "deletion_D" in kinds
+    assert not [k for k in kinds if k.startswith("truncation")]
+    assert "（" not in dict((x["kind"], x) for x in c["related"])["deletion_D"]["label_zh"]
 
 
 # ----------------------------------------------------------------------------- match

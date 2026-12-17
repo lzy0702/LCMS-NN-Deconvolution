@@ -593,10 +593,13 @@ def _sample_section(doc: Document, final: dict) -> None:
         doc.add(Para(w, "warn"))
     rel = target.get("related") or []
     if rel:
-        doc.add(Table(["相关产物（计算值，仅供比对）", "Δ (Da)", "单同位素质量 (Da)", "平均质量 (Da)"],
+        doc.add(Table(["相关产物（计算值，仅供比对）", "Δ (Da)", "单同位素质量 (Da)",
+                       "平均质量 (Da)", "说明"],
                       [[r.get("label_zh") or "", _related_delta(r),
-                        fmt(r.get("mono_mass"), 4), fmt(r.get("average_mass"), 2)] for r in rel],
-                      widths=[3, 1.2, 1.6, 1.6], align=["l", "r", "r", "r"]))
+                        fmt(r.get("mono_mass"), 4), fmt(r.get("average_mass"), 2),
+                        _related_note(r)] for r in rel],
+                      widths=[2.6, 1.0, 1.4, 1.4, 3.0],
+                      align=["l", "r", "r", "r", "l"]))
     if match is not None:
         ms = match.get("matches") or []
         if ms:
@@ -611,6 +614,12 @@ def _sample_section(doc: Document, final: dict) -> None:
                           align=["l", "l", "l", "r", "r", "r", "r"]))
         for n in match.get("notes_zh") or ():
             doc.add(Para(n, "note"))
+
+
+def _related_note(r: dict) -> str:
+    """What a related product's row says beside its masses: why it is expected (``basis_zh``)
+    and which other products MS1 cannot tell it apart from (``isobaric_zh``)."""
+    return "；".join(x for x in (r.get("basis_zh"), r.get("isobaric_zh")) if x)
 
 
 def _related_delta(r: dict) -> str:

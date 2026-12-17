@@ -166,7 +166,7 @@ def test_theoretical_envelope_only_for_the_matched_species():
     assert env is not None and env[0].size == len(fin["target"]["pattern"]["mass"])
     shifted = envelope_for(b["species"]["2"], fin["target"], fin["match"])  # deamidated
     assert shifted is not None and shifted[0][0] - env[0][0] == pytest.approx(0.984, abs=0.01)
-    assert envelope_for(b["species"]["7"], fin["target"], fin["match"]) is None
+    assert envelope_for(b["species"]["9"], fin["target"], fin["match"]) is None  # no match
 
 
 def test_figure_of_an_unknown_species():

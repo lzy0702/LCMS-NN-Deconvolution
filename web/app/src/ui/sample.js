@@ -1548,8 +1548,11 @@
           var dlt = r.delta === null || r.delta === undefined
             ? (r.delta_average === null || r.delta_average === undefined ? '—' : U.fmt(r.delta_average, '+.4f') + '（平均）')
             : U.fmt(r.delta, '+.4f');
-          // an end group's typical impurity says why it is expected
-          var lab = r.basis_zh ? [r.label_zh, h('div', {class: 'small muted'}, r.basis_zh)] : r.label_zh;
+          // an impurity says why it is expected (basis_zh) and what MS1 cannot tell it apart
+          // from (isobaric_zh)
+          var lab = [r.label_zh];
+          if (r.basis_zh) lab.push(h('div', {class: 'small muted'}, r.basis_zh));
+          if (r.isobaric_zh) lab.push(h('div', {class: 'small m-warn'}, '⚠ ' + r.isobaric_zh));
           return h('tr', {'data-kind': r.kind || null}, h('td', null, lab), h('td', {class: 'num'}, dlt),
                    h('td', {class: 'num'}, U.fmt(r.mono_mass, ',.4f')), h('td', {class: 'num'}, U.fmt(r.average_mass, ',.2f')));
         })));

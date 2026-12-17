@@ -439,19 +439,23 @@ def test_an_adduct_state_that_is_also_a_modification_is_ambiguous():
         ("ps_rna", "+TPAO+177.16", "read apart", "n+1 (2'-OMe U, PS)", 0)]
     for name in ("iprp_neg_oligo", "orbitrap_iprp_neg_oligo"):
         assert table[name] == [("ps_rna", "+2HFIP+K", "fitted", "n+1 (2'-OMe G, PS)", -1)]
+    # the by-products of a peptide synthesis name two states of their own (+K+2NH4, +Na+2K) and
+    # are the closest cause of a third (+K+NH4, a tBu left on rather than two formyl groups)
     assert table["rplc_pos_protein"] == [
         ("peg", "+2Na", "fitted", "+PEG unit", 0),
         ("peptide", "+2Na", "fitted", "carbamylation", 1),
-        ("peptide", "+K+NH4", "fitted", "2x formylation", -1),
+        ("peptide", "+K+2NH4", "fitted", "+Acm (not removed)", 1),
+        ("peptide", "+K+NH4", "fitted", "+tBu / OtBu (not removed)", -1),
         ("peptide", "+NH4", "fitted", "oxidation", 1),
+        ("peptide", "+Na+2K", "fitted", "insertion (Val)", -1),
         ("peptide", "+Na+2NH4", "fitted", "2x formylation", 0)]
     assert table["small_molecule_switching"] == [
-        ("peptide", "+K+NH4", "fitted", "2x formylation", -1),
+        ("peptide", "+K+NH4", "fitted", "+tBu / OtBu (not removed)", -1),
         ("peptide", "+NH4", "fitted", "oxidation", 1),
         ("small_molecule", "+NH4", "fitted", "oxidation", 1)]
     assert table["polymer_pos"] == [("peg", "+2Na", "fitted", "+PEG unit", 0)]
-    assert len(table["orbitrap_topdown"]) == 4 and len(table["hilic_glycan"]) == 6
-    assert len(table["sec_native"]) == 11
+    assert len(table["orbitrap_topdown"]) == 4 and len(table["hilic_glycan"]) == 8
+    assert len(table["sec_native"]) == 18
 
 
 def test_a_form_read_one_isotope_off_is_identified():
