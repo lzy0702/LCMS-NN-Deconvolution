@@ -81,6 +81,8 @@ def test_a_window_covering_the_run_changes_nothing(two_bands):
         got = _process(run, window).summary()
         got.pop("timings")
         assert got.pop("rt_window") == window
+        # a run with a window names the trace its regions were found on (regions.window_trace)
+        assert got["software"]["settings"].pop("window_trace") == "run"
         assert got == {k: v for k, v in expected.items() if k != "rt_window"}
     # a window open at both ends is no window
     got = _process(run, [None, None]).summary()

@@ -399,6 +399,14 @@ _s("regions.rt_window", "分析时间窗",
    "[起点, 终点]（分钟，任一端可空表示从运行开始 / 到运行结束）；空：分析整个运行。只在窗内划分区域、"
    "反卷积、积分 TIC 和 UV、计算纯度与含量：用于去掉进样前沿和柱冲洗（例如 [2, 30]）。“运行开关”中的"
    "分析时间窗优先于此项。", unit="min", doc="rt-window")
+_s("regions.window_trace", "窗内区域的寻峰曲线",
+   "设了分析时间窗时，在哪条曲线上找区域的色谱峰。整个运行（run，默认）：积分整个运行的曲线，峰顶落在窗内的"
+   "峰成为区域，所以窗内的峰与不设窗时一样被找到。截到窗内（window，以前的做法）：只积分窗内那一段曲线；"
+   "TIC 斜率始终不回落时整段只有一条直线基线，从窗口起点连到终点，窗口起点处离子流较高会压低窗内所有峰，"
+   "接近高度下限的峰会失去区域。两种方式的相对下限都按窗内的峰计算，噪声都按整个运行计算，区域都止于窗口"
+   "两端；质量迹线区域和 TIC、UV 峰表仍在窗内读取。不设分析时间窗时不起作用。",
+   choices=_c(("run", "整个运行的曲线（默认）"), ("window", "截到窗内的曲线（以前的做法）")),
+   advanced=True, doc="rt-window")
 _s("regions.tic_exclude", "从 TIC 中排除的离子",
    "这些 m/z 窗口内的离子强度不计入总离子流（TIC）：流动相添加剂（离子对胺、HFIP 及其簇离子、TFA、"
    "甲酸、乙酸）和污染物（硅氧烷、增塑剂）的背景离子每张扫描都有，会抬高 TIC 的基线和噪声、掩盖小峰。"
@@ -813,6 +821,10 @@ OMIT_EMPTY_KEYS = {f"regions.{f.name}" for f in dataclasses.fields(M.RegionSetti
 #: (:meth:`Method.to_dict`), by field name with that default
 OMIT_DEFAULT_INTEGRATION = {f.name: f.default for f in dataclasses.fields(M.IntegrationSettings)
                             if f.metadata.get("omit_default")}
+#: region settings the method file leaves out while they hold their default, by key with that
+#: default (regions.window_trace)
+OMIT_DEFAULT_KEYS = {f"regions.{f.name}": f.default for f in dataclasses.fields(M.RegionSettings)
+                     if f.metadata.get("omit_default")}
 
 
 def _tic_exclude_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -1239,6 +1251,8 @@ def apply_overrides(method_dict, overrides: dict | None, strict: bool = True) ->
               and parts[2] in OMIT_DEFAULT_INTEGRATION
               and v == OMIT_DEFAULT_INTEGRATION[parts[2]]):
             node.pop(parts[-1], None)  # left out while at its default, as Method.to_dict
+        elif key in OMIT_DEFAULT_KEYS and v == OMIT_DEFAULT_KEYS[key]:
+            node.pop(parts[-1], None)  # likewise
         else:
             node[parts[-1]] = v
     _follow_kind(base, {str(k): v for k, v in overrides.items()})

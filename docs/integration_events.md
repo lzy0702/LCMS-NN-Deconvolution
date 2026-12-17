@@ -89,7 +89,9 @@ an AU trace), it never does: a whole analysis window becomes one cluster, and it
 runs from the window's first point to its last, high above the valleys between the peaks. A peak
 lying wholly under that line gets a negative height and is dropped (`height_reject` 0), and the
 areas of the others depend on where the window starts and ends. With `keep` (the default) the line
-stays straight, as above.
+stays straight, as above. The regions of a run with an analysis window are found on the whole
+run's TIC (`regions.window_trace: run`, the default), so there the window's ends do not move this
+line; its start and end are then the run's.
 
 With `redraw`, each drop-line cluster of two or more pieces is checked first: only where the
 straight line lies more than the trace's point noise (the robust spread of its first differences

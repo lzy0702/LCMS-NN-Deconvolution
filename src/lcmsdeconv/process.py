@@ -521,7 +521,8 @@ def software_block(method: Method, assume_polarity: str | None = None,
     that wrote the method file (None for a file written before 0.1.3 or a method made in code),
     and the effective values of the settings 0.1.3 added (``assume_polarity``: the statement
     used, the option's or else the method's; ``merge_adduct_forms`` and
-    ``split_isobaric_forms`` likewise)."""
+    ``split_isobaric_forms`` likewise), and ``window_trace`` where the method sets an analysis
+    window (without one it acts on nothing, and the block is as it was before the setting)."""
     from . import __version__
 
     d = method.deconvolution
@@ -532,8 +533,8 @@ def software_block(method: Method, assume_polarity: str | None = None,
               else bool(getattr(method.quant, "merge_adduct_forms", False)))
     split = (split_isobaric_forms if split_isobaric_forms is not None
              else bool(getattr(method.linking, "split_isobaric_forms", False)))
-    return {"lcmsdeconv": __version__, "method_written_by": getattr(method, "written_by", None),
-            "settings": {
+    block = {"lcmsdeconv": __version__, "method_written_by": getattr(method, "written_by", None),
+             "settings": {
                 # the primary mass used: auto is read as average
                 "mass_type": "average" if mass_type == "auto" else mass_type,
                 "mono_min_spacing_fwhm": float(getattr(d, "mono_min_spacing_fwhm", 2.0)),
@@ -579,6 +580,9 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "subtract_baseline": bool(getattr(d, "subtract_baseline", False)),
                 "uv_purity_scope": uv_purity_scope_setting(method),
             }}
+    if analysis_window(method) is not None:
+        block["settings"]["window_trace"] = window_trace_setting(method)
+    return block
 
 
 def uv_purity_scope_setting(method: Method) -> str:
@@ -587,6 +591,15 @@ def uv_purity_scope_setting(method: Method) -> str:
     from .core.method import UV_PURITY_SCOPES, choice_read
 
     return choice_read(getattr(method.quant, "uv_purity_scope", "all"), UV_PURITY_SCOPES)
+
+
+def window_trace_setting(method: Method) -> str:
+    """The trace a windowed run's regions are found on as processing reads
+    ``regions.window_trace``: run or window (another value of a file written before 0.1.3:
+    run)."""
+    from .core.method import WINDOW_TRACES, choice_read
+
+    return choice_read(getattr(method.regions, "window_trace", "run"), WINDOW_TRACES)
 
 
 #: the restraints on a charge network's votes that ``deconvolution.restrain_network_votes`` sets
@@ -830,6 +843,7 @@ def process_run(
     # the ions the method leaves out of the ion current, by polarity (none: every ion counts)
     tic_entries = method_entries(method)
     tic_windows = {pol: method_windows(method, pol) for pol in polarities}
+    window_trace = window_trace_setting(method)
     tic_traces = {}
     for pol in polarities:
         key = f"TIC{'+' if pol > 0 else '-'}"
@@ -845,7 +859,9 @@ def process_run(
             result.chromatograms[key] = run.tic(pol)
             tics_in[key] = result.chromatograms[key] if window is None else view.tic(pol)
         # within a window the relative floors are the window's, but the noise is the whole run's:
-        # a window crowded with peaks reads a higher noise on its own trace
+        # a window crowded with peaks reads a higher noise on its own trace; the peaks are read on
+        # the whole run's trace too (regions.window_trace "run"), where the window's ends do not
+        # move the baseline under them
         noise = (None if window is None else
                  source_noise(run, method.regions.source, pol, tic_exclude=exclude or None))
         regions = find_regions(view, method.regions.source, pol, method.regions.window_min,
@@ -858,7 +874,9 @@ def process_run(
                                                         "max_mass_trace_regions", 10))
                                             if getattr(method.regions, "mass_traces", False)
                                             else 0),
-                               tic_exclude=exclude or None)
+                               tic_exclude=exclude or None,
+                               trace_run=run if window is not None and window_trace == "run"
+                               else None)
         if window is not None:
             # a region's scans lie within the window; its margin may not
             for r in regions:

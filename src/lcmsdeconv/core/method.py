@@ -340,6 +340,21 @@ class RegionSettings:
     #: the TIC and UV traces are integrated, and purity and content computed, only within it: the
     #: way to leave out an injection front and a column wash (e.g. [2, 30])
     rt_window: list[float | None] | None = None
+    #: with an analysis window, the trace its regions are found on: "run" (the default) or
+    #: "window". The integrator draws the baseline of a run of valley-joined peaks from its first
+    #: start to its last end; on a counts TIC whose slope never settles that is one straight line
+    #: from the trace's first point to its last, so where the trace is cut decides every height
+    #: beneath it. With "window" the trace cut to the window is integrated: a window that starts
+    #: where the ion current stands higher lowers every peak in it, and a band near the height
+    #: floor loses its region (the IP-RPLC NC run's 3206.4 Da shortmer of the SI, found without a
+    #: window, was not found with the window [1.85, 24.9]). With "run" the whole run's trace is
+    #: integrated and its peaks whose apex lies within the window become the regions, so a peak
+    #: is found within a window as it is without one. Either way the relative floors are taken on
+    #: the peaks within the window, the noise on the whole run's trace, and the regions end at the
+    #: window's ends; the mass-trace regions (mass_traces) and the TIC and UV peak tables are read
+    #: within the window. No effect without a window. Left out of a method file while "run"
+    #: (omit_default)
+    window_trace: str = field(default="run", metadata={"omit_default": True})
     #: ions left out of the total ion current: m/z windows, each {mz, tol, tol_unit (ppm|Da),
     #: polarity (both|positive|negative), charge, isotopes (0-3), label} or {mz_min, mz_max,
     #: polarity, label} (lcmsdeconv.chrom.tic). A mobile phase's additives (ion-pairing amines,
@@ -507,6 +522,8 @@ class QuantSettings:
 
 #: quant.uv_purity_scope's values
 UV_PURITY_SCOPES = ("all", "sample", "ms")
+#: regions.window_trace's values, the default first
+WINDOW_TRACES = ("run", "window")
 
 
 @dataclass
@@ -635,14 +652,16 @@ def choice_read(value: Any, choices: tuple[str, ...]) -> str:
 def keyword_settings_check(method: Method) -> None:
     """The keyword settings of a method file written by 0.1.3 or later checked: each integration
     signal's ``peak_end``, ``slope_noise``, ``shoulders``, ``derivative`` and
-    ``baseline_penetration`` (:data:`INTEGRATION_CHOICES`) and
-    ``quant.uv_purity_scope``. Raises ValueError otherwise."""
+    ``baseline_penetration`` (:data:`INTEGRATION_CHOICES`), ``quant.uv_purity_scope`` and
+    ``regions.window_trace``. Raises ValueError otherwise."""
     for signal, settings in (method.integration or {}).items():
         for key, choices in INTEGRATION_CHOICES.items():
             setattr(settings, key, choice_setting(getattr(settings, key),
                                                   f"integration.{signal}.{key}", choices))
     method.quant.uv_purity_scope = choice_setting(method.quant.uv_purity_scope,
                                                   "quant.uv_purity_scope", UV_PURITY_SCOPES)
+    method.regions.window_trace = choice_setting(method.regions.window_trace,
+                                                 "regions.window_trace", WINDOW_TRACES)
 
 
 def number_setting(value: Any, key: str, minimum: float | None = 0.0,
@@ -1008,7 +1027,8 @@ def _to_plain(obj: Any) -> Any:
         return obj.to_dict()
     if is_dataclass(obj) and not isinstance(obj, type):
         # a setting marked omit_empty (regions.tic_exclude) is left out while it is empty, one
-        # marked omit_default (integration.*.baseline_penetration) while it holds its default
+        # marked omit_default (integration.*.baseline_penetration, regions.window_trace) while
+        # it holds its default
         return {f.name: _to_plain(getattr(obj, f.name)) for f in fields(obj)
                 if f.metadata.get("setting", True)
                 and not (f.metadata.get("omit_empty") and not getattr(obj, f.name))

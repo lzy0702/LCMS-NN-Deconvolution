@@ -50,6 +50,7 @@ def find_regions(
     noise: float | None = None,
     mass_traces: int = 0,
     tic_exclude: list[tuple[float, float]] | None = None,
+    trace_run: Run | None = None,
 ) -> list[Region]:
     """Split a run into regions around detected chromatographic peaks.
 
@@ -85,6 +86,16 @@ def find_regions(
     widths at half height either side of the apex, and no further than the regions beside
     them.
 
+    ``trace_run`` is the run whose trace is integrated where it is not ``run``: an analysis window
+    passes the whole run (the method's ``regions.window_trace`` "run"), and the peaks whose apex
+    lies within ``run``'s scan times are the peaks read; the relative floors are taken on those.
+    Integrated on the window alone, the trace's ends are where it was cut, and on a counts TIC
+    whose slope never settles one straight baseline runs from the first point to the last: a
+    window starting where the ion current stands higher lowers every peak in it, and the IP-RPLC
+    NC run's 3206.4 Da shortmer of the SI (about 0.2 % of the tallest peak without the window,
+    0.08 % with the window [1.85, 24.9]) lost its region. Read on the whole run, a peak within a window
+    is found as it is without one. The mass-trace regions are read on ``run``'s scans.
+
     ``tic_exclude`` (m/z windows, :func:`lcmsdeconv.chrom.tic.windows`; the method's
     ``regions.tic_exclude``) leaves those ions out of the trace the regions are found on (the
     TIC, the base peak, the TIC a run without UV falls back to), out of the regions' share of
@@ -109,8 +120,20 @@ def find_regions(
         if chrom is not None and chrom.time.size > 3 and integration is not None:
             from ..chrom.integrate import integrate_chromatogram
 
-            table = integrate_chromatogram(chrom, integration)
-            peaks = sorted(table.peaks, key=lambda p: p.rt)
+            if trace_run is None:
+                peaks = sorted(integrate_chromatogram(chrom, integration).peaks,
+                               key=lambda p: p.rt)
+            else:  # the whole run's trace; the peaks whose apex lies within run's scans
+                whole = None
+                if tic_exclude:
+                    from ..chrom.tic import excluded_traces
+
+                    whole = excluded_traces(trace_run.frames(polarity), tic_exclude, polarity,
+                                            bpc=source == "bpc")
+                trace = _source_chromatogram(trace_run, source, polarity, whole)
+                lo, hi = float(times.min()), float(times.max())
+                peaks = sorted((p for p in integrate_chromatogram(trace, integration).peaks
+                                if lo <= p.rt <= hi), key=lambda p: p.rt)
             if peaks:
                 top = max(p.height for p in peaks)
                 total = sum(p.area for p in peaks)

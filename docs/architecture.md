@@ -547,9 +547,11 @@ stronger co-eluting species that is not itself one (judged strongest first), re-
 ions, against 12 % with no correction and 12 % with one ratio. The drift between the
 readings is left in the masses: a scan keeps the drift between its time and the ratio's, at most
 the record's `drift_ppm`. With `regions.rt_window` set, the run is cut to that window:
-regions are found within it (their relative floors taken within it, the noise their `min_snr`
-multiplies on the whole run's trace, as a window crowded with peaks reads a higher noise on its
-own), the TIC and UV traces integrated within it, and purity, content and saturation judged on what
+regions are found within it (on the whole run's trace, whose peaks with an apex in the window are
+read, so that the window's ends do not move the baseline under them; `regions.window_trace:
+window` integrates the trace cut to the window instead; their relative floors taken within it, the
+noise their `min_snr` multiplies on the whole run's trace, as a window crowded with peaks reads a
+higher noise on its own), the TIC and UV traces integrated within it, and purity, content and saturation judged on what
 lies in it, which leaves out an injection front and a column wash; the whole traces are kept for
 display.
 

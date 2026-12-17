@@ -191,6 +191,8 @@ regions:
                            # true in the bundled oligonucleotide methods)
   max_mass_trace_regions: 10  # at most this many such regions in a run, the tallest first
   rt_window: null          # analyse only [start, end] minutes, e.g. [2, 30]; null: the whole run
+  window_trace: run        # with a window, find its regions on the whole run's trace (run) or
+                           # on the trace cut to the window (window); left out while run
 integration:
   uv:                      # also tic and deic (slope_noise default there: trace); see
                            # "UV integration" below
@@ -303,7 +305,17 @@ table and the saturation checks see only its peaks and species. The regions' rel
 (`min_rel_height` of the tallest TIC peak, and the shares of the total area and ion current) are
 taken within the window, so a window can add regions that a tall injection front suppressed; the
 noise their `min_snr` multiplies is read on the whole run's trace, since a window crowded with peaks
-reads a higher noise on its own and would lose weak bands near the floor. The window applies to
+reads a higher noise on its own and would lose weak bands near the floor. The peaks themselves are
+read on the whole run's trace too (`regions.window_trace: run`, the default): the whole trace is
+integrated and its peaks whose apex lies within the window become the regions, so a peak is found
+within a window as it is without one. With `regions.window_trace: window` (the way before the
+setting) the trace cut to the window is integrated; where the trace's slope never settles (a counts
+TIC with a slope threshold set by hand far below its noise) one straight baseline then runs from
+the window's first point to its last, and a window that starts where the ion current stands higher
+lowers every peak in it: in the public IP-RPLC NC run, with the window [1.85, 24.9], the TIC peak of
+the SI's 3206.4 Da shortmer fell from about 0.2 % of the tallest peak to 0.08 %, below the 0.1 %
+floor, and the shortmer was not found. The mass-trace regions (`regions.mass_traces`) and the TIC
+and UV peak tables are read within the window either way. The window applies to
 every trace on its own time axis, the UV trace included: its times are the UV detector's for the
 UV trace, not moved by the UV-to-MS delay, so a band that elutes at an end of the window can lie
 inside it on one axis and outside on the other. `null` (the default) analyses the whole
@@ -1648,7 +1660,7 @@ height, width at half height, area percentage, tailing factor and the baseline c
 | Key | Holds |
 | --- | --- |
 | `run`, `method` | the run's and the method's names |
-| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope`, `adduct_evidence_from_run`, `adduct_evidence_scope`, `coincident_by_evidence`, `unattributed_check`, `trim_untracked_forms` |
+| `software` | `lcmsdeconv` (the version that processed the run), `method_written_by` (the version the method file names; null for a file written before 0.1.3 or a method made in code) and `settings`, the effective values of the settings 0.1.3 added, as the method, a command-line option or the desktop application set them: `mass_type`, `mono_min_spacing_fwhm`, `assume_polarity`, `identify_only`, `merge_adduct_forms`, `identify_read_off`, `mark_evidenced_only`, `harmonic_comb_test`, `split_isobaric_forms`, `isobaric_min_percent`, `uv_purity_scope`, `adduct_evidence_from_run`, `adduct_evidence_scope`, `coincident_by_evidence`, `unattributed_check`, `trim_untracked_forms`, and `window_trace` where the method sets an analysis window |
 | [`alias_pairs`] | the number of name-alias pairs applied ("Name aliases" below) |
 | `n_species`, `n_regions` | the counts of species and of regions deconvolved |
 | `rt_window`, `lock_mass` | the analysis window (null: the whole run) and the lock-mass correction's record (null: none) |

@@ -6,6 +6,27 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **A run with an analysis window finds its regions on the whole run's trace**
+  (`regions.window_trace`: `run`, the default for every method and left out of a method file while
+  it holds; `window` integrates the trace cut to the window, as before). The whole run's TIC (or UV)
+  is integrated and its peaks whose apex lies within the window become the regions; their relative
+  floors are still taken on the window's peaks and the noise on the whole run's trace, the regions
+  still end at the window's ends, and the mass-trace regions and the TIC and UV peak tables are
+  still read within the window. Cut to the window, a trace whose slope never settles (a counts TIC
+  with a slope threshold set by hand far below its noise, as in the bundled oligonucleotide
+  methods) is one cluster under one straight baseline from the window's first point to its last,
+  so the window's start decided every height in it: in the public IP-RPLC NC run with the window
+  [1.85, 24.9] the TIC peak of the SI's 3206.4 Da shortmer fell from about 0.2 % of the tallest
+  peak to 0.08 %, below the 0.1 % floor, and the shortmer was not found (13 of 14 SI species; now
+  14 of 14). Of the species the whole run reports within that window, the NC run now reports 91 of
+  93 (77 before; at 12.14 min the window's own relative floor splits a region) and the GalNAc
+  conjugate run all 64 with the same amounts (45 before). On the 11 runs of Confidential sample 1
+  with their frozen windows the same 64 of 92 reviewed rows are found (in every run the same
+  number), reports 83 to 82 with 61 matching, unexplained 11 to 10, strict F1 0.715 to 0.719; the
+  species listed go from 1001 to 1235, the added ones almost all below 0.1 % of their run's
+  largest species (14 of 471 at 0.1 % or more). Without a window nothing
+  changes, and `results.json`'s `software.settings` names the setting only for a run with a
+  window, so the outputs of a run without one are as they were.
 - **A drop-line cluster's baseline can be redrawn where it runs above a whole peak**
   (`integration.<signal>.baseline_penetration`: `keep`, the default in every bundled method and
   for a method file without the key, integrates exactly as before and is left out of a method file
