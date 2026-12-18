@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -105,10 +106,20 @@ def sample_mab(rng: np.random.Generator) -> Compound:
                     meta={"glycoform_pairs": True})
 
 
-def sample_oligo(rng: np.random.Generator, cls: str, mass_range: tuple[float, float]) -> Compound:
+def sample_oligo(rng: np.random.Generator, cls: str, mass_range: tuple[float, float],
+                 lengths_in_range: bool = False) -> Compound:
+    """An oligonucleotide of n residues. By default n is drawn from 5 up to the range's upper
+    mass (at most 120), whatever its lower mass: the draw every training recipe and synthetic
+    benchmark so far was made with, kept so that their spectra stay the same. With
+    ``lengths_in_range`` (``ClassConfig.extra["lengths_in_range"]``) n is drawn so that the
+    mass lies within the range, at any length."""
     residue = get_class(cls).unit_avg_mass
-    n = int(rng.integers(5, max(6, int(mass_range[1] / residue))))
-    n = min(n, 120)
+    if lengths_in_range:
+        lo = max(5, math.ceil((mass_range[0] - 18.0) / residue))
+        n = int(rng.integers(lo, max(lo, int((mass_range[1] - 18.0) / residue)) + 1))
+    else:
+        n = int(rng.integers(5, max(6, int(mass_range[1] / residue))))
+        n = min(n, 120)
     mass = n * residue + 18.0
     pat = _pattern_for_mass(mass, cls)
     return Compound(pat.average_mass, cls, pat, name=f"{cls} {n}mer", kind="main", meta={"n": n})
@@ -146,7 +157,8 @@ def sample_compound(rng: np.random.Generator, cls_config: ClassConfig) -> Compou
             return sample_mab(rng)
         return sample_peptide(rng, mr, synthesis=cls_config.extra.get("synthesis"))
     if cls in ("dna", "rna", "ps_dna", "ps_rna"):
-        return sample_oligo(rng, cls, mr)
+        return sample_oligo(rng, cls, mr,
+                            lengths_in_range=bool(cls_config.extra.get("lengths_in_range")))
     if cls in ("peg", "ppg", "plga"):
         return sample_polymer(rng, cls, mr)
     if cls == "glycan":

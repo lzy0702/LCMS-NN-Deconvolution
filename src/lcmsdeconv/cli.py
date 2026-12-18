@@ -531,7 +531,8 @@ def synth(preset, out, peaks, minutes, rate, saturate, switch_polarity, seed):
         "oligo": ([ClassConfig("ps_rna", (4000.0, 25000.0)), ClassConfig("rna", (4000.0, 25000.0))], "iprp", -1),
         # a guide RNA (about 100 nt, 32 kDa) and its n-1 family: the run the
         # iprp_neg_long_rna method reads
-        "long_rna": ([ClassConfig("rna", (28000.0, 36000.0))], "iprp", -1),
+        "long_rna": ([ClassConfig("rna", (28000.0, 36000.0), extra={"lengths_in_range": True})],
+                     "iprp", -1),
         "polymer": ([ClassConfig("peg", (1000.0, 20000.0))], "polymer", 1),
         "small_molecule": ([ClassConfig("small_molecule", (150.0, 900.0))], "rplc", 1),
         "mixture": (list(DEFAULT_CLASSES), "rplc", 1),

@@ -149,3 +149,23 @@ def test_a_resin_made_peptide_charges_by_its_basic_sites():
     (main, _a), (des_r, _b) = member_distributions(cfg, members, library, {}, rng)
     assert set(main) <= {1, 2, 3, 4} and 2.2 < mean_charge(main) < 3.1
     assert mean_charge(des_r) < mean_charge(main) and max(des_r, key=des_r.get) == 2
+
+
+def test_an_oligonucleotide_drawn_within_its_mass_range_only_when_asked():
+    """By default the length is drawn from 5 up to the range's upper mass (the draw every
+    recipe was made with, kept bit for bit); lengths_in_range keeps the mass inside the range."""
+    from lcmsdeconv.chem.classes import get_class
+    from lcmsdeconv.synth.compounds import ClassConfig, sample_compound
+
+    residue = get_class("rna").unit_avg_mass
+    rng = np.random.default_rng(3)
+    old = [sample_compound(rng, ClassConfig("rna", (28000.0, 36000.0))).meta["n"]
+           for _ in range(40)]
+    rng = np.random.default_rng(3)
+    ref = [min(int(rng.integers(5, max(6, int(36000.0 / residue)))), 120) for _ in range(40)]
+    assert old == ref and min(old) < 28000.0 / residue
+    rng = np.random.default_rng(3)
+    cc = ClassConfig("rna", (28000.0, 36000.0), extra={"lengths_in_range": True})
+    masses = [sample_compound(rng, cc).mass for _ in range(40)]
+    assert all(28000.0 - residue < m < 36000.0 + residue for m in masses)
+    assert max(masses) - min(masses) > 4000.0

@@ -38,6 +38,27 @@ default preset list):
   lists every rendered form, related species and UV peak, so that identification, splits and the UV
   purity can be checked against it; the truth object also keeps each UV peak's noise-free trace
   (``uv_traces``). The generator's own settings (``--generator``) do not apply to it.
+
+Five more presets (none a default) hold spectra unlike those the charge networks were trained
+on, to measure a network against the comb outside its training:
+
+* ``long_rna``: a guide-RNA-sized RNA (28-36 kDa) and its impurities on a time-of-flight
+  instrument, the ``iprp_neg_long_rna`` method.
+* ``mab_tof``: an intact antibody (145-150 kDa, denatured) whose co-eluting forms are its Fc
+  glycoform pairs and its C-terminal lysine variant (:data:`MAB_FORMS`), the
+  ``rplc_pos_protein`` method.
+* ``adc_tof``: the same antibody carrying 0-8 payloads of one mass (a lysine-linked
+  conjugate: the drug-to-antibody ratio Poisson, truncated at 8), each with the three main
+  glycoform pairs (:data:`ADC_FORMS`).
+* ``mab_native``: ``mab_tof``'s antibody sprayed native (low charges, high m/z), the
+  ``sec_native`` method.
+* ``peptide_unit``: ``peptide_qtof``'s resin-made peptides at unit resolution (resolving power
+  1 200-2 000, the regime of a triple quadrupole's or an ion trap's full scan), the peptide
+  method told so.
+
+The antibody presets replace the generator's random impurities by these forms
+(:func:`antibody_forms`): their masses and amounts are relative to the main form, which is the
+antibody mass the class range draws (for the conjugate, its most abundant drug load).
 """
 
 from __future__ import annotations
@@ -45,10 +66,12 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -104,6 +127,25 @@ PRESETS = {
     # oligo_iprp_centroid is the oligo_iprp run centroided: the same entry, and make_run builds it
     # from its base preset's
     "oligo_iprp_centroid": _OLIGO_IPRP,
+    # spectra unlike the charge networks' training (see the module docstring); not defaults
+    "long_rna": (dict(classes=[ClassConfig("rna", (28000.0, 36000.0),
+                                           extra={"lengths_in_range": True})],
+                      mode="iprp", polarity=-1,
+                      instrument_kind="tof", resolution_range=(20000.0, 40000.0)),
+                 "iprp_neg_long_rna"),
+    "mab_tof": (dict(classes=[ClassConfig("peptide", (145000.0, 150000.0))], mode="rplc",
+                     polarity=1, instrument_kind="tof", resolution_range=(20000.0, 40000.0)),
+                "rplc_pos_protein"),
+    "adc_tof": (dict(classes=[ClassConfig("peptide", (145000.0, 150000.0))], mode="rplc",
+                     polarity=1, instrument_kind="tof", resolution_range=(20000.0, 40000.0)),
+                "rplc_pos_protein"),
+    "mab_native": (dict(classes=[ClassConfig("peptide", (145000.0, 150000.0))], mode="native",
+                        esi_mode="native", polarity=1, instrument_kind="tof",
+                        resolution_range=(15000.0, 25000.0)), "sec_native"),
+    "peptide_unit": (dict(classes=[ClassConfig("peptide", (800.0, 6000.0),
+                                               extra={"synthesis": "spps"})], mode="rplc",
+                          polarity=1, instrument_kind="tof",
+                          resolution_range=(1200.0, 2000.0)), "qtof_rplc_pos_peptide"),
     "oligo_rda": (dict(classes=[ClassConfig("ps_dna", (6000.0, 10000.0))], mode="iprp", polarity=-1,
                        instrument_kind="tof", resolution_range=(15000.0, 15000.0)),
                   "rda_iprp_neg_oligo"),
@@ -155,10 +197,29 @@ PRESET_BUILDS: dict[str, dict] = {
                                                     "fwhm": (0.1, 0.25)},
                "wash": {"rt": 10.0, "height_au": (0.005, 0.03), "fwhm": (1.0, 1.5)}},
     }},
+    # the antibody presets' co-eluting forms (antibody_forms): MAB_FORMS, or for the conjugate
+    # ADC_FORMS at every drug load whose share of the most abundant load's is min_share or more
+    "mab_tof": {"antibody": {"forms": "mab", "min_share": 1e-3}},
+    "mab_native": {"antibody": {"forms": "mab", "min_share": 1e-3}},
+    "adc_tof": {"antibody": {"forms": "adc", "payload_da": (950.0, 1350.0),
+                             "dar_mean": (2.5, 4.5), "max_dar": 8, "min_share": 1e-3}},
 }
 
+#: an IgG1's forms beside G0F/G0F: (name, average mass shift in Da, amount relative to G0F/G0F
+#: drawn log-uniform in the range). Hex 162.14, fucose 146.14, Man5 against G0F -228.25 (HexNAc2Hex5
+#: against HexNAc4Hex3Fuc), a heavy chain's C-terminal lysine 128.17
+MAB_FORMS = (("G0F/G1F", 162.14, (0.6, 1.1)), ("G1F/G1F", 324.28, (0.25, 0.6)),
+             ("G1F/G2F", 486.42, (0.05, 0.2)), ("G2F/G2F", 648.56, (0.01, 0.06)),
+             ("G0/G0F", -146.14, (0.03, 0.12)), ("Man5/G0F", -228.25, (0.01, 0.05)),
+             ("+K", 128.17, (0.03, 0.3)))
+#: the glycoform pairs every drug load of the conjugate carries (G0F/G0F at 1)
+ADC_FORMS = (("G0F/G0F", 0.0, (1.0, 1.0)), ("G0F/G1F", 162.14, (0.6, 1.1)),
+             ("G1F/G1F", 324.28, (0.25, 0.6)))
+
 #: method settings a preset changes after ``Method.load`` (dotted paths)
-PRESET_METHOD: dict[str, dict] = {"oligo_rda": {"acquisition.lock_mass_mz": None}}
+PRESET_METHOD: dict[str, dict] = {"oligo_rda": {"acquisition.lock_mass_mz": None},
+                                  # the regime the run was rendered in
+                                  "peptide_unit": {"instrument.resolution": 1500.0}}
 
 GENERATORS = {
     "default": {},
@@ -213,12 +274,60 @@ def make_run(preset: str, seed: int, n_peaks: int = 2, rt_range: tuple[float, fl
     if "rda" in build:
         # one of the two conjugate-like species is strong in every run, the first on even seeds
         run, truth = make_oligo_rda_run(cfg, rng, build["rda"], strong_conjugate=int(seed) % 2)
+    elif "antibody" in build:
+        # the generator's impurity sampler replaced by the antibody's forms for this run only
+        import lcmsdeconv.synth.chromatography as chromatography
+
+        with mock.patch.object(chromatography, "sample_impurities",
+                               antibody_forms(build["antibody"])):
+            run, truth = generate_run(cfg, rng, n_peaks=n_peaks, rt_range=rt_range,
+                                      scan_rate_hz=scan_rate_hz)
     else:
         run, truth = generate_run(cfg, rng, n_peaks=n_peaks, rt_range=rt_range,
                                   scan_rate_hz=scan_rate_hz)
         if "centroid" in build:
             run = centroided(run, float(build["centroid"]["min_snr"]))
     return run, truth, method, cfg
+
+
+def antibody_forms(spec: dict):
+    """A stand-in for the generator's impurity sampler (``sample_impurities``, same arguments)
+    that returns an antibody's co-eluting forms, ``(Compound, amount relative to the main
+    form)``, each form's mass the main form's plus its shift (average masses, as the generator
+    draws them). ``spec["forms"]``: ``"mab"`` gives :data:`MAB_FORMS`; ``"adc"`` gives
+    :data:`ADC_FORMS` at every drug load 0..max_dar, the load Poisson with a mean drawn in
+    ``dar_mean`` and the payload's mass drawn in ``payload_da``, the main form being the most
+    abundant load's G0F/G0F. Forms below ``min_share`` of the main are left out."""
+
+    def forms(rng, parent, parent_id, max_impurities=0, abundance_range=(0.0, 0.0)):
+        def amount(lohi):
+            lo, hi = lohi
+            return float(lo) if lo == hi else float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+
+        if spec["forms"] == "mab":
+            shifts = [(name, dm, amount(r)) for name, dm, r in MAB_FORMS]
+        else:
+            payload = float(rng.uniform(*spec["payload_da"]))
+            lam = float(rng.uniform(*spec["dar_mean"]))
+            loads = range(int(spec["max_dar"]) + 1)
+            p = np.array([math.exp(k * math.log(lam) - lam - math.lgamma(k + 1)) for k in loads])
+            main = int(np.argmax(p))
+            glyco = [(name, dm, amount(r)) for name, dm, r in ADC_FORMS]
+            shifts = [(f"DAR {k} {name}", (k - main) * payload + dm, float(p[k] / p[main]) * g)
+                      for k in loads for name, dm, g in glyco if not (k == main and dm == 0.0)]
+        out = []
+        for name, dm, share in shifts:
+            if share < spec["min_share"]:
+                continue
+            mass = parent.mass + dm
+            pat = class_isotope_pattern(mass, parent.compound_class)
+            pat = pat.shifted(mass - pat.average_mass)
+            out.append((Compound(mass, parent.compound_class, pat, name=f"{parent.name} [{name}]",
+                                 parent_id=parent_id, kind="impurity", meta={"delta": dm}),
+                        share))
+        return out
+
+    return forms
 
 
 def centroided(run, min_snr: float = 3.0):

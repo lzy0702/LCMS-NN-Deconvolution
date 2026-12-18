@@ -16,6 +16,8 @@ copolymer its mean composition, are set against the truth. The settings:
 
     python scripts/polymer_series_check.py --cases peg_nh4,peg_h,ps80_nh4,poloxamer,plga,ppg_scan --seeds 1-3
 
+``--model PATH.onnx`` reads the charges with a trained network instead of the comb.
+
 prints, per setting and series, the relative errors of Mn and Mw (mean and largest over the
 seeds), the chain lengths found against the true ones, and the copolymers' composition error.
 The amounts are the synthetic signal: the check measures what the analysis reads from the
@@ -91,13 +93,13 @@ def _truth(olig: list[dict], name: str) -> dict:
             "composition": list((comp * a[:, None]).sum(0) / a.sum())}
 
 
-def check(case: str, seed: int) -> list[dict]:
+def check(case: str, seed: int, model_path: str | None = None) -> list[dict]:
     method_name, polymer, chains, carriers, mz_range = _cases()[case]
     m = Method.load(method_name)
     m.polymer.polymer = polymer
     run, olig = render_polymer_run(chains, m.instrument, np.random.default_rng(seed),
                                    carriers=carriers, mz_range=mz_range)
-    res = process_run(run, m)
+    res = process_run(run, m, model_path=model_path)
     series = (res.polymer or {}).get("series") or []
     out = []
     for ch in chains:
@@ -106,7 +108,8 @@ def check(case: str, seed: int) -> list[dict]:
         got = [s for s in series if s.get("end_group") and not s.get("ion_form")
                and Formula(s["end_group"]["formula"] or {}) == want]
         row = {"case": case, "seed": seed, "series": ch.name, "found": bool(got),
-               "truth": t, "scan": bool((res.polymer or {}).get("scan"))}
+               "truth": t, "scan": bool((res.polymer or {}).get("scan")),
+               "n_species": len(res.species)}
         if got:
             s = max(got, key=lambda s: s["amount"])
             row.update({"mn_err": s["mn"] / t["mn"] - 1, "mw_err": s["mw"] / t["mw"] - 1,
@@ -121,13 +124,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--cases", default=",".join(_cases()))
     ap.add_argument("--seeds", default="1-3")
+    ap.add_argument("--model", default=None, help="a charge network (.onnx); default the comb")
     args = ap.parse_args()
     for case in args.cases.split(","):
-        rows = [r for seed in _seeds(args.seeds) for r in check(case, seed)]
+        rows = [r for seed in _seeds(args.seeds) for r in check(case, seed, args.model)]
         for name in dict.fromkeys(r["series"] for r in rows):
             rs = [r for r in rows if r["series"] == name]
             ok = [r for r in rs if r["found"]]
-            line = f"{case:10s} {name:28s} found {len(ok)}/{len(rs)}"
+            line = (f"{case:10s} {name:28s} found {len(ok)}/{len(rs)}"
+                    f"  species/run {np.mean([r['n_species'] for r in rs]):.0f}")
             if ok:
                 mn = [abs(r["mn_err"]) for r in ok]
                 mw = [abs(r["mw_err"]) for r in ok]
