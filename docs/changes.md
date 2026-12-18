@@ -26,10 +26,16 @@ the method sets none.
 - **A method and a synthetic preset for long RNA** (`iprp_neg_long_rna`,
   `synth --preset long_rna`): the ion-pairing oligonucleotide method with RNA as the compound
   class, 5 000-50 000 Da, z 5-60 (a 48 kDa fragment carries up to 60 charges over m/z 800-2500)
-  and a 1 Da linking floor, the average mass primary. The preset renders a 75-100 nt RNA with its
-  n-1, n+1, cyanoethyl, PS->PO and 2'-O-methyl family. On its runs the main species are found to
-  1.0-1.7 ppm, against 5.6-17.2 ppm with the oligonucleotide method, and nothing below 1 % is
-  found at this size (docs/validation.md, "Long RNA").
+  and a 1 Da linking floor, the average mass primary. The preset renders an 88-111 nt RNA
+  (28-36 kDa) with its n-1, n+1, cyanoethyl, PS->PO and 2'-O-methyl family. On its runs the main
+  species are found to 1.0-2.4 ppm, against 4.1-7.2 ppm with the oligonucleotide method, and
+  nothing below 1 % is found at this size (docs/validation.md, "Long RNA").
+- **An oligonucleotide's length drawn inside its class's mass range, when asked**
+  (`ClassConfig.extra["lengths_in_range"]`): `sample_oligo` drew the length from the range's
+  upper mass only, so the long-RNA preset rendered species from a few kDa up instead of
+  28-36 kDa. The flag is set by the long-RNA presets (`synth --preset long_rna`,
+  `scripts/benchmark_synth.py --presets long_rna`); without it the draw is unchanged, so the
+  training recipes and the other presets give the same runs as before.
 - **The 5' cap of an mRNA or guide RNA**: `cap1` (Cap1, m7GpppNm, the net C12H18N5O13P3 including
   the first nucleotide's 2'-O-methyl) among the nucleic-acid end groups, with its uncapped (ppp,
   pp), Cap0 (-CH2) and unmethylated-cap impurities, the last marked as having the same mass as

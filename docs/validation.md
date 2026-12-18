@@ -276,7 +276,7 @@ methods): none reported a polymer series.
 ## Long RNA (guide RNA, mRNA fragments)
 
 `iprp_neg_long_rna` is `iprp_neg_oligo` with RNA as the compound class, 5 000-50 000 Da, z 5-60
-and a 1 Da linking floor. `synth --preset long_rna` renders a 75-100 nt RNA (24-32 kDa) with its
+and a 1 Da linking floor. `synth --preset long_rna` renders an 88-111 nt RNA (28-36 kDa) with its
 n-1, n+1, cyanoethyl, PS->PO and 2'-O-methyl family at a time-of-flight's resolving power, where
 the isotopes are not resolved:
 
@@ -286,27 +286,33 @@ lcmsdeconv process runs/lrna/run.mzML --method iprp_neg_long_rna --out runs/lrna
 cp runs/lrna/truth.json runs/lrna/out/ && lcmsdeconv evaluate runs/lrna/out
 ```
 
-| seed | true components | species listed | >= 10 % | 1-10 % | below 1 % | median mass error |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 10 | 15 | 2/2 | 2/4 | 0/3 | 1.0 ppm |
-| 2 | 9 | 15 | 2/2 | 2/5 | 0/2 | 1.7 ppm |
-| 3 | 10 | 9 | 2/2 | 2/2 | 0/6 | 1.5 ppm |
+| seed | true masses | true components | species listed | >= 10 % | 1-10 % | below 1 % | median mass error |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 31.2-34.5 kDa | 10 | 26 | 2/2 | 2/4 | 0/3 | 1.6 ppm |
+| 2 | 29.9-35.1 kDa | 9 | 11 | 2/2 | 2/5 | 0/2 | 1.0 ppm |
+| 3 | 32.8-35.4 kDa | 10 | 8 | 2/2 | 2/2 | 0/6 | 2.4 ppm |
 
-One run takes about 16 s. The same three runs read with `iprp_neg_oligo` matched the same
-components in every tier, but with median mass errors of 8.2, 17.2 and 5.6 ppm (0.2-0.6 Da at
-30 kDa, enough to confuse a PS->PO form with the main species) and listed 7, 7 and 8 species.
-Naming the compound class is what buys the accuracy, not the charge range: the oligonucleotide
-method with RNA as the class and its own z 2-40 reached 1.0-1.7 ppm as well, and listed 22, 12
-and 7 species. The wider charge range is what the size needs - a 48 kDa fragment carries up to
-60 charges over m/z 800-2500 - and costs little: narrowing it to z 10-50 lost a 1-10 % component
-on seed 1 and listed no fewer species.
+The same three runs read with `iprp_neg_oligo` matched the same components in every tier, but
+with median mass errors of 7.2, 6.4 and 4.1 ppm (0.14-0.24 Da at 33 kDa) and listed 14, 7 and 13
+species. Naming the compound class is what buys the accuracy, not the charge range: the
+oligonucleotide method with RNA as the class and its own z 2-40 reached the same 1.0-2.4 ppm,
+and listed 18, 8 and 7 species. The wider charge range is what the upper end of the size range
+needs - a 48 kDa fragment carries up to 60 charges over m/z 800-2500 - and at 30-35 kDa it
+neither gains nor costs: narrowing it to z 10-50 matched the same components with the same
+errors and listed 27, 13 and 8 species.
 
-Nothing below 1 % was found at this size, and the species lists hold more entries than there are
-true components. Both have the same cause: under an unresolved 30 kDa envelope, a -16 Da
-(PS->PO) or +329 Da (n+1) form at a few per mille is not separable from the main species' own
-envelope, and what the fit leaves over is reported as species a few hundred daltons from the
-main one. They are what the review page is for; the decoy estimate above measures how many to
-expect.
+An earlier version of this table came from runs whose RNA length was drawn without the preset's
+lower mass (`synth.compounds.sample_oligo` took only the upper one), so they held species from
+a few kDa up; the preset now draws lengths inside its range (`lengths_in_range`), and the table
+above is from the corrected runs. The method's findings did not change: the same tiers were
+found, and the claim that z 10-50 lost a 1-10 % component did not hold on the corrected runs.
+
+Nothing below 1 % was found at this size, and on two of the three runs the species list holds
+more entries than there are true components. Both have the same cause: under an unresolved
+30 kDa envelope, a -16 Da (PS->PO) or +329 Da (n+1) form at a few per mille is not separable
+from the main species' own envelope, and what the fit leaves over is reported as species a few
+hundred daltons from the main one. They are what the review page is for; the decoy estimate
+above measures how many to expect.
 
 ## Antibody and ADC targets
 
