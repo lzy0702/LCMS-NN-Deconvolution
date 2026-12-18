@@ -113,6 +113,12 @@ class SynthConfig:
     #: zero-padded tail (a comb-view LadderNet's input; no draws, so the frames are otherwise
     #: those drawn without it)
     measured_channel: bool = False
+    #: share of frames whose scene holds a polymer: one to three series of chain lengths, every
+    #: oligomer at the charges its mass favours and carried by ammonium, proton, sodium or
+    #: potassium ions (``synth.polymer.sample_training_series``), beside the compounds of
+    #: ``classes`` (``n_main_range`` (0, 1) makes those optional). No draw while it is 0, so
+    #: frames are drawn exactly as before
+    polymer_prob: float = 0.0
 
 
 #: settings added after resumable training runs existed, with the values every earlier run had:
@@ -120,7 +126,8 @@ class SynthConfig:
 LATER_DEFAULTS = {"scan_range": "sticks", "background_strong_prob": 0.0,
                   "oligo_real_like_prob": 0.0, "iso_channels": False, "measured_channel": False,
                   "oligo_single_state_prob": 0.0, "oligo_single_state_max_mass": None,
-                  "iso_any_instrument": False, "iso_neighbour_share": False}
+                  "iso_any_instrument": False, "iso_neighbour_share": False,
+                  "polymer_prob": 0.0}
 
 
 def settings_repr(obj) -> str:

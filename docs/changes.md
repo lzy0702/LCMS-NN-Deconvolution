@@ -6,6 +6,15 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Recipe v7 for the charge networks: low resolving power and polymer series**
+  (`--recipe v7`, what `gpu_training` now trains; docs/training.md, "Recipe v7"). v6's spectra
+  keep 78 % of the training; the rest are spectra at a resolving power of 1 000-5 000 (peptides
+  with the isotope channels as the peptide method reads them, proteins and small molecules,
+  oligonucleotides) and polymer series (`SynthConfig.polymer_prob`,
+  `synth.polymer.sample_training_series`: PEG and its ethers, PPG, poloxamer, PLA, PCL,
+  polyglycerol, polysorbates, carried by ammonium, protons, sodium or potassium; PLGA left out
+  so that the polymer check keeps a series no network has seen). Earlier recipes' spectra and
+  resume fingerprints are unchanged.
 - **The web page reads charges with the comb or a v6 network** (`deconvolution.model`, shown
   in the settings as 「电荷读取（电荷网络模型）」, no longer an advanced setting). The build
   packs onnxruntime-web 1.31.1 (WebAssembly, one thread) and the GPU package's two v6 networks

@@ -17,6 +17,7 @@ from .config import SynthConfig
 from .impurities import sample_contaminant, sample_impurities
 from .labels import build_labels
 from .noise import NoiseConfig, add_noise
+from .polymer import sample_training_series
 from .render import (
     ComponentInstance,
     Scene,
@@ -67,6 +68,11 @@ def sample_scene(cfg: SynthConfig, rng: np.random.Generator, library: AdductLibr
                                                                    real_like=real_like)):
             components.append(ComponentInstance(comp, main_intensity * rel, cd, adducts))
         cid = len(components)
+    polymer = bool(cfg.polymer_prob > 0 and rng.random() < cfg.polymer_prob)
+    if polymer:
+        base = float(np.exp(rng.uniform(np.log(cfg.base_intensity_range[0]),
+                                        np.log(cfg.base_intensity_range[1]))))
+        components += sample_training_series(rng, base, min(cfg.z_max, 40))
     if rng.random() < cfg.contaminant_prob:
         comp, rel = sample_contaminant(rng, cfg.classes)
         cd = charge_distribution(comp.mass, comp.compound_class, cfg.esi_mode, cfg.polarity, rng,
@@ -77,6 +83,8 @@ def sample_scene(cfg: SynthConfig, rng: np.random.Generator, library: AdductLibr
     meta = {"propensities": props}
     if cfg.oligo_real_like_prob > 0:
         meta["oligo_real_like"] = real_like
+    if cfg.polymer_prob > 0:
+        meta["polymer"] = polymer
     return Scene(components, cfg.polarity, library, meta=meta)
 
 
@@ -355,6 +363,8 @@ def generate_frame_profile(cfg: SynthConfig, rng: np.random.Generator,
         meta["isotope_neighbour_share"] = True
     if "oligo_real_like" in scene.meta:
         meta["oligo_real_like"] = scene.meta["oligo_real_like"]
+    if "polymer" in scene.meta:
+        meta["polymer"] = scene.meta["polymer"]
     return FrameSample(feats, labels["topk_z"], labels["topk_w"], labels["heat"], b0,
                        scene.truths(), meta)
 

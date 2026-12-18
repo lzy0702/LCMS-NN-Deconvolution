@@ -61,6 +61,11 @@ Examples:
         --head-chunk 16/none --gpu-speedups index_select/none --max-hours 3.5 \
         --out runs/ladder_v5_window.pt,runs/ladder_v5_comb.pt
 
+    # v7: v6 with spectra at a resolving power of 1 000-5 000 and polymer series (what the GPU
+    # package trains, gpu_training/train_all.py)
+    python scripts/train_charge_net.py --recipe v7 --iso-channels --view window,comb \
+        --out runs/ladder_v7_window.pt,runs/ladder_v7_comb.pt
+
     # export for inference (ONNX + JSON sidecar next to it)
     lcmsdeconv export-onnx runs/ladder_stage1.pt -o runs/ladder_stage1.onnx
 
@@ -270,8 +275,65 @@ V6_PEPTIDE_WEIGHT = 0.15
 V6_PEPTIDE_MASS = (800.0, 6000.0)
 V6_PEPTIDE_RESOLUTION = (40000.0, 55000.0)
 
+def mixture_v7(window: int = V3_WINDOW, background_ions: int | None = None
+               ) -> list[tuple[float, SynthConfig]]:
+    """Recipe v7 (experimental): :func:`mixture_v6` with low resolving power and polymer series.
+
+    v6's networks list extra species where its spectra stop short (docs/training.md, "v6 on
+    spectra outside its recipe"): at a resolving power of 1 000-5 000, where no isotope is
+    resolved, and on dense polymer series. Four components take :data:`V7_WEIGHTS` of the spectra
+    (the six of v6 keep their proportions in the rest), all on a time-of-flight instrument over
+    an instrument's scan range and with v3's background:
+
+    - ``low_peptide``: v6's resin-made peptides at :data:`V7_LOW_RESOLUTION`, with the
+      isotope-charge channels as the bundled peptide method reads them (its reader reads little
+      there, and the channels' isotope limit says so);
+    - ``low_general``: peptides and proteins of 0.6-40 kDa, small molecules and PEG at that
+      resolving power, without the channels, positive mode;
+    - ``low_oligo``: oligonucleotides of 1.5-15 kDa at that resolving power in negative
+      ion-pairing mode, half the frames charged as real ion-pairing runs are;
+    - ``polymer``: one to three polymer series (``SynthConfig.polymer_prob``,
+      ``synth.polymer.sample_training_series``: PEG and its ethers, PPG, poloxamer, PLA, PCL,
+      polyglycerol, polysorbates; PLGA left out) with up to one protein or small molecule
+      beside them, at 2 000-40 000, without the channels (the polymer methods do not read
+      isotope charges)."""
+    v6 = mixture_v6(window, background_ions)
+    rest = 1.0 - sum(V7_WEIGHTS.values())
+    mix = [(w * rest, cfg) for w, cfg in v6]
+    proteins, oligos, peptides = v6[0][1], v6[1][1], v6[-1][1]
+    assert proteins.instrument_kind == "tof" and oligos.polarity == -1
+    assert peptides.iso_any_instrument
+    low = V7_LOW_RESOLUTION
+    parts = {
+        "low_peptide": replace(peptides, classes=list(peptides.classes), resolution_range=low),
+        "low_general": replace(proteins, resolution_range=low, classes=[
+            ClassConfig("peptide", (600.0, 40000.0), 1.5),
+            ClassConfig("small_molecule", (150.0, 1500.0), 0.8),
+            ClassConfig("peg", (500.0, 8000.0), 0.5)]),
+        "low_oligo": replace(oligos, resolution_range=low, oligo_real_like_prob=0.5,
+                             classes=[ClassConfig(c, (1500.0, 15000.0))
+                                      for c in ("dna", "rna", "ps_dna", "ps_rna")]),
+        "polymer": replace(proteins, resolution_range=V7_POLYMER_RESOLUTION,
+                           n_main_range=(0, 1), polymer_prob=1.0, classes=[
+                               ClassConfig("peptide", (2000.0, 60000.0)),
+                               ClassConfig("small_molecule", (150.0, 1500.0))]),
+    }
+    mix += [(V7_WEIGHTS[name], parts[name]) for name in V7_WEIGHTS]
+    return mix
+
+
+#: recipe v7: the share of each new component, the low resolving power and the polymer frames'
+#: resolving power
+V7_WEIGHTS = {"low_peptide": 0.06, "low_general": 0.04, "low_oligo": 0.03, "polymer": 0.09}
+V7_LOW_RESOLUTION = (1000.0, 5000.0)
+V7_POLYMER_RESOLUTION = (2000.0, 40000.0)
+
 #: the whole-spectrum recipes, by name
-RECIPES = {"v3": mixture_v3, "v4": mixture_v4, "v5": mixture_v5, "v6": mixture_v6}
+RECIPES = {"v3": mixture_v3, "v4": mixture_v4, "v5": mixture_v5, "v6": mixture_v6,
+           "v7": mixture_v7}
+
+#: the recipes whose networks read the isotope-charge channels by the method
+ISO_BY_METHOD = ("v6", "v7")
 
 
 def main():
@@ -283,12 +345,13 @@ def main():
                          "ranges, strong background, real-like ion-pairing oligonucleotides), "
                          "'v4', v3 with lone multiply charged oligonucleotides in the "
                          "real-like Orbitrap spectra, 'v5', v4 with those limited to 5 kDa "
-                         "(where the isotope reader reads them right), or 'v6', v5 with "
+                         "(where the isotope reader reads them right), 'v6', v5 with "
                          "resin-made peptides on a Q-TOF, whose spectra carry the isotope-charge "
-                         "channels")
+                         "channels, or 'v7', v6 with spectra at a resolving power of 1 000-5 000 "
+                         "and polymer series")
     ap.add_argument("--window", type=int, default=None,
                     help="LadderNet window in grid bins (default 32 768; 131 072 with --recipe "
-                         "v3 to v6)")
+                         "v3 to v7)")
     ap.add_argument("--iso-channels", action="store_true",
                     help="add the isotope-charge input channels: charge, strength and isotope "
                          "limit (LadderNet only)")
@@ -312,7 +375,7 @@ def main():
     ap.add_argument("--arch", default="ladder", choices=["ladder", "unet"])
     ap.add_argument("--model-size", default="proof", choices=["small", "proof", "full"])
     ap.add_argument("--singly-charged", default=None, choices=["drop", "ignore", "keep"],
-                    help="default: ignore (keep with --recipe v3, v4 or v5)")
+                    help="default: ignore (keep with --recipe v3 to v7)")
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--train-len", type=int, default=2000, help="frames per epoch")
     ap.add_argument("--val-len", type=int, default=64)
@@ -372,7 +435,7 @@ def main():
                          "process) instead of drawing new ones")
     ap.add_argument("--background-ions", type=int, default=None,
                     help="up to this many singly charged background ions per spectrum "
-                         "(default 40, 200 with --recipe v3, v4 or v5; more teaches the network to "
+                         "(default 40, 200 with --recipe v3 to v7; more teaches the network to "
                          "reject dense background)")
     ap.add_argument("--init", default=None, help="checkpoint to start from")
     ap.add_argument("--resume", action="store_true",
@@ -406,7 +469,7 @@ def main():
         print("WARNING: numba is not installed, so spectra are generated about 20 times slower. "
               "Install it with: pip install numba", flush=True)
     restart = args.restart
-    v3 = args.recipe in RECIPES  # v4 to v6 are v3 with other spectra
+    v3 = args.recipe in RECIPES  # v4 to v7 are v3 with other spectra
     if args.singly_charged is None:
         args.singly_charged = "keep" if v3 else "ignore"
     if args.window is None:
@@ -439,7 +502,7 @@ def main():
                       clear_pause_files=not args.keep_pause_files,
                       max_gpu_memory_gb=args.max_gpu_memory_gb,
                       window=args.window, iso_channels=args.iso_channels,
-                      iso_by_method=args.recipe == "v6" and args.iso_channels, view=views[0],
+                      iso_by_method=args.recipe in ISO_BY_METHOD and args.iso_channels, view=views[0],
                       head_chunk=chunks[0], expected_step_seconds=expected[0],
                       gpu_speedups=speedups[0], loader=loader,
                       loader_window=args.loader_window, cpu_binding=args.cpu_binding,

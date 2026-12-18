@@ -382,7 +382,7 @@ in its absolute m/z, which only the isotope-charge channels carry. The option dr
 while it is 0, so default and v3 frames, and their resume fingerprints, are unchanged
 (`tests/test_recipe_v4.py`).
 
-### Recipe v5: what the GPU package trains
+### Recipe v5
 
 `--recipe v5` is v4 with clean lone envelopes: three in four Orbitrap spectra are real-like
 (v4: half), and in those every oligonucleotide main compound of 0.9 to 5 kDa shows a single
@@ -596,10 +596,11 @@ stray second choices. Each aims at reports the restrained votes already remove
 (`deconvolution.restrain_network_votes`), and each risks weak real envelopes, which may not be
 lost; the diagnosis itself expected no gain from a retraining beyond the seed-to-seed spread.
 
-`gpu_training` trains v6 (`train_all.RECIPE`): `runs/ladder_v6_window.pt` and
-`runs/ladder_v6_comb.pt`, checked by `check_model.py` on a v6 Orbitrap spectrum. Setup measures
-the data workers on v6's spectra and records the recipe in `machine.json`; with a `machine.json`
-measured for another recipe, train_all gives no time estimate and asks for setup to run again.
+The package that trained the v6 networks (`runs/ladder_v6_window.pt` and
+`runs/ladder_v6_comb.pt`) trained v6 (`train_all.RECIPE`). It now trains v7, below. Setup
+measures the data workers on the recipe's spectra and records the recipe in `machine.json`;
+with a `machine.json` measured for another recipe, train_all gives no time estimate and asks for
+setup to run again.
 
 ### v6 on spectra outside its recipe
 
@@ -704,6 +705,44 @@ range). For the recipes' 1.5-25 kDa that changes little, five residues being abo
 benchmark presets with a higher lower mass (`oligo_iprp` 5-20 kDa, `oligo_orbitrap` 3-9 kDa,
 `oligo_rda` 6-10 kDa) render from five residues up as well, and their tables were measured so.
 Only the long-RNA presets set the flag.
+
+### Recipe v7: v6 with low resolving power and polymer series
+
+`--recipe v7` adds four kinds of spectrum to v6's six, 22 % of the spectra (`V7_WEIGHTS`; the six
+keep their proportions in the rest), all on a time-of-flight instrument over an instrument's
+scan range and with v3's background, for the two gaps the comparison above left:
+
+| component | share | spectra | resolving power | isotope-charge channels |
+| --- | --- | --- | --- | --- |
+| `low_peptide` | 6 % | v6's resin-made peptides of 0.8-6 kDa | 1 000-5 000 | as the peptide method reads them |
+| `low_general` | 4 % | peptides and proteins of 0.6-40 kDa, small molecules, PEG; positive | 1 000-5 000 | none |
+| `low_oligo` | 3 % | oligonucleotides of 1.5-15 kDa, ion-pairing, negative; half charged as real runs are | 1 000-5 000 | none |
+| `polymer` | 9 % | one to three polymer series, with up to one protein or small molecule | 2 000-40 000 | none |
+
+At a resolving power of 1 000-5 000 no isotope of a multiply charged ion is resolved: the
+charge is in the ladder alone. The bundled peptide method reads isotope charges, so its
+spectra carry the channels at that resolving power too, where the reader reads little and the
+isotope limit says so (it is far lower than at a Q-TOF's 40 000-55 000); the other methods do
+not read them on a time-of-flight instrument.
+
+A polymer frame (`SynthConfig.polymer_prob`, `synth.polymer.sample_training_series`) holds one to
+three series of `synth.polymer.TRAINING_SERIES`: PEG, mPEG, PEG dimethyl ether, PPG, poloxamer
+(EO/PO), PLA, PCL, polyglycerol and four polysorbate series (POE sorbitan, its monolaurate and
+monooleate, POE isosorbide monooleate); a further series shares the first one's units six times
+in ten, as mPEG beside PEG or a polysorbate's esters do. Each series has a mean mass of
+400-6 000 Da (4 000 for a copolymer), log-uniform, chain lengths spread as a Poisson distribution
+or, in half the series, broader (a negative binomial of shape 3-40), its own charge density (one
+charge per 400-1 500 Da at the centre of its envelope, no charge state below m/z 180) and amount;
+every oligomer is a component of its own, its ions carried by the frame's carriers (ammonium
+with protons, protons, sodium or potassium with protons: `TRAINING_CARRIERS`). PLGA (lactide with
+glycolide) is left out, glycolide with it, so that the polymer series check's PLGA stays a
+series no network has seen; the check's other series (PEG, mPEG, polysorbate, poloxamer, PPG)
+are in the recipe now.
+
+The new spectra take 0.04-0.10 s each to make here (median), less than v6's, so the data workers
+keep their pace. A v7 network reads the channels by the method, as a v6 one does
+(`ISO_BY_METHOD`). `gpu_training` trains v7: `runs/ladder_v7_window.pt` and
+`runs/ladder_v7_comb.pt`, 20 epochs of 6 000 spectra each, as v6.
 
 ### GPU speedups and the pace of an epoch
 
