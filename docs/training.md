@@ -601,6 +601,110 @@ lost; the diagnosis itself expected no gain from a retraining beyond the seed-to
 the data workers on v6's spectra and records the recipe in `machine.json`; with a `machine.json`
 measured for another recipe, train_all gives no time estimate and asks for setup to run again.
 
+### v6 on spectra outside its recipe
+
+v6's spectra stop short of several kinds the bundled methods are for: its proteins weigh 2-90 kDa
+and charge as denatured proteins do, its oligonucleotides stop at 25 kDa and its resolving power
+at 8 000, and it has no antibody (148 kDa with its glycoform pairs and C-terminal lysine, for an
+ADC a payload series on top), no native charging and no polymer series beyond the PEG class
+(`synth.polymer`'s carried series, copolymers and polysorbates are not in it). Whether that needs
+a v7 was measured first: the v6 networks of the GPU package (`ladder_v6_window.onnx`,
+`ladder_v6_comb.onnx`, test kit 2026.12.10) against the comb, which the bundled methods read with
+(`model: null`), on five presets built for those gaps and four inside the recipe, five runs each
+(seeds 1000-1004), each read with its bundled method:
+
+```bash
+python scripts/benchmark_synth.py --presets long_rna,mab_tof,adc_tof,mab_native,peptide_unit,protein_tof,peptide_qtof,oligo_iprp,polymer --runs 5
+python scripts/benchmark_synth.py --presets ... --runs 5 --model runs/ladder_v6_comb.onnx
+```
+
+`long_rna` is 28-36 kDa RNA, `mab_tof` and `adc_tof` a 145-150 kDa antibody with seven glycoform
+and lysine forms or an ADC of mean DAR 2.5-4.5 (payload 0.95-1.35 kDa) with three glycoforms per
+load, `mab_native` the antibody charged natively (`sec_native`), `peptide_unit` resin-made
+peptides at resolving power 1 200-2 000. Pooled over the five runs (tiers: detectable true
+components found / detectable; false reports that are a multiple or fraction of a true mass, or
+unexplained; seconds per run on four CPU cores with the three readers' runs side by side, so they
+compare with each other only):
+
+| preset | reader | >= 10 % | 1-10 % | 0.1-1 % | reports/run | precision | harmonic / unexplained false | median ppm | s/run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| long_rna | comb | 10/10 | 3/9 | 4/9 | 11.2 | 0.34 | 2 / 26 | 0.2 | 46 |
+| long_rna | v6 window | 10/10 | 3/9 | 4/9 | 9.4 | 0.38 | 2 / 16 | 0.2 | 64 |
+| long_rna | v6 comb | 10/10 | 3/9 | 4/9 | 9.0 | 0.42 | 1 / 15 | 0.2 | 54 |
+| mab_tof | comb | 21/31 | 18/36 | 6/12 | 29.4 | 0.31 | 50 / 49 | 12.6 | 18 |
+| mab_tof | v6 window | 27/31 | 24/36 | 8/12 | 18.6 | 0.63 | 17 / 15 | 12.7 | 33 |
+| mab_tof | v6 comb | 27/31 | 24/36 | 9/12 | 17.2 | 0.70 | 14 / 12 | 12.7 | 27 |
+| adc_tof | comb | 4/12 | 46/197 | 0/59 | 39.4 | 0.25 | 142 / 5 | 13.6 | 36 |
+| adc_tof | v6 window | 11/12 | 171/197 | 5/59 | 39.4 | 0.95 | 6 / 3 | 11.1 | 34 |
+| adc_tof | v6 comb | 11/12 | 171/197 | 4/59 | 39.2 | 0.95 | 5 / 3 | 12.1 | 24 |
+| mab_native | comb | 30/31 | 27/36 | 13/13 | 21.2 | 0.66 | 3 / 29 | 13.0 | 5 |
+| mab_native | v6 window | 30/31 | 27/36 | 13/13 | 17.0 | 0.82 | 0 / 13 | 13.0 | 23 |
+| mab_native | v6 comb | 30/31 | 27/36 | 13/13 | 16.2 | 0.86 | 0 / 10 | 13.0 | 8 |
+| peptide_unit | comb | 5/10 | 2/4 | 3/8 | 4.2 | 0.57 | 5 / 2 | 25.4 | 1 |
+| peptide_unit | v6 window | 8/10 | 2/4 | 5/8 | 10.2 | 0.39 | 8 / 21 | 24.1 | 19 |
+| peptide_unit | v6 comb | 9/10 | 4/4 | 4/8 | 7.4 | 0.54 | 8 / 6 | 25.2 | 14 |
+| protein_tof | comb | 10/10 | 5/6 | 0/2 | 3.6 | 0.83 | 2 / 1 | 4.8 | 4 |
+| protein_tof | v6 window | 10/10 | 4/6 | 0/2 | 3.6 | 0.78 | 2 / 1 | 5.0 | 17 |
+| protein_tof | v6 comb | 10/10 | 4/6 | 0/2 | 3.4 | 0.82 | 2 / 0 | 5.0 | 16 |
+| peptide_qtof | comb | 10/10 | 4/4 | 5/8 | 6.8 | 0.94 | 0 / 1 | 9.4 | 2 |
+| peptide_qtof | v6 window | 10/10 | 4/4 | 5/8 | 7.2 | 0.89 | 0 / 3 | 9.4 | 10 |
+| peptide_qtof | v6 comb | 10/10 | 4/4 | 5/8 | 7.4 | 0.86 | 0 / 4 | 9.4 | 13 |
+| oligo_iprp | comb | 9/10 | 8/10 | 4/8 | 6.4 | 0.72 | 0 / 8 | 1.1 | 18 |
+| oligo_iprp | v6 window | 9/10 | 8/10 | 4/8 | 6.2 | 0.74 | 0 / 7 | 1.1 | 12 |
+| oligo_iprp | v6 comb | 9/10 | 8/10 | 4/8 | 6.0 | 0.77 | 0 / 6 | 1.1 | 19 |
+| polymer | comb | 10/10 | 8/8 | 1/3 | 5.0 | 0.80 | 0 / 2 | 0.9 | 3 |
+| polymer | v6 window | 10/10 | 8/8 | 1/3 | 5.2 | 0.77 | 1 / 2 | 0.9 | 10 |
+| polymer | v6 comb | 10/10 | 8/8 | 1/3 | 6.6 | 0.61 | 6 / 4 | 0.9 | 10 |
+
+The polymer series check (`python scripts/polymer_series_check.py --cases
+peg_nh4,peg_h,ps80_nh4,poloxamer,plga,ppg_scan --seeds 1-3`, with `--model` for a network):
+every series is found by all three readers; the mean |Mn| / |Mw| errors over the three seeds, in
+%, and the species per run:
+
+| setting | series | comb | v6 window | v6 comb | species/run |
+| --- | --- | --- | --- | --- | --- |
+| peg_nh4 | PEG | 0.02 / 0.05 | 0.02 / 0.05 | 0.02 / 0.05 | 76 / 83 / 84 |
+| peg_nh4 | mPEG | 0.90 / 0.46 | 0.40 / 1.27 | 0.42 / 1.30 | |
+| peg_h | PEG | 0.03 / 0.07 | 0.04 / 0.06 | 0.15 / 0.21 | 35 / 39 / 38 |
+| ps80_nh4 | POE sorbitan | 0.02 / 0.17 | 0.09 / 0.26 | 0.09 / 0.26 | 128 / 162 / 173 |
+| ps80_nh4 | POE sorbitan monooleate | 0.57 / 0.83 | 0.56 / 0.81 | 0.56 / 0.81 | |
+| ps80_nh4 | POE isosorbide monooleate | 0.19 / 0.28 | 0.19 / 0.28 | 0.77 / 0.48 | |
+| poloxamer | EO/PO | 3.06 / 5.28 | 4.06 / 6.30 | 1.71 / 4.66 | 37 / 44 / 43 |
+| plga | LA/GA | 8.51 / 11.73 | 4.03 / 6.79 | 3.88 / 6.38 | 29 / 44 / 43 |
+| ppg_scan | PPG | 2.09 / 0.68 | 1.75 / 0.57 | 1.77 / 0.21 | 29 / 31 / 31 |
+
+What the comparison says:
+
+- Mass is not what limits the networks. The ladder's geometry on the ln(m/z) grid does not depend
+  on it, and z up to 100 covers a 148 kDa protein's 50-70 charges. On the antibody runs both views
+  find more main forms than the comb (27 of 31 against 21) with half its false reports; on the ADC
+  runs the comb reads the crowded ladders (DAR 0-8, each with three glycoforms) at a wrong
+  charge, 142 of its 197 reports are harmonics and it finds 4 of the 12 main forms, where
+  both views find 11 at a precision of 0.95. Natively charged, the recall is the same and the
+  false reports fall from 32 to 10-13. On long RNA, the same recall and fewer false reports.
+- The mass errors are the fit's, not the reader's: the medians agree within 1 ppm except on the
+  ADC runs.
+- Where the networks add false reports: at unit resolving power they find more (the comb view
+  9/10, 4/4 and 4/8 against the comb's 5/10, 2/4 and 3/8) but the window view lists 2.4 times as
+  many species, 21 of its false reports unexplained (13 on one run); on the PEG preset the comb
+  view's precision is 0.61 against 0.80 (six harmonics). On the polymer series they list 10-35 %
+  more species per run, and read the copolymers' averages closer (PLGA Mn 8.5 % -> 3.9-4.0 %; its
+  chain lengths 9-26 against the comb's 11-20, true 4-31).
+- Inside the recipe (protein_tof, peptide_qtof, oligo_iprp) the three readers tie to within one
+  component. A network adds 5-20 s per run on a CPU.
+
+So more kinds of compound are not what a v7 needs: the networks read the charge ladder, not the
+compound, and the sizes and charge states outside the recipe read as well as or better than with
+the comb. What a v7 could target is narrower: the extra reports at 1 000-5 000 resolving power
+and on dense polymer series, i.e. such spectra and `synth.polymer`'s series in the mixture.
+
+The oligonucleotide length is drawn from a class's upper mass only, from five residues up
+(`synth.compounds.sample_oligo`; `ClassConfig.extra["lengths_in_range"]` draws it inside the
+range). For the recipes' 1.5-25 kDa that changes little, five residues being about 1.6 kDa; the
+benchmark presets with a higher lower mass (`oligo_iprp` 5-20 kDa, `oligo_orbitrap` 3-9 kDa,
+`oligo_rda` 6-10 kDa) render from five residues up as well, and their tables were measured so.
+Only the long-RNA presets set the flag.
+
 ### GPU speedups and the pace of an epoch
 
 A training step reads nothing back from the GPU but the active bins' positions (LadderNet's
