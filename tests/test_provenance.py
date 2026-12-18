@@ -58,9 +58,11 @@ def _run():
 
 
 def _method():
+    # comb v1: these runs were chosen for what v1 reads in them (a harmonic and a shared-evidence
+    # drop, a species of many pieces); the version is named so a later comb leaves them as they are
     method = Method.load("rplc_pos_protein")
     method.deconvolution.max_components = 12
-    method.deconvolution.model = "comb"
+    method.deconvolution.model = "comb@v1"
     return method
 
 
@@ -145,7 +147,7 @@ def test_without_the_flag_nothing_is_kept_or_written(run, tmp_path, monkeypatch)
     method.linking.set_aside_later_elutions = True
     result = process_run(run, method)
     switching = Method.load("small_molecule_switching")
-    switching.deconvolution.model = "comb"
+    switching.deconvolution.model = "comb@v1"
     assert process_run(_switching_run(), switching).provenance is None
     assert result.provenance is None
     assert {name for name, _value in calls} == {name for _m, name, _k in HOOKS}
@@ -183,7 +185,11 @@ def test_schema_regions_and_estimator(written, processed):
     assert (data["schema"], data["version"], data["lcmsdeconv"]) == (SCHEMA, SCHEMA_VERSION,
                                                                      lcmsdeconv.__version__)
     assert (data["run"], data["method"]) == (processed.run_name, processed.method.name)
-    assert data["estimator"] == {"kind": "comb", "z_max": 60, "isotope_charges": False}
+    from lcmsdeconv.deconv import comb_versions
+
+    assert data["estimator"] == {"kind": "comb", "z_max": 60, "isotope_charges": False,
+                                 "version": "v1",
+                                 "settings": comb_versions.BUILTIN["v1"]["settings"]}
     assert set(data["merge_steps"]) == set(MERGE_STEPS)
     assert [p.name for p in files[:1]] == ["results.json"]
     assert [p.name for p in files if p.parent == out][-2:] == ["provenance.json",
@@ -453,7 +459,7 @@ def oligo():
         models.append((self.model + dropped, subtracted[id(keep)]))
 
     method = Method.load("iprp_neg_oligo")
-    method.deconvolution.model = "comb"
+    method.deconvolution.model = "comb@v1"
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(refine, "np", NumPy())
         mp.setattr(process, "deconvolve_spectrum", watched_deconvolve)
@@ -819,7 +825,7 @@ def test_polarity_switching_figures_and_index_name_each_region_with_its_polarity
     import matplotlib.text
 
     method = Method.load("small_molecule_switching")
-    method.deconvolution.model = "comb"
+    method.deconvolution.model = "comb@v1"
     result = process_run(_switching_run(), method, provenance=True)
     assert {int(r.polarity) for r in result.regions} == {-1, 1}
     joined = [s for s in result.provenance.species

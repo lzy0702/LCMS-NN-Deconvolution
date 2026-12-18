@@ -179,7 +179,7 @@ def network_files(ndir: Path, pins: dict) -> list[dict]:
         info = json.loads(got["json"])
         if not isinstance(info, dict) or info.get("view") not in ("window", "comb"):
             fail(f"{m['name']}.json: not a charge network's sidecar (no view)")
-        out.append({"name": m["name"], "onnx": got["onnx"], "info": info})
+        out.append({"name": m["name"], "onnx": got["onnx"], "info": info, "sha256": m["onnx"]})
     return out
 
 
@@ -999,7 +999,7 @@ def build(args: argparse.Namespace) -> dict:
             "ort": ({"mjs": "ort-mjs", "wasm": "ort-wasm",
                      "version": pins["onnxruntime_web"]["version"]} if ort is not None else None),
             "networks": [{"name": n["name"], "model": asset_id(n["name"] + ".onnx"),
-                          "info": n["info"]} for n in nets],
+                          "info": n["info"], "sha256": n["sha256"]} for n in nets],
         },
         "chunk_bytes_total": total,
         "assets": assets,

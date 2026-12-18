@@ -497,6 +497,69 @@ class Session:
             return plain(_plain_settings(method))
         return plain(settings_meta.rows(method))
 
+    # -------------------------------------------------------------- charge readers
+    def charge_readers(self) -> dict:
+        """The charge readers the settings list offers (``deconvolution.model``'s choices) and
+        the comb versions with their dates and summaries:
+        ``{"choices": [...], "combs": [{model, version, date, summary_zh, builtin}],
+        "latest": "v2", "listed": 4}``."""
+        from .. import settings_meta
+        from ..deconv import comb_versions as cv
+        from .bundle import plain
+
+        combs = []
+        for name in cv.names():
+            prof = cv.profile(name)
+            combs.append({"model": name, "version": prof["version"], "date": prof.get("date"),
+                          "summary_zh": prof.get("summary_zh", ""),
+                          "builtin": prof["version"] in cv.BUILTIN})
+        return plain({"choices": settings_meta.SPEC["deconvolution.model"]["choices_fn"](),
+                      "combs": combs, "latest": cv.LATEST, "listed": cv.WEB_LISTED})
+
+    def load_comb(self, text: str) -> dict:
+        """Load a comb profile file (its JSON text) for this session; returns
+        ``{"value": "comb@<version>", "label_zh", "profile"}``. A file of a later format or with
+        settings this program does not know is refused."""
+        from ..deconv import comb_versions as cv
+        from .bundle import plain
+
+        try:
+            p = cv.register_text(text)
+        except cv.CombProfileError as exc:
+            raise WebError("E_INPUT", str(exc), exc.message_zh) from exc
+        return plain({"value": p["model"], "label_zh": p["label_zh"], "profile": p})
+
+    def comb_profile_file(self, model: str | None = None) -> dict:
+        """A comb version's profile file to save: ``{"filename", "mime", "bytes"}`` (the latest
+        for an empty ``model``)."""
+        from ..deconv import comb_versions as cv
+
+        try:
+            version = cv.profile(model)["version"]
+            text = cv.profile_json(version)
+        except cv.CombProfileError as exc:
+            raise WebError("E_INPUT", str(exc), exc.message_zh) from exc
+        return {"filename": f"lcmsdeconv_comb_{version}.json", "mime": "application/json",
+                "bytes": text.encode("utf-8")}
+
+    def check_network(self, name: str, info_text: str) -> dict:
+        """A network file's name and its sidecar's text checked before the page opens the
+        network (:func:`lcmsdeconv.web.networks.check_sidecar`)."""
+        from . import networks
+
+        return networks.check_sidecar(name, info_text)
+
+    def add_network(self, name: str, info: dict, sha256: str | None = None,
+                    file: str | None = None) -> dict:
+        """Make a network the page has loaded, checked and dry-run available for this session;
+        returns its settings choice."""
+        import json
+
+        from . import networks
+
+        checked = networks.check_sidecar(name, json.dumps(info))
+        return networks.add_loaded(checked["name"], checked["info"], sha256, file)
+
     # -------------------------------------------------------------- the run
     def open_run(self, path, uv_csv=None, aliases=None, assume_polarity=None) -> dict:
         """Read a run (mzML, mzMLb; Thermo .raw where the reader is installed) as ``process``

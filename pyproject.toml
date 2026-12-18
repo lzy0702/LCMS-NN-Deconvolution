@@ -54,6 +54,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 lcmsdeconv = ["models/*.onnx", "models/*.json", "report/templates/*.j2", "configs/*.yaml",
+              "configs/comb/*.json",
               "data/cv/*.obo.gz", "data/cv/README.md"]
 
 [tool.ruff]

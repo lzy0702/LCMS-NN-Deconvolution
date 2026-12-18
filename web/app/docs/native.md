@@ -9,7 +9,7 @@
 | 项目 | 网页版 | 本机程序 |
 | --- | --- | --- |
 | 输入 | mzML、mzMLb | mzML、mzMLb，以及 Thermo `.raw` |
-| 电荷判断 | 默认峰梳估计器（comb）；可选内置的 v6 网络（窗口视图、comb 视图），见[电荷读取](settings.md#charge-reader) | 默认峰梳估计器（装有 `charge_unet.onnx` 时用它）；v6 网络放进 `models` 目录后按同样的名字选用，方法文件中也可写 ONNX 文件路径 |
+| 电荷判断 | 默认峰梳估计器（comb，最新版）；可选峰梳的最新 4 个版本、内置的 v6 网络（窗口视图、comb 视图），也可载入峰梳文件与其它网络，见[电荷读取](settings.md#charge-reader) | 默认峰梳估计器（装有 `charge_unet.onnx` 时用它）；v6 网络放进 `models` 目录后按同样的名字选用，方法文件中也可写 ONNX 文件路径 |
 | 计算 | 浏览器中（WebAssembly），CPU | 本机 Python，CPU（训练电荷网络时可用 GPU） |
 | 内存 | 单个引擎约 3 GB 上限 | 只受电脑内存限制 |
 | 输出 | 页面、审阅文件、最终结果、Excel、Word、PDF、results.json、species.csv | results.json、species.csv、HTML 报告等 |
@@ -32,7 +32,7 @@
 lcmsdeconv process run.mzML --method iprp_neg_oligo --out results/
 ```
 
-`--method` 可以是内置方法名（`lcmsdeconv methods` 列出全部）或方法 YAML 文件的路径。网页版设置表中改动过的设置，在 YAML 中改为同样的值即可（键相同，见[设置](settings.md)）；网页版的「电荷读取」就是方法中的 `deconvolution.model`：空或 `comb` 为峰梳估计器；`ladder_v6_window`、`ladder_v6_comb` 需先把 GPU 训练包中同名的 `.onnx` 与 `.json` 复制到 lcmsdeconv 的 `models` 目录。“处理”页可查看所选内置方法的 YAML（“查看方法文件（YAML）”）；Excel 的“设置与版本”表列出本次处理的全部设置。
+`--method` 可以是内置方法名（`lcmsdeconv methods` 列出全部）或方法 YAML 文件的路径。网页版设置表中改动过的设置，在 YAML 中改为同样的值即可（键相同，见[设置](settings.md)）；网页版的「电荷读取」就是方法中的 `deconvolution.model`：空或 `comb` 为最新版的峰梳估计器，`comb@v1` 等为指定版本（也可写峰梳文件 `.json` 的路径，见[峰梳的版本](settings.md#comb-versions)）；`ladder_v6_window`、`ladder_v6_comb` 需先把 GPU 训练包中同名的 `.onnx` 与 `.json` 复制到 lcmsdeconv 的 `models` 目录。“处理”页可查看所选内置方法的 YAML（“查看方法文件（YAML）”）；Excel 的“设置与版本”表列出本次处理的全部设置。
 
 ## 运行开关与命令行选项 {#cli-switches}
 

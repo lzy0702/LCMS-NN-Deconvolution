@@ -1,0 +1,24 @@
+{
+  "format": "lcmsdeconv-comb",
+  "format_version": 1,
+  "version": "v2",
+  "date": "2026-12-18",
+  "summary_zh": "电荷梯读到 100（按方法的电荷范围）；高电荷读更多相邻电荷态（z/4 个，最多 10）；低分辨率谱图采样点之间的空档在查相邻电荷态时桥接。",
+  "settings": {
+    "ladder_z_cap": 100,
+    "neighbours": [
+      1,
+      2,
+      3
+    ],
+    "ladder_span_div": 4,
+    "ladder_span_max": 10,
+    "bridge_gaps": true,
+    "bridge_median_gap": 1.5,
+    "bridge_max_gaps": 4.0,
+    "min_snr": 3.0,
+    "isotope_z_cap": 60,
+    "isotope_resolution_factor": 2.5,
+    "isotope_agreement": 0.6
+  }
+}

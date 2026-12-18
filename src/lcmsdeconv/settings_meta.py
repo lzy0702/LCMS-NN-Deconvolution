@@ -241,16 +241,33 @@ _s("deconvolution.snr_threshold", "信噪比阈值",
    "噪声读出假物种时调高。",
    min=0.0,
    advanced=True, doc="deconvolution")
+def _model_choices() -> list[dict[str, Any]]:
+    """``deconvolution.model``'s choices as they stand: the comb (latest), its latest
+    :data:`~lcmsdeconv.deconv.comb_versions.WEB_LISTED` versions and the versions loaded from
+    files, then the named networks and the networks loaded in the page."""
+    from .deconv import comb_versions as cv
+    from .nn.infer import NAMED_NETWORKS
+    from .web import networks as wn
+
+    out = [{"value": None, "label_zh": "峰梳估计器（默认）"},
+           {"value": "comb", "label_zh": f"峰梳估计器（最新，{cv.LATEST}）"}]
+    out += [{"value": n, "label_zh": cv.label_zh(n)} for n in cv.names(cv.WEB_LISTED)]
+    nets = list(NAMED_NETWORKS) + [n for n in wn.AVAILABLE if n not in NAMED_NETWORKS]
+    out += [{"value": n, "label_zh": wn.label_zh(n)} for n in nets]
+    return out
+
+
 _s("deconvolution.model", "电荷读取（电荷网络模型）",
-   "由谱图读电荷态所用的方法。空或 comb：峰梳估计器（内置方法都用它）；ladder_v6_window、"
-   "ladder_v6_comb：GPU 训练包的 v6 电荷网络（窗口视图、comb 视图），网页版已内置，本机程序要把"
-   "文件放进 lcmsdeconv 的 models 目录（本机的方法文件中也可写 ONNX 文件的路径）。在单抗、ADC、"
-   "native 蛋白等拥挤或高质量的谱图上网络明显更好；单位分辨率与聚合物谱图上网络多报假物种，"
-   "仍以峰梳为宜。网络在网页中每个区域多用几秒到十几秒，需要 Chrome 或 Edge 137 及以上版本。",
-   choices=_c((None, "峰梳估计器（默认）"), ("comb", "峰梳估计器"),
-              ("ladder_v6_window", "v6 网络 · 窗口视图"),
-              ("ladder_v6_comb", "v6 网络 · comb 视图")),
-   doc="charge-reader")
+   "由谱图读电荷态所用的方法。空或 comb：最新版的峰梳估计器（内置方法都用它）；comb@v1、comb@v2 等："
+   "指定版本的峰梳估计器（结果的 results.json 记下所用的版本及其设定，换用旧版本可复现旧结果；网页"
+   "列出最新的 4 个版本，更早的或别处保存的版本用「载入峰梳文件…」载入其 JSON 文件）；"
+   "ladder_v6_window、ladder_v6_comb：GPU 训练包的 v6 电荷网络（窗口视图、comb 视图），网页版已内置，"
+   "本机程序要把文件放进 lcmsdeconv 的 models 目录（本机的方法文件中也可写 ONNX 文件的路径）；"
+   "其它网络在网页中用「载入网络…」载入（.onnx 及其 .json 侧车文件）。在单抗、native 蛋白等拥挤或"
+   "高质量的谱图上网络的报告更干净，ADC 上峰梳 v2 与网络相当；单位分辨率与聚合物谱图上网络多报"
+   "假物种，仍以峰梳为宜。网络"
+   "在网页中每个区域多用几秒到十几秒，需要 Chrome 或 Edge 137 及以上版本。",
+   choices_fn=_model_choices, doc="charge-reader")
 _s("deconvolution.providers", "onnxruntime 执行后端",
    "本机程序运行电荷网络所用的 onnxruntime 后端（如 CPU、CUDA）。网页版用浏览器里的 onnxruntime-web"
    "（WebAssembly，单线程），此项不起作用。",
@@ -882,7 +899,7 @@ def _row(key: str, spec_key: str, cls: type, f: dataclasses.Field, value, defaul
         "label_zh": label_prefix + spec.get("label_zh", f.name),
         "label_en": key, "help_zh": spec.get("help_zh", ""),
         **_type_of(f.type)}
-    choices = spec.get("choices")
+    choices = spec["choices_fn"]() if "choices_fn" in spec else spec.get("choices")
     if choices is not None and row["type"] in ("str", "bool"):
         row["type"] = "choice"
     if choices is not None:

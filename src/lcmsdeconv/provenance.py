@@ -181,8 +181,13 @@ def describe_estimator(predictor) -> tuple[dict, str | None]:
     "sha256": ...}, the network's file name or None)``."""
     backend = getattr(predictor, "backend", None)
     if backend == "comb":
-        return {"kind": "comb", "z_max": int(getattr(predictor, "z_max", 0)),
-                "isotope_charges": getattr(predictor, "instrument", None) is not None}, None
+        out = {"kind": "comb", "z_max": int(getattr(predictor, "z_max", 0)),
+               "isotope_charges": getattr(predictor, "instrument", None) is not None}
+        if getattr(predictor, "version", None) is not None:
+            out["version"] = predictor.version
+        if callable(getattr(predictor, "settings", None)):
+            out["settings"] = predictor.settings()
+        return out, None
     path = getattr(predictor, "model_path", None)
     if path is not None and backend in ("onnx", "torch"):
         path = Path(path)
@@ -190,6 +195,14 @@ def describe_estimator(predictor) -> tuple[dict, str | None]:
                 "sha256": _sha256(path), "view": getattr(predictor, "view", None),
                 "isotope_channels": bool(getattr(predictor, "iso_channels", False)),
                 "z_max": int(getattr(predictor, "z_max", 0))}, path.name
+    if backend == "external":  # the web page's network: its file as the page recorded it
+        src = dict(getattr(predictor, "source", None) or {})
+        file = src.get("file") or (Path(path).name + ".onnx" if path is not None else None)
+        return {"kind": "network", "backend": "onnxruntime-web", "file": file,
+                "sha256": src.get("sha256"), "loaded": bool(src.get("loaded", False)),
+                "view": getattr(predictor, "view", None),
+                "isotope_channels": bool(getattr(predictor, "iso_channels", False)),
+                "z_max": int(getattr(predictor, "z_max", 0))}, file
     return {"kind": type(predictor).__name__}, None
 
 

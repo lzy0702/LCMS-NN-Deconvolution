@@ -246,6 +246,37 @@ uiTest('process flow: file, method, settings, progress, results', async () => {
   await ctx.close();
 });
 
+uiTest('settings: the charge reader loads a comb profile file and a network', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  const row = '#settings-root .set-row[data-key="deconvolution.model"]';
+  await page.waitForSelector(row + ' #btn-load-comb', { state: 'attached' });
+  // the comb versions are on the list; a profile file adds its version and chooses it
+  const comb = JSON.stringify({ format: 'lcmsdeconv-comb', format_version: 1, version: 'v0-test',
+    date: '2026-01-01', summary_zh: '测试用', settings: { min_snr: 3 } });
+  await page.setInputFiles('#file-comb-profile', { name: 'comb_v0.json', mimeType: 'application/json', buffer: Buffer.from(comb) });
+  await page.waitForFunction(() => LCMS.ui.settings.values()['deconvolution.model'] === 'comb@v0-test');
+  assert.match(await page.textContent(row), /已载入峰梳 v0-test/);
+  assert.match(await page.textContent(row + ' select'), /v0-test（载入的峰梳文件）/);
+  assert.equal((await page.evaluate(() => LCMS.ui.settings.getOverrides()))['deconvolution.model'], 'comb@v0-test');
+  // a file that is not a profile: the row says so, the choice stays
+  await page.setInputFiles('#file-comb-profile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a": 1}') });
+  await page.waitForFunction((r) => /format 不是/.test(document.querySelector(r).textContent), row);
+  assert.equal(await page.evaluate(() => LCMS.ui.settings.values()['deconvolution.model']), 'comb@v0-test');
+  // a network needs its sidecar: alone it is refused, with it the network is chosen
+  await page.setInputFiles('#file-network', [{ name: 'ladder_v9_comb.onnx', mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2, 3]) }]);
+  await page.waitForFunction((r) => /\.json 侧车文件/.test(document.querySelector(r).textContent), row);
+  await page.setInputFiles('#file-network', [
+    { name: 'ladder_v9_comb.onnx', mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2, 3]) },
+    { name: 'ladder_v9_comb.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ view: 'comb', z_max: 100, in_ch: 8 })) }]);
+  await page.waitForFunction(() => LCMS.ui.settings.values()['deconvolution.model'] === 'ladder_v9_comb');
+  assert.match(await page.textContent(row), /已载入网络 ladder_v9_comb/);
+  assert.ok(await page.$eval(row + ' #btn-save-comb', (b) => b.disabled));
+  await shot(page, '02c_settings_charge_reader');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('settings: typed controls, checks, overrides', async () => {
   const { page, ctx, errors } = await openPage();
   await waitReady(page);

@@ -161,13 +161,102 @@ def test_a_named_network_is_looked_up_where_networks_are_installed(tmp_path, mon
     assert infer.resolve_model(None) is None
 
 
-def test_the_settings_offer_the_comb_and_both_networks():
+def test_the_settings_offer_the_comb_versions_and_both_networks():
+    from lcmsdeconv.deconv import comb_versions as cv
     from lcmsdeconv.settings_meta import SPEC
 
     row = SPEC["deconvolution.model"]
-    assert [c["value"] for c in row["choices"]] == [None, "comb", "ladder_v6_window",
-                                                     "ladder_v6_comb"]
+    combs = [f"comb@{v}" for v in reversed(cv.BUILTIN)][:cv.WEB_LISTED]
+    assert [c["value"] for c in row["choices_fn"]()] == [None, "comb", *combs,
+                                                          "ladder_v6_window", "ladder_v6_comb"]
     assert not row.get("advanced") and row["doc"] == "charge-reader"
+    assert cv.WEB_LISTED == 4 and "comb@v1" in combs and "comb@v2" in combs
+
+
+def test_comb_versions_are_not_networks():
+    for comb in ("comb@v1", "comb@v2", "comb@old-tuned", "/x/comb_v1.json"):
+        assert not networks.is_network(comb)
+
+
+def _sidecar(view="comb", **kw):
+    info = {"z_max": 100, "model_size": "full", "in_ch": 8 if view == "comb" else 7,
+            "evidence_channels": 0, "arch": "ladder", "singly_charged": "keep",
+            "grid_step": 2e-05, "window": 131072, "active_top": 24576, "iso_channels": True,
+            "iso_count": 3, "iso_by_method": True, "view": view}
+    info.update(kw)
+    return info
+
+
+@pytest.fixture
+def clean_networks():
+    saved = dict(networks.AVAILABLE), dict(networks.SOURCES)
+    yield
+    networks.AVAILABLE.clear()
+    networks.AVAILABLE.update(saved[0])
+    networks.SOURCES.clear()
+    networks.SOURCES.update(saved[1])
+
+
+def test_a_network_sidecar_is_checked_before_the_page_opens_it(clean_networks):
+    import json
+
+    from lcmsdeconv.web.api import Session, WebError
+
+    networks.register([{"name": "ladder_v6_window", "info": _sidecar("window"),
+                        "sha256": "ab" * 32}])
+    s = Session()
+    c = s.check_network("ladder_v7_comb.onnx", json.dumps(_sidecar("comb")))
+    assert (c["name"], c["in_ch"], c["length"], c["classes"]) == ("ladder_v7_comb", 8, 8192, 101)
+    c = s.check_network("v7w", json.dumps(_sidecar("window", z_max=60)))
+    assert (c["in_ch"], c["length"], c["classes"]) == (7, 131072, 61)
+    refused = [
+        ("ladder_v6_window", _sidecar("window"), "同名"),         # a packed network's name
+        ("comb", _sidecar(), "峰梳"),                             # the comb's name
+        ("x y", _sidecar(), "文件名"),                            # not a usable name
+        ("x", _sidecar(in_ch=7), "in_ch"),                        # channels: comb view needs 8
+        ("x", _sidecar("window", in_ch=8), "in_ch"),
+        ("x", _sidecar(iso_channels=False), "in_ch"),             # 4 + measured = 5
+        ("x", _sidecar(view="tile"), "view"),
+        ("x", _sidecar(arch="unet"), "ladder"),
+        ("x", _sidecar(z_max="100"), "z_max"),
+        ("x", _sidecar("window", window=1000), "window"),
+        ("x", _sidecar(grid_step=None), "grid_step"),
+    ]
+    for name, info, why in refused:
+        with pytest.raises(WebError) as e:
+            s.check_network(name, json.dumps(info))
+        assert e.value.code == "E_INPUT" and why in e.value.message_zh, (name, why)
+    with pytest.raises(WebError):
+        s.check_network("x", "{not json")
+    # the first layout (no iso_count): two isotope channels
+    side = _sidecar("window", in_ch=6)
+    del side["iso_count"]
+    assert s.check_network("v5", json.dumps(side))["in_ch"] == 6
+
+
+def test_a_loaded_network_is_offered_and_recorded(clean_networks):
+    from lcmsdeconv.provenance import describe_estimator
+    from lcmsdeconv.settings_meta import SPEC
+    from lcmsdeconv.web.api import Session
+
+    networks.register([{"name": "ladder_v6_window", "info": _sidecar("window"),
+                        "sha256": "ab" * 32}])
+    s = Session()
+    choice = s.add_network("ladder_v7_comb", _sidecar("comb"), sha256="cd" * 32,
+                           file="ladder_v7_comb.onnx")
+    assert choice == {"value": "ladder_v7_comb",
+                      "label_zh": "ladder_v7_comb（载入的网络 · comb 视图）"}
+    values = [c["value"] for c in SPEC["deconvolution.model"]["choices_fn"]()]
+    assert values[-1] == "ladder_v7_comb" and networks.is_network("ladder_v7_comb")
+    assert [c["value"] for c in s.charge_readers()["choices"]] == values
+    pred = networks.predictor("ladder_v7_comb", runner=lambda feats, n: None)
+    rec = describe_estimator(pred)[0]
+    assert rec == {"kind": "network", "backend": "onnxruntime-web", "file": "ladder_v7_comb.onnx",
+                   "sha256": "cd" * 32, "loaded": True, "view": "comb",
+                   "isotope_channels": True, "z_max": 100}
+    packed = describe_estimator(networks.predictor("ladder_v6_window",
+                                                   runner=lambda feats, n: None))[0]
+    assert packed["sha256"] == "ab" * 32 and packed["loaded"] is False
 
 
 def test_the_page_processes_a_run_with_a_packed_network_as_natively(tmp_path, monkeypatch,

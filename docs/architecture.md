@@ -90,7 +90,12 @@ deterministic **comb estimator** (`CombPredictor`): for every bin and candidate 
 multiplies the bin's log-SNR by the mean log-SNR at the positions of the same species' charge
 states z ± 1..3 on the grid, takes the best charge, and on isotope-resolved spectra (Orbitrap,
 FT-ICR) overrides it with the charge read from the isotopologue spacing 1.00336/z where that
-spacing is resolved. It reads the whole spectrum at once.
+spacing is resolved. It reads the whole spectrum at once. Its settings are versioned
+(`deconv.comb_versions`): v1 is the estimator as described, with charges up to 60; v2 (the
+default since its release) reads charges up to 100, a charge z's neighbours z ± 1..max(3, z/4)
+(at most 10), and bridges the gaps between a coarsely sampled spectrum's points on the grid
+before it looks a neighbour up (`classical.gap_filled`). A method names a version with
+`deconvolution.model: comb@v1`, and results.json records the version and its settings.
 
 The network meant to replace it is **LadderNet** (`build_model(..., arch="ladder")`,
 `training.md`). For each candidate charge it reads a learned four-layer dilated-convolution

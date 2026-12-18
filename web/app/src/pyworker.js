@@ -43,6 +43,7 @@ var T0 = performance.now();
 var mounted = [];
 var ASSETS = null;       // the asset map (Blobs), kept for the charge networks
 var NET_PLAN = null;     // {ort: {mjs, wasm}, networks: [{name, model, info}]} or null
+var NET_ORT = null;      // {mjs, wasm} where the build packs onnxruntime-web (loaded networks too)
 var ortLoading = null;   // Promise of the onnxruntime-web module
 var netSessions = {};    // name -> Promise of its InferenceSession
 
@@ -95,6 +96,7 @@ function boot(msg) {
   var plan = msg.plan, A = msg.assets, P = plan.pyodide;
   ASSETS = A;
   NET_PLAN = plan.ort && plan.networks && plan.networks.length ? { ort: plan.ort, networks: plan.networks } : null;
+  NET_ORT = plan.ort || null;
   var t0 = performance.now();
   var byName = {};
   var ids = [P.mjs, P.asm_mjs, P.wasm, P.stdlib, P.lock].concat(
@@ -161,7 +163,7 @@ function boot(msg) {
     entry = py.pyimport('lcmsdeconv.web.worker_entry');
     var v = toPlain(entry.boot(JSON.stringify({
       font_path: plan.font ? (plan.font_path || '/fonts/lcms-cjk.ttf') : null, build: msg.build,
-      networks: NET_PLAN ? NET_PLAN.networks.map(function (n) { return { name: n.name, info: n.info }; }) : []
+      networks: NET_PLAN ? NET_PLAN.networks.map(function (n) { return { name: n.name, info: n.info, sha256: n.sha256 || null }; }) : []
     })));
     v.pyodide = v.pyodide || py.version;
     v.build = msg.build;
@@ -286,7 +288,7 @@ function codeError(code, message, message_zh) {
 // ------------------------------------------------------------------ charge networks
 function ortModule() {
   if (!ortLoading) {
-    ortLoading = Promise.all([rawBytes(ASSETS[NET_PLAN.ort.mjs]), rawBytes(ASSETS[NET_PLAN.ort.wasm])])
+    ortLoading = Promise.all([rawBytes(ASSETS[NET_ORT.mjs]), rawBytes(ASSETS[NET_ORT.wasm])])
       .then(function (b) {
         return import(blobUrl(b[0])).then(function (ort) {
           ort.env.wasm.wasmBinary = b[1];
@@ -313,6 +315,91 @@ function netSession(name) {
     netSessions[name].catch(function () { delete netSessions[name]; });
   }
   return netSessions[name];
+}
+
+// A network the user loads from files (.onnx with its .json sidecar): Python checks the sidecar
+// (check_network: names, view, channels), onnxruntime-web opens the model, which must have the
+// input "features" and the outputs "charge_logits" and "apex_logit", and runs it once on zeros of
+// the sidecar's shape ([1, in_ch, length]); the logits must hold z_max + 1 classes over the
+// length. Only then is it registered (add_network) with its file's SHA-256, for this session.
+function hexOf(buf) {
+  return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+
+function pyStep(op, args) {
+  return callPy(op, JSON.stringify(args)).then(function (r) {
+    if (!r || !r.ok) {
+      var e = new Error((r && r.error && r.error.message) || op + ' failed');
+      e.lcms = (r && r.error) || { code: 'E_PY', message: op + ' failed', message_zh: '处理引擎没有返回结果', detail: '' };
+      throw e;
+    }
+    return r.value;
+  });
+}
+
+function loadNetwork(args) {
+  var onnx = args.onnx, checked, bytes, sha;
+  if (!onnx || typeof onnx.arrayBuffer !== 'function') return Promise.reject(codeError('E_INPUT', 'no .onnx file given', '请选择网络的 .onnx 文件'));
+  if (typeof args.sidecar !== 'string') return Promise.reject(codeError('E_INPUT', 'no .json sidecar given', '请同时选择网络的 .json 侧车文件'));
+  return pyStep('check_network', { name: onnx.name, info_text: args.sidecar }).then(function (c) {
+    checked = c;
+    if (!NET_ORT) throw codeError('E_INPUT', 'this page was built without onnxruntime-web', '此网页版本未内置 onnxruntime-web，不能运行电荷网络。');
+    return onnx.arrayBuffer();
+  }).then(function (buf) {
+    bytes = new Uint8Array(buf);
+    return crypto.subtle.digest('SHA-256', bytes);
+  }).then(function (d) {
+    sha = hexOf(d);
+    post({ t: 'event', id: currentId, kind: 'progress', ev: { text: 'checking network ' + checked.name,
+      text_zh: '正在检查网络 ' + checked.name + '（试运行一次）…', stage: 'network', network: checked.name } });
+    return ortModule();
+  }).then(function (ort) {
+    return ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }).catch(function (e) {
+      throw codeError('E_INPUT', 'onnxruntime-web cannot open ' + onnx.name + ': ' + errText(e).split('\n')[0],
+        '无法打开网络文件 ' + onnx.name + '（不是 onnxruntime-web 能读的 ONNX 模型）。');
+    }).then(function (sess) {
+      var ins = sess.inputNames || [], outs = sess.outputNames || [];
+      if (ins.indexOf('features') < 0 || outs.indexOf('charge_logits') < 0 || outs.indexOf('apex_logit') < 0) {
+        throw codeError('E_INPUT', onnx.name + ': inputs ' + ins.join(',') + ', outputs ' + outs.join(',') +
+          ' (needs features -> charge_logits, apex_logit)',
+          '网络 ' + checked.name + ' 的输入输出名不符（应为 features → charge_logits、apex_logit），不是本程序导出的电荷网络。');
+      }
+      var C = checked.in_ch, L = checked.length;
+      var x = new ort.Tensor('float32', new Float32Array(C * L), [1, C, L]);
+      return sess.run({ features: x }).catch(function (e) {
+        throw codeError('E_INPUT', onnx.name + ': dry run on [1, ' + C + ', ' + L + '] failed: ' + errText(e).split('\n')[0],
+          '网络 ' + checked.name + ' 在侧车文件所说的输入（' + C + ' 个通道 × ' + L + ' 个点）上试运行失败：网络与其 .json 侧车文件不符。');
+      }).then(function (out) {
+        var lg = out.charge_logits, ax = out.apex_logit;
+        var ok = lg && lg.dims && lg.dims.length === 3 && lg.dims[1] === checked.classes && lg.dims[2] === L &&
+          ax && ax.dims && ax.dims[ax.dims.length - 1] === L;
+        var got = lg && lg.dims ? lg.dims.join('×') : '?';
+        if (lg && lg.dispose) lg.dispose();
+        if (ax && ax.dispose) ax.dispose();
+        if (!ok) {
+          throw codeError('E_INPUT', onnx.name + ': charge_logits ' + got + ', expected 1×' + checked.classes + '×' + L,
+            '网络 ' + checked.name + ' 输出的电荷类别为 ' + got + '，与侧车文件的 z_max（应为 1×' + checked.classes + '×' + L + '）不符。');
+        }
+        return { ort: ort, sess: sess };
+      });
+    });
+  }).then(function (s) {
+    netSessions[checked.name] = Promise.resolve(s);
+    return pyStep('add_network', { name: checked.name, info: checked.info, sha256: sha, file: onnx.name });
+  }).then(function (choice) {
+    return { choice: choice, name: checked.name, sha256: sha, view: checked.info.view, z_max: checked.info.z_max,
+      in_ch: checked.in_ch, size: bytes.length };
+  });
+}
+
+function handleLoadNetwork(m) {
+  currentId = m.id;
+  var t0 = performance.now();
+  return loadNetwork(m.args || {}).then(function (v) {
+    post({ t: 'reply', id: m.id, ok: true, value: v, ms: Math.round(performance.now() - t0), heap: heapBytes() });
+  }, function (e) {
+    post({ t: 'reply', id: m.id, ok: false, error: e.lcms || { code: 'E_INPUT', message: errText(e).split('\n')[0], message_zh: '网络无法载入：' + errText(e).split('\n')[0], detail: errText(e) } });
+  }).then(function () { currentId = null; });
 }
 
 // feats: Python's float32 array [C, L] (a PyProxy, read before this returns); resolves
@@ -437,7 +524,7 @@ self.onmessage = function (e) {
         post({ t: 'reply', id: m.id, ok: false, error: { code: 'E_PY', message: 'engine not started', message_zh: '处理引擎尚未启动', detail: '' } });
         return;
       }
-      return handleCall(m);
+      return m.op === 'load_network' ? handleLoadNetwork(m) : handleCall(m);
     });
   }
 };

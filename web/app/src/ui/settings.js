@@ -245,7 +245,7 @@
         var i = Number(sel.value);
         set(i >= 0 ? choices[i].value : row.value);
       });
-      return sel;
+      return row.key === MODEL_KEY ? modelControl(row, sel) : sel;
     }
     if (isRange(row)) {
       var rtw = /rt_window/.test(row.key);
@@ -348,6 +348,92 @@
     return h('div', {class: 'set-meta'}, resetBtn, q,
       row.doc ? h('a', {href: '#doc:' + row.doc, dataset: {doc: row.doc}, class: 'small', title: '在「说明」页打开这一项所在的一节'}, '文档') : null);
   }
+  // ------------------------------------------------------------------ the charge reader
+  // deconvolution.model: besides its list (the comb's latest versions and the networks), a comb
+  // version's profile file or a network (.onnx with its .json) loaded from files for this
+  // session, and the chosen comb version's profile file saved. What was loaded is offered on the
+  // list from then on (the engine keeps it; a restarted engine loads it again).
+  var MODEL_KEY = 'deconvolution.model';
+  var modelNote = {text: '', error: false};
+  function isComb(v) {
+    return v === null || v === undefined || v === '' || /^(comb|none|classical)$/i.test(String(v)) || /^comb@/i.test(String(v));
+  }
+  function addChoice(value, label) {
+    state.allRows.forEach(function (r) {
+      if (r.key !== MODEL_KEY) return;
+      r.choices = (r.choices || []).filter(function (c) { return !same(c.value, value); });
+      // after the last comb version for a comb, at the end for a network
+      var at = r.choices.length;
+      if (/^comb@/.test(value)) {
+        at = 0;
+        r.choices.forEach(function (c, i) { if (isComb(c.value)) at = i + 1; });
+      }
+      r.choices.splice(at, 0, {value: value, label_zh: label});
+    });
+  }
+  function modelFail(e) {
+    modelNote = {text: (e && (e.message_zh || e.message)) || String(e), error: true};
+    refreshRow(MODEL_KEY);
+  }
+  function modelControl(row, sel) {
+    var api = LCMS.api || {};
+    var combIn = h('input', {type: 'file', accept: '.json,application/json', id: 'file-comb-profile', style: {display: 'none'}});
+    var netIn = h('input', {type: 'file', accept: '.onnx,.json', multiple: true, id: 'file-network', style: {display: 'none'}});
+    var bComb = h('button', {type: 'button', class: 'small', id: 'btn-load-comb',
+      title: '载入一个峰梳版本的设定文件（JSON，只含参数，不含程序），用于复现旧版本的结果'}, '载入峰梳文件…');
+    var bNet = h('button', {type: 'button', class: 'small', id: 'btn-load-network',
+      title: '同时选中电荷网络的 .onnx 文件及其 .json 侧车文件；载入前检查两者是否相符并试运行一次'}, '载入网络…');
+    var v = state.values[MODEL_KEY];
+    var bSave = h('button', {type: 'button', class: 'small', id: 'btn-save-comb', disabled: !isComb(v),
+      title: isComb(v) ? '保存所选峰梳版本的设定文件（JSON），以后可用「载入峰梳文件…」载入' : '所选的是网络，不是峰梳'}, '保存峰梳文件');
+    bComb.addEventListener('click', function () { combIn.value = ''; combIn.click(); });
+    bNet.addEventListener('click', function () { netIn.value = ''; netIn.click(); });
+    combIn.addEventListener('change', function () {
+      var f = combIn.files && combIn.files[0];
+      if (!f || !api.loadComb) return;
+      modelNote = {text: '正在载入 ' + f.name + '…', error: false};
+      refreshRow(MODEL_KEY);
+      api.loadComb(f).then(function (r) {
+        addChoice(r.value, r.label_zh);
+        var p = r.profile || {};
+        modelNote = {text: '已载入峰梳 ' + p.version + (p.date ? '（' + p.date + '）' : '') + (p.summary_zh ? '：' + p.summary_zh : ''), error: false};
+        settings.set(MODEL_KEY, r.value);
+      }, modelFail);
+    });
+    netIn.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(netIn.files || []);
+      var onnx = files.filter(function (f) { return /\.onnx$/i.test(f.name); });
+      var side = files.filter(function (f) { return /\.json$/i.test(f.name); });
+      if (onnx.length !== 1 || !side.length) {
+        modelFail({message_zh: '请同时选中一个网络的 .onnx 文件和它的 .json 侧车文件（可按住 Ctrl 多选）。'});
+        return;
+      }
+      var stem = onnx[0].name.replace(/\.onnx$/i, '');
+      var json = side.filter(function (f) { return f.name.replace(/\.json$/i, '') === stem; })[0] || (side.length === 1 ? side[0] : null);
+      if (!json) { modelFail({message_zh: '没有与 ' + onnx[0].name + ' 同名的 .json 侧车文件（应为 ' + stem + '.json）。'}); return; }
+      if (!api.loadNetwork) return;
+      modelNote = {text: '正在载入并检查网络 ' + onnx[0].name + '…', error: false};
+      refreshRow(MODEL_KEY);
+      api.loadNetwork(onnx[0], json).then(function (r) {
+        addChoice(r.choice.value, r.choice.label_zh);
+        modelNote = {text: '已载入网络 ' + r.name + '（' + (r.view === 'comb' ? 'comb 视图' : '窗口视图') + '，' + r.in_ch +
+          ' 个输入通道，z ≤ ' + r.z_max + '，SHA-256 ' + String(r.sha256 || '').slice(0, 12) + '…）。只在本次打开的网页中有效。', error: false};
+        settings.set(MODEL_KEY, r.choice.value);
+      }, modelFail);
+    });
+    bSave.addEventListener('click', function () {
+      if (!api.combProfileFile) return;
+      api.combProfileFile(state.values[MODEL_KEY]).then(function (f) {
+        var a = h('a', {href: URL.createObjectURL(new Blob([f.bytes], {type: f.mime})), download: f.filename, style: {display: 'none'}});
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      }, modelFail);
+    });
+    var note = modelNote.text ? h('div', {class: (modelNote.error ? 'error-text' : 'faint') + ' small model-note', id: 'model-note'}, modelNote.text) : null;
+    return h('div', {class: 'model-ctl'}, sel, h('div', {class: 'model-btns'}, bComb, bNet, bSave), combIn, netIn, note);
+  }
+
   // under the control: the value's own fault, then what the engine said about the row
   function notesEl(row) {
     var box = h('div', {class: 'set-notes'});

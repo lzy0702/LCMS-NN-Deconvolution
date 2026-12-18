@@ -1703,6 +1703,35 @@
         return clone(rows);
       });
     },
+    // the charge readers (a stand-in: the real checks are the engine's, lcmsdeconv.web.api)
+    chargeReaders: function () { return delay(20).then(function () { return {choices: [], combs: [], latest: 'v2', listed: 4}; }); },
+    loadComb: function (file) {
+      return Promise.resolve(file.text()).then(function (text) {
+        var d;
+        try { d = JSON.parse(text); } catch (e) { throw fail('E_INPUT', '不是峰梳文件（JSON 无法读取）', 'not JSON'); }
+        if (!d || d.format !== 'lcmsdeconv-comb' || !d.version || !d.settings) throw fail('E_INPUT', '不是峰梳文件（format 不是 lcmsdeconv-comb）。', 'not a comb profile');
+        return delay(30).then(function () {
+          return {value: 'comb@' + d.version, label_zh: '峰梳估计器 ' + d.version + '（载入的峰梳文件）',
+            profile: {version: d.version, date: d.date || null, summary_zh: d.summary_zh || '', settings: d.settings}};
+        });
+      });
+    },
+    combProfileFile: function (model) {
+      var v = /^comb@/.test(String(model || '')) ? String(model).slice(5) : 'v2';
+      var text = JSON.stringify({format: 'lcmsdeconv-comb', format_version: 1, version: v, settings: {}}, null, 2) + '\n';
+      return delay(20).then(function () { return {filename: 'lcmsdeconv_comb_' + v + '.json', mime: 'application/json', bytes: new TextEncoder().encode(text)}; });
+    },
+    loadNetwork: function (onnx, sidecar) {
+      return Promise.resolve(sidecar.text()).then(function (text) {
+        var info;
+        try { info = JSON.parse(text); } catch (e) { throw fail('E_INPUT', '侧车文件不是 JSON', 'sidecar not JSON'); }
+        var name = onnx.name.replace(/\.onnx$/i, '');
+        return delay(60).then(function () {
+          return {choice: {value: name, label_zh: name + '（载入的网络 · ' + (info.view === 'comb' ? 'comb 视图' : '窗口视图') + '）'},
+            name: name, sha256: '0'.repeat(64), view: info.view, z_max: info.z_max, in_ch: info.in_ch, size: onnx.size};
+        });
+      });
+    },
     openRun: function (file, opts) {
       opts = opts || {};
       cur = null;

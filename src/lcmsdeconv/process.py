@@ -908,7 +908,7 @@ def _process_run(
 
         predictor = make_predictor(model_path or method.deconvolution.model,
                                    providers=list(method.deconvolution.providers),
-                                   z_max=min(int(method.deconvolution.charge_range[1]), 60),
+                                   z_max=int(method.deconvolution.charge_range[1]),
                                    instrument=instrument if _isotope_mode(method) else None,
                                    isotope_neighbour_share=params.isotope_neighbour_share)
     if getattr(predictor, "iso_channels", False) and getattr(predictor, "instrument", None) is None:
@@ -920,6 +920,13 @@ def _process_run(
         # what a network that reads its isotope channels by the method needs to know of it
         predictor.isotope_mode = _isotope_mode(method)
         predictor.isotope_neighbour_share = params.isotope_neighbour_share
+    # what read the charges: the comb's version and settings, or the network's file and SHA-256
+    from .provenance import describe_estimator
+
+    reader = describe_estimator(predictor)[0]
+    # a network's file name stays out of results.json: provenance.json gives it, aliased
+    reader.pop("file", None)
+    result.software["charge_reader"] = reader
     if (getattr(method.deconvolution, "restrain_network_votes", False)
             and isinstance(predictor, ChargePredictor)):
         # a charge network's votes, restrained (never the comb estimator's: its second choices

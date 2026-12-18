@@ -6,6 +6,37 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Comb v2, and versioned combs** (`deconv.comb_versions`; the web page's settings doc,
+  「峰梳的版本与载入的网络」). Every comb version is kept as a frozen profile of settings, and the
+  estimator keeps every branch a profile can ask for, so a result is reproduced with the version
+  it was made with: `deconvolution.model: comb` (or empty) is the latest, `comb@v1` and
+  `comb@v2` a given one, and natively the path of a profile file (`.json`; the package ships
+  `lcmsdeconv/configs/comb/comb_v1.json` and `comb_v2.json`). results.json's
+  `software.charge_reader` records what read the charges: the comb's version and all its
+  settings, or the network's SHA-256 (its file name only in provenance.json, where an alias
+  reaches it). v1 is the comb as it was (5 runs of the nine
+  synthetic presets give the same species, matches and false reports as before, run for run).
+  v2 reads the charge ladder up to 100 (still at most the method's upper charge; v1 stopped at
+  60, and some 70 % of a synthetic 148 kDa ADC's signal is above it), reads more neighbouring
+  charge states at high charge (z +/- 1 .. z/4, at most 10), and bridges the gaps between a
+  coarsely sampled spectrum's points before it looks a neighbour up (a unit-resolution profile
+  lands several grid bins apart). Over 5 runs: ADC main forms 4/12 -> 11/12 and precision
+  0.25 -> 0.98 (the v6 comb-view network 0.95), mAb on a ToF 21/31 -> 27/31 and precision
+  0.31 -> 0.46 (network 0.70), unit-resolution peptides 5/10 -> 10/10 (network 9/10), long RNA
+  precision 0.34 -> 0.39; native mAb 0.66 -> 0.62 (10 harmonic reports over 5 runs, v1 3);
+  proteins, Q-TOF peptides, oligonucleotides and polymers as before, the polymer series check
+  unchanged. v2 is what `comb` now means.
+- **The web page loads comb profile files and other charge networks.** The charge reader's
+  list holds the comb's latest four versions; 「载入峰梳文件…」 loads an older or another
+  profile (settings only, never code: a file of a later format or with settings this program
+  does not know is refused, as is one that reuses a built-in version's name with other
+  settings), 「保存峰梳文件」 saves the chosen version's file, and 「载入网络…」 loads a
+  network's `.onnx` with its `.json` sidecar: the sidecar is checked (ladder, view, input
+  channels for the view and isotope channels, z_max, window, grid step), the model must read
+  `features` and give `charge_logits` and `apex_logit`, and it is run once on zeros of the
+  sidecar's shape, its logits holding z_max + 1 classes, before it is offered under its file's
+  name with its SHA-256. What was loaded lasts for the open page; a restarted engine loads it
+  again.
 - **Recipe v7 for the charge networks: low resolving power and polymer series**
   (`--recipe v7`, what `gpu_training` now trains; docs/training.md, "Recipe v7"). v6's spectra
   keep 78 % of the training; the rest are spectra at a resolving power of 1 000-5 000 (peptides

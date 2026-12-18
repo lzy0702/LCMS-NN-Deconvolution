@@ -176,6 +176,9 @@ def drop_excluded(items: list, masses, offsets, tolerance_da: float, harmonics: 
 #: the strongest candidates of a region's first pass whose adduct forms decide which adduct
 #: types the region evidences (:func:`evidenced_adducts`)
 ADDUCT_EVIDENCE_SPECIES = 2
+#: a comb estimator's settings its isotope-veto reader takes over (beside a network, the
+#: comb's defaults: those of comb v1)
+_ISOTOPE_READER = ("isotope_z_max", "isotope_resolution_factor", "isotope_agreement", "min_snr")
 
 
 def choose_class_auto(mass: float, candidates) -> str:
@@ -278,9 +281,12 @@ def deconvolve_spectrum(
             # resolved isotope spacing, 0 where it reads none
             ns = max(noise_sigma, 1e-9)
             s_log = np.clip(np.log10(1.0 + np.clip(signal, 0, None) / ns), 0.0, 5.0)
-            reader = CombPredictor(z_max=min(int(params.charge_range[1]), 60),
-                                   instrument=instrument,
-                                   isotope_neighbour_share=params.isotope_neighbour_share)
+            # (a comb estimator's own isotope settings, those of comb v1 beside a network)
+            reader = CombPredictor(
+                z_max=int(params.charge_range[1]), instrument=instrument,
+                isotope_neighbour_share=params.isotope_neighbour_share,
+                **{k: getattr(predictor, k) for k in _ISOTOPE_READER
+                   if isinstance(predictor, CombPredictor)})
             iso_z, _conf = reader.isotope_charges(grid, s_log, signal > reader.min_snr * ns,
                                                   signal)
         lm_axis, hist, charge_support = accumulate_mass_histogram(

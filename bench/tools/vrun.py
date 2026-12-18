@@ -7,7 +7,8 @@ scripts/validate_oligo_runs.py, with taps on the target species' path through th
 
 The method is orbitrap_iprp_neg_oligo with ``single_charge`` off. N = the network (one
 ``--model``; ChargePredictor with the method's instrument, onnxruntime capped at --threads
-intra-op threads); C = make_predictor("comb", ...) as process_run builds it. MODE (default: net
+intra-op threads); C = make_predictor("comb", ...) as process_run builds it (the comb version
+named by the environment variable VRUN_COMB, default the latest). MODE (default: net
 with --model, else comb):
   net          N unchanged
   comb         C unchanged (no --model needed; the record's label is "comb")
@@ -35,6 +36,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -416,7 +418,8 @@ def main(argv=None):
     run = read_thermo_raw(args.raw)
     t_load = time.perf_counter() - t0
     instrument = method.instrument
-    comb = make_predictor("comb", z_max=min(int(method.deconvolution.charge_range[1]), 60),
+    comb = make_predictor(os.environ.get("VRUN_COMB", "comb"),
+                          z_max=int(method.deconvolution.charge_range[1]),
                           instrument=instrument if _isotope_mode(method) else None)
     # the method's instrument, which a network with isotope-charge channels needs
     net = None

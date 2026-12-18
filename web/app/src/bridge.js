@@ -120,7 +120,9 @@
   var PY = {
     worker: null, route: null, booting: null, abortBoot: null, versions: null, bootMs: null, heap: null,
     pending: new Map(), nextId: 1, lastOpen: null, generation: 0, logs: [], routeErrors: [],
-    restartCause: null, beat: null, viewstoreMs: null
+    restartCause: null, beat: null, viewstoreMs: null,
+    // the comb profiles and networks loaded from files: loaded again into a fresh worker
+    sideLoads: []
   };
 
   function cancelledError() { return apiError('E_CANCELLED', 'cancelled', '已取消'); }
@@ -226,6 +228,17 @@
         emit('run:closed', { reason: 'reopen_failed', after: cause || 'restart', message_zh: RUN_CLOSED_ZH, detail: detail });
         return ready;
       });
+    }).then(function (ready) {
+      if (gen !== PY.generation) throw cancelledError();
+      // what was loaded from files before a restart, loaded again (in the order it was loaded)
+      var chain = Promise.resolve();
+      PY.sideLoads.forEach(function (s) {
+        chain = chain.then(function () { return send(s.op, s.args); }).catch(function (e) {
+          if (e && e.code === 'E_CANCELLED') throw e;
+          emit('boot:warning', { message_zh: '重新启动后未能再次载入 ' + s.label + '：' + ((e && e.message_zh) || ''), detail: (e && (e.detail || e.message)) || String(e) });
+        });
+      });
+      return chain.then(function () { return ready; });
     }).then(function (ready) {
       if (gen !== PY.generation) throw cancelledError();
       PY.abortBoot = null;
@@ -484,6 +497,31 @@
     boot: boot,
     methods: function () { return call('methods', {}); },
     settings: function (methodYaml) { return call('settings', { method_yaml: methodYaml }); },
+    /** The charge readers: {choices, combs, latest, listed} (comb versions and networks). */
+    chargeReaders: function () { return call('charge_readers', {}); },
+    /** Load a comb profile file (File): {value: 'comb@vN', label_zh, profile}; kept for restarts. */
+    loadComb: function (file) {
+      return Promise.resolve(file.text()).then(function (text) {
+        var args = { text: text };
+        return call('load_comb', args).then(function (v) {
+          PY.sideLoads.push({ op: 'load_comb', args: args, label: '峰梳文件 ' + file.name });
+          return v;
+        });
+      });
+    },
+    /** A comb version's profile file: {filename, mime, bytes}. */
+    combProfileFile: function (model) { return call('comb_profile_file', { model: model == null ? null : model }); },
+    /** Load a network: its .onnx File and the .json sidecar File; {choice, name, sha256, ...}. */
+    loadNetwork: function (onnx, sidecar) {
+      return Promise.resolve(sidecar.text()).then(function (text) {
+        var args = { onnx: onnx, sidecar: text };
+        return call('load_network', args).then(function (v) {
+          PY.sideLoads = PY.sideLoads.filter(function (s) { return !(s.op === 'load_network' && s.name === v.name); });
+          PY.sideLoads.push({ op: 'load_network', args: args, name: v.name, label: '网络 ' + onnx.name });
+          return v;
+        });
+      });
+    },
     openRun: function (file, opts) {
       opts = opts || {};
       var args = { file: file, uv_csv: opts.uvCsv || null, aliases: opts.aliases || null,

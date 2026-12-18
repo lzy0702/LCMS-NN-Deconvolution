@@ -248,8 +248,15 @@ def _method(**deconvolution):
 
 
 def test_results_json_names_the_version_and_the_effective_new_settings(run):
+    from lcmsdeconv.deconv import comb_versions
+
     summary = process_run(run, _method(), assume_polarity="positive").summary()
     assert list(summary)[:3] == ["run", "method", "software"]
+    # what read the charges: the latest comb, with its version and settings
+    reader = summary["software"].pop("charge_reader")
+    assert reader == {"kind": "comb", "z_max": 80, "isotope_charges": False,
+                      "version": comb_versions.LATEST,
+                      "settings": comb_versions.BUILTIN[comb_versions.LATEST]["settings"]}
     assert summary["software"] == {
         "lcmsdeconv": lcmsdeconv.__version__, "method_written_by": "0.1.3",
         "settings": {"mass_type": "average", "mono_min_spacing_fwhm": 2.0,
