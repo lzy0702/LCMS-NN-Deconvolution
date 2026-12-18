@@ -383,6 +383,10 @@ bash gpu_training/setup_linux.sh       # or the two steps one at a time
 bash gpu_training/train_all.sh
 ```
 
+On a Colab GPU runtime or another minimal Ubuntu, Python may come without its `venv` module
+(setup then stops with "ensurepip is not available"): install it first with
+`apt-get install -y python3.12-venv` (for the Python setup picks), then run setup again.
+
 ## Measuring your computer for the developers (profile)
 
 To tune training for your computer, both the GPU side and the synthesis of the training
