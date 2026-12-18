@@ -687,6 +687,15 @@ partly as that column). `rda_iprp_neg_oligo` lists the four states of a
 +177.16 Da unit of unknown composition (`chem/adducts.py`: an adduct known by its shifts only, no
 formula).
 
+A method's mobile-phase additives (`deconvolution.adducts.additives`, `chem/additives.py`) are
+applied before any of this, by `chem.additives.resolve`: the include, exclude and identify-only
+lists every reader of the adduct settings uses (the region fit's parameters, the run-level
+identify-only states, `annotate.ambiguous_states`). The mode's reagent adducts that no named
+additive gives are excluded, the additives' own included, and their impurity profiles appended
+to the identify-only states (less a single-adduct state of a fitted adduct's mass); the method's
+own include and exclude apply after them. With no additives the lists are the method's as
+written.
+
 Every form identified is recorded with its parent: a fold leaves an `AdductFormRecord` in the
 parent's `folded_forms` (joined where the parent's pieces are merged, `link._absorb`), and
 `features.annotate.form_accounts` lists, per listed species, its fitted columns (less what its

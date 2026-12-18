@@ -194,6 +194,7 @@
     if (v === null || v === undefined) return '（未设）';
     if (row.type === 'bool') return v ? '是' : '否';
     if (Array.isArray(v)) {
+      if (!v.length) return '（无）';
       var none = function (x) { return x === null || x === undefined || x === ''; };
       // a range with one end left open: from or up to the other end
       if (isRange(row) && v.length === 2 && (none(v[0]) || none(v[1]))) {
@@ -221,6 +222,7 @@
       emit();
     };
     var id = 'set-' + key.replace(/[^a-z0-9]+/gi, '-');
+    if (row.editor === 'additives') return additivesEditor(row, v, set, id);
     if (row.type === 'bool') {
       var cb = h('input', {type: 'checkbox', id: id});
       cb.checked = !!v;
@@ -334,6 +336,46 @@
       set(items, bad);
     });
     return h('span', {class: 'row', style: {flex: '1 1 auto'}}, t, row.unit ? h('span', {class: 'muted'}, row.unit) : null);
+  }
+
+  // deconvolution.adducts.additives: a box per additive, grouped by role, and a text field for
+  // reagents of the method's own ("NAME=FORMULA", comma-separated); the value is the boxes ticked
+  // (in the list's order) then the field's entries
+  function additivesEditor(row, v, set, id) {
+    var choices = row.additive_choices || [], roles = row.roles || {};
+    var known = {};
+    choices.forEach(function (c) { known[c.value] = true; });
+    var cur = Array.isArray(v) ? v : [];
+    var boxes = [];
+    var other = h('input', {type: 'text', id: id + '-other', placeholder: '其他：名称=化学式，逗号分隔（如 TEHA=C8H19N）',
+                            'aria-label': '列表以外的添加剂'});
+    other.value = cur.filter(function (x) { return !known[x]; }).join(', ');
+    // the row is drawn again on each change: keep the mark on a field still in error
+    if (state.invalid[row.key]) { other.classList.add('bad'); other.setAttribute('aria-invalid', 'true'); }
+    var read = function () {
+      var picked = boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.dataset.additive; });
+      var extra = other.value.trim() ? other.value.trim().split(/\s*[,，;；]\s*/).filter(function (x) { return x !== ''; }) : [];
+      var bad = extra.filter(function (x) { return !/^([A-Za-z][A-Za-z0-9_.+-]{0,31}\s*=\s*)?[A-Za-z0-9()]+$/.test(x); });
+      other.classList.toggle('bad', bad.length > 0);
+      set(picked.concat(extra), bad.length ? '写成「名称=化学式」：' + bad.join('、') : '');
+    };
+    var groups = Object.keys(roles).map(function (role) {
+      var mine = choices.filter(function (c) { return c.role === role; });
+      if (!mine.length) return null;
+      return h('div', {class: 'add-role'}, h('span', {class: 'add-role-name muted small'}, roles[role]),
+        h('span', {class: 'add-boxes'}, mine.map(function (c) {
+          var cb = h('input', {type: 'checkbox', id: boxes.length ? null : id, dataset: {additive: c.value}});
+          cb.checked = cur.indexOf(c.value) >= 0;
+          cb.addEventListener('change', read);
+          boxes.push(cb);
+          return h('label', {class: 'add-box', title: c.formula || ''}, cb, h('span', null, c.label_zh || c.value));
+        })));
+    });
+    other.addEventListener('change', read);
+    return h('div', {class: 'add-ed', id: id + '-ed', role: 'group', 'aria-label': row.label_zh || row.key},
+      groups, h('div', {class: 'add-role'}, h('span', {class: 'add-role-name muted small'}, '其他'), other),
+      h('div', {class: 'hint small'}, cur.length ? '已选 ' + cur.length + ' 种：只用所选添加剂的加合物与杂质谱。'
+        : '未选：按「流动相（加合物）模式」的加合物。'));
   }
 
   function labelEl(row, changed) {
@@ -596,6 +638,7 @@
   // JSON text draw the row again. Entries are checked with LCMSTic.check (src/tic_core.js, the
   // same faults as the engine's loader), which is loaded on first use.
   var TIC_KEY = 'regions.tic_exclude';
+  var ADDITIVES_KEY = 'deconvolution.adducts.additives';
   var SCRIPT_SRC = (document.currentScript && document.currentScript.src) || '';
   var NO_ROW_ZH = '尚未读取方法的设置：请先在「处理」页选择方法，再加入要排除的离子。';
   var NEW_TOL_DA = 0.05;
@@ -1061,6 +1104,14 @@
     else if (tx.panel === 'suggest') suggestPanel(box);
     else if (tx.panel === 'json') jsonPanel(box);
   }
+  // a TIC preset only additives the method does not name give (where it names some): offered
+  // last, and left out of the suggestions
+  function presetUnused(p) {
+    var chosen = state.values[ADDITIVES_KEY];
+    if (!Array.isArray(chosen) || !chosen.length || !p || !p.additives || !p.additives.length) return false;
+    return !p.additives.some(function (k) { return chosen.indexOf(k) >= 0; });
+  }
+
   function presetsPanel(box) {
     var row = ticRow(), presets = (row && row.presets) || [];
     var pols = runPolarities().map(polName);
@@ -1069,8 +1120,8 @@
         (pols.length ? '本数据为' + pols.map(function (p) { return POL_ZH[p]; }).join('、') + '，其他极性的离子排在后面。' : ''))));
     if (!presets.length) { box.appendChild(h('p', {class: 'hint'}, '本方法的设置没有附带预设离子。')); return; }
     var order = presets.slice().sort(function (a, b) {
-      var ka = pols.length && !pols.some(function (p) { return polMatch(p, a.polarity); }) ? 1 : 0;
-      var kb = pols.length && !pols.some(function (p) { return polMatch(p, b.polarity); }) ? 1 : 0;
+      var ka = (pols.length && !pols.some(function (p) { return polMatch(p, a.polarity); }) ? 1 : 0) + (presetUnused(a) ? 2 : 0);
+      var kb = (pols.length && !pols.some(function (p) { return polMatch(p, b.polarity); }) ? 1 : 0) + (presetUnused(b) ? 2 : 0);
       return ka - kb;
     });
     var tb = h('tbody');
@@ -1088,8 +1139,10 @@
       var peaks = (p.entries || []).map(function (e) {
         return typeof e.mz === 'number' ? e.mz.toFixed(4) : e.mz_min + '–' + e.mz_max;
       }).join(' / ');
-      tb.appendChild(h('tr', {class: done ? 'muted' : null},
-        h('td', null, h('strong', null, p.label || p.key), h('div', {class: 'small muted'}, p.name_zh || p.name || '')),
+      var unused = presetUnused(p);
+      tb.appendChild(h('tr', {class: done || unused ? 'muted' : null, dataset: unused ? {unused: '1'} : null},
+        h('td', null, h('strong', null, p.label || p.key), h('div', {class: 'small muted'}, (p.name_zh || p.name || '') +
+          (unused ? '（方法未选用此添加剂）' : ''))),
         h('td', {class: 'mono small nw'}, p.ion || ''),
         h('td', {class: 'num'}, peaks),
         h('td', {class: 'nw'}, POL_ZH[p.polarity] || p.polarity || ''),
@@ -1121,7 +1174,7 @@
     paintSuggest(refocus);
     var t0 = Date.now();
     return Promise.all(pols.map(function (p) {
-      var opts = {presets: presets, minPresence: 0.9, maxCv: 0.5};
+      var opts = {presets: presets.filter(function (x) { return !presetUnused(x); }), minPresence: 0.9, maxCv: 0.5};
       if (useBundle) opts.bundle = bundle;
       return view.tic({op: 'suggest', polarity: p, opts: opts}).then(function (r) {
         return Array.prototype.slice.call(r || []).map(function (x) { return Object.assign({sign: p}, x); });

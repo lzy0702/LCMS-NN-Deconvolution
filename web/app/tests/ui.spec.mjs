@@ -277,6 +277,40 @@ uiTest('settings: the charge reader loads a comb profile file and a network', as
   await ctx.close();
 });
 
+uiTest('settings: the mobile-phase additives are ticked by role, with reagents of the method\'s own', async () => {
+  const { page, ctx, errors } = await openPage();
+  await waitReady(page);
+  await page.selectOption('#method-select', 'iprp_neg_oligo');
+  await waitReady(page);
+  const KEY = 'deconvolution.adducts.additives';
+  const row = `#settings-root .set-row[data-key="${KEY}"]`;
+  await page.waitForSelector(row + ' .add-ed input[data-additive="TPA"]', { state: 'attached' });
+  // grouped by role: amines, fluoro-alcohols, acids, salts; none ticked in a bundled method
+  const roles = await page.$$eval(row + ' .add-role-name', (els) => els.map((e) => e.textContent));
+  assert.deepEqual(roles, ['离子对试剂（胺）', '氟代醇', '酸', '盐（缓冲盐）', '其他']);
+  assert.equal(await page.$$eval(row + ' .add-ed input[type=checkbox]:checked', (els) => els.length), 0);
+  assert.match(await page.textContent(row), /未选：按「流动相（加合物）模式」的加合物/);
+  for (const k of ['TPA', 'HFIP', 'DHMA']) await page.$eval(`${row} input[data-additive="${k}"]`, (b) => b.click());
+  await page.waitForFunction((k) => (LCMS.ui.settings.getOverrides()[k] || []).length === 3, KEY);
+  // in the list's order, not the order ticked
+  assert.deepEqual((await page.evaluate(() => LCMS.ui.settings.getOverrides()))[KEY], ['TPA', 'DHMA', 'HFIP']);
+  // a reagent of the method's own as NAME=FORMULA; a malformed one marks the field
+  await page.$eval(row + ' .add-ed input[type=text]', (t) => { t.value = 'TEHA=C8H19N'; t.dispatchEvent(new Event('change')); });
+  await page.waitForFunction((k) => (LCMS.ui.settings.getOverrides()[k] || []).includes('TEHA=C8H19N'), KEY);
+  assert.deepEqual(await page.evaluate(() => LCMS.ui.settings.invalid()), []);
+  await page.$eval(row + ' .add-ed input[type=text]', (t) => { t.value = 'not a formula!'; t.dispatchEvent(new Event('change')); });
+  await page.waitForFunction((k) => LCMS.ui.settings.invalid().includes(k), KEY);
+  assert.ok(await page.$eval(row + ' .add-ed input[type=text]', (t) => t.classList.contains('bad')));
+  await page.$eval(row + ' .add-ed input[type=text]', (t) => { t.value = ''; t.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => LCMS.ui.settings.invalid().length === 0);
+  assert.match(await page.textContent(row), /已选 3 种/);
+  assert.match(await page.textContent('#settings-root .set-changed-list'), /流动相添加剂：（无） → TPA, DHMA, HFIP/);
+  await page.$eval(row, (r) => { r.closest('details').open = true; r.scrollIntoView({ block: 'center' }); });
+  await shot(page, '02d_settings_additives');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 uiTest('settings: typed controls, checks, overrides', async () => {
   const { page, ctx, errors } = await openPage();
   await waitReady(page);

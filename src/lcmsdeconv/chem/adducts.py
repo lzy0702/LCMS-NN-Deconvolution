@@ -81,9 +81,21 @@ for _a in [
     Adduct("Li", _f("Li") - _f("H"), "cation", 0),
     Adduct("Ca", _f("Ca") - _f("H2"), "cation", 0),
     Adduct("Fe", _f("Fe") - _f("H3"), "cation", 0),
-    Adduct("TEA", _f("C6H15N"), "amine", -1, ("triethylamine", "HA", "hexylamine", "DMBA")),
-    Adduct("DIPEA", _f("C8H19N"), "amine", -1, ("DBA", "dibutylamine", "octylamine")),
+    Adduct("TEA", _f("C6H15N"), "amine", -1, ("triethylamine",)),
+    Adduct("DIPEA", _f("C8H19N"), "amine", -1, ("octylamine",)),
     Adduct("DEA", _f("C4H11N"), "amine", -1, ("diethylamine",)),
+    # ion-pairing amines with the formula of another (hexylamine and N,N-dimethylbutylamine are
+    # C6H15N as TEA is, dibutylamine C8H19N as DIPEA, dibutylmethylamine C9H21N as TPA): named
+    # apart, so that the forms of a run are labelled by the reagent its method names
+    # (deconvolution.adducts.additives); mass cannot tell them apart, and two adducts of one mass
+    # in a library are one column, named by the first
+    Adduct("HA", _f("C6H15N"), "amine", -1, ("hexylamine",)),
+    Adduct("DMBA", _f("C6H15N"), "amine", -1, ("N,N-dimethylbutylamine",)),
+    Adduct("DBA", _f("C8H19N"), "amine", -1, ("dibutylamine",)),
+    Adduct("DBMA", _f("C9H21N"), "amine", -1, ("dibutylmethylamine",)),
+    Adduct("DHMA", _f("C13H29N"), "amine", -1, ("dihexylmethylamine",)),
+    # dipropylamine, a dealkylation product of tripropylamine (C6H15N as TEA)
+    Adduct("DPA", _f("C6H15N"), "amine", -1, ("dipropylamine",)),
     Adduct("TBA", _f("C12H27N"), "amine", -1, ("tributylamine",)),
     # tributylamine N-oxide: a form 201.35 Da above every major species of the public IP-RPLC
     # runs (tributylammonium acetate; docs/benchmarks.md) matches it, by its mass only. In no
@@ -94,11 +106,26 @@ for _a in [
     # 15.995 Da heavier), which can decorate a species with a ladder of several
     Adduct("TPA", _f("C9H21N"), "amine", -1, ("tripropylamine",)),
     Adduct("TPAO", _f("C9H21NO"), "amine", -1, ("TPA N-oxide", "tripropylamine N-oxide")),
-    Adduct("DMCHA", _f("C8H17N"), "amine", -1),
+    Adduct("DMCHA", _f("C8H17N"), "amine", -1, ("N,N-dimethylcyclohexylamine",)),
+    # the N-oxides of the other tertiary ion-pairing amines (each 15.995 Da above its amine),
+    # the products of a stored amine's oxidation; identify-only states of the reagents that give
+    # them (chem/additives.py), never fitted by default
+    Adduct("TEAO", _f("C6H15NO"), "amine", -1, ("triethylamine N-oxide",)),
+    Adduct("DIPEAO", _f("C8H19NO"), "amine", -1, ("DIPEA N-oxide",)),
+    Adduct("DMBAO", _f("C6H15NO"), "amine", -1, ("N,N-dimethylbutylamine N-oxide",)),
+    Adduct("DBMAO", _f("C9H21NO"), "amine", -1, ("dibutylmethylamine N-oxide",)),
+    Adduct("DMCHAO", _f("C8H17NO"), "amine", -1, ("N,N-dimethylcyclohexylamine N-oxide",)),
+    Adduct("DHMAO", _f("C13H29NO"), "amine", -1, ("dihexylmethylamine N-oxide",)),
     Adduct("HFIP", _f("C3H2F6O"), "solvent", -1),
+    Adduct("HFMIP", _f("C4H4F6O"), "solvent", -1, ("hexafluoro-2-methyl-2-propanol",)),
     Adduct("TFA", _f("C2HF3O2"), "acid", 0, ("trifluoroacetate", "trifluoroacetic acid")),
+    Adduct("DFA", _f("C2H2F2O2"), "acid", 0, ("difluoroacetate", "difluoroacetic acid")),
+    Adduct("PFPA", _f("C3HF5O2"), "acid", 0, ("pentafluoropropionic acid",)),
+    Adduct("HFBA", _f("C4HF7O2"), "acid", 0, ("heptafluorobutyric acid",)),
     Adduct("formate", _f("CH2O2"), "acid", 0, ("HCOOH", "FA")),
     Adduct("acetate", _f("C2H4O2"), "acid", 0, ("HOAc", "AcOH")),
+    Adduct("propionate", _f("C3H6O2"), "acid", 0, ("propionic acid",)),
+    Adduct("HClO4", _f("HClO4"), "acid", 0, ("perchloric acid", "perchlorate")),
     Adduct("HCl", _f("HCl"), "acid", 0),
     Adduct("H3PO4", _f("H3PO4"), "acid", 0),
     Adduct("H2O", _f("H2O"), "solvent", 0, ("water",)),

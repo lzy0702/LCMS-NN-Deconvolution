@@ -6,6 +6,22 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **Mobile-phase additives** (`deconvolution.adducts.additives`, `chem.additives`; the web page's
+  settings doc, 「流动相添加剂」). A method names the ion-pairing amines, acids, fluoro-alcohols
+  and salts its separation used (TEA, TPA, TBA, HA, DMBA, DEA, DIPEA, DBA, DBMA, DMCHA, DHMA;
+  HFIP, HFMIP; formic, acetic, propionic, TFA, DFA, PFPA, HFBA, perchloric and phosphoric acid;
+  TEAA, TEAB, HAA, TBAA and the ammonium salts), or one of its own as "NAME=FORMULA". Named,
+  the mode's reagent adducts none of them gives are left out of the fit and theirs are added
+  (the mode's cations stay; include and exclude apply after them), and each brings its impurity
+  profile as identify-only states: a tertiary amine's N-oxide, a trialkylamine's dealkylated
+  secondary amine (TEA: diethylamine, TPA: dipropylamine, TBA: dibutylamine) and for TPA the
+  +177.16 Da unit's forms; a state of a fitted adduct's mass is left out. Isomeric reagents are
+  adducts of their own (hexylamine and N,N-dimethylbutylamine are no longer other names of TEA,
+  nor dibutylamine of DIPEA), so forms are labelled by the reagent named. results.json's
+  `software.settings` records `additives` and `adducts_left_out` where a method names some; with
+  none, the outputs are as before. The web page edits the list with a box per additive; its TIC
+  background presets of additives the method does not use are listed last and left out of the
+  suggestions (new presets: TPA, DMCHA, DHMA).
 - **Comb v2, and versioned combs** (`deconv.comb_versions`; the web page's settings doc,
   「峰梳的版本与载入的网络」). Every comb version is kept as a frozen profile of settings, and the
   estimator keeps every branch a profile can ask for, so a result is reproduced with the version
@@ -25,7 +41,11 @@ the method sets none.
   0.31 -> 0.46 (network 0.70), unit-resolution peptides 5/10 -> 10/10 (network 9/10), long RNA
   precision 0.34 -> 0.39; native mAb 0.66 -> 0.62 (10 harmonic reports over 5 runs, v1 3);
   proteins, Q-TOF peptides, oligonucleotides and polymers as before, the polymer series check
-  unchanged. v2 is what `comb` now means.
+  unchanged. On the four real Thermo oligonucleotide runs of the bench, v2 finds what v1 finds
+  (paper 20/20, SI 29/29, traced species 8/8; real envelopes read right 0.90, each column as
+  v1's), reads 31 of the species at more charge states, mostly higher ones, and reports 61
+  unconfirmed species (v1 59; the bar is 67): of the reports besides the targets, four come and
+  two go in one run, two come in another, two trade places in a third. v2 is what `comb` now means.
 - **The web page loads comb profile files and other charge networks.** The charge reader's
   list holds the comb's latest four versions; 「载入峰梳文件…」 loads an older or another
   profile (settings only, never code: a file of a later format or with settings this program

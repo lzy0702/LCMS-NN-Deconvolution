@@ -759,15 +759,17 @@ def ambiguous_states(method, mass: float = 8000.0) -> list[dict]:
     fitted column at such a state is left out of its species' merged amount; a form identified
     at one is listed but left out too, and a species matching one only one isotope off is not
     identified (docs/usage.md lists them per bundled method)."""
+    from ..chem.additives import resolve
     from ..chem.adducts import AdductLibrary
     from .identify import ambiguity
 
     a = method.deconvolution.adducts
+    used = resolve(a)  # with the method's additives
     classes = [c for c in dict.fromkeys([method.deconvolution.compound_class,
                                          *method.deconvolution.class_candidates])
                if c and c != "auto"]
     polarity = {"negative": -1, "positive": 1}.get(method.acquisition.polarity, 0)
-    lib = AdductLibrary.from_mode(a.mode, polarity, include=a.include, exclude=a.exclude,
+    lib = AdductLibrary.from_mode(a.mode, polarity, include=used.include, exclude=used.exclude,
                                   max_per_type=a.max_per_type, max_total=a.max_total)
     names = lib.names()
     fitted_tol = delta_tolerance(mass, "average")
@@ -781,7 +783,7 @@ def ambiguous_states(method, mass: float = 8000.0) -> list[dict]:
             if hit is not None:
                 out.append({"class": cls, "state": st.label, "as": "fitted",
                             "modification": hit[0].name, "k": hit[1]})
-        for label in getattr(a, "identify_only", None) or ():
+        for label in used.identify_only:
             st = AdductState.from_label(label, names)
             hit = ambiguity(st.avg_mass, cls, apart_tol)
             if hit is not None:

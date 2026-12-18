@@ -264,6 +264,66 @@ UV 检测器与离子源串联时，同一物质到达两者的时间不同。�
 | 重合加合物列按证据归属（高级） | `deconvolution.adducts.coincident_by_evidence` | 关 | 较弱物种的加合物列与较强物种的某个加合物态相距半个道尔顿以内时归较强物种；开启后只考虑本区域拟合的加合物种类的态，且离子与自身物种一起洗脱的列仍留在原处。默认关。 |
 | 列出未归属的加合物信号（高级） | `deconvolution.adducts.unattributed_check` | 关 | 为每个报告的物种列出其电荷态上、与之共洗脱、未被任何物种或加合物形式解释的加合物信号。只是列表，不改变含量、质量或物种。默认关。 |
 | 仅识别用的加合物态（高级） | `deconvolution.adducts.identify_only` | `[]` | 这些加合物态不作为加合物列拟合，只在运行层面识别：在较强共洗脱物种质量加上其中某态处另行报告的物种即为其加合物形式（在数量上限内）。按输出中的写法填写，如 +177.16、+TPAO+177.16。 |
+| 流动相添加剂 | `deconvolution.adducts.additives` | `[]` | 分离所用的离子对试剂、酸、氟代醇和盐。选定后，模式中未选用的试剂加合物（胺、酸、HFIP）不再参与拟合，改用所选添加剂的加合物（Na、K 等阳离子保留；铵盐加入 NH4），并加载其杂质谱作仅识别用的加合物态。列表以外的试剂写成「名称=化学式」。不选：按模式的加合物（与以前相同）。见[流动相添加剂](#additives)。 |
+
+### 流动相添加剂 {#additives}
+
+离子对反相、HILIC 等方法所用的试剂因实验室而异：核酸常用 TEA、TPA、TBA、HA、DMCHA、DIPEA、DHMA、DBA、DBMA 等胺，
+配 HFIP、乙酸、其他羧酸或其铵盐；阳离子方法可能用挥发性羧酸（甲酸、TFA、DFA、HFBA 等）或高氯酸。
+「流动相（加合物）模式」只给出一类方法的通用加合物（如 `iprp` 的 TEA、DIPEA、HFIP）。在「流动相添加剂」
+（`deconvolution.adducts.additives`）中选出实际使用的添加剂后：
+
+- **未使用的试剂不再干扰判读**：模式列表中的试剂加合物（胺、酸、HFIP），若所选添加剂都不提供，就不参与拟合；
+  所选添加剂的加合物加入。Na、K 等阳离子保留，铵盐加入 NH4。「额外加入的加合物」「排除的加合物」在此之后
+  仍然生效，例如选了 TEA 又在排除中写 HFIP，HFIP 就不拟合。
+- **加载杂质谱**：每种添加剂附带其常见杂质，作为[仅识别用的加合物态](#adducts)（不作加合物列拟合，只把在较强
+  共洗脱物种质量加上该态处另行报告、且数量在上限内的物种识别为其加合物形式）：叔胺的 N-氧化物（储存中氧化，
+  +15.995 Da）、三烷基胺脱去一个烷基的仲胺（TEA→二乙胺、TPA→二丙胺、TBA→二丁胺），以及三丙胺的
+  +177.16 Da 单位各形式。与所拟合的某个加合物同质量的杂质态不再重复识别（例如同时选 TEA 与 TPA 时，与 TEA
+  同为 C6H15N 的二丙胺）。
+- **同分异构的试剂按所选名称标注**：己胺、N,N-二甲基丁胺与 TEA 同为 C6H15N，二丁胺与 DIPEA 同为 C8H19N，
+  二丁基甲胺与 TPA 同为 C9H21N，质量无法区分；加合物形式按方法所选的试剂命名（选 HA 时写作 +HA）。
+- **TIC 背景离子预设**：「从 TIC 中排除的离子」的预设列表中，方法未选用的添加剂的离子排在最后并注明，
+  也不参与背景离子建议。
+- 处理结果 `results.json` 的 `software.settings` 中记下 `additives`（每种添加剂提供的拟合加合物、仅识别的
+  杂质态和背景离子）与 `adducts_left_out`（因此不再拟合的模式加合物）；不选添加剂时这两项不出现，结果与以前相同。
+
+列表以外的试剂写成「名称=化学式」（如 `TEHA=C8H19N`）或只写化学式；只含 C、H、N 的按胺处理。
+
+| 类别 | 键 | 名称 | 组成 | 拟合的加合物（单同位素质量，Da） | 杂质谱（仅识别） |
+| --- | --- | --- | --- | --- | --- |
+| 离子对试剂（胺） | `TEA` | 三乙胺（triethylamine） | C6H15N | TEA（101.120） | +TEAO、+DEA |
+| 离子对试剂（胺） | `TPA` | 三丙胺（tripropylamine） | C9H21N | TPAO（159.162） | +TPA、+DPA、+177.16、+177.16+H2O、+TPAO+177.16、+2×177.16 |
+| 离子对试剂（胺） | `TBA` | 三丁胺（tributylamine） | C12H27N | TBA（185.214） | +TBAO、+DBA |
+| 离子对试剂（胺） | `HA` | 己胺（hexylamine） | C6H15N | HA（101.120） | — |
+| 离子对试剂（胺） | `DMBA` | N,N-二甲基丁胺（N,N-dimethylbutylamine） | C6H15N | DMBA（101.120） | +DMBAO |
+| 离子对试剂（胺） | `DEA` | 二乙胺（diethylamine） | C4H11N | DEA（73.089） | — |
+| 离子对试剂（胺） | `DIPEA` | N,N-二异丙基乙胺（N,N-diisopropylethylamine） | C8H19N | DIPEA（129.152） | +DIPEAO |
+| 离子对试剂（胺） | `DBA` | 二丁胺（dibutylamine） | C8H19N | DBA（129.152） | — |
+| 离子对试剂（胺） | `DBMA` | 二丁基甲胺（dibutylmethylamine） | C9H21N | DBMA（143.167） | +DBMAO |
+| 离子对试剂（胺） | `DMCHA` | N,N-二甲基环己胺（N,N-dimethylcyclohexylamine） | C8H17N | DMCHA（127.136） | +DMCHAO |
+| 离子对试剂（胺） | `DHMA` | 二己基甲胺（dihexylmethylamine） | C13H29N | DHMA（199.230） | +DHMAO |
+| 氟代醇 | `HFIP` | 六氟异丙醇（hexafluoroisopropanol） | C3H2F6O | HFIP（168.001） | — |
+| 氟代醇 | `HFMIP` | 六氟-2-甲基-2-丙醇（hexafluoro-2-methyl-2-propanol） | C4H4F6O | HFMIP（182.017） | — |
+| 酸 | `formic` | 甲酸（formic acid） | CH2O2 | formate（46.005） | — |
+| 酸 | `acetic` | 乙酸（acetic acid） | C2H4O2 | acetate（60.021） | — |
+| 酸 | `propionic` | 丙酸（propionic acid） | C3H6O2 | propionate（74.037） | — |
+| 酸 | `TFA` | 三氟乙酸（trifluoroacetic acid） | C2HF3O2 | TFA（113.993） | — |
+| 酸 | `DFA` | 二氟乙酸（difluoroacetic acid） | C2H2F2O2 | DFA（96.002） | — |
+| 酸 | `PFPA` | 五氟丙酸（pentafluoropropionic acid） | C3HF5O2 | PFPA（163.990） | — |
+| 酸 | `HFBA` | 七氟丁酸（heptafluorobutyric acid） | C4HF7O2 | HFBA（213.986） | — |
+| 酸 | `perchloric` | 高氯酸（perchloric acid） | HClO4 | HClO4（99.956） | — |
+| 酸 | `phosphoric` | 磷酸（phosphoric acid） | H3PO4 | H3PO4（97.977） | — |
+| 盐（缓冲盐） | `TEAA` | 乙酸三乙铵（triethylammonium acetate） | TEA + acetic | TEA（101.120）、acetate（60.021） | +TEAO、+DEA |
+| 盐（缓冲盐） | `TEAB` | 碳酸氢三乙铵（triethylammonium bicarbonate） | TEA | TEA（101.120） | +TEAO、+DEA |
+| 盐（缓冲盐） | `HAA` | 乙酸己铵（hexylammonium acetate） | HA + acetic | HA（101.120）、acetate（60.021） | — |
+| 盐（缓冲盐） | `TBAA` | 乙酸三丁铵（tributylammonium acetate） | TBA + acetic | TBA（185.214）、acetate（60.021） | +TBAO、+DBA |
+| 盐（缓冲盐） | `ammonium_acetate` | 乙酸铵（ammonium acetate） | NH4⁺ + acetic | NH4（17.027）、acetate（60.021） | — |
+| 盐（缓冲盐） | `ammonium_formate` | 甲酸铵（ammonium formate） | NH4⁺ + formic | NH4（17.027）、formate（46.005） | — |
+| 盐（缓冲盐） | `ammonium_bicarbonate` | 碳酸氢铵（ammonium bicarbonate） | NH4⁺ | NH4（17.027） | — |
+
+三丙胺：实测的 TPA/HFIP 运行中，N-氧化物（TPAO）在每个物种上形成一串加合物，按加合物列拟合；三丙胺本身的加合物
+很弱，只作识别（拟合它会把相距约 2 Da 的邻近物种当成其加合物）。+177.16 单位的组成未知，只在运行证明有 TPAO 时使用。
 
 ## 区域 {#regions}
 

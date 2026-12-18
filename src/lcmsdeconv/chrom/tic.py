@@ -561,7 +561,8 @@ SUGGESTED_TOL_UNIT = "Da"
 
 #: common background ions of LC-MS mobile phases and systems, both polarities (suggestions
 #: only). Isomers share an m/z: triethylamine, hexylamine and N,N-dimethylbutylamine are C6H15N;
-#: DIPEA and dibutylamine C8H19N.
+#: DIPEA and dibutylamine C8H19N; tripropylamine and dibutylmethylamine C9H21N. Which additives
+#: give each (lcmsdeconv.chem.additives) is in :func:`additive_ions`' ``additives``.
 ADDITIVE_IONS: tuple[AdditiveIon, ...] = (
     # positive: ion-pairing and buffer amines, protonated
     AdditiveIon("tea", "TEA", "triethylamine (also hexylamine, N,N-dimethylbutylamine: C6H15N)",
@@ -571,6 +572,12 @@ ADDITIVE_IONS: tuple[AdditiveIon, ...] = (
     AdditiveIon("dipea", "DIPEA", "N,N-diisopropylethylamine (also dibutylamine: C8H19N)",
                 "N,N-二异丙基乙胺（二丁胺同为 C8H19N）", "C8H19N", 1, "H", 1, "[M+H]+"),
     AdditiveIon("tba", "TBA", "tributylamine", "三丁胺", "C12H27N", 1, "H", 1, "[M+H]+"),
+    AdditiveIon("tpa", "TPA", "tripropylamine (also dibutylmethylamine: C9H21N)",
+                "三丙胺（二丁基甲胺同为 C9H21N）", "C9H21N", 1, "H", 1, "[M+H]+"),
+    AdditiveIon("dmcha", "DMCHA", "N,N-dimethylcyclohexylamine", "N,N-二甲基环己胺", "C8H17N",
+                1, "H", 1, "[M+H]+"),
+    AdditiveIon("dhma", "DHMA", "dihexylmethylamine", "二己基甲胺", "C13H29N", 1, "H", 1,
+                "[M+H]+"),
     # positive: cyclic siloxanes (column bleed, septa, room air), protonated
     AdditiveIon("d5", "siloxane D5", "decamethylcyclopentasiloxane", "十甲基环五硅氧烷",
                 "C10H30O5Si5", 1, "H", 1, "[M+H]+"),
@@ -615,7 +622,18 @@ def additive_ions(tol: float = SUGGESTED_TOL, tol_unit: str = SUGGESTED_TOL_UNIT
     (:meth:`AdditiveIon.isotopes`), ``entries`` the ``regions.tic_exclude`` entries (m/z to five
     decimals, the suggested tolerance) that leave the ion and all those isotope peaks out
     (:meth:`AdditiveIon.entries`: one entry, two for the siloxanes), and ``entry`` the first of
-    them. Adding an ion means adding all of its ``entries``."""
+    them. Adding an ion means adding all of its ``entries``. ``additives``: the keys of the
+    mobile-phase additives that give the ion (:mod:`lcmsdeconv.chem.additives`; empty for the
+    ions of no additive, the siloxanes and plasticisers): where a method names its additives,
+    the page offers the ions of the others last and leaves them out of its suggestions."""
+    from ..chem.additives import ADDITIVES, _parts
+
+    given: dict[str, list[str]] = {}
+    for ad in ADDITIVES.values():
+        for part in _parts(ad):
+            for k in part.background:
+                if ad.key not in given.setdefault(k, []):
+                    given[k].append(ad.key)
     out = []
     for a in ADDITIVE_IONS:
         entries = a.entries(tol, tol_unit)
@@ -623,5 +641,6 @@ def additive_ions(tol: float = SUGGESTED_TOL, tol_unit: str = SUGGESTED_TOL_UNIT
                     "formula": a.formula, "ion": a.ion, "ion_formula": a.ion_formula,
                     "charge": a.charge, "polarity": a.polarity, "mz": a.mz,
                     "peaks": len(a.isotope_peaks()) - 1, "isotopes": entries[0]["isotopes"],
-                    "entries": entries, "entry": dict(entries[0])})
+                    "entries": entries, "entry": dict(entries[0]),
+                    "additives": given.get(a.key, [])})
     return out

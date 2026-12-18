@@ -144,6 +144,14 @@ class AdductSettings:
     #: write them ("+177.16", "+TPAO+177.16", "+2×177.16"; also "+2x177.16"), checked where the
     #: method is loaded. Empty in every bundled method but rda_iprp_neg_oligo
     identify_only: list[str] = field(default_factory=list)
+    #: the mobile-phase additives the separation used (ion-pairing amines, acids,
+    #: fluoro-alcohols, salts; keys of lcmsdeconv.chem.additives.ADDITIVES, or a reagent of the
+    #: method's own as "NAME=FORMULA"). Named, they replace the mode's reagent adducts with
+    #: theirs (the mode's cations stay; include and exclude apply after them) and add their
+    #: impurity profiles to identify_only (an amine's N-oxide, its dealkylation product, the
+    #: +177.16 Da unit's forms for TPA). Empty: the mode's adducts, as before the setting
+    #: (left out of a method file while empty)
+    additives: list[str] = field(default_factory=list, metadata={"omit_empty": True})
 
 
 @dataclass
@@ -1295,6 +1303,10 @@ def _convert_field(cls: type, f: dataclasses.Field, v: Any) -> Any:
         return _from_plain(AdductSettings, v)
     if cls is AdductSettings and name == "identify_only":
         return identify_only_setting(v)
+    if cls is AdductSettings and name == "additives":
+        from ..chem.additives import additives_setting
+
+        return additives_setting(v)
     if cls is DeconvSettings and name == "mono_min_spacing_fwhm":
         return mono_spacing_setting(v)
     if cls is QuantSettings and name == "calibration":

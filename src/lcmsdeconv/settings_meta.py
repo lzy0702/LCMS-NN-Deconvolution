@@ -412,6 +412,11 @@ _s("deconvolution.adducts.coincident_by_evidence", "重合加合物列按证据�
 _s("deconvolution.adducts.unattributed_check", "列出未归属的加合物信号",
    "为每个报告的物种列出其电荷态上、与之共洗脱、未被任何物种或加合物形式解释的加合物信号。只是列表，"
    "不改变含量、质量或物种。默认关。", group="adducts", advanced=True, doc="adducts")
+_s("deconvolution.adducts.additives", "流动相添加剂",
+   "分离所用的离子对试剂、酸、氟代醇和盐。选定后，模式中未选用的试剂加合物（胺、酸、HFIP）不再参与拟合，"
+   "改用所选添加剂的加合物（Na、K 等阳离子保留；铵盐加入 NH4），并加载其杂质谱作仅识别用的加合物态"
+   "（叔胺的 N-氧化物、脱烷基的仲胺，三丙胺另有 +177.16 单位的各形式）。列表以外的试剂写成「名称=化学式」。"
+   "不选：按模式的加合物（与以前相同）。", group="adducts", doc="additives")
 _s("deconvolution.adducts.identify_only", "仅识别用的加合物态",
    "这些加合物态不作为加合物列拟合，只在运行层面识别：在较强共洗脱物种质量加上其中某态处另行报告的物种"
    "即为其加合物形式（在数量上限内）。按输出中的写法填写，如 +177.16、+TPAO+177.16。",
@@ -950,7 +955,8 @@ def rows(method=None) -> list[dict[str, Any]]:
                     continue
                 value = _default_of(cls, f)  # left out of the method file while empty/default
             row = _row(key, key, cls, f, value, _default_of(cls, f), group=section.split(".")[0])
-            out.append(_tic_exclude_row(row) if key == TIC_EXCLUDE_KEY else row)
+            out.append(_tic_exclude_row(row) if key == TIC_EXCLUDE_KEY
+                       else _additives_row(row) if key == ADDITIVES_KEY else row)
     integ = d.get("integration") or {}
     order = [s for s in SIGNALS if s in integ] + [s for s in integ if s not in SIGNALS]
     for signal in order:
@@ -974,9 +980,24 @@ def rows(method=None) -> list[dict[str, Any]]:
 
 #: the setting of the ions left out of the TIC (:mod:`lcmsdeconv.chrom.tic`)
 TIC_EXCLUDE_KEY = "regions.tic_exclude"
+ADDITIVES_KEY = "deconvolution.adducts.additives"
+
+
+def _additives_row(row: dict[str, Any]) -> dict[str, Any]:
+    """The row of ``deconvolution.adducts.additives`` with what its editor needs: ``editor``
+    "additives", ``additive_choices`` (:func:`lcmsdeconv.chem.additives.choices`: value, label,
+    role, formula) and ``roles`` (role: its name), in the order the page groups them. Entries
+    not in the list (a reagent "NAME=FORMULA" of the method's own) are kept as written."""
+    from .chem import additives as A
+
+    row.update({"editor": "additives", "item_type": "str",
+                "additive_choices": A.choices(), "roles": dict(A.ROLES)})
+    return row
 #: settings the method file leaves out while they are empty (:meth:`Method.to_dict`)
-OMIT_EMPTY_KEYS = {f"regions.{f.name}" for f in dataclasses.fields(M.RegionSettings)
-                   if f.metadata.get("omit_empty")}
+OMIT_EMPTY_KEYS = ({f"regions.{f.name}" for f in dataclasses.fields(M.RegionSettings)
+                    if f.metadata.get("omit_empty")}
+                   | {f"deconvolution.adducts.{f.name}" for f in dataclasses.fields(M.AdductSettings)
+                      if f.metadata.get("omit_empty")})
 #: integration settings the method file leaves out while they hold their default
 #: (:meth:`Method.to_dict`), by field name with that default
 OMIT_DEFAULT_INTEGRATION = {f.name: f.default for f in dataclasses.fields(M.IntegrationSettings)
@@ -1345,6 +1366,13 @@ def check_content(key: str, value, errors: list) -> None:
         _check_levels(key, value, errors)
     elif key == TIC_EXCLUDE_KEY:
         _check_tic_exclude(key, value, errors)
+    elif key == ADDITIVES_KEY:
+        from .chem.additives import AdditiveError, additives_setting
+
+        try:
+            additives_setting(value)
+        except AdditiveError as exc:
+            errors.append(_err(key, exc.message_zh, str(exc)))
     elif key in ("polymer.units", "polymer.end_groups"):
         _check_polymer_words(key, value, errors)
 

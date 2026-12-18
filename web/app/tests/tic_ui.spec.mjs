@@ -197,6 +197,28 @@ pageTest('the table: add, edit and delete rows and an m/z range; each change set
   await ctx.close();
 });
 
+pageTest('presets: with additives named, the ions of the others come last and are marked', async () => {
+  const { page, ctx, errors } = await openPage();
+  await openRun(page, 'demo_oligo.mzML');      // negative ions only
+  await page.evaluate(() => LCMS.ui.settings.set('deconvolution.adducts.additives', ['TPA', 'HFIP']));
+  await page.click('#tx-presets');
+  await page.waitForSelector('.tx-panel [data-preset="d5"]');
+  const rows = await page.$$eval('.tx-panel tbody tr', (trs) => trs.map((tr) => ({
+    key: tr.querySelector('button').dataset.preset, unused: tr.dataset.unused === '1', text: tr.textContent })));
+  const unused = rows.filter((r) => r.unused).map((r) => r.key);
+  // TEA, DIPEA, TBA, DMCHA, DHMA, TFA, formate, acetate are given by no additive named; TPA and
+  // HFIP's are, and the siloxanes and plasticisers by none at all
+  assert.deepEqual(unused.sort(), ['acetate', 'acetate2', 'dhma', 'dipea', 'dmcha', 'formate', 'formate2',
+    'tba', 'tea', 'tea_dimer', 'tfa', 'tfa2'].sort());
+  assert.ok(!rows.find((r) => r.key === 'tpa').unused && !rows.find((r) => r.key === 'd5').unused);
+  const firstUnused = rows.findIndex((r) => r.unused);
+  assert.ok(rows.slice(firstUnused).every((r) => r.unused), 'the unused ones last');
+  assert.match(rows.find((r) => r.key === 'tea').text, /方法未选用此添加剂/);
+  assert.match(rows[0].text, /^HFIP/, 'the run\'s polarity first');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 pageTest('presets: 加入 adds every entry of a preset; the JSON text; clearing empties the list', async () => {
   const { page, ctx, errors } = await openPage();
   await openRun(page, 'demo_oligo.mzML');      // negative ions only

@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from .chem.additives import resolve as resolve_additives
 from .chem.adducts import AdductLibrary
 from .chrom.integrate import integrate_chromatogram, integration_warnings
 from .chrom.tic import (
@@ -378,11 +379,12 @@ def identify_only_states(method: Method, evidenced: dict, polarities) -> dict[in
     from .chem.adducts import ADDUCTS, AdductState
 
     d = method.deconvolution.adducts
-    labels = list(getattr(d, "identify_only", None) or ())
+    used = resolve_additives(d)  # with the method's additives: theirs, and their impurity profiles
+    labels = list(used.identify_only)
     out: dict[int, list] = {}
     for pol in polarities:
-        names = AdductLibrary.from_mode(d.mode, pol, include=d.include,
-                                        exclude=d.exclude).names()
+        names = AdductLibrary.from_mode(d.mode, pol, include=used.include,
+                                        exclude=used.exclude).names()
         have = evidenced.get(pol, set())
         states: list = []
         for label in labels:
@@ -613,7 +615,7 @@ def software_block(method: Method, assume_polarity: str | None = None,
                 "mass_type": "average" if mass_type == "auto" else mass_type,
                 "mono_min_spacing_fwhm": float(getattr(d, "mono_min_spacing_fwhm", 2.0)),
                 "assume_polarity": statement,
-                "identify_only": list(getattr(d.adducts, "identify_only", None) or ()),
+                "identify_only": list(resolve_additives(d.adducts).identify_only),
                 "merge_adduct_forms": bool(merged),
                 "identify_read_off": bool(getattr(method.linking, "identify_read_off", False)),
                 "mark_evidenced_only": bool(getattr(method.linking, "mark_evidenced_only",
@@ -656,6 +658,14 @@ def software_block(method: Method, assume_polarity: str | None = None,
             }}
     if analysis_window(method) is not None:
         block["settings"]["window_trace"] = window_trace_setting(method)
+    used = resolve_additives(d.adducts)
+    if used.additives:
+        # the additives the method names and what each gave: the adducts the fit may use, the
+        # states only identified, the TIC background ions; and the reagent adducts of the mode
+        # they left out (absent where the method names none: the block is as before the setting)
+        block["settings"]["additives"] = [dict(a) for a in used.additives]
+        block["settings"]["adducts_left_out"] = [n for n in used.exclude
+                                                 if n not in (d.adducts.exclude or ())]
     return block
 
 
@@ -698,8 +708,8 @@ def _deconv_params(method: Method) -> DeconvParams:
         max_components=d.max_components,
         grid_step=d.grid_step,
         adduct_mode=d.adducts.mode,
-        adduct_include=tuple(d.adducts.include),
-        adduct_exclude=tuple(d.adducts.exclude),
+        adduct_include=resolve_additives(d.adducts).include,
+        adduct_exclude=resolve_additives(d.adducts).exclude,
         adduct_max_total=d.adducts.max_total,
         adduct_max_per_type=d.adducts.max_per_type,
         adduct_require_evidence=getattr(d.adducts, "require_evidence", True),

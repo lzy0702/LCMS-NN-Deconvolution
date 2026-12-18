@@ -50,6 +50,9 @@ regions:
 | TEA 2M+H | 三乙胺质子化二聚体 | [2M+H]+ | C12H31N2+ | 正 | 203.24818 | 1 |
 | DIPEA | N,N-二异丙基乙胺（二丁胺同为 C8H19N） | [M+H]+ | C8H20N+ | 正 | 130.15903 | 1 |
 | TBA | 三丁胺 | [M+H]+ | C12H28N+ | 正 | 186.22163 | 1 |
+| TPA | 三丙胺（二丁基甲胺同为 C9H21N） | [M+H]+ | C9H22N+ | 正 | 144.17468 | 1 |
+| DMCHA | N,N-二甲基环己胺 | [M+H]+ | C8H18N+ | 正 | 128.14338 | 1 |
+| DHMA | 二己基甲胺 | [M+H]+ | C13H30N+ | 正 | 200.23728 | 2 |
 | siloxane D5 | 十甲基环五硅氧烷 | [M+H]+ | C10H31O5Si5+ | 正 | 371.10123 | 3；另一条 375.09795（M+4） |
 | siloxane D6 | 十二甲基环六硅氧烷 | [M+H]+ | C12H37O6Si6+ | 正 | 445.12002 | 3；另一条 449.11696（M+4） |
 | siloxane D7 | 十四甲基环七硅氧烷 | [M+H]+ | C14H43O7Si7+ | 正 | 519.13882 | 3；另一条 523.13595（M+4、M+5） |
@@ -95,6 +98,9 @@ regions:
 {"mz": 203.24818, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "TEA 2M+H"},
 {"mz": 130.15903, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "DIPEA"},
 {"mz": 186.22163, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "TBA"},
+{"mz": 144.17468, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "TPA"},
+{"mz": 128.14338, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 1, "label": "DMCHA"},
+{"mz": 200.23728, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 2, "label": "DHMA"},
 {"mz": 371.10123, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 3, "label": "siloxane D5"},
 {"mz": 375.09795, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 0, "label": "siloxane D5 M+4"},
 {"mz": 445.12002, "tol": 0.05, "tol_unit": "Da", "polarity": "positive", "charge": 1, "isotopes": 3, "label": "siloxane D6"},
