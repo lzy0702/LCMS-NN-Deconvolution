@@ -79,9 +79,34 @@ def bundled_model_path() -> Path | None:
     CPU-trained proof model) must be named explicitly, so a model is never used by default
     until it has been shown to beat the deterministic estimator it would replace.
     """
-    d = Path(__file__).resolve().parent.parent / "models"
-    path = d / "charge_unet.onnx"
+    path = MODELS_DIR / "charge_unet.onnx"
     return path if path.exists() else None
+
+
+#: where lcmsdeconv's networks are installed: a model named without a path is looked up here
+MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+#: the networks the GPU package trains, by the names a method may give them
+#: (``deconvolution.model``); their files are installed into :data:`MODELS_DIR`, or the web
+#: page packs them
+NAMED_NETWORKS = ("ladder_v6_window", "ladder_v6_comb")
+
+
+def resolve_model(model) -> Path | None:
+    """``model`` as a file: a name without a directory or suffix (``ladder_v6_comb``) is the
+    ``.onnx`` file of that name in :data:`MODELS_DIR`; anything else is taken as a path. A named
+    network that is not installed raises FileNotFoundError saying where it goes."""
+    if model is None:
+        return None
+    text = str(model)
+    if "/" in text or "\\" in text or Path(text).suffix:
+        return Path(text)
+    path = MODELS_DIR / f"{text}.onnx"
+    if not path.exists():
+        known = (" (one of the GPU package's networks: copy runs/" + text + ".onnx and its .json"
+                 " there)") if text in NAMED_NETWORKS else ""
+        raise FileNotFoundError(f"charge network {text!r} is not installed: {path} is missing"
+                                f"{known}; or give the model's path")
+    return path
 
 
 class ChargePredictor:
@@ -128,7 +153,9 @@ class ChargePredictor:
         #: the LadderNet's active-bin cap (recorded with the model; informational)
         self.active_top: int | None = None
         self.instrument = instrument
-        path = Path(model_path) if model_path else bundled_model_path()
+        #: an external runner (``backend == "external"``, :meth:`external`)
+        self.runner = None
+        path = resolve_model(model_path) if model_path else bundled_model_path()
         self.model_path = path
         if path is not None and str(path).endswith((".onnx",)):
             self._init_onnx(path, providers)
@@ -149,19 +176,41 @@ class ChargePredictor:
         self.backend = "onnx"
         meta = path.with_suffix(".json")
         if meta.exists():
-            info = json.loads(meta.read_text())
-            self.z_max = info.get("z_max", 100)
-            self.evidence_channels = int(info.get("evidence_channels", 0))
-            if info.get("arch") == "ladder":
-                self.grid_step = float(info.get("grid_step", 2e-5))
-                self.window = int(info.get("window", self.window))
-                self.active_top = info.get("active_top")
-                self.iso_channels = bool(info.get("iso_channels", False))
-                # sidecars written before these were recorded: the first layout, a window view
-                self.iso_count = int(info.get("iso_count") or (ISOTOPE_CHANNELS_FIRST_LAYOUT
-                                                               if self.iso_channels else 0))
-                self.view = info.get("view") or "window"
-                self.iso_by_method = bool(info.get("iso_by_method", False))
+            self._read_sidecar(json.loads(meta.read_text()))
+
+    def _read_sidecar(self, info: dict) -> None:
+        """What an ONNX model's JSON sidecar records about the network."""
+        self.z_max = info.get("z_max", 100)
+        self.evidence_channels = int(info.get("evidence_channels", 0))
+        if info.get("arch") == "ladder":
+            self.grid_step = float(info.get("grid_step", 2e-5))
+            self.window = int(info.get("window", self.window))
+            self.active_top = info.get("active_top")
+            self.iso_channels = bool(info.get("iso_channels", False))
+            # sidecars written before these were recorded: the first layout, a window view
+            self.iso_count = int(info.get("iso_count") or (ISOTOPE_CHANNELS_FIRST_LAYOUT
+                                                           if self.iso_channels else 0))
+            self.view = info.get("view") or "window"
+            self.iso_by_method = bool(info.get("iso_by_method", False))
+
+    @classmethod
+    def external(cls, info: dict, runner, name: str, instrument=None) -> ChargePredictor:
+        """A predictor whose network is run elsewhere (the web page's onnxruntime-web):
+        ``info`` is the model's sidecar, ``runner(feats [C, L] float32, n)`` returns
+        ``(top1_z, top1_p, top2_z, top2_p, apex_logit)`` for the first ``n`` bins, the two
+        likeliest charges among the ion classes with their renormalised probabilities, as
+        :meth:`_top2` computes them from the logits. Everything else (features, windows, the
+        restrained votes) is this class's own."""
+        self = cls.__new__(cls)
+        self.window, self.overlap, self.backend = 32768, 0.25, "external"
+        self.z_max, self.evidence_channels, self.grid_step = 100, 0, None
+        self.iso_channels, self.iso_count, self.iso_by_method = False, 0, False
+        self.isotope_mode = self.isotope_neighbour_share = False
+        self.view, self.active_top, self.instrument = "window", None, instrument
+        self.runner = runner
+        self.model_path = Path(name)
+        self._read_sidecar(dict(info))
+        return self
 
     def _init_torch(self, path: Path):
         from .export import load_torch_model
@@ -192,6 +241,27 @@ class ChargePredictor:
         with torch.no_grad():
             out = self.torch_model(torch.from_numpy(x))
         return out["charge_logits"][0].numpy(), out["apex_logit"][0, 0].numpy()
+
+    def _top2(self, feats: np.ndarray, n: int):
+        """The network on ``feats`` [C, L]: for the first ``n`` bins, the likeliest and the second
+        likeliest charge (int) among the ion classes, their probabilities renormalised over the
+        ion classes, and the apex logit. Which charge, given that the bin is an ion: the decoder
+        decides whether a bin is signal from its intensity, so the charge is read off the ion
+        classes alone and its probability renormalised. Taking the argmax over all classes
+        instead lets a background share beat a charge distribution spread over a few classes,
+        and the bin then casts no vote at all."""
+        if self.backend == "external":
+            z1, p1, z2, p2, apx = self.runner(np.ascontiguousarray(feats, dtype=np.float32), n)
+            return (np.asarray(z1)[:n], np.asarray(p1)[:n], np.asarray(z2)[:n],
+                    np.asarray(p2)[:n], np.asarray(apx)[:n])
+        logits, apx = self._run(feats)
+        probs = _softmax(logits[:, :n], axis=0)  # [C, n]
+        ion = probs[1:]
+        ion = ion / np.maximum(ion.sum(axis=0, keepdims=True), 1e-12)
+        order = np.argsort(-ion, axis=0)[:2]  # [2, n]
+        cols = np.arange(n)
+        return (order[0] + 1, ion[order[0], cols], order[1] + 1, ion[order[1], cols],
+                apx[:n])
 
     def predict_grid(self, grid: LogMzGrid, intensity: np.ndarray, noise_sigma: float) -> ChargePrediction:
         if self.grid_step is not None and abs(grid.step - self.grid_step) > 1e-12:
@@ -248,22 +318,9 @@ class ChargePredictor:
                 feats = np.concatenate([feats, part])
             if pad:
                 feats = np.pad(feats, ((0, 0), (0, pad)))
-            logits, apx = self._run(feats)
-            logits = logits[:, :W]
-            apx = apx[:W]
-            probs = _softmax(logits, axis=0)  # [C, W]
-            # Which charge, given that the bin is an ion: the decoder decides whether a bin is
-            # signal from its intensity, so the charge is read off the ion classes alone and its
-            # probability renormalised. Taking the argmax over all classes instead lets a
-            # background share beat a charge distribution spread over a few classes, and the bin
-            # then casts no vote at all.
-            ion = probs[1:]
-            ion = ion / np.maximum(ion.sum(axis=0, keepdims=True), 1e-12)
-            order = np.argsort(-ion, axis=0)[:2]  # [2, W]
-            w1 = ion[order[0], np.arange(W)]
-            z1 = (order[0] + 1).astype(np.int16)
-            w2 = ion[order[1], np.arange(W)]
-            z2 = (order[1] + 1).astype(np.int16)
+            z1, w1, z2, w2, apx = self._top2(feats, W)
+            z1 = z1.astype(np.int16)
+            z2 = z2.astype(np.int16)
             wl = ramp[: s1 - s0]
             local = slice(s0, s1)
             better = wl > best_w[local]
@@ -308,17 +365,12 @@ class ChargePredictor:
         apex = np.zeros(B, dtype=np.float32)
         if B == 0 or intensity.max(initial=0.0) <= 3.0 * max(noise_sigma, 1e-9):
             return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma)
-        logits, apx = self._run(self.comb_input(grid, intensity, noise_sigma, iso))
-        probs = _softmax(logits[:, :B], axis=0)
-        # the charge among the ion classes, renormalised (see predict_grid)
-        ion = probs[1:]
-        ion = ion / np.maximum(ion.sum(axis=0, keepdims=True), 1e-12)
-        order = np.argsort(-ion, axis=0)[:2]
-        cols = np.arange(B)
-        top1_z[:] = order[0] + 1
-        top1_p[:] = ion[order[0], cols]
-        top2_z[:] = order[1] + 1
-        top2_p[:] = ion[order[1], cols]
+        # the charge among the ion classes, renormalised (see _top2)
+        z1, p1, z2, p2, apx = self._top2(self.comb_input(grid, intensity, noise_sigma, iso), B)
+        top1_z[:] = z1
+        top1_p[:] = p1
+        top2_z[:] = z2
+        top2_p[:] = p2
         apex[:] = _sigmoid(apx[:B])
         return ChargePrediction(top1_z, top1_p, top2_z, top2_p, apex, noise_sigma)
 

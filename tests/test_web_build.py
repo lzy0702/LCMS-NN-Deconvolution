@@ -75,4 +75,26 @@ def test_view_worker_carries_the_map_tic_and_spectrum_modules(ba):
     src = ba.worker_source("viewworker.js").decode("utf-8")
     heads = re.findall(r"^/\* ---- (\S+) ---- \*/$", src, flags=re.M)
     assert heads == ["heatmap_core.js", "tic_core.js", "spectrum_core.js", "viewworker.js"]
-    assert ba.worker_source("pyworker.js") == (ba.APP / "src" / "pyworker.js").read_bytes()
+    py = ba.worker_source("pyworker.js").decode("utf-8")
+    assert re.findall(r"^/\* ---- (\S+) ---- \*/$", py, flags=re.M) == ["net_core.js", "pyworker.js"]
+
+
+def test_network_inputs_are_checked_against_the_pins(ba, tmp_path):
+    pins = ba.load_pins()
+    names = [m["name"] for m in pins["networks"]["models"]]
+    assert names == ["ladder_v6_window", "ladder_v6_comb"]
+    assert set(pins["onnxruntime_web"]["files"]) == {"ort.wasm.bundle.min.mjs",
+                                                       "ort-wasm-simd-threaded.wasm"}
+    for name, want in pins["onnxruntime_web"]["licence_files"].items():
+        assert ba.sha256((ba.ORT_LICENCES / name).read_bytes()) == want, name
+    with pytest.raises(SystemExit):
+        ba.network_files(tmp_path, pins)  # missing
+    for n in names:
+        (tmp_path / f"{n}.onnx").write_bytes(b"not the network")
+        (tmp_path / f"{n}.json").write_text("{}")
+    with pytest.raises(SystemExit):
+        ba.network_files(tmp_path, pins)  # changed
+    with pytest.raises(SystemExit):
+        ba.ort_files(tmp_path, pins)
+    assert ba.asset_id("ladder_v6_comb.onnx") == "net-ladder-v6-comb"
+    assert ba.asset_id("ort-wasm-simd-threaded.wasm") == "ort-wasm"

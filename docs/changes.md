@@ -6,6 +6,20 @@ In the source of this branch, not released: the version string is still 0.1.3. T
 measured on a processor with the bundled methods; real runs with their analysis windows where
 the method sets none.
 
+- **The web page reads charges with the comb or a v6 network** (`deconvolution.model`, shown
+  in the settings as 「电荷读取（电荷网络模型）」, no longer an advanced setting). The build
+  packs onnxruntime-web 1.31.1 (WebAssembly, one thread) and the GPU package's two v6 networks
+  (`ladder_v6_window`, `ladder_v6_comb`, about 4.4 MB stored with onnxruntime) when it is given
+  `--ort` and `--networks`; both are pinned by SHA-256 in `web/app/wheels.json`. A method naming
+  a network is processed with it: the features, windows and votes are lcmsdeconv's own Python
+  (`nn.infer.ChargePredictor.external`), the network runs in the Python worker's JavaScript and
+  Python waits for it with JSPI (Chrome and Edge 137 or later; an older browser is told so and
+  can go back to the comb). The comb stays the default. Natively, a method may name the same
+  networks: `deconvolution.model: ladder_v6_comb` reads `lcmsdeconv/models/ladder_v6_comb.onnx`
+  (with its `.json`), and a missing one is reported with where to copy it. On a synthetic
+  protein run the page's species are the native program's with the same network (count and
+  masses); the page's onnxruntime sums in another order, so the window view's logits differ in
+  their last digits and a bin whose two likeliest charges nearly tie may swap them.
 - **Antibodies and antibody-drug conjugates: a target of several chains, its glycoforms and the
   payload (DAR) distribution** (`chem.target`'s new `protein` kind, `chem.glycan_library`). The
   sample is given as chains (sequence N->C, how many copies of each, how many N-glycosylation

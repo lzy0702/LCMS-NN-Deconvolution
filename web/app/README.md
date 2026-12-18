@@ -24,13 +24,15 @@ the machine.
 | `src/spectrum_core.js` | a species' average spectrum computed again from the run for a zoomed m/z range (`LCMS.view.sumSpectrum`, the engine's `views.average_spectrum`); pure, packed into the View worker and loaded by `mock_api.js` |
 | `src/boot.js` | loads `assets/manifest.js` and the packed chunks, checks every part's SHA-256, keeps the assets as Blobs (`LCMS.assets`) |
 | `src/bridge.js` | `LCMS.api` (the Python worker, with its stall watch), `LCMS.view` (the View worker), `LCMS.saveFile` |
-| `src/pyworker.js` | the Python worker: starts Pyodide from the asset bytes, installs the wheels, mounts the user's files read-only (WORKERFS at `/in`), runs `lcmsdeconv.web.worker_entry` |
+| `src/pyworker.js` | the Python worker: starts Pyodide from the asset bytes, installs the wheels, mounts the user's files read-only (WORKERFS at `/in`), runs `lcmsdeconv.web.worker_entry`; runs a packed charge network with onnxruntime-web when Python asks for it (`lcmsNet`, see `lcmsdeconv.web.networks`) |
+| `src/net_core.js` | the two likeliest charges of a charge network's output per bin (softmax over the ion classes, ties to the lower charge); pure, packed into the Python worker |
 | `src/viewworker.js` | the View worker: EIC, spectrum, species spectrum, scan, chromatogram, 2D map and TIC queries on the run's raw arrays |
 | `src/mock_api.js` | a stand-in for the engine, loaded only with `?mock=1` (development and the page tests; it reads `tests/fixtures/mock_data.js`) |
 | `vendor/` | uPlot |
 | `docs/*.md` | the Chinese documentation, turned into `docs.js` at build time |
 | `docs/figures/` | pictures the pages show (put into `docs.js` as data: URLs); the example spectra of `docs/judgements.md` (`judge_<anchor>.png`) are drawn by `scripts/plot_judgement_examples.py` |
-| `wheels.json` | pinned inputs: Pyodide 314.0.8 (core files' SHA-256), its wheels (checked against the pinned `pyodide-lock.json`) and the PyPI wheels (URL and SHA-256) |
+| `wheels.json` | pinned inputs: Pyodide 314.0.8 (core files' SHA-256), its wheels (checked against the pinned `pyodide-lock.json`), the PyPI wheels (URL and SHA-256), onnxruntime-web 1.31.1 (two files' SHA-256) and the v6 charge networks (SHA-256 of each `.onnx` and sidecar `.json`) |
+| `third_party/onnxruntime-web/` | onnxruntime's `LICENSE` and `ThirdPartyNotices.txt` (v1.31.1), copied into `THIRD_PARTY.txt` when the build packs onnxruntime-web |
 | `tests/` | the tests (below), their test pages and `tests/fixtures/` (test data and the scripts that make it) |
 | `dist/` | the built folder (not committed) |
 
@@ -56,20 +58,30 @@ Inputs: the Pyodide 314.0.8 npm package folder (`pyodide-314.0.8.tgz` unpacked),
 Pyodide's own wheels of that release (numpy, scipy, pandas, lxml, h5py, pyyaml, sqlalchemy,
 matplotlib and their dependencies, as listed in `wheels.json`) and the pinned PyPI wheels.
 Every file is checked against its pinned SHA-256; with `--cache DIR --download` a missing PyPI
-wheel is fetched from PyPI (and only from there) into a new sub-folder of `DIR`.
+wheel is fetched from PyPI (and only from there) into a new sub-folder of `DIR`. For the charge
+networks, also the onnxruntime-web 1.31.1 npm package folder (`onnxruntime-web-1.31.1.tgz`
+unpacked; `dist/ort.wasm.bundle.min.mjs` and `dist/ort-wasm-simd-threaded.wasm` are packed) and a
+folder holding `ladder_v6_window` and `ladder_v6_comb` (`.onnx` with the sidecar `.json`, as the
+GPU package exports them); without `--ort` and `--networks` the page reads charges with the comb
+estimator only.
 
     .venv/bin/python -I web/build_app.py --pyodide PYODIDE_DIR --wheels WHEEL_DIR [--wheels DIR ...] \
-        [--cache DIR --download] [--font FONT.ttc | --no-font] [--out web/app/dist]
+        [--cache DIR --download] [--font FONT.ttc | --no-font] \
+        [--ort ORT_DIR --networks NETWORK_DIR] [--out web/app/dist]
 
-`--pyodide` may be given as `LCMS_PYODIDE_DIR` and the wheel folders as `LCMS_WHEEL_DIRS`
-(separated by the system's path separator). An existing output folder is replaced only when it
+`--pyodide` may be given as `LCMS_PYODIDE_DIR`, the wheel folders as `LCMS_WHEEL_DIRS`
+(separated by the system's path separator), `--ort` as `LCMS_ORT_DIR` and `--networks` as
+`LCMS_NETWORK_DIR`. An existing output folder is replaced only when it
 holds nothing but a previous build.
 
 The build packs into `dist/assets/` (gzip where it saves at least 5 %, base64, parts of 4 MB):
 the Pyodide core, the wheels, a wheel of lcmsdeconv made from the working tree (without the
-network models: the prototype runs the comb engine), the CJK font for the Word/PDF exports (a
-subset made by `web/tools/font_subset.py` where present) and the worker sources. It copies the
-user interface (`index.html`, `app.css`, `src/**/*.js` except the worker sources, `vendor/`),
+network models), the CJK font for the Word/PDF exports (a subset made by
+`web/tools/font_subset.py` where present), the worker sources and, with `--ort` and
+`--networks`, onnxruntime-web and the two networks (the boot plan lists them under `ort` and
+`networks`, each network with its sidecar; the worker loads them at their first use). It copies
+the user interface (`index.html`, `app.css`, `src/**/*.js` except the worker sources and
+`net_core.js`, `vendor/`),
 writes `docs.js` from `docs/*.md` (plus `docs/isotope_offset_guards.zh.md`), `README.txt`,
 `THIRD_PARTY.txt` and `BUILD_INFO.json`, and prints the sizes. Every link between documentation
 pages must name a page and heading that exist; `BUILD_INFO.json` lists under
@@ -174,11 +186,13 @@ Chromium saves a download with a Chinese name as `download`), with Playwright's 
     node --test web/app/tests/help.spec.mjs      # the option help: a "?" for every option, the panel docked and over the page, keys, contrast
     node --test web/app/tests/tour.spec.mjs      # the operation guide overlay: every tab and state, layout at three widths, keys, contrast, every control covered
     node --test web/app/tests/boot.spec.mjs      # the built folder: Pyodide end to end (build first)
+    NET_MODELS=DIR node --test web/app/tests/network.spec.mjs  # the built folder's charge networks against native runs
     node web/app/tests/heatmap_core.test.mjs     # 2D map computation, plain Node
     node web/app/tests/tic_core.test.mjs         # TIC exclusion, plain Node, compared with the Python side
     node web/app/tests/bgsub_core.test.mjs       # background subtraction, plain Node
     node web/app/tests/spectrum_core.test.mjs    # species spectrum, plain Node, compared with the Python side
     node web/app/tests/compare_core.test.mjs     # result comparison: settings, matching, table, plain Node
+    node web/app/tests/net_core.test.mjs         # a network's two likeliest charges, plain Node, compared with the Python side
     node web/app/tests/report_template_core.test.mjs  # report templates, plain Node, compared with the Python side
     node --test web/app/tests/fixtures.test.mjs  # when the generated test data are made again
 
@@ -226,6 +240,13 @@ memory. Without a built folder (`APP_DIST`, default `web/app/dist`) those tests 
 reason; its last test needs no build (the bridge with a stand-in Python worker: the order of
 the processed store and `process:done`, the stall watch, `results:dropped`, `run:closed`).
 `BOOT_SKIP_CANCEL=1` and `BOOT_SKIP_ROUTES=1` leave out the cancel checks and the second page.
+
+`network.spec.mjs` needs a folder built with `--ort` and `--networks` and the same networks in
+`NET_MODELS` for the native runs: it processes a small synthetic protein run natively
+(`lcmsdeconv process --model`) and in the page with `deconvolution.model` set to each network,
+and compares the species (count, masses within 2 ppm); it also checks that both networks are in
+the boot plan and registered by Python, that the method records the network, and that a network
+the page does not pack is refused with `E_METHOD`. `NET_VIEWS` picks the networks.
 
 ## API (for the user interface)
 

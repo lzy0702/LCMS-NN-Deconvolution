@@ -241,12 +241,19 @@ _s("deconvolution.snr_threshold", "信噪比阈值",
    "噪声读出假物种时调高。",
    min=0.0,
    advanced=True, doc="deconvolution")
-_s("deconvolution.model", "电荷网络模型",
-   "电荷网络的 ONNX 文件；空：内置模型（未安装时用峰梳估计器）；comb：峰梳估计器。网页版只用峰梳"
-   "估计器。", advanced=True, doc="deconvolution")
+_s("deconvolution.model", "电荷读取（电荷网络模型）",
+   "由谱图读电荷态所用的方法。空或 comb：峰梳估计器（内置方法都用它）；ladder_v6_window、"
+   "ladder_v6_comb：GPU 训练包的 v6 电荷网络（窗口视图、comb 视图），网页版已内置，本机程序要把"
+   "文件放进 lcmsdeconv 的 models 目录（本机的方法文件中也可写 ONNX 文件的路径）。在单抗、ADC、"
+   "native 蛋白等拥挤或高质量的谱图上网络明显更好；单位分辨率与聚合物谱图上网络多报假物种，"
+   "仍以峰梳为宜。网络在网页中每个区域多用几秒到十几秒，需要 Chrome 或 Edge 137 及以上版本。",
+   choices=_c((None, "峰梳估计器（默认）"), ("comb", "峰梳估计器"),
+              ("ladder_v6_window", "v6 网络 · 窗口视图"),
+              ("ladder_v6_comb", "v6 网络 · comb 视图")),
+   doc="charge-reader")
 _s("deconvolution.providers", "onnxruntime 执行后端",
-   "本机程序运行电荷网络所用的 onnxruntime 后端（如 CPU、CUDA）。网页版不运行电荷网络（只用峰梳估计"
-   "器），此项不起作用。",
+   "本机程序运行电荷网络所用的 onnxruntime 后端（如 CPU、CUDA）。网页版用浏览器里的 onnxruntime-web"
+   "（WebAssembly，单线程），此项不起作用。",
    advanced=True, doc="deconvolution")
 _s("deconvolution.per_frame_nn", "逐扫描运行网络（保留项）", "保留项：当前处理不读取。",
    advanced=True, doc="deconvolution")
@@ -270,8 +277,8 @@ _s("deconvolution.coelution_r", "电荷态共洗脱相关系数下限",
    "一个物种的各电荷态在区域内的逐扫描强度曲线的 Pearson 相关系数至少为此值（0 = 不检验）。",
    min=0.0, max=1.0, advanced=True, doc="deconvolution")
 _s("deconvolution.restrain_network_votes", "约束电荷网络的投票",
-   "约束电荷网络（不影响峰梳估计器）的第二选择投票及与同位素读数相反的投票。网页版只用峰梳估计器，"
-   "此项不起作用。", advanced=True, doc="deconvolution")
+   "约束电荷网络（不影响峰梳估计器）的第二选择投票及与同位素读数相反的投票。只在「电荷读取」选了"
+   "网络时起作用。", advanced=True, doc="deconvolution")
 _s("deconvolution.shared_evidence_own_columns", "共享证据：按自身列判断",
    "大部分强度落在更强物种包络上的拟合物种通常作为电荷误读删除；开启后，若它自己的、不被更强包络"
    "占据的基础包络跨两个电荷态，则保留，其共享的加合物包络不计入它。", advanced=True,
@@ -294,8 +301,8 @@ _s("deconvolution.refine_iterations", "精修迭代次数",
    "物种。默认 2；0 按 1 计。漏掉了强峰旁的弱杂质时可加大，代价是处理更慢、假物种可能增多。", min=0,
    advanced=True, doc="deconvolution")
 _s("deconvolution.nn_probability_min", "网络概率下限",
-   "电荷读数（每个点的首选和次选电荷）的概率低于此值时不参与质量投票。默认 0.05。网页版只用峰梳"
-   "估计器，它的首选概率总不低于 0.5（同位素间距读出的为 0.9），所以此值低于 0.5 时只去掉弱的次选"
+   "电荷读数（每个点的首选和次选电荷）的概率低于此值时不参与质量投票。默认 0.05。峰梳估计器的"
+   "首选概率总不低于 0.5（同位素间距读出的为 0.9），所以用它时此值低于 0.5 只去掉弱的次选"
    "读数。噪声多、出现由次选电荷读出的假物种时调高；弱物种的电荷态被漏掉时调低。", min=0.0,
    max=1.0, advanced=True, doc="deconvolution")
 _s("deconvolution.min_charge_support", "最少电荷态数",

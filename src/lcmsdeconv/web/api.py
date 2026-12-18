@@ -641,8 +641,16 @@ class Session:
             if blank is not None:
                 blank = aliases.alias_run(blank)
 
+        # the charge reader: the comb estimator, or a network the page packs
+        # (deconvolution.model names it; lcmsdeconv.web.networks)
+        from . import networks
+
+        model = getattr(meth.deconvolution, "model", None)
+        predictor = networks.predictor(model) if networks.is_network(model) else None
+
         t0 = time.perf_counter()
-        result = process_run(run, meth, model_path=None, progress=progress, provenance=False,
+        result = process_run(run, meth, predictor=predictor, model_path=None, progress=progress,
+                             provenance=False,
                              assume_polarity=assume,
                              merge_adduct_forms=(None if merge_adduct_forms is None
                                                  else bool(merge_adduct_forms)),

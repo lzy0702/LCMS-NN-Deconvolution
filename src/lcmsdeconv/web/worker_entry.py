@@ -132,6 +132,9 @@ def boot(options_json: str | None = None) -> Any:
     except Exception:  # noqa: BLE001 - reported to the page; calls then fail with E_PY
         _session_error = traceback.format_exc()
         v["api_error"] = _session_error[-4000:]
+    from . import networks
+
+    v["networks"] = networks.register(opts.get("networks"))
     v["font"] = font if font and Path(font).is_file() else None
     v["speedups"] = installed
     v["reader_fixes"] = fixes

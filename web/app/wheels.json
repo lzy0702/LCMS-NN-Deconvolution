@@ -51,5 +51,34 @@
   ],
   "npm": [
     {"name": "uplot", "version": "1.6.32", "licence": "MIT", "purpose": "plots (vendored in web/app/vendor/uplot)"}
-  ]
+  ],
+  "onnxruntime_web": {
+    "version": "1.31.1",
+    "licence": "MIT",
+    "purpose": "runs the charge networks (single-threaded WebAssembly)",
+    "npm_tarball": "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz",
+    "npm_integrity": "sha512-5GeH+bWQ+HxM10z7erGlsWqryrwMbSvm/1tkIsKTT48g0fI19VXVVC435t4t7VsPdSQeS7NmuZPXrQ73k82URw==",
+    "files": {
+      "ort.wasm.bundle.min.mjs": "51bd7168175767324ab0acfcfc4ca94a096a3826e3ebac9ccc4f195eb865f8dd",
+      "ort-wasm-simd-threaded.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"
+    },
+    "licence_files": {
+      "LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+      "ThirdPartyNotices.txt": "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3"
+    },
+    "licence_source": "https://github.com/microsoft/onnxruntime/tree/v1.31.1 (copies in web/app/third_party/onnxruntime-web)"
+  },
+  "networks": {
+    "comment": "The v6 charge networks (recipe v6 of docs/training.md) exported to ONNX, each with its sidecar JSON. They are not in the repository: the build reads them from --networks and checks them against these values.",
+    "source": "GPU training package, test kit of 2026-12-10",
+    "licence": "MIT (part of lcmsdeconv)",
+    "models": [
+      {"name": "ladder_v6_window",
+       "onnx": "de1753d8b6f5abd778ca7c1d8eff0f2090bfa75fef5a36a8b2bebee972ddd183",
+       "json": "f4699e79ad7b5032fc817c04f00fca5267d857cf230d9ab5b27341a18551d0ae"},
+      {"name": "ladder_v6_comb",
+       "onnx": "efbaa031b99cab7e078ad5d4f340f047f618c1b881fb9e1e0bc8bf82c21f1eaf",
+       "json": "221b4d8c66caba75d6bed8399d784b0594d5336915cd07fe75934475bd03e43f"}
+    ]
+  }
 }

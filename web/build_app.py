@@ -16,11 +16,16 @@ Inputs (nothing is downloaded except a missing pinned PyPI wheel, and only with 
 * folders holding Pyodide's own wheels and the pinned PyPI wheels (--wheels, repeatable),
   checked against the pinned pyodide-lock.json and wheels.json;
 * the working tree's src/lcmsdeconv, packed as a pure-Python wheel without the network models;
-* web/app/src, web/app/vendor, web/app/docs and docs/isotope_offset_guards.zh.md.
+* web/app/src, web/app/vendor, web/app/docs and docs/isotope_offset_guards.zh.md;
+* optionally, for the charge networks: the onnxruntime-web 1.31.1 npm package folder (--ort) and
+  a folder holding the v6 networks with their sidecar JSON (--networks), both checked against
+  wheels.json; the licence texts of onnxruntime come from web/app/third_party/onnxruntime-web.
+  Without them the page reads charges with the comb only.
 
 The View worker's packed source is heatmap_core.js, tic_core.js and spectrum_core.js followed by
 viewworker.js (the worker answers 2D-map, TIC and zoomed-spectrum queries with them); they stay
-in src/ for the page as well.
+in src/ for the page as well. The Python worker's is net_core.js (the two likeliest charges of a
+network's output) followed by pyworker.js.
 Every link between documentation pages must name a page and heading that exist; a relative link
 that is not a page (a file of the source tree, shown as plain text) must name a file that exists,
 and an image (embedded as a data: URL) must be there; the build lists those that are not.
@@ -28,7 +33,7 @@ and an image (embedded as a data: URL) must be there; the build lists those that
 Run with the project's interpreter in isolated mode:
 
     .venv/bin/python -I web/build_app.py --pyodide DIR --wheels DIR [--wheels DIR ...]
-        [--cache DIR --download] [--font FILE | --no-font] [--out DIR]
+        [--cache DIR --download] [--font FILE | --no-font] [--ort DIR --networks DIR] [--out DIR]
 
 The output is deterministic: the same inputs give the same bytes.
 """
@@ -68,7 +73,11 @@ FONT_CANDIDATES = ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",)
 FONT_EPOCH = "315532800"  # 1980-01-01, the font subset's fixed time stamp
 WORKER_SOURCES = ("pyworker.js", "viewworker.js")
 # scripts packed in front of a worker's own source (classic scripts that set a global)
-WORKER_MODULES = {"viewworker.js": ("heatmap_core.js", "tic_core.js", "spectrum_core.js")}
+WORKER_MODULES = {"viewworker.js": ("heatmap_core.js", "tic_core.js", "spectrum_core.js"),
+                  "pyworker.js": ("net_core.js",)}
+# modules only a worker uses (not copied to the page's src/)
+WORKER_ONLY = {"net_core.js"}
+ORT_LICENCES = APP / "third_party" / "onnxruntime-web"
 PYPI_HOSTS = ("files.pythonhosted.org",)
 # files and folders the build writes into the output folder (anything else there stops it)
 KNOWN_OUTPUT = {"index.html", "app.css", "src", "vendor", "assets", "docs.js", "serve.ps1",
@@ -131,6 +140,46 @@ def pyodide_core(pdir: Path, pins: dict) -> dict[str, bytes]:
         if sha256(data) != want:
             fail(f"{name}: SHA-256 {sha256(data)} differs from the pinned {want}")
         out[name] = data
+    return out
+
+
+def ort_files(odir: Path, pins: dict) -> dict[str, bytes]:
+    """onnxruntime-web's ES module (its Emscripten glue bundled) and WebAssembly binary."""
+    pin = pins["onnxruntime_web"]
+    out = {}
+    for name, want in pin["files"].items():
+        f = next((c for c in (odir / "dist" / name, odir / name) if c.is_file()), None)
+        if f is None:
+            fail(f"{odir}/dist/{name} not found (--ort must be the onnxruntime-web "
+                 f"{pin['version']} npm package folder)")
+        data = f.read_bytes()
+        if sha256(data) != want:
+            fail(f"{name}: SHA-256 {sha256(data)} differs from the pinned {want}")
+        out[name] = data
+    for name, want in pin["licence_files"].items():
+        f = ORT_LICENCES / name
+        if not f.is_file() or sha256(f.read_bytes()) != want:
+            fail(f"web/app/third_party/onnxruntime-web/{name} missing or changed")
+    return out
+
+
+def network_files(ndir: Path, pins: dict) -> list[dict]:
+    """The pinned charge networks: [{name, onnx: bytes, info: sidecar dict}]."""
+    out = []
+    for m in pins["networks"]["models"]:
+        got = {}
+        for ext in ("onnx", "json"):
+            f = ndir / f"{m['name']}.{ext}"
+            if not f.is_file():
+                fail(f"{f} not found (--networks must hold {m['name']}.onnx and .json)")
+            data = f.read_bytes()
+            if sha256(data) != m[ext]:
+                fail(f"{f.name}: SHA-256 {sha256(data)} differs from the pinned {m[ext]}")
+            got[ext] = data
+        info = json.loads(got["json"])
+        if not isinstance(info, dict) or info.get("view") not in ("window", "comb"):
+            fail(f"{m['name']}.json: not a charge network's sidecar (no view)")
+        out.append({"name": m["name"], "onnx": got["onnx"], "info": info})
     return out
 
 
@@ -296,11 +345,14 @@ def asset_id(name: str) -> str:
     fixed = {"pyodide.mjs": "pyodide-mjs", "pyodide.asm.mjs": "pyodide-asm-mjs",
              "pyodide.asm.wasm": "pyodide-asm-wasm", "python_stdlib.zip": "python-stdlib",
              "pyodide-lock.json": "pyodide-lock", FONT_NAME: "font-cjk",
-             "pyworker.js": "worker-py", "viewworker.js": "worker-view"}
+             "pyworker.js": "worker-py", "viewworker.js": "worker-view",
+             "ort.wasm.bundle.min.mjs": "ort-mjs", "ort-wasm-simd-threaded.wasm": "ort-wasm"}
     if name in fixed:
         return fixed[name]
     if name.endswith(".whl"):
         return "whl-" + re.sub(r"[^a-z0-9]+", "-", name.split("-")[0].lower()).strip("-")
+    if name.endswith(".onnx"):
+        return "net-" + re.sub(r"[^a-z0-9]+", "-", name[:-5].lower()).strip("-")
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
@@ -823,7 +875,8 @@ def copy_ui(out: Path) -> list[str]:
             warn(f"web/app/src/{name} not present yet")
     for f in sorted(src.rglob("*.js")):
         rel = f.relative_to(src)
-        if rel.as_posix() in WORKER_SOURCES or "tests" in rel.parts or f.name.endswith(".spec.js"):
+        if (rel.as_posix() in WORKER_SOURCES or rel.as_posix() in WORKER_ONLY
+                or "tests" in rel.parts or f.name.endswith(".spec.js")):
             continue
         dst = out / "src" / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -864,6 +917,12 @@ def build(args: argparse.Namespace) -> dict:
     pyo_whl = pyodide_wheels(lock, names, dirs)
     pypi_whl = pypi_wheels(pins, dirs, args.cache, args.download)
     lcms_name, lcms_whl = lcmsdeconv_wheel()
+    if (args.ort is None) != (args.networks is None):
+        fail("--ort and --networks go together (onnxruntime-web runs the networks)")
+    ort = ort_files(args.ort, pins) if args.ort is not None else None
+    nets = network_files(args.networks, pins) if args.networks is not None else []
+    if ort is None:
+        warn("built without --ort/--networks: the page reads charges with the comb only")
     with tempfile.TemporaryDirectory() as tmp:
         font = cjk_font(args.font, args.no_font, Path(tmp))
 
@@ -885,6 +944,9 @@ def build(args: argparse.Namespace) -> dict:
         raw.append((FONT_NAME, "font", font))
     for w in WORKER_SOURCES:
         raw.append((w, "worker", worker_source(w)))
+    if ort is not None:
+        raw += [(n, "ort", ort[n]) for n in pins["onnxruntime_web"]["files"]]
+        raw += [(n["name"] + ".onnx", "network", n["onnx"]) for n in nets]
 
     ids = [asset_id(n) for n, _k, _d in raw]
     if len(set(ids)) != len(ids):
@@ -934,6 +996,10 @@ def build(args: argparse.Namespace) -> dict:
             "font": "font-cjk" if font is not None else None,
             "font_path": "/fonts/" + FONT_NAME,
             "workers": {"python": "worker-py", "view": "worker-view"},
+            "ort": ({"mjs": "ort-mjs", "wasm": "ort-wasm",
+                     "version": pins["onnxruntime_web"]["version"]} if ort is not None else None),
+            "networks": [{"name": n["name"], "model": asset_id(n["name"] + ".onnx"),
+                          "info": n["info"]} for n in nets],
         },
         "chunk_bytes_total": total,
         "assets": assets,
@@ -965,6 +1031,9 @@ def build(args: argparse.Namespace) -> dict:
     comps.append({"name": "lcmsdeconv", "version": version, "licence": "MIT; vocabularies CC BY 4.0"})
     for p in pins.get("npm", []):
         comps.append({"name": p["name"], "version": p["version"], "licence": p["licence"]})
+    if ort is not None:
+        comps.append({"name": "onnxruntime-web", "version": pins["onnxruntime_web"]["version"],
+                      "licence": "MIT"})
     if font is not None:
         comps.append({"name": "WenQuanYi Zen Hei", "version": "subset",
                       "licence": "GPL-2.0+ with font embedding exception"})
@@ -974,6 +1043,11 @@ def build(args: argparse.Namespace) -> dict:
                       lic.read_text(encoding="utf-8", errors="replace")))
     if (REPO / "LICENSE").is_file():
         extra.append(("lcmsdeconv: LICENSE", (REPO / "LICENSE").read_text(encoding="utf-8")))
+    if ort is not None:
+        src = pins["onnxruntime_web"]["licence_source"].split(" ")[0]
+        for name in pins["onnxruntime_web"]["licence_files"]:
+            extra.append((f"onnxruntime-web {pins['onnxruntime_web']['version']}: {name} ({src})",
+                          (ORT_LICENCES / name).read_text(encoding="utf-8")))
     if font is not None:
         extra.append(("CJK font", WQY_LICENCE))
     all_wheels = dict(pyo_whl)
@@ -983,6 +1057,8 @@ def build(args: argparse.Namespace) -> dict:
     (out / "README.txt").write_bytes(windows_text(README.format(
         version=version, size_mb=round(total / 1e6))))
     info = {"build": build_id, "lcmsdeconv": version, "pyodide": pins["pyodide"]["version"],
+            "onnxruntime_web": pins["onnxruntime_web"]["version"] if ort is not None else None,
+            "networks": [n["name"] for n in nets],
             "assets": {aid: {"name": a["name"], "sha256": a["sha256"], "size": a["size"]}
                        for aid, a in assets.items()},
             "docs": [p["id"] for p in pages], "doc_link_problems": link_problems,
@@ -1006,6 +1082,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="download a missing pinned PyPI wheel into --cache")
     ap.add_argument("--font", type=Path, default=None, help="CJK font to subset")
     ap.add_argument("--no-font", action="store_true", help="build without a CJK font")
+    ap.add_argument("--ort", type=Path, default=os.environ.get("LCMS_ORT_DIR"),
+                    help="the onnxruntime-web npm package folder (or LCMS_ORT_DIR)")
+    ap.add_argument("--networks", type=Path, default=os.environ.get("LCMS_NETWORK_DIR"),
+                    help="folder holding the pinned charge networks, .onnx with .json "
+                         "(or LCMS_NETWORK_DIR)")
     args = ap.parse_args(argv)
     if args.pyodide is None:
         ap.error("--pyodide is required (the Pyodide npm package folder)")

@@ -76,7 +76,7 @@ Ctrl+S 在任何页面都保存审阅文件。
 ## 网页版的限制 {#limits}
 
 - 只读取 mzML 和 mzMLb。Thermo、Waters、Agilent 的原始文件需先用 msconvert 转换（见[输入数据](input.md#msconvert)）。
-- 电荷判断只用峰梳估计器（comb），不用电荷网络，只在 CPU 上运行。
+- 电荷判断默认用峰梳估计器（comb）；也可在设置中改用内置的两个 v6 电荷网络（见[电荷读取](settings.md#charge-reader)），网络在浏览器中单线程运行，较慢，并需要 Chrome 或 Edge 137 及以上版本。只在 CPU 上运行。
 - 浏览器单个处理引擎约有 3 GB 内存上限；很大的运行可用“分析时间窗”只处理一部分（见[设置：分析时间窗](settings.md#rt-window)）。
 - 结果由与本机程序相同的代码算出，但浮点运算不同：最后几位小数有差别，恰好落在阈值上的弱候选可能判断不同，物种编号可能与本机程序差 1（审阅记录按质量和保留时间对应，不受影响；见[与本机程序的关系](native.md#differences)）。
 

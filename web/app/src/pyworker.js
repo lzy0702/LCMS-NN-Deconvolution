@@ -23,6 +23,11 @@
  * functions calls lcmsBeat() at most once a second while they are called ({t:'beat'}); the page
  * judges a stall on the time since the last message of any kind.
  *
+ * Charge networks: where the build packs onnxruntime-web and networks (plan.ort, plan.networks),
+ * lcmsNet(name, feats, n) runs one on the features Python computed and resolves the two
+ * likeliest charges of the first n bins (net_core.js); Python waits for it with JSPI
+ * (lcmsdeconv.web.networks). onnxruntime-web and each network are loaded at their first use.
+ *
  * Pyodide starts from the asset bytes with no network: self.fetch is replaced by a lookup in
  * the asset map, and any other URL is refused. The user's files are mounted read-only with
  * WORKERFS at /in (read in slices; never copied into memory as a whole).
@@ -36,6 +41,10 @@ var currentId = null;    // request whose events are being posted
 var queue = Promise.resolve();
 var T0 = performance.now();
 var mounted = [];
+var ASSETS = null;       // the asset map (Blobs), kept for the charge networks
+var NET_PLAN = null;     // {ort: {mjs, wasm}, networks: [{name, model, info}]} or null
+var ortLoading = null;   // Promise of the onnxruntime-web module
+var netSessions = {};    // name -> Promise of its InferenceSession
 
 function stamp() { return Math.round((performance.timeOrigin + performance.now()) * 10) / 10; }
 function post(msg, transfer) { msg.at = stamp(); self.postMessage(msg, transfer || []); }
@@ -84,6 +93,8 @@ function installFetch(byName) {
 // ------------------------------------------------------------------ boot
 function boot(msg) {
   var plan = msg.plan, A = msg.assets, P = plan.pyodide;
+  ASSETS = A;
+  NET_PLAN = plan.ort && plan.networks && plan.networks.length ? { ort: plan.ort, networks: plan.networks } : null;
   var t0 = performance.now();
   var byName = {};
   var ids = [P.mjs, P.asm_mjs, P.wasm, P.stdlib, P.lock].concat(
@@ -148,7 +159,10 @@ function boot(msg) {
     py.runPython('import importlib; importlib.invalidate_caches()');
     progress('engine', ++step, steps, '正在载入 lcmsdeconv…');
     entry = py.pyimport('lcmsdeconv.web.worker_entry');
-    var v = toPlain(entry.boot(JSON.stringify({ font_path: plan.font ? (plan.font_path || '/fonts/lcms-cjk.ttf') : null, build: msg.build })));
+    var v = toPlain(entry.boot(JSON.stringify({
+      font_path: plan.font ? (plan.font_path || '/fonts/lcms-cjk.ttf') : null, build: msg.build,
+      networks: NET_PLAN ? NET_PLAN.networks.map(function (n) { return { name: n.name, info: n.info }; }) : []
+    })));
     v.pyodide = v.pyodide || py.version;
     v.build = msg.build;
     var beat = installBeat();
@@ -268,6 +282,66 @@ function codeError(code, message, message_zh) {
   e.lcms = { code: code, message: message, message_zh: message_zh, detail: '' };
   return e;
 }
+
+// ------------------------------------------------------------------ charge networks
+function ortModule() {
+  if (!ortLoading) {
+    ortLoading = Promise.all([rawBytes(ASSETS[NET_PLAN.ort.mjs]), rawBytes(ASSETS[NET_PLAN.ort.wasm])])
+      .then(function (b) {
+        return import(blobUrl(b[0])).then(function (ort) {
+          ort.env.wasm.wasmBinary = b[1];
+          ort.env.wasm.numThreads = 1;   // file:// pages are not cross-origin isolated
+          ort.env.wasm.proxy = false;
+          return ort;
+        });
+      });
+    ortLoading.catch(function () { ortLoading = null; });
+  }
+  return ortLoading;
+}
+
+function netSession(name) {
+  if (!netSessions[name]) {
+    var n = (NET_PLAN ? NET_PLAN.networks : []).filter(function (x) { return x.name === name; })[0];
+    if (!n) return Promise.reject(new Error('network not packed: ' + name));
+    post({ t: 'event', id: currentId, kind: 'progress', ev: { text: 'loading charge network ' + name,
+      text_zh: '正在载入电荷网络 ' + name + '（首次使用）…', stage: 'network', network: name } });
+    netSessions[name] = Promise.all([ortModule(), rawBytes(ASSETS[n.model])]).then(function (r) {
+      return r[0].InferenceSession.create(r[1], { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
+        .then(function (sess) { return { ort: r[0], sess: sess }; });
+    });
+    netSessions[name].catch(function () { delete netSessions[name]; });
+  }
+  return netSessions[name];
+}
+
+// feats: Python's float32 array [C, L] (a PyProxy, read before this returns); resolves
+// {z1, p1, z2, p2, apex} for the first n bins (LCMS_NET.top2 of net_core.js)
+self.lcmsNet = function (name, feats, n) {
+  var buf = feats.getBuffer('f32');
+  var shape, data;
+  try {
+    shape = buf.shape.slice();
+    data = new Float32Array(buf.data);
+  } finally {
+    buf.release();
+  }
+  post({ t: 'beat' });
+  return netSession(name).then(function (s) {
+    var input = new s.ort.Tensor('float32', data, [1, shape[0], shape[1]]);
+    return s.sess.run({ features: input }).then(function (out) {
+      var logits = out.charge_logits, apex = out.apex_logit;
+      try {
+        var r = self.LCMS_NET.top2(logits.data, logits.dims[1], logits.dims[2], apex.data, n);
+        post({ t: 'beat' });
+        return r;
+      } finally {
+        if (logits.dispose) logits.dispose();
+        if (apex.dispose) apex.dispose();
+      }
+    });
+  });
+};
 
 // ------------------------------------------------------------------ calls
 function callPy(op, argsJson) {
